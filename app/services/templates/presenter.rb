@@ -102,6 +102,7 @@ module Templates
         end
       when "repository" then "Attach a repository (#{detail['key']})"
       when "oauth" then "Sign in to #{detail['name']}"
+      when "review" then "Approve the MCP server #{detail['name']}"
       when "probe" then "Could not reach #{detail['name']}"
       when "trigger" then "Activate the #{detail['kind']} trigger of #{detail['workflow_name'] || detail['workflow']}"
       when "board" then "Board changes were skipped"

@@ -839,4 +839,11 @@ class MCPServerTest < ActiveSupport::TestCase
     assert server.update(url: "https://elsewhere.example.com/v1"), server.errors.full_messages.to_sentence
     assert_equal "waiting", server.review_state
   end
+
+  test "a server built with no door has no origin and is invalid" do
+    server = MCPServer.new(scope: create(:project, :standalone), name: "no-door", url: "https://mcp.test/v1", transport: "sse", kind: :custom)
+
+    assert_not server.valid?
+    assert_includes server.errors.attribute_names, :origin
+  end
 end

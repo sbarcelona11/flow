@@ -117,4 +117,13 @@ module StubSupport
     Settings.stubs(:container_asset_host).returns(nil)
     Settings.stubs(:kubernetes).returns(Hashie::Mash.new(namespace: "test-ns", ready_timeout: 0.1, ready_interval: 0))
   end
+
+  # Every remote MCP server answers initialize and tools/list, for a test that approves servers (a person's install
+  # probes them) without being about the probe. A later, narrower stub wins.
+  def stub_mcp_servers_answering!
+    stub_request(:post, %r{\Ahttps?://}).to_return do |request|
+      result = JSON.parse(request.body)["method"] == "tools/list" ? { tools: [ { name: "search", inputSchema: { type: "object" } } ] } : { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "x", version: "1" } }
+      { status: 200, body: { jsonrpc: "2.0", id: 1, result: result }.to_json, headers: { "Content-Type" => "application/json" } }
+    end
+  end
 end

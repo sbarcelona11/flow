@@ -2,6 +2,8 @@
 
 module PersonalTools
   class DuplicateWorkflow < Base
+    include AuthoringDoor
+
     tool do
       display_name "Duplicate Workflow"
       description "Copy a workflow — steps, sub-steps and their wiring — into the same or another project. " \
@@ -26,7 +28,8 @@ module PersonalTools
       # Copying into another project writes there, so it needs write access there too.
       authorize!(target, :duplicate?, policy: Web::Company::Projects::WorkflowsPolicy, project: target) unless target == project
 
-      duplicator = WorkflowDuplicator.new(workflow, target_scope: target, name: params[:name].presence, actor: version_actor)
+      duplicator = WorkflowDuplicator.new(workflow, target_scope: target, name: params[:name].presence, actor: version_actor,
+                                          proposal: proposal_door)
       copy = duplicator.duplicate!
 
       success(id: copy.id, name: copy.name, project_id: target.id,

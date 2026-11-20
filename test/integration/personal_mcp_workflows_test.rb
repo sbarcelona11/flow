@@ -532,6 +532,19 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
     assert_match(/not found/i, text(denied))
   end
 
+  test "duplicate_workflow copies a server into another project as a waiting proposal" do
+    server = create(:mcp_server, scope: @project, name: "billing", headers: { "Authorization" => "Bearer config_item:BILLING" })
+    @workflow.update!(config: @workflow.config.merge("base_mcp_server_ids" => [ server.id ]))
+    target = create(:project, company: @company, owner: @user)
+
+    copied = payload(call_tool("duplicate_workflow", { project_id: @project.id, workflow_id: @workflow.id, target_project_id: target.id }))
+
+    copy = target.mcp_servers.sole
+    assert_equal [ copy.id ], Workflow.find(copied["id"]).base_mcp_server_ids
+    assert_equal [ "mcp", false, false ], [ copy.origin, copy.enabled, copy.reviewed? ]
+    assert(copied["needs_setup"].any? { |message| message.include?("approves them") })
+  end
+
   test "trigger_workflow starts a run and list/get_workflow_run report it" do
     run_obj = @workflow.runs.create!(project: @project, user: @user, state: "pending")
     WorkflowService.stubs(:start).returns(run_obj)

@@ -20,13 +20,16 @@ class Web::Company::WorkflowCatalogController < Web::Company::ApplicationControl
     workflow = Workflow.published_in_company(current_company).find(params[:id])
     project = Project.for_user(current_user).for_company(current_company).find(params[:project_id])
 
-    duplicator = WorkflowDuplicator.new(workflow, target_scope: project, actor: version_actor)
+    duplicator = WorkflowDuplicator.new(workflow, target_scope: project, actor: version_actor,
+                                    reviewer: Authoring::Review.web_reviewer(user_session: current_user_session))
     copy = duplicator.duplicate!
 
     flash[:notice] = "Workflow and its resources copied to #{project.name}. Assets, repositories, integrations and secrets are not copied."
     flash[:needs_setup] = duplicator.summary[:needs_setup] if duplicator.summary
 
     redirect_to builder_company_project_workflow_path(project, copy)
+  rescue Authoring::Review::ImpersonationRefused
+    redirect_to company_workflow_catalog_index_path, alert: "Copying a workflow needs the person's own session, not an impersonated one."
   rescue ActiveRecord::RecordNotFound
     redirect_to company_workflow_catalog_index_path, alert: "Workflow or project not found"
   rescue ActiveRecord::RecordInvalid => e

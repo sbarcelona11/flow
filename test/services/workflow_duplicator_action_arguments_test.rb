@@ -21,8 +21,10 @@ class WorkflowDuplicatorActionArgumentsTest < ActiveSupport::TestCase
     end
   end
 
+  def web_reviewer = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))
+
   def duplicate(scope)
-    with_feature(:workflow_action_steps, true, company: @company) { WorkflowDuplicator.new(@source, target_scope: scope).duplicate! }
+    with_feature(:workflow_action_steps, true, company: @company) { WorkflowDuplicator.new(@source, target_scope: scope, reviewer: web_reviewer).duplicate! }
   end
 
   test "output tokens in an action's arguments follow the copied steps in the same and in another project" do

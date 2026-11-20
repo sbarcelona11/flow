@@ -43,8 +43,10 @@ module ProjectResources
       tool
     end
 
-    def mcp_server!(attributes)
-      created(MCPServer.new(attributes.to_h.symbolize_keys.slice(*MCP_SERVER_ATTRIBUTES).merge(scope: @project)))
+    def mcp_server!(attributes, reviewer: nil, proposal: nil)
+      server = MCPServer.new(attributes.to_h.symbolize_keys.slice(*MCP_SERVER_ATTRIBUTES).merge(scope: @project))
+      Versions.save!(server, actor: @actor) { Authoring::Review.admit!(server, reviewer: reviewer, proposal: proposal) }
+      server
     end
 
     private

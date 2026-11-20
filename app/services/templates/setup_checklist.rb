@@ -24,6 +24,7 @@ module Templates
         done = case item.kind
         when "integration" then connected.include?(item.detail["provider"])
         when "oauth" then oauth_connected?(item)
+        when "review" then MCPServer.where(scope: @project, id: item.detail["server_id"]).where.not(reviewed_at: nil).exists?
         when "secret" then adopt_existing_secret(item)
         else false
         end

@@ -11,6 +11,7 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     @user = create(:user, :employee, :onboarding_completed)
     @company = @user.companies.first
     create(:tool, :system, name: "board_add_comment")
+    stub_mcp_servers_answering!
     @template = catalog_template(Templates::Package.from_directory(FIXTURE))
   end
 
@@ -18,7 +19,12 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     CatalogTemplate.new.assign_package(package, commit_sha: SecureRandom.hex(20)).tap(&:save!)
   end
 
+  def web_reviewer = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))
+
+  def proposal = { user: @user, origin: "mcp", session: nil }
+
   def installer(template: @template, target: { company: @company }, key: "k1", **options)
+    options[:reviewer] ||= web_reviewer unless options.key?(:proposal)
     Templates::Installer.new(catalog_template: template, user: @user, target: target, idempotency_key: key, **options)
   end
 
@@ -133,6 +139,63 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     assert_equal false, workflow.inherit_all_project_resources # rubocop:disable Minitest/RefuteFalse
   end
 
+  test "a web install creates servers approved by the installer and asks for no review" do
+    project = installer.apply.project
+
+    servers = project.mcp_servers.to_a
+    assert_equal 2, servers.size
+    servers.each do |server|
+      assert_equal [ "web", @user.id, @user.id, true ], [ server.origin, server.created_by_id, server.reviewed_by_id, server.enabled ]
+    end
+    assert_empty project.template_installs.sole.setup_items.where(kind: "review")
+  end
+
+  test "a tool's install proposes its servers, contacts none and lists the approvals on the checklist" do
+    project = nil
+    assert_no_enqueued_jobs { project = installer(proposal: proposal).apply.project }
+
+    servers = project.mcp_servers.to_a
+    assert_equal 2, servers.size
+    servers.each do |server|
+      assert_equal [ "mcp", @user.id, false, false ], [ server.origin, server.created_by_id, server.enabled, server.reviewed? ]
+    end
+    assert_equal servers.size, Audit.where(auditable: servers, action: "authoring.proposed").count
+    items = project.template_installs.sole.setup_items.where(kind: "review").index_by { |item| item.detail["server_id"] }
+    assert_equal servers.map(&:id).sort, items.keys.sort
+    items.each_value do |item|
+      assert_equal "pending", item.status
+      assert_equal "/company/projects/#{project.id}/mcp_servers?review=#{item.detail['server_id']}", item.detail["review_path"]
+    end
+    assert_not_requested :any, /.*/
+  end
+
+  test "a review item is done once a person approves the server" do
+    project = installer(proposal: proposal).apply.project
+    install = project.template_installs.sole
+    server = project.mcp_servers.first
+    server.update_columns(reviewed_at: Time.current, enabled: true)
+
+    Templates::SetupChecklist.new(install, user: @user).refresh!
+
+    assert_equal "done", install.setup_items.find_by!(ref: "review:#{server.id}").status
+    assert_equal "pending", install.setup_items.where(kind: "review").where.not(ref: "review:#{server.id}").first.status
+  end
+
+  test "a package with servers is refused when the installer has no door, and nothing is left behind" do
+    assert_no_difference -> { Project.count + MCPServer.count } do
+      assert_raises(ArgumentError) do
+        Templates::Installer.new(catalog_template: @template, user: @user, target: { company: @company }, idempotency_key: "nodoor").apply
+      end
+    end
+  end
+
+  test "a reviewer minted for another person is refused" do
+    other = create(:user, :employee, :onboarding_completed)
+    reviewer = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: other))
+
+    assert_raises(ArgumentError) { installer(reviewer: reviewer).apply }
+  end
+
   test "everything an install creates starts its version history, attributed to the installer" do
     project = installer.apply.project
 
@@ -165,10 +228,8 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     assert_equal [ project.workflows.sole.id ], items["secret:SENTRY_TOKEN"].detail.dig("attach_to", "workflow_ids")
   end
 
-  test "records provenance, counts the install and probes the created servers after commit" do
-    assert_enqueued_with(job: Templates::ProbeServersJob) do
-      @result = installer.apply
-    end
+  test "records provenance and counts the install" do
+    @result = installer.apply
 
     install = @result.install
     assert_equal [ @template.identifier, @template.version, @template.commit_sha, @template.package_digest ],

@@ -6,6 +6,8 @@ module PersonalTools
   # same-named resource with different content is a conflict the caller must
   # resolve before anything is written.
   class InstallTemplate < Base
+    include AuthoringDoor
+
     tool do
       display_name "Install Template"
       description "Install a catalog template. Give company_id (and optionally project_name) to create a new " \
@@ -42,7 +44,8 @@ module PersonalTools
       installer = Templates::Installer.new(
         catalog_template: template, user: user, target: target, idempotency_key: params[:idempotency_key],
         inputs: hash_param(:inputs), secrets: hash_param(:secrets), resolutions: hash_param(:resolutions),
-        expected: { version: params[:version], commit_sha: params[:commit_sha] }.compact, actor: version_actor
+        expected: { version: params[:version], commit_sha: params[:commit_sha] }.compact, actor: version_actor,
+        proposal: proposal_door
       )
       plan = installer.plan
       return success(installed: false, plan: Templates::Presenter.plan(plan)) if params[:dry_run] || !plan.resolved?

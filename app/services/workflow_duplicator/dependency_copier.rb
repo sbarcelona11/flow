@@ -21,10 +21,13 @@ class WorkflowDuplicator
     # config_item:NAME references live inside MCP env/headers values.
     CONFIG_ITEM_REF = /config_item:(\w+)/
 
-    def initialize(source:, target_project:, actor: Versions::Actor.system)
+    def initialize(source:, target_project:, actor: Versions::Actor.system, reviewer: nil, proposal: nil)
       @source = source
       @project = target_project
       @actor = actor
+      @reviewer = reviewer
+      @proposal = proposal
+      @waiting_servers = []
       @not_copied = {
         config_items: [],   # config_item:NAME refs the workflow relies on
         gated_tools: [],    # copied tools hidden until an integration is connected
@@ -79,6 +82,10 @@ class WorkflowDuplicator
       if @not_copied[:gated_tools].any?
         names = @not_copied[:gated_tools].uniq.sort.join(", ")
         messages << "Some tools require an integration before they are usable: #{names}."
+      end
+
+      if @waiting_servers.any?
+        messages << "These MCP servers are switched off until a person approves them in Connectors, MCP servers: #{@waiting_servers.join(', ')}."
       end
 
       messages << "Secrets, assets, repositories and integrations are not copied — add/connect them in the project as needed."
@@ -143,6 +150,8 @@ class WorkflowDuplicator
       return nil unless server
       return id if server.internal?                           # internal → shared, pass through
       return id if project_local?(server)
+      # A person duplicating on the web approves what they have looked at; a server nobody approved stays behind.
+      return nil if @reviewer && !server.reviewed?
 
       collect_config_item_refs(server.env)
       collect_config_item_refs(server.headers)
@@ -150,13 +159,16 @@ class WorkflowDuplicator
       existing = MCPServer.for_project(@project).unarchived.find_by(name: server.name)
       return existing.id if existing
 
-      created(MCPServer.new(
+      copy = MCPServer.new(
         scope: @project,
         name: server.name,
         url: server.url, transport: server.transport, description: server.description,
         command: server.command, args: server.args, enabled: server.enabled,
         env: server.env, headers: server.headers # verbatim — secrets live in ConfigItem, not here (D3)
-      )).id
+      )
+      Versions.save!(copy, actor: @actor) { Authoring::Review.admit!(copy, reviewer: @reviewer, proposal: @proposal) }
+      @waiting_servers << copy.name if @proposal
+      copy.id
     end
 
     # ---- Tool --------------------------------------------------------------

@@ -7,8 +7,10 @@ class Web::Company::Projects::TemplateInstallsControllerTest < ActionDispatch::I
     @company = create(:company)
     @user = create(:user, :employee, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
     create(:tool, :system, name: "board_add_comment")
+    stub_mcp_servers_answering!
     result = Templates::Installer.new(catalog_template: create_catalog_template, user: @user,
-                                      target: { company: @company }, idempotency_key: "k").apply
+                                      target: { company: @company }, idempotency_key: "k",
+                                      reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))).apply
     @project = result.project
     @install = result.install
     sign_in_as(@user)

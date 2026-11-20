@@ -4,7 +4,8 @@ module Templates
   # Installs a catalog template (design §7.3). Everything is created in one
   # transaction from the mirrored package alone — nothing is fetched (D17) — and
   # the only network step, the OAuth probe of the created MCP servers, runs after
-  # commit in Templates::ProbeServersJob.
+  # commit in Templates::ProbeServersJob, inline in the person's request (it needs
+  # their reviewer token). A tool's install proposes its servers and probes nothing.
   #
   #   plan = Templates::Installer.new(...).plan     # what the page shows
   #   result = Templates::Installer.new(..., confirmed_digest: plan.digest).apply
@@ -26,7 +27,7 @@ module Templates
     # @param idempotency_key [String] one per install attempt: a double click or a
     #   retried MCP call returns the first install instead of creating a second
     def initialize(catalog_template:, user:, target:, idempotency_key:, inputs: {}, secrets: {}, resolutions: {},
-                   expected: nil, confirmed_digest: nil, actor: nil)
+                   expected: nil, confirmed_digest: nil, actor: nil, reviewer: nil, proposal: nil)
       @catalog_template = catalog_template
       @user = user
       @actor = actor || Versions::Actor.ui(user)
@@ -37,6 +38,8 @@ module Templates
       @expected = expected
       @confirmed_digest = confirmed_digest
       @idempotency_key = idempotency_key.to_s
+      @reviewer = reviewer
+      @proposal = proposal
     end
 
     attr_reader :idempotency_key
@@ -54,7 +57,7 @@ module Templates
       return Result.new(install: previous, project: previous.project, created: false) if previous
 
       result = ActiveRecord::Base.transaction { install!(plan) }
-      ProbeServersJob.perform_later(result.install.id, result.server_ids) if result.server_ids.any?
+      probe_servers(result)
       result
     rescue ActiveRecord::RecordNotUnique
       previous = TemplateInstall.find_by!(installed_by: @user, idempotency_key: @idempotency_key)
@@ -62,6 +65,12 @@ module Templates
     end
 
     private
+
+    def probe_servers(result)
+      return if result.server_ids.blank? || @proposal
+
+      ProbeServersJob.perform_now(result.install.id, result.server_ids, reviewer: @reviewer)
+    end
 
     def install!(plan)
       raise UnresolvedConflicts, "Resolve every conflict before installing" unless plan.resolved?
@@ -260,13 +269,13 @@ module Templates
       MCP::ConnectorInstaller.create_from_manifest(
         project: @project, manifest: manifest, target_id: connector["target"],
         values: connector["values"].to_h.transform_values { |v| substitute(v) }, fallback_name: connector["name"],
-        actor: @actor
+        actor: @actor, **server_door
       )
     end
 
     def install_custom_server(entry)
       custom = entry["custom"]
-      @builder.mcp_server!(
+      @builder.mcp_server!({
         name: install_name("mcp_servers", entry["key"]),
         description: custom["description"], transport: custom["transport"],
         url: substitute(custom["url"]), command: custom["command"],
@@ -274,7 +283,16 @@ module Templates
         headers: custom["headers"].to_h.transform_values { |v| substitute(v) },
         env: custom["env"].to_h.transform_values { |v| substitute(v) },
         auth_type: custom["auth_type"].presence || "none"
-      )
+      }, **server_door)
+    end
+
+    # A server points somewhere and carries secret references, so it is only created through a door: a person's
+    # reviewer token (the web install) or a tool's proposal, which leaves it switched off until a person approves it.
+    def server_door
+      raise ArgumentError, "pass either reviewer: (a web caller) or proposal: (a tool) to install a template with MCP servers" if @reviewer.nil? == @proposal.nil?
+      raise ArgumentError, "the reviewer is not the installing user" if @reviewer && !Authoring::Review.reviewer_for?(@reviewer, @user)
+
+      @reviewer ? { reviewer: @reviewer } : { proposal: @proposal }
     end
 
     # ---- workflows --------------------------------------------------------
@@ -427,6 +445,11 @@ module Templates
       # says; the probe job upserts the same ref, so this never doubles up.
       created_server_ids.each do |id|
         server = MCPServer.find(id)
+        unless server.reviewed?
+          install.setup_items.create!(kind: "review", ref: "review:#{server.id}", position: @plan.checklist.size,
+                                      detail: { "server_id" => server.id, "name" => server.name,
+                                                "review_path" => Rails.application.routes.url_helpers.company_project_mcp_servers_path(@project, review: server.id) })
+        end
         next unless server.auth_type_oauth?
 
         install.setup_items.create!(kind: "oauth", ref: "oauth:#{server.id}", position: @plan.checklist.size,

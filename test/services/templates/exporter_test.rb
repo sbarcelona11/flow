@@ -7,6 +7,7 @@ class Templates::ExporterTest < ActiveSupport::TestCase
     @user = create(:user, :employee, :onboarding_completed)
     @company = @user.companies.first
     create(:tool, :system, name: "board_add_comment")
+    stub_mcp_servers_answering!
     package = Templates::Package.from_directory(Rails.root.join("test/fixtures/files/templates/dev-team-sdlc"))
     @source = install(package, secrets: { "SENTRY_TOKEN" => "tok-1" }).project
   end
@@ -14,7 +15,8 @@ class Templates::ExporterTest < ActiveSupport::TestCase
   def install(package, key: SecureRandom.hex(4), **options)
     template = CatalogTemplate.new.assign_package(package, commit_sha: SecureRandom.hex(20)).tap(&:save!)
     Templates::Installer.new(catalog_template: template, user: @user, target: { company: @company },
-                             idempotency_key: key, **options).apply
+                             idempotency_key: key,
+                             reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user)), **options).apply
   end
 
   def export(project = @source, **options)

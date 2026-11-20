@@ -13,7 +13,7 @@ class Web::Company::Projects::ConnectorsController < Web::Company::Projects::App
 
     result = MCP::ConnectorInstaller.call(
       connector: connector, target_id: params[:target_id], values: install_values, project: current_project,
-      actor: version_actor
+      actor: version_actor, reviewer: Authoring::Review.web_reviewer(user_session: current_user_session)
     )
 
     redirect_to company_project_mcp_servers_path(current_project), notice: install_notice(result)

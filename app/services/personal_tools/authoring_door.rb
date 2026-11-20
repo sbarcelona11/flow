@@ -13,6 +13,8 @@ module PersonalTools
 
     def tool_origin = session&.aixle_builder? ? "builder" : "mcp"
 
+    def proposal_door = { user: user, origin: tool_origin, session: session }
+
     def untrusted(text, max: Authoring::ToolText::LINE_MAX) = Authoring::ToolText.untrusted(text, max: max)
 
     def url_helpers = Rails.application.routes.url_helpers

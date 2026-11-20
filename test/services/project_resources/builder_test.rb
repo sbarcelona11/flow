@@ -16,7 +16,8 @@ class ProjectResources::BuilderTest < ActiveSupport::TestCase
     agent = @builder.agent!(foreign.merge(name: "architect", title: "Architect", persona: "Designs systems."))
     skill = @builder.skill!(foreign.merge(name: "review", title: "Review", content: "# Review", origin: "manual"))
     server = @builder.mcp_server!(foreign.merge(name: "Sentry", transport: "http", url: "https://mcp.example.com/mcp",
-                                                headers: { "X-Org" => "config_item:SENTRY_ORG" }))
+                                                headers: { "X-Org" => "config_item:SENTRY_ORG" }),
+                                  proposal: { user: @project.owner, origin: "mcp", session: nil })
 
     [ agent, skill, server ].each do |resource|
       assert_equal @project, resource.scope

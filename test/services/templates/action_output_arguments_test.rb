@@ -7,6 +7,7 @@ class Templates::ActionOutputArgumentsTest < ActiveSupport::TestCase
     @user = create(:user, :employee, :onboarding_completed)
     @company = @user.companies.first
     @project = create(:project, company: @company, owner: @user)
+    stub_mcp_servers_answering!
   end
 
   def definition(arguments: { "body" => "{{output:collect:summary.md}} and {{output:collect:summary.md}}" }, action: {}, collect: {})
@@ -29,7 +30,8 @@ class Templates::ActionOutputArgumentsTest < ActiveSupport::TestCase
   def install(definition, target: { project: @project })
     with_feature(:workflow_action_steps, true, company: @company) do
       Templates::Installer.new(catalog_template: catalog_template(Templates::Package.new(definition: definition)),
-                               user: @user, target: target, idempotency_key: SecureRandom.hex(4)).apply
+                               user: @user, target: target, idempotency_key: SecureRandom.hex(4),
+                               reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))).apply
     end
   end
 

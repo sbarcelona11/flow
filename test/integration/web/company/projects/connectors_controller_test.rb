@@ -227,4 +227,20 @@ class Web::Company::Projects::ConnectorsControllerTest < ActionDispatch::Integra
 
     assert_equal 0, @project.mcp_servers.count
   end
+
+
+  test "a web install is a web server reviewed by the signed-in person, enabled and probed" do
+    connector = mirrored_connector
+    stub_live_fetch(connector, "remote_http_secret_header")
+    probe = stub_probe("https://api.adadvisor.ai/mcp")
+
+    post company_project_connectors_path(@project),
+         params: { connector_name: connector.name, target_id: connector.manifest["targets"].first["id"],
+                   values: { "Authorization" => "sig" } }
+
+    server = @project.mcp_servers.last
+    assert_equal [ "web", @user.id, @user.id, true ], [ server.origin, server.created_by_id, server.reviewed_by_id, server.enabled ]
+    assert_requested probe, at_least_times: 1
+    assert_predicate server, :tool_baseline?
+  end
 end

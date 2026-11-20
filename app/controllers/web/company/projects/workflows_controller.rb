@@ -119,7 +119,8 @@ class Web::Company::Projects::WorkflowsController < Web::Company::Projects::Appl
 
   def duplicate
     source = Workflow.visible_for_project(current_project).find(params[:id])
-    duplicator = WorkflowDuplicator.new(source, target_scope: current_project, actor: version_actor)
+    duplicator = WorkflowDuplicator.new(source, target_scope: current_project, actor: version_actor,
+                                    reviewer: Authoring::Review.web_reviewer(user_session: current_user_session))
     copy = duplicator.duplicate!
     flash[:needs_setup] = duplicator.summary[:needs_setup] if duplicator.summary
     redirect_to builder_company_project_workflow_path(current_project, copy)

@@ -11,20 +11,24 @@ module Templates
   class ProbeServersJob < ApplicationJob
     queue_as :default
 
-    def perform(template_install_id, server_ids)
+    # Switching a server to OAuth changes what was approved, so it takes the reviewer token of the person who installed
+    # it (the web install runs this inline with one). A queued re-check has none and leaves a "check again" item.
+    def perform(template_install_id, server_ids, reviewer: nil)
       install = TemplateInstall.find_by(id: template_install_id) or return
 
       MCPServer.where(id: server_ids, scope: install.project).where.not(reviewed_at: nil).find_each do |server|
-        probe(install, server)
+        probe(install, server, reviewer)
       end
     end
 
     private
 
-    def probe(install, server)
+    def probe(install, server, reviewer)
       outcome = MCP::ToolDriftDetector.capture(server)
       if outcome.status == :unauthorized && server.auth_type_none? && !server.transport_stdio?
-        server.update!(auth_type: :oauth)
+        return upsert(install, server, kind: "probe", status: "failed") unless reviewer
+
+        reviewer.restamp!(server) { server.update!(auth_type: :oauth) }
       end
 
       if server.auth_type_oauth?

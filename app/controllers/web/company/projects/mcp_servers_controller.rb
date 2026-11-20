@@ -38,6 +38,7 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
   def create
     server = current_project.mcp_servers.new
     assign_server_params(server)
+    Authoring::Review.stamp_web!(server, current_user, user_session: current_user_session)
     Versions.save!(server, actor: version_actor) { server.save! }
     sync_manual_oauth_client(server)
     redirect_to company_project_mcp_servers_path(current_project), notice: "MCP server created"
@@ -51,7 +52,7 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
     Versions.save!(server, actor: version_actor, base_version: params[:base_version]) do
       assign_server_params(server)
       moved = server.destination_changed?
-      server.save!
+      save_edit!(server)
     end
     sync_manual_oauth_client(server)
     notice = moved ? "MCP server updated. Its address changed, so its stored header and env values and its OAuth connections were cleared — enter them again." : "MCP server updated"
@@ -74,7 +75,8 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
     connector = Connector.find_by(name: server.connector_name)
     return redirect_back_with(alert: "This connector is no longer in the catalog") if connector.nil?
 
-    MCP::ConnectorUpdater.apply(server: server, connector: connector, values: install_values, actor: version_actor)
+    MCP::ConnectorUpdater.apply(server: server, connector: connector, values: install_values, actor: version_actor,
+                                reviewer: Authoring::Review.web_reviewer(user_session: current_user_session))
     redirect_to company_project_mcp_servers_path(current_project),
                 notice: "#{server.name} updated to #{server.connector_version}"
   rescue MCP::ConnectorUpdater::Error, ActiveRecord::RecordInvalid => e
@@ -201,6 +203,14 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
 
   # Destination first, so the server can tell whether its stored values still
   # apply before the submitted ones are unmasked against them.
+  # A person who changes what a reviewed server points at or sends is the reviewer of that change; a server nobody has
+  # reviewed stays waiting, and enabling it here fails validation.
+  def save_edit!(server)
+    return server.save! unless server.reviewed? && server.approved_content_changed?
+
+    Authoring::Review.restamp_web!(server, current_user, user_session: current_user_session) { server.save! }
+  end
+
   def assign_server_params(server)
     permitted = server_params
     server.assign_attributes(permitted.except(:headers, :env))

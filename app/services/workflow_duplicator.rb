@@ -7,11 +7,16 @@ class WorkflowDuplicator
   # #duplicate! returns the new Workflow (backwards-compatible). A summary of the
   # resources that were NOT copied / need manual setup is exposed afterwards via
   # #summary so the controller can surface a "needs setup" notice (see #302).
-  def initialize(source_workflow, target_scope:, name: nil, actor: Versions::Actor.system)
+  # A server copied into another project is a new row that points somewhere and carries secret references, so the copy
+  # needs a door: `reviewer:` (a web controller's token) stamps it approved, `proposal:` (a tool) leaves it waiting for
+  # review. Only a cross-project copy of a server asks for one.
+  def initialize(source_workflow, target_scope:, name: nil, actor: Versions::Actor.system, reviewer: nil, proposal: nil)
     @source = source_workflow
     @target_scope = target_scope
     @name = name
     @actor = actor
+    @reviewer = reviewer
+    @proposal = proposal
   end
 
   attr_reader :summary
@@ -20,7 +25,8 @@ class WorkflowDuplicator
     @summary = nil
 
     workflow = ActiveRecord::Base.transaction do
-      @dep_copier = DependencyCopier.new(source: @source, target_project: target_project, actor: @actor)
+      @dep_copier = DependencyCopier.new(source: @source, target_project: target_project, actor: @actor,
+                                            reviewer: @reviewer, proposal: @proposal)
 
       new_workflow = @target_scope.workflows.new(
         name: available_name,

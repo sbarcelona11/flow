@@ -7,6 +7,7 @@ class Web::Company::TemplateInstallsControllerTest < ActionDispatch::Integration
     @company = create(:company)
     @user = create(:user, :employee, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
     create(:tool, :system, name: "board_add_comment")
+    stub_mcp_servers_answering!
     @template = create_catalog_template
   end
 
@@ -47,6 +48,10 @@ class Web::Company::TemplateInstallsControllerTest < ActionDispatch::Integration
     project = @company.projects.order(:id).last
     assert_redirected_to company_project_template_install_path(project, project.template_installs.sole)
     assert_equal "tok-1", project.config_items.find_by!(name: "SENTRY_TOKEN").decrypted_value
+    project.mcp_servers.each do |server|
+      assert_equal [ "web", @user.id, true ], [ server.origin, server.reviewed_by_id, server.enabled ]
+    end
+    assert_equal 2, project.mcp_servers.count
   end
 
   test "a required setting with no default still gets the plan, and installing without it sends the user back" do

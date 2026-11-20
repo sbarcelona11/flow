@@ -17,7 +17,8 @@ module Versions
                   connector_name connector_version connector_manifest].freeze
       EXCLUDED = %w[id scope_type scope_id project_id company_id encrypted_env encrypted_headers env headers
                     tool_snapshot tool_drift tool_snapshot_at archived_at current_version_number
-                    created_at updated_at].freeze
+                    created_at updated_at origin created_by_id origin_session_id reviewed_by_id reviewed_at
+                    rejected_by_id rejected_at].freeze
       SECRET_FIELDS = %w[env headers].freeze
 
       class << self

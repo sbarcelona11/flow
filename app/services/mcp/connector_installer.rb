@@ -99,12 +99,7 @@ module MCP
 
       server = project.mcp_servers.new(attributes.merge(name: unique_name(project, attributes[:name].presence || fallback_name)))
       Versions.save!(server, actor: actor) do
-        if proposal
-          Authoring::Review.propose!(server, user: proposal[:user], origin: proposal[:origin], session: proposal[:session])
-        else
-          reviewer.stamp!(server)
-          server.save!
-        end
+        Authoring::Review.admit!(server, reviewer: reviewer, proposal: proposal)
       end
       server
     rescue ConnectorAttributes::UnsupportedTargetError => e

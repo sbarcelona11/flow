@@ -24,7 +24,7 @@ import { PageHeader } from 'shared/ui/PageHeader';
 
 interface SetupItem {
   id: number;
-  kind: 'secret' | 'integration' | 'repository' | 'oauth' | 'probe' | 'trigger' | 'board';
+  kind: 'secret' | 'integration' | 'repository' | 'oauth' | 'review' | 'probe' | 'trigger' | 'board';
   ref: string;
   status: 'pending' | 'done' | 'failed' | 'dismissed';
   label: string;
@@ -116,6 +116,11 @@ function ItemActions({ item, props }: { item: SetupItem; props: Props }) {
             Check again
           </Button>
         </>
+      )}
+      {item.kind === 'review' && typeof item.detail.review_path === 'string' && (
+        <Button size="xs" component="a" href={item.detail.review_path} variant="light">
+          Review
+        </Button>
       )}
       {item.kind === 'trigger' && !item.detail.missing && (
         <Button size="xs" onClick={() => act('activate')}>

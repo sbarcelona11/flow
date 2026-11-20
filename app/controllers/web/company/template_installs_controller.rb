@@ -7,6 +7,10 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
   skip_before_action :require_auth
   prepend_before_action :require_auth_remembering_template
 
+  rescue_from Authoring::Review::ImpersonationRefused do
+    redirect_back fallback_location: root_path, alert: "Installing a template needs the person's own session, not an impersonated one."
+  end
+
   def new
     template = find_template
     installer = build_installer(template, idempotency_key: SecureRandom.uuid)
@@ -16,7 +20,8 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
   def create
     template = find_template
     installer = build_installer(template, idempotency_key: params.require(:idempotency_key),
-                                          secrets: params[:secrets], confirmed_digest: params[:digest])
+                                          secrets: params[:secrets], confirmed_digest: params[:digest],
+                                          reviewer: Authoring::Review.web_reviewer(user_session: current_user_session))
     result = installer.apply
     redirect_to company_project_template_install_path(result.project, result.install),
                 notice: result.created ? "#{template.name} is installed. Finish the setup below." : nil
@@ -48,12 +53,12 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
 
   def find_template = CatalogTemplate.find_by!(namespace: params[:namespace], slug: params[:slug])
 
-  def build_installer(template, idempotency_key:, secrets: nil, confirmed_digest: nil)
+  def build_installer(template, idempotency_key:, secrets: nil, confirmed_digest: nil, reviewer: nil)
     Templates::Installer.new(
       catalog_template: template, user: current_user, target: target(template), idempotency_key: idempotency_key,
       inputs: hash_param(:inputs), secrets: hash_param(:secrets, secrets), resolutions: hash_param(:resolutions),
       expected: { version: params[:version].presence }.compact, confirmed_digest: confirmed_digest.presence,
-      actor: version_actor
+      actor: version_actor, reviewer: reviewer
     )
   end
 

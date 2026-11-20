@@ -268,4 +268,104 @@ class Web::Company::Projects::MCPServersControllerTest < ActionDispatch::Integra
     end
     assert_no_match(/sh_operator/, @response.body)
   end
+
+
+  test "create is stamped as a web server reviewed by the signed-in person, and enabled" do
+    post company_project_mcp_servers_path(@project), params: {
+      mcp_server: { name: "by-hand", url: "https://mcp.test/v1", transport: "sse" }
+    }
+
+    server = MCPServer.find_by!(name: "by-hand")
+    assert_equal [ "web", @user.id, @user.id, true ], [ server.origin, server.created_by_id, server.reviewed_by_id, server.enabled ]
+    assert_predicate server, :contactable?
+  end
+
+  test "editing the address of a reviewed server keeps it approved, by the editor, and audits the edit" do
+    agent_user = create(:user, company: @company)
+    server = create(:mcp_server, scope: @project, origin: "builder", created_by: agent_user, reviewed_by: agent_user,
+                                 url: "https://mcp.example.com/sse")
+
+    patch company_project_mcp_server_path(@project, server), params: { mcp_server: { url: "https://other.example.com/sse" } }
+
+    server.reload
+    assert_equal "https://other.example.com/sse", server.url
+    assert_equal [ @user.id, true ], [ server.reviewed_by_id, server.enabled ]
+    audit = Audit.where(auditable: server, action: "authoring.approved").sole
+    assert_equal [ true, @user.id ], [ audit.audited_changes["edited"], audit.user_id ]
+  end
+
+  test "a change that does not touch what was approved leaves the approval alone" do
+    agent_user = create(:user, company: @company)
+    server = create(:mcp_server, scope: @project, origin: "builder", created_by: agent_user, reviewed_by: agent_user)
+
+    patch company_project_mcp_server_path(@project, server), params: { mcp_server: { enabled: false } }
+
+    assert_equal [ agent_user.id, false ], [ server.reload.reviewed_by_id, server.enabled ]
+    assert_empty Audit.where(auditable: server, action: "authoring.approved")
+  end
+
+  test "editing a proposal's description leaves it waiting and does not approve it" do
+    server = create(:mcp_server, :proposed, scope: @project)
+
+    patch company_project_mcp_server_path(@project, server), params: { mcp_server: { description: "Reworded" } }
+
+    server.reload
+    assert_equal "Reworded", server.description
+    assert_not server.reviewed?
+    assert_not server.enabled?
+    assert_empty Audit.where(auditable: server, action: "authoring.approved")
+  end
+
+  test "switching a proposal on through the form is refused with the reason" do
+    server = create(:mcp_server, :proposed, scope: @project)
+
+    patch company_project_mcp_server_path(@project, server), params: { mcp_server: { enabled: true } }
+
+    assert_not server.reload.enabled?
+    assert_not server.reviewed?
+    follow_redirect!
+    assert_inertia_props { |props| props[:errors].to_s.include?("needs a review") }
+  end
+
+  test "an impersonated session cannot create a reviewed server" do
+    admin = create(:user, :admin, company: @company)
+    UserSession.where(user: @user).update_all(impersonator_id: admin.id)
+
+    assert_no_difference -> { MCPServer.count } do
+      post company_project_mcp_servers_path(@project), params: { mcp_server: { name: "x", url: "https://mcp.test/v1", transport: "sse" } }
+    end
+  end
+
+  test "update_connector keeps a reviewed server approved by the person who chose the version" do
+    manifest = MCP::ConnectorManifest.normalize(
+      "server" => { "name" => "io.github.acme/mcp", "title" => "Acme", "version" => "2.0.0",
+                    "packages" => [ { "registryType" => "npm", "identifier" => "@acme/mcp", "version" => "2.0.0",
+                                      "runtimeHint" => "npx", "transport" => { "type" => "stdio" } } ] },
+      "_meta" => { "io.modelcontextprotocol.registry/official" => { "status" => "active", "isLatest" => true } }
+    )
+    old = MCP::ConnectorManifest.normalize(
+      "server" => { "name" => "io.github.acme/mcp", "title" => "Acme", "version" => "1.0.0",
+                    "packages" => [ { "registryType" => "npm", "identifier" => "@acme/mcp", "version" => "1.0.0",
+                                      "runtimeHint" => "npx", "transport" => { "type" => "stdio" } } ] },
+      "_meta" => { "io.modelcontextprotocol.registry/official" => { "status" => "active", "isLatest" => true } }
+    )
+    attrs = MCP::ConnectorAttributes.build(manifest: old, target: old["targets"].first, values: {})
+    agent_user = create(:user, company: @company)
+    server = @project.mcp_servers.create!({ **attrs, origin: "builder", created_by: agent_user, reviewed_by: agent_user,
+                                            reviewed_at: Time.current })
+    create(:connector, name: manifest["name"], version: "2.0.0", manifest: manifest)
+    stub_request(:get, "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.acme%2Fmcp/versions/2.0.0")
+      .to_return(status: 200, body: { server: { name: "io.github.acme/mcp", title: "Acme", version: "2.0.0",
+                                                packages: [ { registryType: "npm", identifier: "@acme/mcp", version: "2.0.0", runtimeHint: "npx",
+                                                              transport: { type: "stdio" } } ] },
+                                      _meta: { "io.modelcontextprotocol.registry/official" => { status: "active", isLatest: true } } }.to_json,
+                 headers: { "Content-Type" => "application/json" })
+
+    post update_connector_company_project_mcp_server_path(@project, server)
+
+    server.reload
+    assert_equal "2.0.0", server.connector_version
+    assert_equal [ @user.id, true ], [ server.reviewed_by_id, server.enabled ]
+    assert Audit.where(auditable: server, action: "authoring.approved").sole.audited_changes["edited"]
+  end
 end

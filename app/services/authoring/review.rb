@@ -113,6 +113,22 @@ module Authoring
         record
       end
 
+      # The one door shape for services that create a record: `reviewer:` (the token a web controller mints) stamps it
+      # approved by that person and saves it; `proposal: {user:, origin:, session:}` (a tool) saves it waiting for review.
+      def admit!(record, reviewer: nil, proposal: nil)
+        raise ArgumentError, "pass either reviewer: (a web caller) or proposal: (a tool), not both and not neither" if reviewer.nil? == proposal.nil?
+
+        if proposal
+          propose!(record, user: proposal[:user], origin: proposal[:origin], session: proposal[:session])
+        else
+          raise ArgumentError, "reviewer: must be the token a web controller mints" unless reviewer?(reviewer)
+
+          reviewer.stamp!(record)
+          record.save!
+        end
+        record
+      end
+
       def propose!(record, user:, origin:, session: nil)
         raise ArgumentError, "a proposal comes from a tool: #{TOOL_ORIGINS.join(' or ')}" unless TOOL_ORIGINS.include?(origin)
         raise ArgumentError, "a proposal is a new record; propose a new version instead" unless record.new_record?

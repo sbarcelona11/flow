@@ -158,5 +158,42 @@ module MCP
 
       assert_not server.reload.tool_drift?
     end
+    test "apply by a person's reviewer token keeps the server approved, by that person" do
+      server = install(version: "1.0.0")
+      stub_fetch(version: "2.0.0")
+      editor = create(:user, company: @company)
+      reviewer = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: editor))
+
+      ConnectorUpdater.apply(server: server, connector: connector(version: "2.0.0"), reviewer: reviewer)
+
+      server.reload
+      assert_equal [ "2.0.0", editor.id, true ], [ server.connector_version, server.reviewed_by_id, server.enabled ]
+      audit = Audit.where(auditable: server, action: "authoring.approved").sole
+      assert audit.audited_changes["edited"]
+    end
+
+    test "apply without a person's token leaves a reviewed server unreviewed and off" do
+      server = install(version: "1.0.0")
+      stub_fetch(version: "2.0.0")
+
+      ConnectorUpdater.apply(server: server, connector: connector(version: "2.0.0"))
+
+      server.reload
+      assert_equal "2.0.0", server.connector_version
+      assert_not server.reviewed?
+      assert_not server.enabled?
+    end
+
+    test "apply to a server nobody reviewed does not approve it" do
+      server = install(version: "1.0.0")
+      server.update_columns(reviewed_at: nil, reviewed_by_id: nil, enabled: false, origin: "mcp")
+      stub_fetch(version: "2.0.0")
+      reviewer = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))
+
+      ConnectorUpdater.apply(server: server, connector: connector(version: "2.0.0"), reviewer: reviewer)
+
+      assert_not server.reload.reviewed?
+      assert_equal "2.0.0", server.connector_version
+    end
   end
 end

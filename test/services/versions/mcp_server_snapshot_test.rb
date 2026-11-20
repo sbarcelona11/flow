@@ -54,4 +54,18 @@ class Versions::MCPServerSnapshotTest < ActiveSupport::TestCase
     assert_equal "https://mcp.example.com/v1", @server.reload.url
     assert_equal({}, @server.headers)
   end
+
+  test "reverting a reviewed server to a version with another address leaves it unreviewed and off" do
+    Versions.save!(@server, actor: @actor) { @server.update!(description: "first") }
+    first = @server.latest_version
+    Versions.save!(@server, actor: @actor) { @server.update!(url: "https://mcp.example.com/v2") }
+    @server.update_columns(reviewed_at: Time.current, reviewed_by_id: @user.id, enabled: true)
+
+    Versions.revert!(@server, to: first, actor: @actor)
+
+    @server.reload
+    assert_equal "https://mcp.example.com/v1", @server.url
+    assert_not @server.reviewed?
+    assert_not @server.enabled?
+  end
 end

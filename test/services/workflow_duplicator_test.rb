@@ -38,8 +38,10 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     create(:sub_step, step: @step1, name: "Sub 1")
   end
 
+  def web_reviewer = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))
+
   test "duplicates workflow with steps sub_steps and remapped step-graph dependencies" do
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
 
     assert_equal "Project", copy.scope_type
     assert_equal @project.id, copy.scope_id
@@ -61,7 +63,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     config = { "timeout_seconds" => 3600, "on_timeout" => "skip" }
     @source.steps.create!(name: "Gate", position: 3, kind: "approval", kind_config: config)
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
 
     gate = copy.steps.not_deleted.find_by!(name: "Gate")
     assert_equal "approval", gate.kind
@@ -70,7 +72,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
   end
 
   test "copies a source-project agent into the target project and remaps agent_id" do
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
     new_step = copy.steps.not_deleted.order(:position).first
 
     refute_equal @agent.id, new_step.agent_id
@@ -83,7 +85,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
   end
 
   test "copies referenced skill, mcp, and tool and remaps step arrays + config" do
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
     new_step = copy.steps.not_deleted.order(:position).first
 
     # Arrays are remapped to new, project-local IDs (and are never nil).
@@ -110,7 +112,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     @skill.update!(files: { "SKILL.md" => "# pinned" }, content_hash: "sha256:pinned")
     @step1.update!(skill_ids: [ @skill.id, manual.id ])
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
     copied = Skill.where(id: copy.steps.not_deleted.order(:position).first.skill_ids).index_by(&:name)
 
     assert_predicate copied["house-style"], :manual?
@@ -122,16 +124,16 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     create(:step, workflow: @source, position: 3, name: "Third", agent_id: @agent.id)
 
     assert_difference -> { @project.agents.count }, 1 do
-      WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+      WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
     end
   end
 
   test "idempotent reuse: running the duplicator twice does not create duplicate resources" do
-    WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
 
     assert_no_difference [ -> { @project.agents.count }, -> { Skill.for_project(@project).count },
                            -> { MCPServer.for_project(@project).count }, -> { Tool.for_project(@project).count } ] do
-      WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+      WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
     end
   end
 
@@ -141,7 +143,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
 
     @step1.update!(agent_id: nil, tool_ids: [ sys_tool.id ], mcp_server_ids: [ internal_mcp.id ])
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
     new_step = copy.steps.not_deleted.order(:position).first
 
     assert_nil new_step.agent_id
@@ -158,7 +160,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     binary_tool.tool_files.create!(path: "/workspace/readme.txt", content: "hello text")
     @step1.update!(tool_ids: [ binary_tool.id ])
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
     new_tool = Tool.find(copy.steps.not_deleted.order(:position).first.tool_ids.first)
 
     binary_file = new_tool.tool_files.find { |tf| tf.path == "/workspace/bin/tool" }
@@ -174,7 +176,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     source_file = source_tool.tool_files.create!(path: "/workspace/bin/tool", file: StringIO.new("\x00BIN"))
     @step1.update!(tool_ids: [ source_tool.id ])
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
     new_tool = Tool.find(copy.steps.not_deleted.order(:position).first.tool_ids.first)
     copied_file = new_tool.tool_files.sole
 
@@ -187,7 +189,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     gated_tool = create(:tool, scope: @source_project, name: "slack_tool", requires_integration: "slack")
     @step1.update!(tool_ids: [ gated_tool.id ])
 
-    duplicator = WorkflowDuplicator.new(@source, target_scope: @project)
+    duplicator = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer)
     copy = duplicator.duplicate!
     new_tool = Tool.find(copy.steps.not_deleted.order(:position).first.tool_ids.first)
 
@@ -205,7 +207,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
                                  env: { "BASE_URL" => "https://api.example.com", "MODEL" => "gpt-4o" })
     @step1.update!(mcp_server_ids: [ server.id ])
 
-    duplicator = WorkflowDuplicator.new(@source, target_scope: @project)
+    duplicator = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer)
     copy = nil
     assert_no_difference -> { ConfigItem.count } do
       copy = duplicator.duplicate!
@@ -230,7 +232,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     @step1.update!(config_item_ids: [ source_item.id ])
     @source.merge_config!("base_config_item_ids" => [ source_item.id ])
 
-    duplicator = WorkflowDuplicator.new(@source, target_scope: @project)
+    duplicator = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer)
     copy = nil
     assert_no_difference -> { ConfigItem.count } do
       copy = duplicator.duplicate!
@@ -246,7 +248,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     source_item = create(:config_item, :secret, scope: @source_project, name: "STRIPE_KEY")
     @step1.update!(config_item_ids: [ source_item.id ])
 
-    duplicator = WorkflowDuplicator.new(@source, target_scope: @project)
+    duplicator = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer)
     copy = duplicator.duplicate!
 
     assert_empty copy.steps.not_deleted.order(:position).first.config_item_ids
@@ -256,13 +258,13 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
   test "generates unique name when duplicate exists" do
     create(:workflow, scope: @project, name: "Source WF")
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
 
     assert_equal "Source WF (1)", copy.name
   end
 
   test "uses explicit name when provided" do
-    copy = WorkflowDuplicator.new(@source, target_scope: @project, name: "Custom Name").duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer, name: "Custom Name").duplicate!
 
     assert_equal "Custom Name", copy.name
   end
@@ -270,7 +272,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
   test "generates unique name when explicit name collides" do
     create(:workflow, scope: @project, name: "Custom Name")
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project, name: "Custom Name").duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer, name: "Custom Name").duplicate!
 
     assert_equal "Custom Name (1)", copy.name
   end
@@ -285,7 +287,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     step = create(:step, workflow: workflow)
     StepResourceLink.replace!(step, :mcp_server_id, [ foreign_server.id ])
 
-    copy = WorkflowDuplicator.new(workflow, target_scope: @project, name: "Legacy copy").duplicate!
+    copy = WorkflowDuplicator.new(workflow, target_scope: @project, reviewer: web_reviewer, name: "Legacy copy").duplicate!
 
     assert_not MCPServer.for_project(@project).exists?(name: "their-server")
     assert_equal [], copy.steps.first.mcp_server_ids
@@ -296,7 +298,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     @step2.update!(instructions: "Read {{output:#{@step1.id}:notes.md}} after {{step:#{@step1.id}}}, ask {{mcp:#{@mcp.id}}}, " \
                                  "use {{asset:#{@company_asset.id}}} and {{asset:#{@project_asset.id}}}.")
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
 
     first, second = copy.steps.not_deleted.order(:position).to_a
     copied_mcp = @project.mcp_servers.find_by!(name: "context7")
@@ -309,7 +311,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     target_item = create(:config_item, scope: @project, name: "API_URL")
     @step2.update!(instructions: "Run {{tool:#{@tool.id}}} with {{skill:#{@skill.id}}} against {{config_item:#{item.id}}}.")
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
 
     second = copy.steps.not_deleted.find_by!(name: "Second")
     copied_tool = @project.tools.find_by!(name: "my_tool")
@@ -322,7 +324,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     item = create(:config_item, scope: @source_project, name: "ONLY_HERE")
     @step2.update!(instructions: "Read {{config_item:#{item.id}}}.")
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
 
     assert_equal "Read ONLY_HERE.", copy.steps.not_deleted.find_by!(name: "Second").instructions
   end
@@ -330,7 +332,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
   test "a copy inside the same project keeps its asset references" do
     @step2.update!(instructions: "Use {{asset:#{@project_asset.id}}}.")
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @source_project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @source_project, reviewer: web_reviewer).duplicate!
 
     assert_equal "Use {{asset:#{@project_asset.id}}}.", copy.steps.not_deleted.find_by!(name: "Second").instructions
   end
@@ -347,8 +349,8 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
       @source.steps.create!(name: "Lines", position: 5, kind: "action",
                             kind_config: { "target" => "wrapper", "tool_id" => wrapper.id, "effect" => "write" })
 
-      same = WorkflowDuplicator.new(@source, target_scope: @source_project).duplicate!
-      other = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+      same = WorkflowDuplicator.new(@source, target_scope: @source_project, reviewer: web_reviewer).duplicate!
+      other = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
 
       assert_equal [ server.id, wrapper.id ], action_targets(same)
       copied_server = MCPServer.for_project(@project).find_by!(name: "billing")
@@ -365,7 +367,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
       @source.steps.create!(name: "Fetch", position: 3, kind: "action",
                             kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "read" })
 
-      copy = WorkflowDuplicator.new(@source, target_scope: @source_project).duplicate!
+      copy = WorkflowDuplicator.new(@source, target_scope: @source_project, reviewer: web_reviewer).duplicate!
 
       assert_equal operation.id, copy.steps.not_deleted.find_by!(name: "Fetch").kind_config["api_operation_id"]
     end
@@ -380,7 +382,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
       action.update_column(:kind_config, action.kind_config.merge("effect" => "irreversible"))
 
       error = assert_raises(ActiveRecord::RecordInvalid) do
-        WorkflowDuplicator.new(@source, target_scope: @source_project).duplicate!
+        WorkflowDuplicator.new(@source, target_scope: @source_project, reviewer: web_reviewer).duplicate!
       end
       assert_includes error.record.errors[:base], "An irreversible action must run after an approval step that stops the run when no one approves."
       assert_equal 1, @source_project.workflows.count
@@ -390,7 +392,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
   test "a duplicated step keeps its canvas position and an unplaced one stays unplaced" do
     @step1.update!(canvas_position: { x: 30, y: 40 })
 
-    copied = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!.steps.not_deleted.order(:position).to_a
+    copied = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!.steps.not_deleted.order(:position).to_a
 
     assert_equal({ "x" => 30, "y" => 40 }, copied[0].canvas_position)
     assert_nil copied[1].canvas_position
@@ -400,7 +402,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     @source.update!(budget_cents: 1200)
     @step1.update!(budget_cents: 300)
 
-    copy = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
     copied = copy.steps.not_deleted.order(:position).to_a
 
     assert_equal 1200, copy.budget_cents
@@ -412,12 +414,53 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     provenance = { "ref" => "local/flow@1", "instance" => "0b6f5a52-3c1e-4c5e-9d3b-6f1c2a7e8d90", "node" => "build" }
     @step1.update!(composite: provenance)
 
-    same = WorkflowDuplicator.new(@source, target_scope: @source_project).duplicate!.steps.not_deleted.order(:position).to_a
+    same = WorkflowDuplicator.new(@source, target_scope: @source_project, reviewer: web_reviewer).duplicate!.steps.not_deleted.order(:position).to_a
     assert_equal provenance, same[0].composite
     assert_nil same[1].composite
 
-    other = WorkflowDuplicator.new(@source, target_scope: @project).duplicate!.steps.not_deleted.order(:position).to_a
+    other = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!.steps.not_deleted.order(:position).to_a
     assert_nil other[0].composite
+  end
+
+  test "a web copy into another project is a server reviewed by the person who copied, switched on as in the source" do
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
+
+    server = MCPServer.find(copy.base_mcp_server_ids.sole)
+    assert_not_equal @mcp.id, server.id
+    assert_equal [ "web", @user.id, @user.id, true ], [ server.origin, server.created_by_id, server.reviewed_by_id, server.enabled ]
+  end
+
+  test "a web copy leaves a server nobody reviewed behind" do
+    @mcp.update_columns(reviewed_at: nil, enabled: false, origin: "mcp")
+
+    copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
+
+    assert_equal [], copy.base_mcp_server_ids
+    assert_empty @project.mcp_servers
+  end
+
+  test "a tool's copy into another project proposes the server: off, waiting, audited, and the summary says so" do
+    proposal = { user: @user, origin: "builder", session: nil }
+    duplicator = WorkflowDuplicator.new(@source, target_scope: @project, proposal: proposal)
+
+    copy = duplicator.duplicate!
+
+    server = MCPServer.find(copy.base_mcp_server_ids.sole)
+    assert_equal [ "builder", false, false ], [ server.origin, server.enabled, server.reviewed? ]
+    assert_equal 1, Audit.where(auditable: server, action: "authoring.proposed").count
+    assert(duplicator.summary[:needs_setup].any? { |message| message.include?("approves them") && message.include?(server.name) })
+  end
+
+  test "a copy into another project without a door is refused and writes nothing" do
+    assert_no_difference -> { [ Workflow.count, MCPServer.count ].sum } do
+      assert_raises(ArgumentError) { WorkflowDuplicator.new(@source, target_scope: @project).duplicate! }
+    end
+  end
+
+  test "a copy within the project reuses its server and needs no door" do
+    copy = WorkflowDuplicator.new(@source, target_scope: @source_project).duplicate!
+
+    assert_equal [ @mcp.id ], copy.base_mcp_server_ids
   end
 
   private

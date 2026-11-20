@@ -214,6 +214,13 @@ class MCPServer < ApplicationRecord
     super
   end
 
+  # Whether the unsaved content differs from the stored row, which is the content a reviewer approved. A changed tool
+  # list does not count: drift has its own person-gated baseline.
+  def approved_content_changed?
+    approved = self.class.unscoped.find_by(id: id)
+    approved.present? && approved.review_content.except("tool_effects") != review_content.except("tool_effects")
+  end
+
   # Convenience predicate for the delivery/UI layer.
   def oauth? = auth_type_oauth?
 
@@ -349,8 +356,7 @@ class MCPServer < ApplicationRecord
     return if attribute_in_database(:reviewed_at).blank? || will_save_change_to_reviewed_at?
     return unless REVIEW_RESET_FIELDS.any? { |field| attribute_changed?(field) }
 
-    approved = self.class.unscoped.find_by(id: id)
-    return if approved.nil? || approved.review_content.except("tool_effects") == review_content.except("tool_effects")
+    return unless approved_content_changed?
 
     assign_attributes(reviewed_at: nil, reviewed_by: nil, enabled: false)
   end

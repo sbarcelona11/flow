@@ -14,8 +14,6 @@ module PersonalTools
 
     private
 
-    def proposal_door = { user: user, origin: tool_origin, session: session }
-
     def waiting_for_review(project, server)
       { notice: Authoring::ToolText::NOTICE, id: server.id, name: untrusted(server.name, max: 80),
         status: "waiting for review", enabled: false, secret_goes_to: secret_lines(server),

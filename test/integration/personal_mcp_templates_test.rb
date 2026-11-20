@@ -56,6 +56,18 @@ class PersonalMCPTemplatesTest < ActionDispatch::IntegrationTest
     assert_not_includes text(body), "tok-secret-value"
   end
 
+  test "install through the tool proposes every server and probes none" do
+    result = payload(call_tool("install_template", { template: "acme/dev-team-sdlc", company_id: @company.id, idempotency_key: "p1" }))
+
+    project = Project.find(result["project_id"])
+    servers = project.mcp_servers.to_a
+    assert_equal 2, servers.size
+    servers.each { |server| assert_equal [ "mcp", false, false ], [ server.origin, server.enabled, server.reviewed? ] }
+    approvals = result["checklist"].select { |item| item["kind"] == "review" }
+    assert_equal servers.map { |server| "Approve the MCP server #{server.name}" }.sort, approvals.pluck("label").sort
+    assert_not_requested :any, /.*/
+  end
+
   test "export_template packages an installed project and refuses what it cannot carry" do
     project = Project.find(payload(call_tool("install_template", { template: "acme/dev-team-sdlc", company_id: @company.id,
                                                                     idempotency_key: "e" }))["project_id"])
