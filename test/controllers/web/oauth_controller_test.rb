@@ -564,6 +564,22 @@ class Web::OauthControllerTest < ActionDispatch::IntegrationTest
     assert_equal "https://mcp.acme.test/v1", OauthCredential.last.resource
   end
 
+  test "callback (mcp) refuses a grant for a server sent back to review while the user was consenting" do
+    server = create(:mcp_server, :custom, scope: @project, auth_type: :oauth, url: "https://mcp.acme.test/v1")
+    client = build_dcr_client
+    stub_mcp_token_success!("https://auth.mcp.test/token")
+    state = build_state(owner: @project, provider: "mcp:mcp.acme.test", mcp_server_id: server.id,
+                        resource: "https://mcp.acme.test/v1", oauth_client_id: client.id)
+    server.update!(reviewed_at: nil, enabled: false)
+
+    assert_no_difference("OauthCredential.count") do
+      get oauth_callback_path, params: { code: "mcp-code-1", state: state }
+    end
+
+    assert_equal "Approve this server before connecting it or loading its tools.", flash[:alert]
+    assert_not_requested(:post, "https://auth.mcp.test/token")
+  end
+
   test "callback (mcp) refuses a grant for a server re-pointed while the user was consenting" do
     server = create(:mcp_server, :custom, scope: @project, auth_type: :oauth, url: "https://mcp.acme.test/v1")
     client = build_dcr_client

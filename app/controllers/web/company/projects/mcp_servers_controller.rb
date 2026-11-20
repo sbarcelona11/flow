@@ -1,6 +1,20 @@
 # frozen_string_literal: true
 
 class Web::Company::Projects::MCPServersController < Web::Company::Projects::ApplicationController
+  rate_limit to: 30, within: 1.minute, only: %i[approve reject], by: -> { current_user.id },
+             with: -> { render json: { error: "Too many reviews. Try again in a minute." }, status: :too_many_requests }
+  rate_limit to: 60, within: 1.minute, only: :review, by: -> { current_user.id },
+             with: -> { render json: { error: "Too many requests. Try again in a minute." }, status: :too_many_requests }
+
+  class BadRequest < StandardError; end
+
+  rescue_from BadRequest, Authoring::Review::AlreadyReviewed, Authoring::Review::Rejected, Authoring::Review::Archived do |error|
+    render json: { error: error.message }, status: :unprocessable_content
+  end
+  rescue_from Authoring::Review::ContentChanged do |error|
+    render json: { error: "#{error.message}. Reload and look at it again before approving." }, status: :conflict
+  end
+
   def index
     # includes(oauth_credentials: :oauth_client): MCPServerResource#oauth_status
     # reads the loaded association in memory — and asks each credential whether it
@@ -12,9 +26,13 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
                        .order(kind: :asc, created_at: :desc)
     config_items = ConfigItem.visible_for_project(current_project).pluck(:name)
     archived = MCPServer.for_project(current_project).archived.order(archived_at: :desc)
+    waiting = MCPServer.for_project(current_project).unarchived.awaiting_review.order(created_at: :desc).to_a
 
     render inertia: "Projects/McpServers/McpServersPage", props: {
       archived_servers: archived.map { |s| MCPServerResource.new(s, params: { user: current_user }).to_h },
+      waiting_servers: waiting.map { |s| MCPServerResource.new(s, params: { user: current_user }).to_h },
+      awaiting_review_count: waiting.size,
+      open_review_id: waiting.find { |s| s.id.to_s == params[:review].to_s }&.id,
       project: project_props,
       # params[:user] lets oauth_status resolve the CURRENT viewer's credential for
       # per_user servers (otherwise every per_user server reads "Not connected").
@@ -113,6 +131,34 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
     redirect_back_with(alert: "Connect #{server.name} before loading its tools.")
   end
 
+  def review
+    render json: review_payload(reviewable_server)
+  end
+
+  # Approves the server as the reviewer saw it (`expected_digest`), then loads its tools in the same request: the
+  # person is present, so the first contact happens under their approval. The approval commits before the probe, so an
+  # unreachable server stays approved with no tools, as a web install does, and Refresh tools can load them later.
+  def approve
+    server = reviewable_server
+    digest = params[:expected_digest].to_s
+    raise BadRequest, "Send the digest of the version you reviewed." if digest.blank?
+
+    Versions.save!(server, actor: version_actor) do
+      Authoring::Review.approve!([ server ], user_session: current_user_session, project: current_project,
+                                             expected_digests: { server => digest })
+    end
+    loaded = load_approved_tools(server.reload)
+    render json: review_payload(server.reload).merge(loaded)
+  end
+
+  def reject
+    server = reviewable_server
+    Versions.save!(server, actor: version_actor) do
+      Authoring::Review.reject!([ server ], user_session: current_user_session, project: current_project)
+    end
+    render json: review_payload(server.reload)
+  end
+
   private
 
   NOT_REVIEWED_ALERT = "Approve this server before connecting it or loading its tools."
@@ -145,6 +191,43 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
     raw.to_unsafe_h.each_with_object({}) do |(key, value), memo|
       memo[key.to_s] = value.to_s if SCALAR_TYPES.any? { |type| value.is_a?(type) }
     end
+  end
+
+  # Archived ones included, so approving a rejected server says why instead of a 404. Internal servers have no project.
+  def reviewable_server
+    MCPServer.for_project(current_project).find(params[:id])
+  end
+
+  def load_approved_tools(server)
+    return { toolsLoaded: false, needsAuth: false } if server.transport_stdio?
+
+    reviewer = Authoring::Review.web_reviewer(user_session: current_user_session)
+    outcome, = MCP::ConnectorInstaller.load_tools!(server, actor: version_actor, reviewer: reviewer)
+    loaded = outcome.status.in?(%i[ok drifted])
+    { toolsLoaded: loaded, needsAuth: server.reload.auth_type_oauth? && !loaded }
+  end
+
+  # No header or env value goes out, masked or not: a secret is named by its Config Item, and a typed value only by
+  # the key that carries it.
+  def review_payload(server)
+    literal_keys = %i[headers env].flat_map do |field|
+      server.public_send(field).reject { |_key, value| value.to_s.match?(MCPServer::CONFIG_ITEM_REFERENCE) }.keys
+    end
+    {
+      server: MCPServerResource.new(server, params: { user: current_user }).to_h.except("headers", "env"),
+      digest: Authoring::Review.digest_for(server),
+      destination: review_destination(server),
+      secretDestinations: server.secret_destinations.map { |row| { configItem: row[:config_item], goesTo: row[:goes_to] } },
+      literalSecretKeys: literal_keys.sort,
+      tools: server.review_content["tool_effects"].map { |name, effect| { name: name, effect: effect } },
+      proposedIn: { origin: server.origin, sessionId: server.origin_session_id, createdBy: server.created_by&.name }
+    }
+  end
+
+  def review_destination(server)
+    return { transport: "stdio", commandLine: server.command_line } if server.transport_stdio?
+
+    { transport: server.transport.to_s, origin: MCPServer.origin_of(server.url), url: server.url }
   end
 
   def redirect_back_with(alert:)

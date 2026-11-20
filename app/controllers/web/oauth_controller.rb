@@ -18,6 +18,7 @@
 # attacker-authored, so it is re-validated against the SSRF guard at exchange time.
 class Web::OauthController < Web::ApplicationController
   IMPERSONATION_ALERT = "This account cannot be connected while impersonating."
+  MCP_NOT_REVIEWED_ALERT = "Approve this server before connecting it or loading its tools."
 
   before_action :require_auth, except: :client_metadata
   # The OAuth return must land here even for super-admins (who are otherwise
@@ -148,6 +149,7 @@ class Web::OauthController < Web::ApplicationController
       if MCPServer.origin_of(payload["resource"]) != MCPServer.origin_of(mcp_server.url)
         return redirect_to(return_to, alert: "This server's address changed while you were connecting. Connect again.")
       end
+      return redirect_to(return_to, alert: MCP_NOT_REVIEWED_ALERT) unless mcp_server.contactable?
     end
 
     # (4) PKCE verifier supplied to the exchange (mandatory). The RFC 8707 resource
@@ -205,7 +207,7 @@ class Web::OauthController < Web::ApplicationController
       return redirect_to(root_path, alert: "Not permitted")
     end
     unless server.contactable?
-      return redirect_to(safe_return_to(params[:return_to]), alert: "Approve this server before connecting it or loading its tools.")
+      return redirect_to(safe_return_to(params[:return_to]), alert: MCP_NOT_REVIEWED_ALERT)
     end
 
     # Discovery + DCR. Every URL touched here is validated by the SSRF guard inside

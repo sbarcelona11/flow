@@ -754,6 +754,9 @@ scope module: :web, defaults: { format: :html } do
             post :accept_tool_drift
             post :refresh_tools
             post :update_connector
+            get :review
+            post :approve
+            post :reject
           end
         end
         resources :connectors, only: %i[create]

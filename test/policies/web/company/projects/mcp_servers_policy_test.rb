@@ -64,6 +64,23 @@ module Web
             assert_equal policy.update?, policy.refresh_tools?, "refresh_tools? diverged for #{user.id}"
           end
         end
+
+        test "reading a review is a project read" do
+          assert policy_for(@viewer).review?
+          assert_not policy_for(@outsider).review?
+        end
+
+        # A tool acts as a User with no UserSession, so it never passes approve? or reject?, whatever its user may write.
+        test "approving and rejecting need the writer's own live web session" do
+          live = ->(user) { MCPServersPolicy.new(ProjectContext.new(user, {}, project: @project, user_session: UserSession.start!(user: user)), :mcp_servers) }
+
+          assert live.call(@collaborator).approve?
+          assert live.call(@collaborator).reject?
+          assert_not policy_for(@owner).approve?, "no session, no approval"
+          assert_not policy_for(@owner).reject?
+          assert_not live.call(@viewer).approve?
+          assert_not live.call(@outsider).approve?
+        end
       end
     end
   end

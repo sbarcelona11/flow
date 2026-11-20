@@ -70,14 +70,23 @@ module MCP
     #
     # @return [Boolean] whether the server needs a person to sign in to it
     def self.finish!(server, actor:, reviewer:)
+      load_tools!(server, actor: actor, reviewer: reviewer).last
+    end
+
+    # finish!, with the probe's outcome as well. A server that already has a baseline (one sent back to review after it
+    # was approved) is only compared with it: the reviewer approved the tools it showed, so the probe records drift
+    # rather than replacing them.
+    #
+    # @return [Array(ToolDriftDetector::Outcome, Boolean)]
+    def self.load_tools!(server, actor:, reviewer:)
       raise ArgumentError, "reviewer: must be the token a web controller mints" unless Authoring::Review.reviewer?(reviewer)
 
-      outcome = ToolDriftDetector.capture(server)
+      outcome = server.tool_baseline? ? ToolDriftDetector.enrich(server) : ToolDriftDetector.capture(server)
       needs_auth = outcome.status == :unauthorized && server.auth_type_none? && !server.transport_stdio?
       if needs_auth
         Versions.save!(server, actor: actor) { reviewer.restamp!(server) { server.update!(auth_type: :oauth) } }
       end
-      needs_auth
+      [ outcome, needs_auth ]
     end
 
     # The half of an install that needs no network: an MCPServer built from a

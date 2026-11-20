@@ -11,6 +11,8 @@ require "test_helper"
 #   create? / update? / destroy?    => project_writable?    (write)
 #   update_connector?               => project_writable?    (write, member)
 #   accept_tool_drift?              => project_writable?    (write, member)
+#   review?                         => project_accessible?  (read, member)
+#   approve? / reject?              => AuthoringReviewPolicy (live web session + write)
 #
 # accept_tool_drift is covered by the policy unit test instead: accepting a
 # baseline re-probes the live MCP server, which the WebMock fence forbids, so
@@ -70,6 +72,31 @@ class Web::Company::Projects::MCPServersAuthorizationTest < ActionDispatch::Inte
   # connector_name, so the allowed roles bounce off "no longer in the catalog"
   # with an alert of their own, and the harness's no-alert check for a clean
   # write would read that as a denial.
+  test "reading a review is a project read" do
+    waiting = create(:mcp_server, :proposed, scope: @project, kind: :custom)
+
+    assert_project_read { get review_company_project_mcp_server_path(@project, waiting), as: :json }
+  end
+
+  # stdio, so an allowed approval loads no tools and needs no network.
+  test "approving is a project write and a viewer cannot approve" do
+    assert_project_write(allowed: :success) do |role|
+      waiting = create(:mcp_server, :proposed, :stdio_transport, scope: @project, command: "npx -y pkg@1.0.0",
+                                                                 name: "a-#{role.to_s.dasherize}")
+      post approve_company_project_mcp_server_path(@project, waiting),
+           params: { expected_digest: Authoring::Review.digest_for(waiting) }, as: :json
+      assert_not MCPServer.find(waiting.id).reviewed? if role == :viewer
+    end
+  end
+
+  test "rejecting is a project write and a viewer cannot reject" do
+    assert_project_write(allowed: :success) do |role|
+      waiting = create(:mcp_server, :proposed, scope: @project, name: "r-#{role.to_s.dasherize}")
+      post reject_company_project_mcp_server_path(@project, waiting), as: :json
+      assert_not MCPServer.find(waiting.id).rejected? if role == :viewer
+    end
+  end
+
   test "update_connector is a project write" do
     assert_project_write(allowed: :redirect) do
       post update_connector_company_project_mcp_server_path(@project, @server)

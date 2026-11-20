@@ -15,6 +15,13 @@ module Web
         def update_connector? = project_writable?
         def accept_tool_drift? = project_writable?
         def refresh_tools? = project_writable?
+        def review? = project_accessible?
+        def approve? = review_policy.approve?
+        def reject? = review_policy.reject?
+
+        private
+
+        def review_policy = AuthoringReviewPolicy.new(context, :authoring_review)
       end
     end
   end
