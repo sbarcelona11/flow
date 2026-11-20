@@ -17,46 +17,67 @@ module MCP
   class ConnectorInstaller
     class Error < StandardError; end
 
-    Result = Struct.new(:server, :stale, :needs_auth, keyword_init: true)
+    Result = Struct.new(:server, :stale, :needs_auth, :needs_review, keyword_init: true)
+
+    # A tool names a secret by its Config Item, optionally behind the auth scheme a header expects.
+    SECRET_REFERENCE = /\A(?:(?:Bearer|Token|Basic) )?config_item:(\w+)\z/
 
     def self.call(...) = new(...).call
 
+    # Exactly one door: `reviewer:`, the token a web controller mints from the signed-in person's session, creates the
+    # server approved by them and probes it; `proposal: {user:, origin:, session:}` (a tool) creates it switched off and
+    # waiting for review, and nothing contacts it.
+    #
     # @param connector [Connector] mirrored catalog entry
     # @param target_id [String] stable target id from the manifest
     # @param values [Hash] user-supplied input values
     # @param project [Project]
     # @param actor [Versions::Actor] who installs it, for the server's version history
-    def initialize(connector:, target_id:, values:, project:, actor: Versions::Actor.system)
+    def initialize(connector:, target_id:, values:, project:, actor: Versions::Actor.system, reviewer: nil, proposal: nil)
+      self.class.door!(reviewer, proposal)
       @connector = connector
       @target_id = target_id
       @values = values || {}
       @project = project
       @actor = actor
+      @reviewer = reviewer
+      @proposal = proposal
     end
 
     def call
       manifest, stale = resolve_manifest
       server = self.class.create_from_manifest(
         project: @project, manifest: manifest, target_id: @target_id, values: @values,
-        fallback_name: @connector.name, pin: ->(target) { PackageVersionResolver.pin(target) }, actor: @actor
+        fallback_name: @connector.name, pin: ->(target) { PackageVersionResolver.pin(target) }, actor: @actor,
+        reviewer: @reviewer, proposal: @proposal
       )
+      return Result.new(server: server, stale: stale, needs_auth: nil, needs_review: true) if @proposal
 
-      # Record what the server declares, so a later change is detectable. Best
-      # effort on purpose: an unreachable server (or one needing an OAuth token
-      # the user has not granted yet) must not block the install, and a missing
-      # baseline stays visibly missing rather than being faked as a clean one.
-      #
-      # The same probe answers a question the manifest cannot: whether the server
-      # needs a user to sign in. A registry manifest declares the INPUTS a server
-      # takes, never its auth model, so a hosted connector like Notion arrives
-      # looking exactly like a public one. Asking the server settles it — an MCP
-      # server that requires authorization answers 401 — which is why auth is
-      # detected here rather than guessed from the shape of the manifest.
+      Result.new(server: server, stale: stale, needs_auth: self.class.finish!(server, actor: @actor, reviewer: @reviewer),
+                 needs_review: false)
+    end
+
+    # The half of an install that contacts the server, for one a person has approved: record what it declares, so a
+    # later change is detectable. Best effort on purpose: an unreachable server (or one needing an OAuth token the user
+    # has not granted yet) must not block the install, and a missing baseline stays visibly missing rather than being
+    # faked as a clean one.
+    #
+    # The same probe answers a question the manifest cannot: whether the server needs a user to sign in. A registry
+    # manifest declares the INPUTS a server takes, never its auth model, so a hosted connector like Notion arrives
+    # looking exactly like a public one. Asking the server settles it — an MCP server that requires authorization
+    # answers 401 — which is why auth is detected here rather than guessed from the shape of the manifest. Switching to
+    # OAuth changes what was approved, so the person's token stamps the switch again.
+    #
+    # @return [Boolean] whether the server needs a person to sign in to it
+    def self.finish!(server, actor:, reviewer:)
+      raise ArgumentError, "reviewer: must be the token a web controller mints" unless Authoring::Review.reviewer?(reviewer)
+
       outcome = ToolDriftDetector.capture(server)
       needs_auth = outcome.status == :unauthorized && server.auth_type_none? && !server.transport_stdio?
-      Versions.save!(server, actor: @actor) { server.update!(auth_type: :oauth) } if needs_auth
-
-      Result.new(server: server, stale: stale, needs_auth: needs_auth)
+      if needs_auth
+        Versions.save!(server, actor: actor) { reviewer.restamp!(server) { server.update!(auth_type: :oauth) } }
+      end
+      needs_auth
     end
 
     # The half of an install that needs no network: an MCPServer built from a
@@ -66,20 +87,58 @@ module MCP
     # also why `pin` (the live install's release lookup) is not applied to
     # them: a snapshot whose package version is not pinned is refused.
     def self.create_from_manifest(project:, manifest:, target_id:, values:, fallback_name:, pin: nil,
-                                  actor: Versions::Actor.system)
+                                  actor: Versions::Actor.system, reviewer: nil, proposal: nil)
+      door!(reviewer, proposal)
       target = ConnectorManifest.find_target(manifest, target_id)
       raise Error, "That install option is no longer offered by this connector" if target.nil?
 
+      refuse_written_secrets!(target, values || {}, project) if proposal
       target = pin.call(target) if pin
       attributes = ConnectorAttributes.build(manifest: manifest, target: target, values: values || {})
       raise Error, ConnectorAttributes.unpinned_message(target) if ConnectorAttributes.unpinned?(target)
 
       server = project.mcp_servers.new(attributes.merge(name: unique_name(project, attributes[:name].presence || fallback_name)))
-      Versions.save!(server, actor: actor) { server.save! }
+      Versions.save!(server, actor: actor) do
+        if proposal
+          Authoring::Review.propose!(server, user: proposal[:user], origin: proposal[:origin], session: proposal[:session])
+        else
+          reviewer.stamp!(server)
+          server.save!
+        end
+      end
       server
     rescue ConnectorAttributes::UnsupportedTargetError => e
       raise Error, "This connector cannot be installed: #{e.message}"
     end
+
+    def self.door!(reviewer, proposal)
+      raise ArgumentError, "pass either reviewer: (a web caller) or proposal: (a tool), not both and not neither" if reviewer.nil? == proposal.nil?
+      raise ArgumentError, "reviewer: must be the token a web controller mints" if reviewer && !Authoring::Review.reviewer?(reviewer)
+    end
+
+    # A tool never writes a secret: an answer the manifest treats as a credential must name a Config Item of the
+    # project, and no other answer may carry a credential value or name a Config Item that does not exist.
+    def self.refuse_written_secrets!(target, values, project)
+      secret_keys = ConnectorAttributes.secret_value_keys(target)
+      known = ConfigItem.visible_for_project(project).pluck(:name)
+      values.each do |key, value|
+        Array(value).map(&:to_s).each do |text|
+          next if text.blank?
+
+          label = Authoring::ToolText.line(key, max: 60)
+          if secret_keys.include?(key.to_s) && !text.match?(SECRET_REFERENCE)
+            raise Error, "#{label} is a secret. Name a Config Item instead (config_item:NAME); you never write a secret."
+          end
+
+          problem = Authoring::ToolText.credential_problem(text, label)
+          raise Error, "#{problem}. Name a Config Item instead (config_item:NAME); you never write a secret." if problem
+
+          missing = text.scan(MCPServer::CONFIG_ITEM_REFERENCE).flatten - known
+          raise Error, "#{label} names Config Item #{Authoring::ToolText.line(missing.first, max: 60)}, which does not exist in this project" if missing.any?
+        end
+      end
+    end
+    private_class_method :refuse_written_secrets!
 
     private
 

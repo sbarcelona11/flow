@@ -70,6 +70,16 @@ class BuilderMcpToolsTest < ActionDispatch::IntegrationTest
     assert_not Workflow.visible_for_project(sibling).exists?(name: "Source")
   end
 
+  test "an MCP server the builder creates waits for review, marked with the builder session" do
+    resolve_hosts_publicly!
+
+    body = call_tool("create_mcp_server", name: "Tracker", url: "https://mcp.example.com/mcp", transport: "http")
+
+    assert_not body.dig("result", "isError"), text(body)
+    server = @project.mcp_servers.find_by!(name: "Tracker")
+    assert_equal [ "builder", @session.id, "waiting", false ], [ server.origin, server.origin_session_id, server.review_state, server.enabled ]
+  end
+
   test "the tools act with the session user's permissions" do
     viewer = create(:user, company: @company, membership_role: "viewer")
     @project.project_collaborators.create!(user: viewer)

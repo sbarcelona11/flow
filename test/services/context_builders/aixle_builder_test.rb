@@ -33,6 +33,14 @@ class ContextBuilders::AixleBuilderTest < ActiveSupport::TestCase
     assert_empty tool_like - served
   end
 
+  test "the role says MCP servers the builder adds or changes wait for the user's approval" do
+    role = ContextBuilders::AixleBuilder.new(@session).build.find { |s| s.tag == "aixle_builder_role" }.content
+    served = Tools::BuilderToolset.definitions.map { |d| d.name.to_s }
+
+    assert_includes role.squish, "MCP servers you create, install or change are proposals. They stay off until the user approves them"
+    assert_empty %w[create_mcp_server update_mcp_server install_connector] - served
+  end
+
   test "the builder's whole context stays well inside a runtime's instruction-file limit" do
     rendered = SessionContextConstructor.build(@session)
 

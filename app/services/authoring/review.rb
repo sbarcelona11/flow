@@ -41,6 +41,10 @@ module Authoring
         Review.stamp_web!(record, user, user_session: user_session)
       end
 
+      def restamp!(record, &)
+        Review.restamp_web!(record, user, user_session: user_session, &)
+      end
+
       def dup = raise(TypeError, "a reviewer can't be copied")
       def clone(**) = raise(TypeError, "a reviewer can't be copied")
     end
@@ -91,6 +95,8 @@ module Authoring
       def reviewer_for?(reviewer, user)
         reviewer.is_a?(WebReviewer) && reviewer.user == user
       end
+
+      def reviewer?(reviewer) = reviewer.is_a?(WebReviewer)
 
       def web_reviewer(user_session:)
         WebReviewer.send(:new, web_person!(user_session), user_session)

@@ -265,7 +265,9 @@ module Tools
             project's own). `create_custom_tool` adds a docker-image tool.
           - MCP servers: `list_mcp_servers`. Add from the public catalog with
             `search_connector_catalog` -> `get_connector` -> `install_connector`,
-            or register one by hand with `create_mcp_server`.
+            or register one by hand with `create_mcp_server`. Both only propose:
+            the server stays off until the user approves it in Connectors, MCP
+            servers, and so does one you change with `update_mcp_server`.
           - Skills: `list_skills`. Add from the registry with
             `search_skill_registry` -> `get_registry_skill` -> `install_skill`,
             or write your own with `create_skill` (SKILL.md content; the

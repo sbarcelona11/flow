@@ -30,7 +30,7 @@ module MCP
       manifest = ConnectorManifest.normalize(entry(version: version))
       target = manifest["targets"].first
       attrs = ConnectorAttributes.build(manifest: manifest, target: target, values: values)
-      @project.mcp_servers.create!(attrs)
+      @project.mcp_servers.create!({ **attrs, origin: "web", reviewed_at: Time.current })
     end
 
     def connector(version:)

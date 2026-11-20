@@ -2,9 +2,13 @@
 
 module PersonalTools
   class CreateMCPServer < Base
+    include MCPServerProposals
+
     tool do
       display_name "Create MCP Server"
-      description "Register a custom MCP server in a project."
+      description "Propose a custom MCP server in a project. It is created switched off and waiting for review: " \
+                  "nothing connects to it, and no agent or workflow uses it, until a person approves it in " \
+                  "Connectors, MCP servers. You cannot approve or enable it. Never put a secret in the URL or command."
       audience :user
       tags :resources
       param :project_id, type: :integer, description: "Project id.", required: true
@@ -21,9 +25,13 @@ module PersonalTools
       project = find_project!
       authorize!(project, :create?, policy: Web::Company::Projects::MCPServersPolicy, project: project)
       attrs = params.slice(*ATTRS).compact
+      checked_server_text!(attrs)
+
       server = project.mcp_servers.new(attrs.merge(kind: :custom))
-      Versions.save!(server, actor: version_actor) { server.save! }
-      success(id: server.id, name: server.name, kind: server.kind, transport: server.transport)
+      Versions.save!(server, actor: version_actor) { Authoring::Review.propose!(server, **proposal_door) }
+      success(waiting_for_review(project, server).merge(kind: server.kind, transport: server.transport))
+    rescue AuthoringDoor::InvalidInput => e
+      error(e.message)
     rescue ActiveRecord::RecordInvalid => e
       error("Failed to create MCP server: #{e.message}")
     end

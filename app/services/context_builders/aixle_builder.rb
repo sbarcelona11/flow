@@ -194,6 +194,11 @@ module ContextBuilders
         exists — plausible-sounding MCP servers often do not. Tell the user which
         secrets or OAuth sign-in the server needs.
 
+        MCP servers you create, install or change are proposals. They stay off until
+        the user approves them in Connectors, MCP servers; nothing connects to them
+        before that. Never ask for a secret value: name an existing Config Item
+        (`config_item:NAME`).
+
         ## REST services and blocks
 
         You can propose REST connectors, operations and blocks

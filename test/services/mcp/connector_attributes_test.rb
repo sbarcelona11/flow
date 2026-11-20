@@ -33,7 +33,7 @@ module MCP
 
     test "installs a remote connector as a valid project MCP server" do
       attrs = build_attributes("remote_dual_transport")
-      server = @project.mcp_servers.create!(attrs)
+      server = @project.mcp_servers.create!({ **attrs, origin: "web", reviewed_at: Time.current })
 
       assert_predicate server, :persisted?
       assert_equal "app.linear/linear", server.name, "no title in the payload, so the name is used"
@@ -43,7 +43,7 @@ module MCP
     end
 
     test "records provenance so the install can be traced and later diffed" do
-      server = @project.mcp_servers.create!(build_attributes("remote_http_secret_header", values: { "Authorization" => "sig" }))
+      server = @project.mcp_servers.create!({ **build_attributes("remote_http_secret_header", values: { "Authorization" => "sig" }), origin: "web", reviewed_at: Time.current })
 
       assert_predicate server, :from_connector?
       assert_equal "ai.adadvisor/mcp-server", server.connector_name
@@ -53,7 +53,7 @@ module MCP
 
     test "records which target was installed, not just the whole manifest" do
       server = @project.mcp_servers.create!(
-        build_attributes("packages_pypi_and_mcpb", values: { "LINEAR_PAT" => "lin_api_x" })
+        { **build_attributes("packages_pypi_and_mcpb", values: { "LINEAR_PAT" => "lin_api_x" }), origin: "web", reviewed_at: Time.current }
       )
 
       assert_equal "pypi", server.installed_connector_target["registry_type"],
@@ -72,14 +72,14 @@ module MCP
     end
 
     test "a pinned package install reports itself as pinned" do
-      server = @project.mcp_servers.create!(build_attributes("package_npm_runtime_args", values: { "GCS_BUCKET" => "b" }))
+      server = @project.mcp_servers.create!({ **build_attributes("package_npm_runtime_args", values: { "GCS_BUCKET" => "b" }), origin: "web", reviewed_at: Time.current })
 
       assert_predicate server, :connector_version_pinned?
     end
 
     test "pinning does not apply to remote connectors or hand-authored servers" do
-      remote = @project.mcp_servers.create!(build_attributes("remote_dual_transport"))
-      manual = @project.mcp_servers.create!(name: "Manual", url: "https://mcp.example.com", transport: :http)
+      remote = @project.mcp_servers.create!({ **build_attributes("remote_dual_transport"), origin: "web", reviewed_at: Time.current })
+      manual = @project.mcp_servers.create!(name: "Manual", url: "https://mcp.example.com", transport: :http, origin: "web", reviewed_at: Time.current)
 
       assert_predicate remote, :connector_version_pinned?
       assert_predicate manual, :connector_version_pinned?
@@ -166,7 +166,7 @@ module MCP
 
     test "a package connector persists as a valid stdio server" do
       server = @project.mcp_servers.create!(
-        build_attributes("packages_pypi_and_mcpb", values: { "LINEAR_PAT" => "lin_api_x" })
+        { **build_attributes("packages_pypi_and_mcpb", values: { "LINEAR_PAT" => "lin_api_x" }), origin: "web", reviewed_at: Time.current }
       )
 
       assert_predicate server, :persisted?
@@ -202,14 +202,14 @@ module MCP
     # ------------------------------------------------------------ coexistence
 
     test "leaves provenance null for a hand-authored server" do
-      server = @project.mcp_servers.create!(name: "Internal", url: "https://mcp.internal.example.com", transport: :http)
+      server = @project.mcp_servers.create!(name: "Internal", url: "https://mcp.internal.example.com", transport: :http, origin: "web", reviewed_at: Time.current)
 
       assert_nil server.connector_name
       assert_empty server.connector_manifest
     end
 
     test "a catalog install stays editable by hand afterwards" do
-      server = @project.mcp_servers.create!(build_attributes("remote_dual_transport"))
+      server = @project.mcp_servers.create!({ **build_attributes("remote_dual_transport"), origin: "web", reviewed_at: Time.current })
 
       server.update!(url: "https://linear.self-hosted.example.com/mcp")
 

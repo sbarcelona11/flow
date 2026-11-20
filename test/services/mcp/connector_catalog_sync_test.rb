@@ -141,7 +141,7 @@ module MCP
       user = create(:user, company: company)
       project = create(:project, company: company, owner: user)
       project.mcp_servers.create!(name: "Linear", url: "https://mcp.linear.app/mcp", transport: :http,
-                                  connector_name: "app.linear/linear")
+                                  connector_name: "app.linear/linear", origin: "web", reviewed_at: Time.current)
       stub_page([ fixture_entry("remote_dual_transport") ], query: { "limit" => "100", "version" => "latest" })
 
       ConnectorCatalogSync.call

@@ -64,8 +64,10 @@ class PersonalMCPResourceCrudTest < ActionDispatch::IntegrationTest
     created = payload(call_tool("create_mcp_server",
                                 { project_id: @project.id, name: "ctx7", url: "https://x/mcp", transport: "http" }))
     id = created["id"]
-    assert_equal "custom", created["kind"]
+    assert_equal [ "custom", "waiting for review" ], created.values_at("kind", "status")
+    assert_not MCPServer.find(id).enabled
 
+    assert error?(call_tool("update_mcp_server", { project_id: @project.id, mcp_server_id: id, enabled: true }))
     assert_not error?(call_tool("update_mcp_server", { project_id: @project.id, mcp_server_id: id, enabled: false }))
     assert_not error?(call_tool("delete_mcp_server", { project_id: @project.id, mcp_server_id: id }))
     assert MCPServer.find(id).archived?
@@ -82,6 +84,7 @@ class PersonalMCPResourceCrudTest < ActionDispatch::IntegrationTest
 
     assert body["secrets_cleared"]
     assert_equal({}, server.reload.headers)
+    assert_equal [ "waiting", false ], [ server.review_state, server.enabled ]
   end
 
   test "get_mcp_server returns the wiring but never a header or env VALUE" do
@@ -178,6 +181,7 @@ class PersonalMCPResourceCrudTest < ActionDispatch::IntegrationTest
     assert_equal "stdio", server.transport.to_s
     assert_equal connector.name, server.connector_name
     assert_not body["installed_from_mirror"]
+    assert_equal [ "mcp", "waiting", false ], [ server.origin, server.review_state, server.enabled ]
   end
 
   test "install_connector names the choice when a connector offers several targets" do

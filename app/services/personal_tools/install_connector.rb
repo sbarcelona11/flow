@@ -5,11 +5,16 @@ module PersonalTools
   # A connector is not a resource of its own — it is a pre-described way to
   # create an MCPServer — so this returns the server it created.
   class InstallConnector < Base
+    include MCPServerProposals
+
     tool do
       display_name "Install Connector"
-      description "Install an MCP connector from the catalog into a project as an MCP server. " \
+      description "Propose an MCP connector from the catalog as an MCP server of a project. " \
                   "Read the entry with get_connector first: target_id picks which install option to use, " \
-                  "and values answers the inputs that target declares."
+                  "and values answers the inputs that target declares. The server is created switched off and " \
+                  "waiting for review; nothing connects to it until a person approves it in Connectors, MCP servers. " \
+                  "A secret input takes the name of an existing Config Item (config_item:NAME, see " \
+                  "list_config_items), never a value; never ask the user for a secret."
       audience :user
       tags :resources
       param :project_id, type: :integer, description: "Project id.", required: true
@@ -21,7 +26,8 @@ module PersonalTools
             required: false
       param :values, type: :object,
             description: "Answers to the target's declared inputs, keyed by the input's `key` verbatim " \
-                         "(header names and env vars are case- and punctuation-sensitive)."
+                         "(header names and env vars are case- and punctuation-sensitive). A secret input is " \
+                         "config_item:NAME, naming an existing Config Item."
     end
 
     # Raised when the caller named no target and the manifest does not settle it
@@ -49,21 +55,17 @@ module PersonalTools
     def install(connector, target_id, project)
       result = MCP::ConnectorInstaller.call(
         connector: connector, target_id: target_id, values: string_values, project: project,
-        actor: version_actor
+        actor: version_actor, proposal: proposal_door
       )
       server = result.server
 
-      success(id: server.id, name: server.name, transport: server.transport,
-              connector_name: server.connector_name, connector_version: server.connector_version,
-              # The registry was unreachable, so the install was built from the
-              # mirrored manifest, which can be up to an hour stale.
-              installed_from_mirror: result.stale,
-              # Detected, not guessed: the server answered 401. An installed but
-              # unauthenticated connector looks identical to a working one until an
-              # agent tries to use it, so say it plainly and name the next action.
-              needs_auth: result.needs_auth,
-              next_step: result.needs_auth ? "Sign in to this server from the project's MCP servers page — " \
-                                             "OAuth needs a browser and cannot be completed over MCP." : nil)
+      success(waiting_for_review(project, server).merge(
+                transport: server.transport, connector_name: server.connector_name,
+                connector_version: server.connector_version,
+                # The registry was unreachable, so the install was built from the
+                # mirrored manifest, which can be up to an hour stale.
+                installed_from_mirror: result.stale
+              ))
     end
 
     # Unsupported targets travel with a reason, so an agent that picked nothing

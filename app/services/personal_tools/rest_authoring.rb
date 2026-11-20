@@ -6,9 +6,10 @@ module PersonalTools
   # propose (origin `builder`/`mcp`, never `web`); and hands text that came from a spec, an API or another author back
   # labelled as data (Authoring::ToolText).
   module RestAuthoring
-    InvalidInput = Class.new(StandardError)
+    include AuthoringDoor
 
-    URL_OPTIONS = -> { { host: Settings.domain, protocol: Settings.protocol } }
+    InvalidInput = AuthoringDoor::InvalidInput
+    URL_OPTIONS = AuthoringDoor::URL_OPTIONS
     LINES = 20
     SETUPS = "web/company/projects/api_service_setups"
     BLOCKS = "web/company/projects/module_definitions"
@@ -33,8 +34,6 @@ module PersonalTools
                           "Allowed: #{known.reject { |key| key == 'project_id' }.join(', ')}." if unknown.any?
     end
 
-    def tool_origin = session&.aixle_builder? ? "builder" : "mcp"
-
     # The counter the matching web controller keeps, so a person's tries and their agent's draw on the same allowance.
     def throttled?(controller_path, limit, name: nil)
       key = [ "rate-limit", controller_path, name, user.id ].compact.join(":")
@@ -42,13 +41,9 @@ module PersonalTools
       count.is_a?(Integer) && count > limit
     end
 
-    def untrusted(text, max: Authoring::ToolText::LINE_MAX) = Authoring::ToolText.untrusted(text, max: max)
-
     def untrusted_lines(texts, max: Authoring::ToolText::LINE_MAX)
       Array(texts).first(LINES).map { |text| untrusted(text, max: max) }
     end
-
-    def url_helpers = Rails.application.routes.url_helpers
 
     def connector_review_url(project, connector)
       url_helpers.review_company_project_api_connector_url(project, connector, **URL_OPTIONS.call)
@@ -64,11 +59,6 @@ module PersonalTools
       raise InvalidInput, "#{key} must be an object" unless value.respond_to?(:to_h) && !value.is_a?(Array) && !value.is_a?(String)
 
       value.to_h.deep_stringify_keys
-    end
-
-    def checked_text(value, label, named: false)
-      problem = Authoring::ToolText.credential_problem(value, label, named: named)
-      raise InvalidInput, problem if problem
     end
 
     def operation_inputs

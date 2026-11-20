@@ -17,6 +17,7 @@ module MCP
       @company = create(:company)
       @user = create(:user, company: @company)
       @project = create(:project, company: @company, owner: @user)
+      @reviewer = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))
     end
 
     def entry(fixture)
@@ -35,7 +36,7 @@ module MCP
 
     def install(connector, target_index: 0, values: {})
       target = connector.manifest["targets"][target_index]
-      ConnectorInstaller.call(connector: connector, target_id: target["id"], values: values, project: @project)
+      ConnectorInstaller.call(connector: connector, target_id: target["id"], values: values, project: @project, reviewer: @reviewer)
     end
 
     # ------------------------------------------------------------- package/stdio
@@ -120,7 +121,7 @@ module MCP
       stub_registry(name: PACKAGE_NAME, version: "0.1.2", fixture: "package_npm_runtime_args")
 
       error = assert_raises(ConnectorInstaller::Error) do
-        ConnectorInstaller.call(connector: connector, target_id: "gone", values: {}, project: @project)
+        ConnectorInstaller.call(connector: connector, target_id: "gone", values: {}, project: @project, reviewer: @reviewer)
       end
 
       assert_match(/no longer offered/, error.message)
@@ -133,13 +134,86 @@ module MCP
 
       server = ConnectorInstaller.create_from_manifest(
         project: @project, manifest: manifest, target_id: manifest["targets"].first["id"],
-        values: { "GCS_BUCKET" => "my-bucket" }, fallback_name: manifest["name"]
+        values: { "GCS_BUCKET" => "my-bucket" }, fallback_name: manifest["name"], reviewer: @reviewer
       )
 
       assert_equal @project, server.scope
       assert_equal [ "-y", "remote-filesystem-mcp-server@0.1.2" ], server.args
       assert_equal({ "GCS_BUCKET" => "my-bucket" }, server.env)
       assert_not_requested :get, /#{Regexp.escape(REGISTRY)}/
+    end
+
+    # ------------------------------------------------------------------- the door
+
+    MCP_URL = "https://mcp.example.com/mcp"
+
+    def remote_connector
+      stub_request(:get, %r{#{Regexp.escape(REGISTRY)}/.*}).to_timeout
+      connector = create(:connector, name: "com.acme/tracker")
+      target = connector.manifest["targets"].first.merge("id" => "remote-http", "url" => MCP_URL)
+      connector.tap { |c| c.update!(manifest: c.manifest.merge("targets" => [ target ])) }
+    end
+
+    def stub_mcp(status: 200)
+      stub_request(:post, MCP_URL).to_return do |request|
+        result = JSON.parse(request.body)["method"] == "tools/list" ? { tools: [ { name: "search", inputSchema: { type: "object" } } ] } : { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "x", version: "1" } }
+        { status: status, body: { jsonrpc: "2.0", id: 1, result: result }.to_json, headers: { "Content-Type" => "application/json" } }
+      end
+    end
+
+    test "a person's install is approved by them, switched on, and probed for its tools" do
+      resolve_hosts_publicly!
+      stub_mcp
+      connector = remote_connector
+
+      result = ConnectorInstaller.call(connector: connector, target_id: "remote-http", values: {},
+                                       project: @project, reviewer: @reviewer)
+
+      server = result.server
+      assert_equal [ "web", @user, @user, true, false ], [ server.origin, server.created_by, server.reviewed_by, server.enabled, result.needs_review ]
+      assert_predicate server, :tool_baseline?
+      assert_requested :post, MCP_URL, at_least_times: 1
+    end
+
+    test "a server that asks for sign-in at install switches to OAuth and stays approved by the installer" do
+      resolve_hosts_publicly!
+      stub_mcp(status: 401)
+      connector = remote_connector
+
+      result = ConnectorInstaller.call(connector: connector, target_id: "remote-http", values: {},
+                                       project: @project, reviewer: @reviewer)
+
+      server = result.server.reload
+      assert result.needs_auth
+      assert_equal [ "oauth", "reviewed", true, @user ], [ server.auth_type.to_s, server.review_state, server.enabled, server.reviewed_by ]
+      assert_equal 1, Audit.where(auditable: server, action: "authoring.approved").count
+    end
+
+    test "a tool's install is a proposal that nothing contacts" do
+      resolve_hosts_publicly!
+      stub_mcp
+      connector = remote_connector
+      session = create(:terminal_session, :aixle_builder, user: @user, project: @project)
+
+      result = ConnectorInstaller.call(connector: connector, target_id: "remote-http", values: {},
+                                       project: @project, proposal: { user: @user, origin: "builder", session: session })
+
+      server = result.server
+      assert result.needs_review
+      assert_nil result.needs_auth
+      assert_equal [ "builder", session.id, false, "waiting" ], [ server.origin, server.origin_session_id, server.enabled, server.review_state ]
+      assert_not_requested :post, MCP_URL
+    end
+
+    test "an install names exactly one door, and only a web token is a reviewer" do
+      connector = create(:connector)
+      base = { connector: connector, target_id: "x", values: {}, project: @project }
+      proposal = { user: @user, origin: "mcp", session: nil }
+
+      assert_raises(ArgumentError) { ConnectorInstaller.call(**base) }
+      assert_raises(ArgumentError) { ConnectorInstaller.call(**base, reviewer: @reviewer, proposal: proposal) }
+      assert_raises(ArgumentError) { ConnectorInstaller.call(**base, reviewer: @user) }
+      assert_raises(ArgumentError) { ConnectorInstaller.finish!(create(:mcp_server, scope: @project), actor: Versions::Actor.system, reviewer: @user) }
     end
   end
 end

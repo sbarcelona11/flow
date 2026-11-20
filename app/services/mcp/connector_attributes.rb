@@ -24,6 +24,8 @@ module MCP
   class ConnectorAttributes
     class UnsupportedTargetError < StandardError; end
 
+    CREDENTIAL_NAME = /#{ApiConnector::CREDENTIAL_HEADER}|pass(?:word|wd)\z/i
+
     class << self
       # @param manifest [Hash] normalized manifest (string keys)
       # @param target [Hash] one entry from manifest["targets"]
@@ -56,12 +58,29 @@ module MCP
         target["kind"] == "package" && target["version_pinned"] == false
       end
 
+      # The keys of `values` whose answer is a credential: an input or template variable the manifest marks secret,
+      # and every key that feeds a header or env var named like a credential (Authorization, *_KEY, *_TOKEN, ...),
+      # because a registry entry that forgets `isSecret` must not turn a secret into plain configuration.
+      def secret_value_keys(target)
+        declarations = Array(target["inputs"]) + Array(target["runtime_arguments"]) + Array(target["package_arguments"])
+        declarations.flat_map { |input| secret_keys_of(input) }.uniq
+      end
+
       def unpinned_message(target)
         "#{target['identifier']} has no release to pin — the catalog lists none and the package registry " \
           "did not answer. Try again later."
       end
 
       private
+
+      def secret_keys_of(input)
+        template_keys = input["value_template"].to_s.scan(/\{(\w+)\}/).flatten
+        declared = input["variables"].is_a?(Hash) ? input["variables"].select { |_, v| v.is_a?(Hash) && (v["isSecret"] || v["secret"]) }.keys : []
+        secret = input["secret"] || (%w[header env].include?(input["kind"]) && input["key"].to_s.match?(CREDENTIAL_NAME))
+        return declared | template_keys if secret && template_keys.any?
+
+        (secret ? [ input["key"].to_s ] : []) | declared
+      end
 
       def remote_attributes(target, values)
         {
