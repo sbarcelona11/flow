@@ -75,6 +75,26 @@ describe('McpServerFormModal', () => {
     await waitFor(() => expect(screen.getByDisplayValue('playwright')).toBeDisabled());
   });
 
+  it('keeps Enabled off and disabled for a server that waits for review', async () => {
+    renderPage(
+      <McpServerFormModal
+        opened
+        onClose={vi.fn()}
+        editServer={{ ...editServer, enabled: false, reviewState: 'waiting' }}
+        {...baseProps}
+      />,
+    );
+
+    expect(await screen.findByRole('switch', { name: /Enabled/ })).toBeDisabled();
+    expect(screen.getByText('Approve this server first')).toBeInTheDocument();
+  });
+
+  it('lets a reviewed server be switched off and on', async () => {
+    renderPage(<McpServerFormModal opened onClose={vi.fn()} editServer={editServer} {...baseProps} />);
+
+    expect(await screen.findByRole('switch', { name: /Enabled/ })).toBeEnabled();
+  });
+
   it('cancel calls onClose', async () => {
     const onClose = vi.fn();
     renderPage(<McpServerFormModal opened onClose={onClose} {...baseProps} />);

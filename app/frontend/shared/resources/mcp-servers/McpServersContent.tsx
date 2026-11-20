@@ -21,7 +21,7 @@ import {
   IconPlus,
   IconSearch,
 } from '@tabler/icons-react';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 
 import type { Connector, MCPServer } from '@/types/generated';
 
@@ -36,10 +36,12 @@ import { ResourceCount, ResourceTableShell, ResourceTh } from 'shared/ui/Resourc
 import { StatusBadge, type StatusTone } from 'shared/ui/StatusBadge';
 
 import { ConnectorCatalogModal } from '../connectors/ConnectorCatalogModal';
+import { proposedBy } from '../connectors/reviewText';
 
 import { ConnectorUpdateModal } from './ConnectorUpdateModal';
 import { DeleteMcpServerModal } from './DeleteMcpServerModal';
 import { McpServerFormModal } from './McpServerFormModal';
+import { McpServerReviewDrawer } from './McpServerReviewDrawer';
 import { driftedServers } from './serverHealth';
 import { ServerHealthIcons } from './ServerHealthIcons';
 import { ToolDriftModal } from './ToolDriftModal';
@@ -57,6 +59,10 @@ const OAUTH_STATUS_BADGE: Record<string, { tone: StatusTone; color: string; labe
 interface McpServersContentProps {
   mcpServers: MCPServer[];
   archivedMcpServers?: MCPServer[];
+  /** Proposals nobody has approved yet; they are not in `mcpServers`, which lists only usable servers. */
+  waitingServers?: MCPServer[];
+  /** A waiting server whose drawer opens on arrival (the link an agent hands over). */
+  openReviewId?: number | null;
   projectId: number;
   configItemNames: string[];
   basePath: string;
@@ -87,6 +93,10 @@ function canEditServer(server: MCPServer): boolean {
   return server.kind === 'custom';
 }
 
+// Servers an agent created before reviews existed were kept as approved without anyone approving them.
+const isGrandfathered = (server: MCPServer) =>
+  server.origin !== 'web' && server.reviewState === 'reviewed' && server.reviewedByName === null;
+
 function readOnlyLabel(server: MCPServer): string {
   return server.internal ? 'System' : 'Read-only';
 }
@@ -94,6 +104,8 @@ function readOnlyLabel(server: MCPServer): string {
 export function McpServersContent({
   mcpServers,
   archivedMcpServers = [],
+  waitingServers = [],
+  openReviewId = null,
   projectId,
   configItemNames,
   basePath,
@@ -122,6 +134,10 @@ export function McpServersContent({
   // — the browser navigating away is what ends it.
   const [connectingId, setConnectingId] = useState<number | null>(null);
   const [updateServer, setUpdateServer] = useState<MCPServer | null>(null);
+  const [reviewingId, setReviewingId] = useState<number | null>(openReviewId);
+  useEffect(() => {
+    if (openReviewId !== null) setReviewingId(openReviewId);
+  }, [openReviewId]);
   const catalogAvailable = !!connectorsPath && !!connectors;
 
   const filtered = useMemo(() => {
@@ -196,6 +212,62 @@ export function McpServersContent({
             </Button>
           </Group>
         </Alert>
+      )}
+
+      {waitingServers.length > 0 && (
+        <Box mb="lg" component="section" aria-labelledby="waiting-for-review">
+          <Text id="waiting-for-review" component="h2" fz={15} fw={600} mb="xs">
+            {`Waiting for review (${waitingServers.length})`}
+          </Text>
+          <ResourceTableShell>
+            <Table layout="fixed">
+              <Table.Tbody>
+                {waitingServers.map((server) => (
+                  <Table.Tr key={server.id}>
+                    <Table.Td>
+                      <Text fz={14} fw={500} truncate>
+                        {server.name}
+                      </Text>
+                      <Text fz={12} c="var(--app-text-tertiary)" truncate>
+                        {proposedBy(server.origin, server.originSessionId, server.createdByName)}
+                      </Text>
+                      <Text fz={12} c="var(--app-text-tertiary)" truncate>
+                        {server.url ?? server.command ?? '—'}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td w={220}>
+                      <Group gap={4} justify="flex-end">
+                        <StatusBadge tone="warning" size="sm">
+                          Waiting for review
+                        </StatusBadge>
+                        <Button
+                          size="compact-xs"
+                          variant="light"
+                          aria-label={`${canExecute ? 'Review' : 'Details of'} ${server.name}`}
+                          onClick={() => setReviewingId(server.id)}
+                        >
+                          {canExecute ? 'Review' : 'Details'}
+                        </Button>
+                        {canExecute && (
+                          <Tooltip label="Edit">
+                            <ActionIcon
+                              aria-label={`Edit ${server.name}`}
+                              variant="subtle"
+                              size="sm"
+                              onClick={() => handleEdit(server)}
+                            >
+                              <IconEdit size={16} />
+                            </ActionIcon>
+                          </Tooltip>
+                        )}
+                      </Group>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </ResourceTableShell>
+        </Box>
       )}
 
       <Group gap="md" mb="lg">
@@ -323,6 +395,11 @@ export function McpServersContent({
                             <Text fz={12} c="var(--app-text-tertiary)" truncate maw={300}>
                               {server.url || '—'}
                             </Text>
+                            {isGrandfathered(server) && (
+                              <Text fz={12} c="var(--app-text-tertiary)">
+                                Added by an agent before reviews existed
+                              </Text>
+                            )}
                           </Box>
                         </Group>
                       </Table.Td>
@@ -483,6 +560,16 @@ export function McpServersContent({
         onClose={() => setDeleteServer(null)}
         server={deleteServer}
         basePath={basePath}
+      />
+      <McpServerReviewDrawer
+        projectId={projectId}
+        serverId={reviewingId}
+        canAct={canExecute}
+        returnTo={basePath}
+        onClose={() => setReviewingId(null)}
+        onChanged={() =>
+          router.reload({ only: ['mcpServers', 'archivedServers', 'waitingServers', 'awaitingReviewCount'] })
+        }
       />
       <ToolDriftModal server={driftServer} basePath={basePath} onClose={() => setDriftServer(null)} />
       <ConnectorUpdateModal server={updateServer} basePath={basePath} onClose={() => setUpdateServer(null)} />

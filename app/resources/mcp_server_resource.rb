@@ -60,6 +60,11 @@ class MCPServerResource < ApplicationResource
     server.reviewed_at&.iso8601
   end
 
+  typelize "string | null"
+  attribute :reviewed_by_name do |server|
+    server.reviewed_by&.name
+  end
+
   typelize :boolean
   attribute :internal do |server|
     server.internal?

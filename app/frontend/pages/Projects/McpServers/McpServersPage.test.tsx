@@ -42,6 +42,7 @@ const server = (overrides: Partial<MCPServer> = {}): MCPServer => ({
   createdByName: null,
   originSessionId: null,
   reviewedAt: '2026-01-01T00:00:00Z',
+  reviewedByName: 'Ada',
   archivedAt: null,
   ...overrides,
 });

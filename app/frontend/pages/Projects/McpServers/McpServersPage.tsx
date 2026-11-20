@@ -12,6 +12,8 @@ interface Props {
   project: Project;
   mcpServers: MCPServer[];
   archivedServers: MCPServer[];
+  waitingServers: MCPServer[];
+  openReviewId: number | null;
   configItemNames: string[];
   connectors: Connector[];
   connectorQuery: string;
@@ -19,10 +21,19 @@ interface Props {
 }
 
 const McpServersPage = () => {
-  const { project, mcpServers, archivedServers, configItemNames, connectors, connectorQuery, catalogSyncedAt } =
-    usePage<{
-      props: Props;
-    }>().props as unknown as Props;
+  const {
+    project,
+    mcpServers,
+    archivedServers,
+    waitingServers,
+    openReviewId,
+    configItemNames,
+    connectors,
+    connectorQuery,
+    catalogSyncedAt,
+  } = usePage<{
+    props: Props;
+  }>().props as unknown as Props;
 
   const restEnabled = useFeatureFlag('workflowActionSteps');
 
@@ -33,6 +44,8 @@ const McpServersPage = () => {
       <McpServersContent
         mcpServers={mcpServers}
         archivedMcpServers={archivedServers}
+        waitingServers={waitingServers}
+        openReviewId={openReviewId}
         projectId={project.id}
         configItemNames={configItemNames}
         basePath={`/company/projects/${project.id}/mcp_servers`}

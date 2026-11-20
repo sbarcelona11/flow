@@ -43,6 +43,7 @@ function makeServer(overrides: Partial<MCPServer> = {}): MCPServer {
     createdByName: null,
     originSessionId: null,
     reviewedAt: '2026-01-01T00:00:00Z',
+    reviewedByName: 'Ada',
     archivedAt: null,
     ...overrides,
   };
@@ -58,6 +59,20 @@ const baseProps = {
 };
 
 describe('McpServersContent', () => {
+  it('says a server an agent created before reviews existed was never approved by a person', () => {
+    renderPage(
+      <McpServersContent
+        {...baseProps}
+        mcpServers={[
+          makeServer({ id: 1, name: 'legacy', origin: 'builder', reviewedByName: null }),
+          makeServer({ id: 2, name: 'approved', origin: 'builder', reviewedByName: 'Ada' }),
+        ]}
+      />,
+    );
+
+    expect(screen.getAllByText('Added by an agent before reviews existed')).toHaveLength(1);
+  });
+
   it('renders the title, subtitle, and a row per custom server', () => {
     renderPage(
       <McpServersContent

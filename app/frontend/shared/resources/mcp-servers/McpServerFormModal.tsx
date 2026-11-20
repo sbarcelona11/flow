@@ -131,7 +131,7 @@ type EditableServer = Pick<
   | 'oauthClientId'
   | 'oauthClientSecretPresent'
 > &
-  Partial<Pick<MCPServer, 'currentVersionNumber'>>;
+  Partial<Pick<MCPServer, 'currentVersionNumber' | 'reviewState'>>;
 
 interface McpServerFormModalProps {
   opened: boolean;
@@ -159,6 +159,7 @@ export const McpServerFormModal: FC<McpServerFormModalProps> = ({
   // only when the authorization server refuses to register us.
   const [showClientOptions, setShowClientOptions] = useState(false);
   const isEdit = !!editServer;
+  const awaitingReview = editServer?.reviewState === 'waiting';
 
   const form = useForm<FormData>({
     validate: zodResolver(schema),
@@ -551,7 +552,12 @@ export const McpServerFormModal: FC<McpServerFormModalProps> = ({
             autosize
           />
 
-          <Switch label="Enabled" {...form.getInputProps('enabled', { type: 'checkbox' })} />
+          <Switch
+            label="Enabled"
+            description={awaitingReview ? 'Approve this server first' : undefined}
+            disabled={awaitingReview}
+            {...form.getInputProps('enabled', { type: 'checkbox' })}
+          />
 
           {holdsCredentials && destinationMoved && (
             <Alert color="yellow" variant="light" title="Stored credentials will be cleared">
