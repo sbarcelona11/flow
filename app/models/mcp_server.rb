@@ -217,6 +217,9 @@ class MCPServer < ApplicationRecord
   # Convenience predicate for the delivery/UI layer.
   def oauth? = auth_type_oauth?
 
+  # Whether this process may open a connection to the server: nothing is sent to a URL a person has not approved.
+  def contactable? = reviewed? && !rejected?
+
   # Split "npx @playwright/mcp --headless" → ["npx", "@playwright/mcp", "--headless"]
   #
   # Never raises: an unbalanced quote is reported by #launchable_command_line when

@@ -204,6 +204,9 @@ class Web::OauthController < Web::ApplicationController
            may_connect?(owner, mcp_server: server)
       return redirect_to(root_path, alert: "Not permitted")
     end
+    unless server.contactable?
+      return redirect_to(safe_return_to(params[:return_to]), alert: "Approve this server before connecting it or loading its tools.")
+    end
 
     # Discovery + DCR. Every URL touched here is validated by the SSRF guard inside
     # the service; any failure (incl. an unsafe URL) raises MCP::DiscoveryError.

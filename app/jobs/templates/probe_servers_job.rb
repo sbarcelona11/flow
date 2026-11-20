@@ -14,7 +14,7 @@ module Templates
     def perform(template_install_id, server_ids)
       install = TemplateInstall.find_by(id: template_install_id) or return
 
-      MCPServer.where(id: server_ids, scope: install.project).find_each do |server|
+      MCPServer.where(id: server_ids, scope: install.project).where.not(reviewed_at: nil).find_each do |server|
         probe(install, server)
       end
     end

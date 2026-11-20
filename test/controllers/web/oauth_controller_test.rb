@@ -396,6 +396,16 @@ class Web::OauthControllerTest < ActionDispatch::IntegrationTest
     assert_equal @user.id, payload["owner_id"]
   end
 
+  test "mcp_connect refuses a server waiting for review and starts no discovery" do
+    server = create(:mcp_server, :custom, :proposed, scope: @project, auth_type: :oauth, url: "https://mcp.acme.test/v1")
+    MCP::OauthDiscoveryService.expects(:prepare).never
+
+    post oauth_mcp_connect_path(mcp_server_id: server.id), params: { return_to: "/company/projects" }
+
+    assert_redirected_to "/company/projects"
+    assert_equal "Approve this server before connecting it or loading its tools.", flash[:alert]
+  end
+
   test "a GET to the connect URL starts nothing and lands on the server's page" do
     server = create(:mcp_server, :custom, scope: @project, auth_type: :oauth, url: "https://mcp.acme.test/v1")
     MCP::OauthDiscoveryService.expects(:prepare).never

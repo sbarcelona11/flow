@@ -50,7 +50,7 @@ class Web::Company::Projects::MCPServersRefreshToolsTest < ActionDispatch::Integ
 
   test "refresh_tools probes an OAuth server with the current user's token" do
     sign_in_as(@owner)
-    @server.update!(auth_type: :oauth, credential_scope: :per_user)
+    @server.update!(auth_type: :oauth, credential_scope: :per_user, reviewed_at: Time.current)
     Oauth::TokenService.expects(:access_token_for).with(server: @server, user: @owner).returns("tok_1")
     MCP::ToolListProbe.expects(:call).with(server: @server, access_token: "tok_1").returns(probe_ok)
 
@@ -66,6 +66,19 @@ class Web::Company::Projects::MCPServersRefreshToolsTest < ActionDispatch::Integ
     post refresh_tools_company_project_mcp_server_path(@project, @server)
 
     assert_match(/boom/, flash[:alert])
+  end
+
+  test "refresh_tools on a server waiting for review says so and sends nothing" do
+    sign_in_as(@owner)
+    @server.update!(reviewed_at: nil, enabled: false)
+    MCP::ToolListProbe.expects(:call).never
+    Oauth::TokenService.expects(:access_token_for).never
+
+    post refresh_tools_company_project_mcp_server_path(@project, @server)
+
+    assert_redirected_to company_project_mcp_servers_path(@project)
+    assert_equal "Approve this server before connecting it or loading its tools.", flash[:alert]
+    assert_not_predicate @server.reload, :tool_baseline?
   end
 
   test "a viewer cannot refresh tools" do

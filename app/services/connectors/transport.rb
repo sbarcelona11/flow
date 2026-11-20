@@ -34,6 +34,7 @@ module Connectors
 
     def find_operation(connection, _kind_config) = operations(connection).first
     def awaiting_operations?(_kind_config, _project) = false
+    def unavailable_reason(_kind_config, _project) = nil
     def action_blocker(_input_schema, _arguments = {}) = nil
     def operation_noun = "tool"
     def recorded_name(_kind_config, operation) = operation&.name

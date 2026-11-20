@@ -18,7 +18,7 @@ module MCP
       @company = create(:company)
       @user = create(:user, company: @company)
       @project = create(:project, company: @company, owner: @user)
-      @server = @project.mcp_servers.create!(name: "Drift target", url: MCP_URL, transport: :http)
+      @server = @project.mcp_servers.create!(name: "Drift target", url: MCP_URL, transport: :http, origin: "web", reviewed_at: Time.current)
     end
 
     def serve(tools)
@@ -62,7 +62,8 @@ module MCP
     end
 
     test "capture does not probe a stdio server" do
-      stdio = @project.mcp_servers.create!(name: "Local", transport: :stdio, command: "npx", args: [ "pkg@1.0.0" ])
+      stdio = @project.mcp_servers.create!(name: "Local", transport: :stdio, command: "npx", args: [ "pkg@1.0.0" ],
+                                         origin: "web", reviewed_at: Time.current)
 
       outcome = ToolDriftDetector.capture(stdio)
 
@@ -270,11 +271,26 @@ module MCP
       assert_equal [ "run_shell" ], outcome.drift["added"]
     end
 
+    test "an unreviewed server moves no baseline and is not contacted" do
+      serve([ tool ])
+      ToolDriftDetector.capture(@server)
+      before = @server.reload.tool_snapshot
+      @server.update_columns(reviewed_at: nil, enabled: false)
+      WebMock.reset!
+
+      outcomes = [ ToolDriftDetector.capture(@server), ToolDriftDetector.check(@server),
+                   ToolDriftDetector.enrich(@server), ToolDriftDetector.accept(@server) ]
+
+      assert_equal [ :unreviewed ], outcomes.map(&:status).uniq
+      assert_equal before, @server.reload.tool_snapshot
+      assert_not_requested :post, MCP_URL
+    end
+
     test "enrich leaves the snapshot untouched when the probe is unauthorized" do
       serve([ tool ])
       ToolDriftDetector.capture(@server)
       before = @server.reload.tool_snapshot
-      @server.update!(auth_type: :oauth)
+      @server.update!(auth_type: :oauth, reviewed_at: Time.current)
 
       outcome = ToolDriftDetector.enrich(@server)
 

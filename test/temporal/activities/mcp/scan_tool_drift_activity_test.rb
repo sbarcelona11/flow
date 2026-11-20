@@ -33,7 +33,7 @@ class Activities::MCP::ScanToolDriftActivityTest < ActiveSupport::TestCase
   end
 
   def installed_server(**attrs)
-    server = @project.mcp_servers.create!({ name: "Catalog server", url: MCP_URL, transport: :http,
+    server = @project.mcp_servers.create!({ name: "Catalog server", url: MCP_URL, transport: :http, origin: "web", reviewed_at: Time.current,
                                             connector_name: "io.github.acme/mcp", connector_version: "1.0.0" }.merge(attrs))
     MCP::ToolDriftDetector.capture(server)
     server.reload
@@ -63,7 +63,7 @@ class Activities::MCP::ScanToolDriftActivityTest < ActiveSupport::TestCase
 
   test "skips hand-authored servers" do
     serve([ tool(description: "original") ])
-    manual = @project.mcp_servers.create!(name: "Manual", url: MCP_URL, transport: :http)
+    manual = @project.mcp_servers.create!(name: "Manual", url: MCP_URL, transport: :http, origin: "web", reviewed_at: Time.current)
     MCP::ToolDriftDetector.capture(manual)
     serve([ tool(description: "changed") ])
 
@@ -72,9 +72,21 @@ class Activities::MCP::ScanToolDriftActivityTest < ActiveSupport::TestCase
     assert_not manual.reload.tool_drift?, "someone who typed the URL themselves already knows what it is"
   end
 
+  test "never probes a server waiting for review" do
+    serve([ tool ])
+    waiting = @project.mcp_servers.create!(origin: "builder", name: "Proposed", url: MCP_URL, transport: :http,
+                                           connector_name: "io.github.acme/mcp")
+
+    result = run_activity(Activities::MCP::ScanToolDriftActivity)
+
+    assert_empty result
+    assert_not waiting.reload.tool_baseline?
+    assert_not_requested :post, MCP_URL
+  end
+
   test "skips stdio servers rather than executing their packages here" do
-    stdio = @project.mcp_servers.create!(name: "Local", transport: :stdio, command: "npx", args: [ "pkg@1.0.0" ],
-                                         connector_name: "io.github.acme/local")
+    stdio = @project.mcp_servers.create!(origin: "web", reviewed_at: Time.current, name: "Local", transport: :stdio,
+                                         command: "npx", args: [ "pkg@1.0.0" ], connector_name: "io.github.acme/local")
 
     result = run_activity(Activities::MCP::ScanToolDriftActivity)
 
@@ -84,7 +96,7 @@ class Activities::MCP::ScanToolDriftActivityTest < ActiveSupport::TestCase
 
   test "establishes a baseline for a server that never got one" do
     serve([ tool ])
-    server = @project.mcp_servers.create!(name: "Never probed", url: MCP_URL, transport: :http,
+    server = @project.mcp_servers.create!(origin: "web", reviewed_at: Time.current, name: "Never probed", url: MCP_URL, transport: :http,
                                           connector_name: "io.github.acme/mcp")
 
     run_activity(Activities::MCP::ScanToolDriftActivity)
@@ -95,7 +107,7 @@ class Activities::MCP::ScanToolDriftActivityTest < ActiveSupport::TestCase
   # Installs predating auth detection, and rows created outside the install flow,
   # otherwise sit as "no auth" forever while no agent can actually use them.
   test "marks a server that answers 401 as needing sign-in" do
-    server = @project.mcp_servers.create!(name: "Needs auth", url: MCP_URL, transport: :http,
+    server = @project.mcp_servers.create!(origin: "web", reviewed_at: Time.current, name: "Needs auth", url: MCP_URL, transport: :http,
                                           connector_name: "app.linear/linear")
     WebMock.reset!
     stub_request(:post, MCP_URL).to_return(status: 401, headers: { "WWW-Authenticate" => "Bearer" })
@@ -155,7 +167,7 @@ class Activities::MCP::ScanToolDriftActivityTest < ActiveSupport::TestCase
   test "counts oauth servers it holds no token for instead of failing them" do
     serve([ tool ])
     server = installed_server
-    server.update!(auth_type: :oauth)
+    server.update!(auth_type: :oauth, reviewed_at: Time.current)
 
     result = run_activity(Activities::MCP::ScanToolDriftActivity)
 

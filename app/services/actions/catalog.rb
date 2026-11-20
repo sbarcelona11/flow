@@ -40,6 +40,12 @@ module Actions
       !transport.nil? && transport.awaiting_operations?(config, @project)
     end
 
+    def unavailable_reason(kind_config)
+      config = kind_config.to_h
+      transport = transport_for(config["target"])
+      transport&.unavailable_reason(config, @project)
+    end
+
     def target_for(transport, connection, operation)
       Target.new(**NO_REFERENCES, **transport.target_attributes(connection, operation),
                  type: transport.class.transport_target, server_name: transport.owner(connection), name: operation.name,

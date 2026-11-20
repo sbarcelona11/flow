@@ -69,7 +69,7 @@ module Activities
       # included on purpose: they are the ones most likely to be unauthenticated
       # or unreachable, which is exactly what the sweep should find out.
       def scope
-        MCPServer.where.not(connector_name: nil).where.not(transport: "stdio")
+        MCPServer.where.not(connector_name: nil).where.not(reviewed_at: nil).where.not(transport: "stdio")
       end
     end
   end

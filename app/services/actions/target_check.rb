@@ -24,7 +24,7 @@ module Actions
 
       target = @catalog.find(@config)
       return [] if target.nil? && @catalog.awaiting_tool_list?(@config)
-      return [ "The action's tool is not available in this project." ] if target.nil?
+      return [ @catalog.unavailable_reason(@config) || "The action's tool is not available in this project." ] if target.nil?
       blocker = Connectors::Registry.for_target(target.type).new.action_blocker(target.input_schema)
       return [ blocker ] if blocker
 

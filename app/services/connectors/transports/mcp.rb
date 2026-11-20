@@ -20,6 +20,11 @@ module Connectors
         servers(project).where(id: kind_config["mcp_server_id"], tool_snapshot_at: nil).exists?
       end
 
+      def unavailable_reason(kind_config, project)
+        waiting = MCPServer.for_project(project).awaiting_review.exists?(id: kind_config["mcp_server_id"])
+        "The action's server is waiting for review in Connectors, MCP servers." if waiting
+      end
+
       def operations(server)
         return [] unless server.tool_baseline? && server.tool_schemas_stored?
 
@@ -60,7 +65,7 @@ module Connectors
       private
 
       def servers(project)
-        MCPServer.for_project(project).enabled.unarchived.where(transport: CALLABLE_TRANSPORTS)
+        MCPServer.for_project(project).enabled.unarchived.where.not(reviewed_at: nil).where(transport: CALLABLE_TRANSPORTS)
       end
     end
   end

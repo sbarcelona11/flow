@@ -27,6 +27,7 @@ module MCP
     end
 
     def call
+      return failure("This MCP server is waiting for review.") unless @server.contactable?
       return failure("stdio servers run in the agent container and cannot be called here") if @server.transport_stdio?
       return failure("#{@server.name} has no URL") if @server.url.blank?
 

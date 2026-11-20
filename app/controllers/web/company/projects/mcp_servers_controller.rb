@@ -96,6 +96,8 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
 
   def refresh_tools
     server = current_project.mcp_servers.find(params[:id])
+    return redirect_back_with(alert: NOT_REVIEWED_ALERT) unless server.contactable?
+
     token = Oauth::TokenService.access_token_for(server: server, user: current_user) if server.auth_type_oauth?
     outcome = if server.tool_baseline?
       MCP::ToolDriftDetector.enrich(server, access_token: token)
@@ -111,12 +113,15 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
 
   private
 
+  NOT_REVIEWED_ALERT = "Approve this server before connecting it or loading its tools."
+
   def refresh_tools_messages(server, outcome)
     case outcome.status
     when :ok then [ "Tools loaded.", nil ]
     when :drifted
       [ nil, "This server's tools changed since they were approved. Review the change before using them in actions." ]
     when :unauthorized then [ nil, "Connect #{server.name} before loading its tools." ]
+    when :unreviewed then [ nil, NOT_REVIEWED_ALERT ]
     when :unsupported then [ nil, "Tools cannot be loaded from a stdio server here." ]
     else [ nil, "Could not load tools from #{server.name}: #{outcome.error || outcome.status}." ]
     end

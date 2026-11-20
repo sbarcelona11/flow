@@ -40,4 +40,13 @@ class Templates::ProbeServersJobTest < ActiveSupport::TestCase
 
     assert_empty @install.setup_items
   end
+
+  test "a server waiting for review is not probed and gets no item" do
+    waiting = create(:mcp_server, :proposed, scope: @project, name: "Proposed", transport: "http", url: "https://mcp.example.com/other")
+    MCP::ToolDriftDetector.expects(:capture).never
+
+    Templates::ProbeServersJob.perform_now(@install.id, [ waiting.id ])
+
+    assert_empty @install.setup_items
+  end
 end

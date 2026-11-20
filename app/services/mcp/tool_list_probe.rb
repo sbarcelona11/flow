@@ -30,6 +30,7 @@ module MCP
     # status:
     #   :ok           — tools listed
     #   :unsupported  — stdio; cannot be probed without executing code here
+    #   :unreviewed   — no person has approved the server yet; nothing is sent to it
     #   :unauthorized — server needs credentials this caller does not have
     #   :error        — unreachable, refused, or malformed
     Result = Struct.new(:status, :tools, :error, keyword_init: true) do
@@ -47,6 +48,7 @@ module MCP
     end
 
     def call
+      return unreviewed unless @server.contactable?
       return unsupported if @server.transport_stdio?
       return failure("Server has no URL") if @server.url.blank?
       return failure(url_errors.join(", ")) if url_errors.any?
@@ -137,6 +139,10 @@ module MCP
 
     def unsupported
       Result.new(status: :unsupported, tools: [], error: "stdio servers run in the agent container and are not probed here")
+    end
+
+    def unreviewed
+      Result.new(status: :unreviewed, tools: [], error: "This MCP server is waiting for review.")
     end
 
     def unauthorized(reason = "no access token available for this server")

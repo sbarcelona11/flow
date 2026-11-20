@@ -129,6 +129,17 @@ class SessionContextServiceTest < ActiveSupport::TestCase
     assert_equal "t", entry["env"]["FS_TOKEN"]
   end
 
+  test "generate_mcp_config leaves out a server waiting for review" do
+    waiting = create(:mcp_server, :custom, :proposed, name: "proposal", url: "https://proposal.example.com/mcp",
+                                                      transport: "sse", scope: @project)
+    session = create(:terminal_session, user: @user, project: @project, agent_type: "claude_code")
+    session.mcp_servers << waiting
+
+    config = JSON.parse(context_service(session).generate_mcp_config["/workspace/.mcp.json"])
+
+    assert_not_includes config.fetch("mcpServers", {}).keys, "proposal"
+  end
+
   test "generate_mcp_config splits the command line of a hand-written stdio server" do
     server = create(:mcp_server, :custom, :stdio_transport, name: "local-mcp", scope: @project,
                     command: "uvx local-mcp-server==1.4.0 --verbose")

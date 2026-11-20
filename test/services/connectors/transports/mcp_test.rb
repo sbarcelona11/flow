@@ -45,6 +45,25 @@ class Connectors::Transports::MCPTest < ActiveSupport::TestCase
     assert_nil @transport.connection_for({ "mcp_server_id" => 0 }, @project)
   end
 
+  test "does not list a proposed server, or one that was reviewed and then resubmitted" do
+    proposed = create(:mcp_server, :proposed, :with_tool_schemas, scope: @project, name: "Proposed", transport: :http)
+    resubmitted = create(:mcp_server, :with_tool_schemas, scope: @project, name: "Resubmitted", transport: :http)
+    resubmitted.update!(url: "https://mcp.example.com/moved")
+
+    assert_equal [ @server ], @transport.connections(@project).to_a
+    assert_nil @transport.connection_for({ "mcp_server_id" => proposed.id }, @project)
+    assert_not @transport.awaiting_operations?({ "mcp_server_id" => proposed.id }, @project)
+    assert_nil @transport.connection_for({ "mcp_server_id" => resubmitted.id }, @project)
+  end
+
+  test "names the reason a waiting server is unavailable, and only for a waiting one" do
+    proposed = create(:mcp_server, :proposed, scope: @project, name: "Proposed", transport: :http)
+
+    assert_match(/waiting for review/, @transport.unavailable_reason({ "mcp_server_id" => proposed.id }, @project))
+    assert_nil @transport.unavailable_reason({ "mcp_server_id" => @server.id }, @project)
+    assert_nil @transport.unavailable_reason({ "mcp_server_id" => 0 }, @project)
+  end
+
   def gone
     Connectors::Operation.new(key: "gone", name: "gone", description: nil, input_schema: nil, output_schema: nil,
                               base_effect: nil, drifted: false)

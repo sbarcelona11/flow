@@ -15,7 +15,7 @@ module MCP
     end
 
     def server(**attrs)
-      @project.mcp_servers.create!({ name: "Billing", url: MCP_URL, transport: :http }.merge(attrs))
+      @project.mcp_servers.create!({ name: "Billing", url: MCP_URL, transport: :http, origin: "web", reviewed_at: Time.current }.merge(attrs))
     end
 
     def rpc_method(request) = JSON.parse(request.body)["method"]
@@ -75,6 +75,18 @@ module MCP
         req.headers["X-Api-Key"] == "k-123" &&
           body.dig("params", "name") == "create_invoice" && body.dig("params", "arguments") == { "amount" => 5 }
       end
+    end
+
+    test "makes no request to a server waiting for review" do
+      stub_call
+      target = server(origin: "builder", reviewed_at: nil, enabled: false)
+
+      result = call(target, user: @user)
+
+      assert_not result.ok?
+      assert_not result.unknown?
+      assert_match(/waiting for review/, result.error)
+      assert_not_requested :post, MCP_URL
     end
 
     test "adds the run owner's OAuth token for a per-user server" do
