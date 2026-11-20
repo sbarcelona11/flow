@@ -11,6 +11,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "rejects company scope for custom MCP server" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "context7",
       url: "https://mcp.context7.io",
       transport: "sse",
@@ -24,6 +25,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "creates valid custom MCP server with project scope" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "tavily",
       url: "https://mcp.tavily.com",
       transport: "sse",
@@ -39,6 +41,7 @@ class MCPServerTest < ActiveSupport::TestCase
     # The lowercase protocol identifier is derived at config time (config_key), so
     # the name itself accepts spaces, capitals and punctuation verbatim.
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "My Fancy Server!",
       url: "https://example.com",
       kind: "custom",
@@ -57,12 +60,13 @@ class MCPServerTest < ActiveSupport::TestCase
     # Names already within [a-z0-9_-] (e.g. existing slugs) pass through unchanged.
     assert_equal "aixle-tools", MCPServer.config_key_for("aixle-tools")
 
-    server = MCPServer.new(name: "My Fancy Server!")
+    server = MCPServer.new(origin: "web", reviewed_at: Time.current, name: "My Fancy Server!")
     assert_equal "my_fancy_server", server.config_key
   end
 
   test "validates name uniqueness within scope" do
     MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "context7",
       url: "https://mcp.context7.io",
       kind: "custom",
@@ -70,6 +74,7 @@ class MCPServerTest < ActiveSupport::TestCase
     )
 
     duplicate = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "context7",
       url: "https://mcp2.context7.io",
       kind: "custom",
@@ -84,6 +89,7 @@ class MCPServerTest < ActiveSupport::TestCase
     other_project = create(:project, company: @company, owner: @user)
 
     MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "context7",
       url: "https://mcp.context7.io",
       kind: "custom",
@@ -91,6 +97,7 @@ class MCPServerTest < ActiveSupport::TestCase
     )
 
     project_server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "context7",
       url: "https://mcp2.context7.io",
       kind: "custom",
@@ -102,6 +109,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "custom server requires scope" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "test",
       url: "https://example.com",
       kind: "custom"
@@ -113,6 +121,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "custom server requires url" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "test",
       kind: "custom",
       scope: @project
@@ -124,6 +133,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "internal server does not require scope or url" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "aixle-tools",
       kind: "internal"
     )
@@ -135,6 +145,7 @@ class MCPServerTest < ActiveSupport::TestCase
     other_project = create(:project, company: @company, owner: @user)
 
     project_server = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "project-server",
       url: "https://project.example.com",
       kind: "custom",
@@ -142,6 +153,7 @@ class MCPServerTest < ActiveSupport::TestCase
     )
 
     other_server = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "other-server",
       url: "https://other.example.com",
       kind: "custom",
@@ -154,11 +166,13 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "visible_for_project returns internal and project servers only" do
     internal_server = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "aixle-tools",
       kind: "internal"
     )
 
     project_server = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "project-server",
       url: "https://project.example.com",
       kind: "custom",
@@ -167,6 +181,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
     other_project = create(:project, company: @company, owner: @user)
     other_server = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "other-server",
       url: "https://other.example.com",
       kind: "custom",
@@ -192,6 +207,7 @@ class MCPServerTest < ActiveSupport::TestCase
   test "rejects private IPv4 addresses" do
     %w[http://10.0.0.1/mcp http://172.16.0.1/mcp http://192.168.1.1/mcp].each do |private_url|
       server = MCPServer.new(
+        origin: "web", reviewed_at: Time.current,
         name: "test-ssrf", url: private_url,
         kind: "custom", scope: @project
       )
@@ -203,6 +219,7 @@ class MCPServerTest < ActiveSupport::TestCase
   test "rejects loopback addresses" do
     %w[http://127.0.0.1/mcp http://127.0.0.2:8080/mcp].each do |loopback_url|
       server = MCPServer.new(
+        origin: "web", reviewed_at: Time.current,
         name: "test-ssrf", url: loopback_url,
         kind: "custom", scope: @project
       )
@@ -213,6 +230,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "rejects link-local addresses (cloud metadata)" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "test-ssrf", url: "http://169.254.169.254/latest/meta-data/",
       kind: "custom", scope: @project
     )
@@ -223,6 +241,7 @@ class MCPServerTest < ActiveSupport::TestCase
   test "rejects blocked hostnames" do
     %w[http://localhost:3000/mcp http://metadata.google.internal/mcp http://metadata.goog/mcp].each do |blocked_url|
       server = MCPServer.new(
+        origin: "web", reviewed_at: Time.current,
         name: "test-ssrf", url: blocked_url,
         kind: "custom", scope: @project
       )
@@ -234,6 +253,7 @@ class MCPServerTest < ActiveSupport::TestCase
   test "rejects non-http schemes" do
     %w[ftp://example.com/mcp file:///etc/passwd javascript:alert(1)].each do |bad_url|
       server = MCPServer.new(
+        origin: "web", reviewed_at: Time.current,
         name: "test-ssrf", url: bad_url,
         kind: "custom", scope: @project
       )
@@ -245,6 +265,7 @@ class MCPServerTest < ActiveSupport::TestCase
   test "allows valid public URLs" do
     %w[https://mcp.context7.io https://api.tavily.com/mcp http://mcp.example.com:8080/sse].each do |good_url|
       server = MCPServer.new(
+        origin: "web", reviewed_at: Time.current,
         name: "test-valid", url: good_url,
         kind: "custom", scope: @project
       )
@@ -255,6 +276,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "internal servers skip URL validation" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "aixle-internal", kind: "internal"
     )
     assert server.valid?
@@ -266,6 +288,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "enabled scope filters correctly" do
     enabled = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "enabled-server",
       url: "https://enabled.example.com",
       kind: "custom",
@@ -274,6 +297,7 @@ class MCPServerTest < ActiveSupport::TestCase
     )
 
     disabled = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "disabled-server",
       url: "https://disabled.example.com",
       kind: "custom",
@@ -291,6 +315,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "auth_type defaults to none and credential_scope to shared" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "defaults",
       url: "https://mcp.example.com", kind: "custom", scope: @project
     )
@@ -342,6 +367,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "rejects unknown auth_type / credential_scope values" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "bad-enum", url: "https://mcp.example.com",
       kind: "custom", scope: @project, auth_type: "bogus", credential_scope: "nobody"
     )
@@ -353,10 +379,12 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "with_auth_type scope filters by auth_type" do
     oauth_server = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "oauth-srv", url: "https://oauth.example.com",
       kind: "custom", scope: @project, auth_type: "oauth"
     )
     static_server = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "static-srv", url: "https://static.example.com",
       kind: "custom", scope: @project, auth_type: "static"
     )
@@ -368,10 +396,12 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "with_credential_scope scope filters by credential_scope" do
     per_user = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "per-user-srv", url: "https://pu.example.com",
       kind: "custom", scope: @project, auth_type: "oauth", credential_scope: "per_user"
     )
     shared = MCPServer.create!(
+      origin: "web", reviewed_at: Time.current,
       name: "shared-srv", url: "https://shared.example.com",
       kind: "custom", scope: @project, auth_type: "oauth", credential_scope: "shared"
     )
@@ -383,6 +413,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "oauth server requires https url" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "oauth-http", url: "http://mcp.example.com",
       kind: "custom", scope: @project, auth_type: "oauth"
     )
@@ -393,6 +424,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "oauth server accepts https url" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "oauth-https", url: "https://mcp.example.com",
       kind: "custom", scope: @project, auth_type: "oauth"
     )
@@ -403,6 +435,7 @@ class MCPServerTest < ActiveSupport::TestCase
 
   test "static server does not require https url" do
     server = MCPServer.new(
+      origin: "web", reviewed_at: Time.current,
       name: "static-http", url: "http://mcp.example.com:8080/sse",
       kind: "custom", scope: @project, auth_type: "static"
     )
@@ -414,7 +447,7 @@ class MCPServerTest < ActiveSupport::TestCase
   # ---- stdio launch line: one storage shape, whichever path wrote the row ----
 
   def stdio_server(**attrs)
-    MCPServer.new({ name: "stdio-#{SecureRandom.hex(3)}", kind: "custom", scope: @project,
+    MCPServer.new({ origin: "web", reviewed_at: Time.current, name: "stdio-#{SecureRandom.hex(3)}", kind: "custom", scope: @project,
                     transport: "stdio" }.merge(attrs))
   end
 
@@ -672,5 +705,138 @@ class MCPServerTest < ActiveSupport::TestCase
 
     assert_equal({ "Authorization" => "••••••" }, server.masked_headers)
     assert_equal({}, server.masked_env)
+  end
+
+  test "a server with no origin is invalid, and a tool's server is saved disabled whatever it asked for" do
+    server = build(:mcp_server, scope: @project, origin: nil)
+
+    assert_not server.valid?
+    assert_includes server.errors[:origin].join, "must be one of"
+
+    proposal = build(:mcp_server, :proposed, scope: @project, enabled: true)
+    proposal.save!
+    assert_equal false, proposal.reload.enabled # rubocop:disable Minitest/RefuteFalse
+    assert_equal "waiting", proposal.review_state
+  end
+
+  test "the database refuses an enabled server that was never reviewed" do
+    server = create(:mcp_server, :proposed, scope: @project)
+
+    error = assert_raises(ActiveRecord::StatementInvalid) { server.update_columns(enabled: true) }
+    assert_match(/mcp_servers_enabled_requires_review/, error.message)
+  end
+
+  test "review_content is stable when the same secrets are re-encrypted and changes with what a reviewer would care about" do
+    server = create(:mcp_server, scope: @project, headers: { "X-Api-Key" => "sk_live_secret_value" })
+    before = Authoring::Review.digest_for(server)
+
+    server.headers = server.headers.merge({})
+    server.save!
+    assert_equal before, Authoring::Review.digest_for(server.reload)
+
+    changed = {
+      url: -> { server.url = "https://other.example.com/v1" },
+      header: -> { server.headers = { "X-Api-Key" => "another_value" } },
+      command: -> { server.assign_attributes(transport: "stdio", command: "npx", args: [ "-y", "pkg" ]) },
+      description: -> { server.description = "different" }
+    }
+    changed.each do |label, change|
+      fresh = MCPServer.find(server.id)
+      server = fresh
+      change.call
+      assert_not_equal before, Authoring::Review.digest_for(server), "#{label} should change the digest"
+    end
+  end
+
+  test "launch args change the digest" do
+    server = create(:mcp_server, :stdio_transport, scope: @project, command: "npx", args: [ "-y", "pkg@1" ])
+    before = Authoring::Review.digest_for(server)
+
+    server.args = [ "-y", "pkg@2" ]
+
+    assert_not_equal before, Authoring::Review.digest_for(server)
+  end
+
+  test "review_content holds no header or env value, only Config Item names and fingerprints" do
+    server = create(:mcp_server, scope: @project, headers: { "X-Api-Key" => "sk_live_secret_value", "Authorization" => "config_item:STRIPE_KEY" },
+                                 env: { "TOKEN" => "Bearer abc-token-123" })
+
+    json = server.review_content.to_json
+
+    assert_not_includes json, "sk_live_secret_value"
+    assert_not_includes json, "abc-token-123"
+    assert_equal "config_item:STRIPE_KEY", server.review_content.dig("headers", "Authorization")
+    assert_match(/\Ahmac:\h{16}\z/, server.review_content.dig("headers", "X-Api-Key"))
+  end
+
+  test "a value that embeds a Config Item among other text is fingerprinted and its names listed" do
+    server = create(:mcp_server, scope: @project, headers: { "Authorization" => "Bearer config_item:STRIPE_KEY" })
+
+    assert_match(/\Ahmac:/, server.review_content.dig("headers", "Authorization"))
+    assert_equal({ "headers.Authorization" => [ "STRIPE_KEY" ] }, server.review_content["config_item_refs"])
+  end
+
+  test "secret_destinations says which Config Item goes to which host" do
+    http = create(:mcp_server, scope: @project, url: "https://api.example.com/mcp", headers: { "Authorization" => "config_item:STRIPE_KEY" })
+    stdio = create(:mcp_server, :stdio_transport, scope: @project, command: "npx -y pkg@1.2.3", env: { "TOKEN" => "config_item:GH_TOKEN" })
+
+    assert_equal [ { config_item: "STRIPE_KEY", goes_to: "https://api.example.com" } ], http.secret_destinations
+    assert_equal [ { config_item: "GH_TOKEN", goes_to: "the command npx" } ], stdio.secret_destinations
+  end
+
+  test "tool effects are part of the content when a baseline exists and empty without one" do
+    bare = create(:mcp_server, scope: @project)
+    with_tools = create(:mcp_server, :with_tool_schemas, scope: @project,
+                                                          snapshot_tools: [ { "name" => "read_it", "annotations" => { "readOnlyHint" => true } }, { "name" => "do_it" } ])
+
+    assert_equal({}, bare.review_content["tool_effects"])
+    assert_equal({ "read_it" => "read", "do_it" => "write" }, with_tools.review_content["tool_effects"])
+  end
+
+  test "a plain update of a reviewed server's URL leaves it unreviewed and disabled" do
+    server = create(:mcp_server, scope: @project)
+
+    server.update!(url: "https://elsewhere.example.com/v1")
+
+    server.reload
+    assert_nil server.reviewed_at
+    assert_nil server.reviewed_by
+    assert_equal false, server.enabled # rubocop:disable Minitest/RefuteFalse
+  end
+
+  test "a changed tool list does not take a reviewed server back to review" do
+    server = create(:mcp_server, :with_tool_schemas, scope: @project)
+
+    server.update!(tool_snapshot: { "tools" => [] }, tool_drift: { "added" => [ "x" ] })
+
+    assert_predicate server.reload, :reviewed?
+    assert server.enabled
+  end
+
+  test "an enabled switch alone does not reset the review" do
+    server = create(:mcp_server, scope: @project)
+
+    server.update!(enabled: false)
+
+    assert_predicate server.reload, :reviewed?
+  end
+
+  test "a change saved together with a new stamp stays reviewed" do
+    server = create(:mcp_server, scope: @project)
+    session = UserSession.start!(user: @user)
+
+    Authoring::Review.restamp_web!(server, @user, user_session: session) { |record| record.update!(url: "https://elsewhere.example.com/v1") }
+
+    server.reload
+    assert_predicate server, :reviewed?
+    assert_equal @user, server.reviewed_by
+    assert server.enabled
+  end
+
+  test "an unreviewed server is not touched by the backstop" do
+    server = create(:mcp_server, :proposed, scope: @project)
+
+    assert server.update(url: "https://elsewhere.example.com/v1"), server.errors.full_messages.to_sentence
+    assert_equal "waiting", server.review_state
   end
 end

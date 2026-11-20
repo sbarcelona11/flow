@@ -27,6 +27,7 @@ class MCPServer < ApplicationRecord
   include TenantColumns
   include Versioned
   include Archivable
+  include Authored
 
   # Header and env values carry the server's own credentials. They are encrypted
   # at rest, and they belong to the destination they were entered for: when the
@@ -40,6 +41,9 @@ class MCPServer < ApplicationRecord
   # and clears what is left.
   SECRET_FIELDS = %i[headers env].freeze
   CONFIG_ITEM_REFERENCE = /config_item:(\w+)/
+  WHOLE_CONFIG_ITEM_REFERENCE = /\A#{CONFIG_ITEM_REFERENCE}\z/
+  REVIEW_RESET_FIELDS = %w[name description kind transport url command args auth_type credential_scope
+                           connector_name connector_version encrypted_headers encrypted_env headers env].freeze
 
   encryption_key :config_items_key
   encrypted_column :encrypted_headers, :encrypted_env
@@ -82,6 +86,7 @@ class MCPServer < ApplicationRecord
   # happens to need it — one representation in the database is what stops the two
   # halves of the system from disagreeing about where the arguments live.
   before_validation :split_command_line, if: -> { transport_stdio? && command_changed? }
+  before_validation :drop_stale_review, on: :update
 
   # Validations
   validates :name, presence: true
@@ -163,6 +168,31 @@ class MCPServer < ApplicationRecord
   # Names of the config items this server's header and env values reference.
   def config_item_refs
     (headers.values + env.values).flat_map { |value| value.to_s.scan(CONFIG_ITEM_REFERENCE).flatten }.uniq.sort
+  end
+
+  # What a reviewer approves, and what the digest covers. A header or env value never appears: a reference to a Config
+  # Item keeps its name, anything else is the keyed fingerprint version snapshots use, so the digest of an audit row
+  # cannot be brute-forced back into a token.
+  def review_content
+    embedded = {}
+    secrets = SECRET_FIELDS.to_h do |field|
+      map = public_send(field).sort.to_h do |key, value|
+        value = value.to_s
+        names = value.scan(CONFIG_ITEM_REFERENCE).flatten
+        embedded["#{field}.#{key}"] = names.sort if names.any? && !value.match?(WHOLE_CONFIG_ITEM_REFERENCE)
+        [ key, names.any? && value.match?(WHOLE_CONFIG_ITEM_REFERENCE) ? "config_item:#{names.first}" : fingerprint(field, key, value) ]
+      end
+      [ field.to_s, map ]
+    end
+    { "name" => name, "description" => description, "kind" => kind.to_s, "transport" => transport.to_s, "url" => url,
+      "command" => command, "launch_args" => launch_args, "auth_type" => auth_type.to_s,
+      "credential_scope" => credential_scope.to_s, "connector_name" => connector_name,
+      "connector_version" => connector_version, "config_item_refs" => embedded, "tool_effects" => tool_effects }.merge(secrets)
+  end
+
+  def secret_destinations
+    destination = transport_stdio? ? "the command #{command_executable}" : self.class.origin_of(url)
+    config_item_refs.map { |item| { config_item: item, goes_to: destination } }
   end
 
   def self.purge_plaintext_secrets!
@@ -297,6 +327,30 @@ class MCPServer < ApplicationRecord
   end
 
   private
+
+  def fingerprint(field, key, value)
+    Versions::Snapshots::MCPServer.fingerprint(self, field.to_s, key, value)
+  end
+
+  def tool_effects
+    return {} unless tool_baseline?
+
+    Array(tool_snapshot["tools"]).to_h { |tool| [ tool["name"], Actions::Effect.base_for_annotations(tool["annotations"]) ] }
+  end
+
+  # Fails closed: whatever code path changes what a reviewer approved (a revert, a connector update, a tool) leaves the
+  # row unreviewed, unless the same save stamps it again (a person's web edit). A changed tool list is not a trigger:
+  # drift has its own person-gated baseline. The encrypted columns change on every save, so they only make us look;
+  # the comparison is of content, not of ciphertext.
+  def drop_stale_review
+    return if attribute_in_database(:reviewed_at).blank? || will_save_change_to_reviewed_at?
+    return unless REVIEW_RESET_FIELDS.any? { |field| attribute_changed?(field) }
+
+    approved = self.class.unscoped.find_by(id: id)
+    return if approved.nil? || approved.review_content.except("tool_effects") == review_content.except("tool_effects")
+
+    assign_attributes(reviewed_at: nil, reviewed_by: nil, enabled: false)
+  end
 
   def secret_map(field)
     @secret_maps ||= {}

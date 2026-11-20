@@ -35,6 +35,31 @@ class MCPServerResource < ApplicationResource
     server.masked_env
   end
 
+  typelize %w[web builder mcp]
+  attribute :origin do |server|
+    server.origin
+  end
+
+  typelize %w[reviewed waiting rejected]
+  attribute :review_state do |server|
+    server.review_state
+  end
+
+  typelize "string | null"
+  attribute :created_by_name do |server|
+    server.created_by&.name
+  end
+
+  typelize "number | null"
+  attribute :origin_session_id do |server|
+    server.origin_session_id
+  end
+
+  typelize "string | null"
+  attribute :reviewed_at do |server|
+    server.reviewed_at&.iso8601
+  end
+
   typelize :boolean
   attribute :internal do |server|
     server.internal?

@@ -317,4 +317,97 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     Authoring::Review.archive!(connector, user_session: @user_session, project: @project)
     assert_raises(Authoring::Review::Archived) { Authoring::Review.archive!(connector, user_session: @user_session, project: @project) }
   end
+
+  test "digest_for an MCP server comes from its review content" do
+    server = create(:mcp_server, scope: @project, headers: { "X-Key" => "sk_live_value" })
+
+    assert_equal Digest::SHA256.hexdigest(server.review_content.sort.to_h.to_json), Authoring::Review.digest_for(server)
+    assert_equal Authoring::Review.digest_for(server), Authoring::Review.digest_for(MCPServer.find(server.id))
+  end
+
+  test "an internal MCP server can't be approved or rejected" do
+    internal = create(:mcp_server, :internal)
+
+    assert_raises(Authoring::Review::WrongProject) { approve(internal) }
+    assert_raises(Authoring::Review::WrongProject) { reject(internal) }
+  end
+
+  test "a proposed MCP server is approved and rejected like a connector, and rejecting archives it" do
+    server = propose(:mcp_server, scope: @project)
+    approve(server)
+    assert server.reload.enabled
+
+    other = propose(:mcp_server, scope: @project)
+    reject(other)
+    assert_predicate other.reload, :archived?
+    assert_predicate other, :rejected?
+  end
+
+  test "resubmit! sends an approved row back to waiting, keeps the creator and audits it as resubmitted" do
+    server = propose(:mcp_server, scope: @project)
+    approve(server)
+    tool_user = create(:user, company: @company)
+
+    assert_difference -> { Audit.where(action: "authoring.proposed").count }, 1 do
+      Authoring::Review.resubmit!(server, user: tool_user, origin: "mcp", session: Struct.new(:id).new(7)) { |record| record.url = "https://new.example.com/v1" }
+    end
+
+    server.reload
+    assert_equal "https://new.example.com/v1", server.url
+    assert_equal "waiting", server.review_state
+    assert_equal false, server.enabled # rubocop:disable Minitest/RefuteFalse
+    assert_equal @user, server.created_by
+    assert_equal "mcp", server.origin
+    assert_equal 7, server.origin_session_id
+    audit = Audit.where(action: "authoring.proposed").last
+    assert audit.audited_changes["resubmitted"]
+    assert_equal tool_user, audit.user
+  end
+
+  test "resubmit! refuses a web origin, a new, an archived and a rejected record" do
+    server = propose(:mcp_server, scope: @project)
+    approve(server)
+
+    assert_raises(ArgumentError) { Authoring::Review.resubmit!(server, user: @user, origin: "web") }
+    assert_raises(ArgumentError) { Authoring::Review.resubmit!(build(:mcp_server, scope: @project), user: @user, origin: "mcp") }
+    server.update!(archived_at: Time.current)
+    assert_raises(Authoring::Review::Archived) { Authoring::Review.resubmit!(server, user: @user, origin: "mcp") }
+    rejected = propose(:mcp_server, scope: @project)
+    reject(rejected)
+    rejected.update_columns(archived_at: nil)
+    assert_raises(Authoring::Review::Rejected) { Authoring::Review.resubmit!(rejected, user: @user, origin: "mcp") }
+  end
+
+  test "restamp_web! keeps the row reviewed by the editor and audits an edit" do
+    server = create(:mcp_server, scope: @project)
+    editor = create(:user, company: @company)
+    session = UserSession.start!(user: editor)
+
+    assert_difference -> { Audit.where(action: "authoring.approved").count }, 1 do
+      Authoring::Review.restamp_web!(server, editor, user_session: session) { |record| record.update!(url: "https://new.example.com/v1") }
+    end
+
+    server.reload
+    assert_equal editor, server.reviewed_by
+    assert_equal "web", server.origin
+    audit = Audit.where(action: "authoring.approved").last
+    assert audit.audited_changes["edited"]
+    assert_equal Authoring::Review.digest_for(server), audit.audited_changes["digest"]
+  end
+
+  test "restamp_web! refuses an impersonated or dead session, a rejected row, an unreviewed row and a missing block" do
+    server = create(:mcp_server, scope: @project)
+    save = ->(record) { record.save! }
+
+    impersonated = UserSession.start!(user: @user, impersonator: create(:user, :admin, company: @company))
+    assert_raises(Authoring::Review::ImpersonationRefused) { Authoring::Review.restamp_web!(server, @user, user_session: impersonated, &save) }
+    @user_session.destroy
+    assert_raises(ArgumentError) { Authoring::Review.restamp_web!(server, @user, user_session: @user_session, &save) }
+
+    live = UserSession.start!(user: @user)
+    assert_raises(ArgumentError) { Authoring::Review.restamp_web!(server, @user, user_session: live) }
+    assert_raises(ArgumentError) { Authoring::Review.restamp_web!(create(:mcp_server, :proposed, scope: @project), @user, user_session: live, &save) }
+    server.update_columns(rejected_at: Time.current, enabled: false, reviewed_at: nil)
+    assert_raises(Authoring::Review::Rejected) { Authoring::Review.restamp_web!(server, @user, user_session: live, &save) }
+  end
 end

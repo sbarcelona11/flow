@@ -49,6 +49,8 @@ module Authoring
       # What a reviewer saw: the content columns only, so the review state, enabled flag and
       # timestamps never change it. approve! takes it back as expected_digests.
       def digest_for(record)
+        return Digest::SHA256.hexdigest(canonical(record.review_content).to_json) if record.respond_to?(:review_content)
+
         columns = CONTENT_COLUMNS.fetch(record.class.name)
         Digest::SHA256.hexdigest(canonical(record.attributes.slice(*columns)).to_json)
       end
@@ -115,6 +117,44 @@ module Authoring
         transaction do
           record.save!
           audit!(record, :proposed, user, nil)
+        end
+        record
+      end
+
+      # A tool changed a row a person had approved: it goes back to waiting, disabled, whoever approved it before. The
+      # block assigns the change; nothing is saved outside the transaction that audits it.
+      def resubmit!(record, user:, origin:, session: nil)
+        raise ArgumentError, "a resubmission comes from a tool: #{TOOL_ORIGINS.join(' or ')}" unless TOOL_ORIGINS.include?(origin)
+        raise ArgumentError, "only a saved record can be resubmitted" unless record.persisted?
+        raise Archived, "#{describe(record)} is archived" if record.respond_to?(:archived?) && record.archived?
+        raise Rejected, "#{describe(record)} was rejected" if record.rejected?
+
+        person!(user)
+        transaction do
+          yield record if block_given?
+          record.assign_attributes(origin: origin, origin_session_id: session&.id, enabled: false, reviewed_by: nil, reviewed_at: nil)
+          record.save!
+          audit!(record, :proposed, user, nil, "resubmitted" => true)
+        end
+        record
+      end
+
+      # A person changed a reviewed row on the web: they saw what they saved, so the row stays reviewed, by them. The
+      # block assigns the change and saves; the stamp is assigned first so the same save keeps the row reviewed.
+      def restamp_web!(record, user, user_session:)
+        raise ArgumentError, "restamping saves through the block" unless block_given?
+
+        person!(user)
+        live_session!(user_session)
+        raise ArgumentError, "the session belongs to someone else" unless user_session.user_id == user.id
+        raise ArgumentError, "only a saved record can be restamped" unless record.persisted?
+        raise Rejected, "#{describe(record)} was rejected" if record.rejected?
+        raise ArgumentError, "#{describe(record)} was never reviewed, so an edit can't approve it" unless record.reviewed?
+
+        transaction do
+          record.assign_attributes(reviewed_by: user, reviewed_at: Time.current)
+          yield record
+          audit!(record, :approved, user, user_session, "edited" => true)
         end
         record
       end
@@ -224,11 +264,12 @@ module Authoring
         owner.scope
       end
 
-      def audit!(record, event, user, user_session)
+      def audit!(record, event, user, user_session, extra = {})
         impersonator = user_session&.impersonator
         changes = { "type" => record.class.name, "origin" => record.origin, "session_id" => record.origin_session_id,
                     "status" => record.review_state, "digest" => digest_for(record) }
         changes["impersonator_id"] = impersonator.id if impersonator
+        changes.merge!(extra)
         Audit.create!(
           auditable: record, associated: project_of(record), user: user, username: user.email,
           action: AUDIT_ACTIONS.fetch(event), audited_changes: changes, remote_address: user_session&.ip_address,

@@ -8,6 +8,8 @@ FactoryBot.define do
     url { "https://mcp.example.com/v1" }
     description { "Test MCP server" }
     enabled { true }
+    origin { "web" }
+    reviewed_at { Time.current }
 
     # Custom servers are Project-scoped only.
     scope factory: %i[project standalone]
@@ -33,6 +35,12 @@ FactoryBot.define do
 
     trait :disabled do
       enabled { false }
+    end
+
+    trait :proposed do
+      origin { "builder" }
+      enabled { false }
+      reviewed_at { nil }
     end
 
     # A baseline as MCP::ToolListProbe stores it, schemas and annotations included.
