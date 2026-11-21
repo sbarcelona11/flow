@@ -2,6 +2,8 @@
 
 module PersonalTools
   class DeleteConfigItem < Base
+    include ConfigItemGuard
+
     tool do
       display_name "Delete Config Item"
       description "Delete a project config item."
@@ -16,6 +18,8 @@ module PersonalTools
       authorize!(project, :destroy?, policy: Web::Company::Projects::ConfigItemsPolicy, project: project)
       item = project.config_items.find_by(id: params[:config_item_id])
       return error("Config item not found in this project") unless item
+      refusal = approved_server_refusal(project, item.name)
+      return error(refusal) if refusal
 
       name = item.name
       item.destroy

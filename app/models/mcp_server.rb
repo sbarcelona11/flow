@@ -213,6 +213,11 @@ class MCPServer < ApplicationRecord
     config_item_refs.map { |item| { config_item: item, goes_to: destination } }
   end
 
+  # Approved servers of the project that resolve Config Item `name` when they launch or are called.
+  def self.approved_using_config_item(project, name)
+    for_project(project).unarchived.where.not(reviewed_at: nil).select { |server| server.config_item_refs.include?(name.to_s) }
+  end
+
   def self.purge_plaintext_secrets!
     purged = 0
     find_each do |server|

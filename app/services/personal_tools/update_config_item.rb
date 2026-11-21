@@ -2,6 +2,8 @@
 
 module PersonalTools
   class UpdateConfigItem < Base
+    include ConfigItemGuard
+
     tool do
       display_name "Update Config Item"
       description "Update a project config item's value or description."
@@ -18,6 +20,8 @@ module PersonalTools
       authorize!(project, :update?, policy: Web::Company::Projects::ConfigItemsPolicy, project: project)
       item = project.config_items.find_by(id: params[:config_item_id])
       return error("Config item not found in this project") unless item
+      refusal = approved_server_refusal(project, item.name)
+      return error(refusal) if refusal
 
       attrs = {}
       attrs[:value] = params[:value] if params.key?(:value)

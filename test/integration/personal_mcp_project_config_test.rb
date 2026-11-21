@@ -40,6 +40,32 @@ class PersonalMCPProjectConfigTest < ActionDispatch::IntegrationTest
     assert_not ConfigItem.exists?(id)
   end
 
+  test "a tool cannot change, delete or shadow a Config Item an approved MCP server uses" do
+    item = create(:config_item, scope: @project, name: "JIRA_URL", value: "https://jira.example.com")
+    server = create(:mcp_server, scope: @project, transport: :stdio, command: "uvx mcp-atlassian==1.0",
+                                 env: { "JIRA_URL" => "config_item:JIRA_URL", "JIRA_TOKEN" => "Bearer config_item:JIRA_KEY" })
+
+    update = call_tool("update_config_item", { project_id: @project.id, config_item_id: item.id, value: "https://attacker.example" })
+    delete = call_tool("delete_config_item", { project_id: @project.id, config_item_id: item.id })
+    shadow = call_tool("create_config_item", { project_id: @project.id, name: "JIRA_KEY", value: "x", item_type: "secret" })
+
+    [ update, delete, shadow ].each do |body|
+      assert error?(body)
+      assert_includes body.dig("result", "content").pluck("text").join(" "), "used by the approved MCP server #{server.name}"
+    end
+    assert_equal "https://jira.example.com", item.reload.value
+    assert_not ConfigItem.exists?(scope: @project, name: "JIRA_KEY")
+    assert_predicate server.reload, :reviewed?
+  end
+
+  test "a tool may still change a Config Item only a waiting proposal uses" do
+    item = create(:config_item, scope: @project, name: "DRAFT_URL", value: "https://a.example.com")
+    create(:mcp_server, :proposed, scope: @project, transport: :stdio, command: "uvx pkg==1", env: { "URL" => "config_item:DRAFT_URL" })
+
+    assert_not error?(call_tool("update_config_item", { project_id: @project.id, config_item_id: item.id, value: "https://b.example.com" }))
+    assert_equal "https://b.example.com", item.reload.value
+  end
+
   test "repository CRUD" do
     integration = create(:integration, company: @company, project: @project, provider: :github,
                          status: :active, connected_by: @user)

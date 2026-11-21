@@ -133,6 +133,7 @@ module Templates
       @package.variables.each do |variable|
         next if reuse?("config_items", variable["name"])
 
+        refuse_filling_approved_reference!(variable["name"])
         @ids["config_items"][variable["name"]] = @project.config_items.create!(
           name: variable["name"], item_type: "variable", value: substitute(variable["value"]),
           description: variable["description"]
@@ -142,10 +143,19 @@ module Templates
         next if reuse?("config_items", secret["name"])
         next if @secrets[secret["name"]].blank?
 
+        refuse_filling_approved_reference!(secret["name"])
         @ids["config_items"][secret["name"]] = @project.config_items.create!(
           name: secret["name"], item_type: "secret", value: @secrets[secret["name"]], description: secret["description"]
         ).id
       end
+    end
+
+    # A new item an approved server already names would change what that server sends, so a tool may not create it.
+    def refuse_filling_approved_reference!(name)
+      return unless @proposal && MCPServer.approved_using_config_item(@project, name).any?
+
+      raise SecretWritten, "#{Authoring::ToolText.line(name, max: 60)} is used by an approved MCP server of this project; " \
+                           "ask the user to add it in Config Items."
     end
 
     # ---- board ------------------------------------------------------------

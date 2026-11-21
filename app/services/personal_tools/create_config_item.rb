@@ -2,6 +2,8 @@
 
 module PersonalTools
   class CreateConfigItem < Base
+    include ConfigItemGuard
+
     tool do
       display_name "Create Config Item"
       description "Create a project config item. item_type 'secret' stores the value encrypted; 'variable' is plain."
@@ -17,6 +19,8 @@ module PersonalTools
     def execute
       project = find_project!
       authorize!(project, :create?, policy: Web::Company::Projects::ConfigItemsPolicy, project: project)
+      refusal = approved_server_refusal(project, params[:name])
+      return error(refusal) if refusal
       item = ConfigItem.create!(scope: project, name: params[:name], value: params[:value],
                                 item_type: params[:item_type].presence || "variable", description: params[:description])
       success(id: item.id, name: item.name, item_type: item.item_type)

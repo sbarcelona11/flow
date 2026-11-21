@@ -169,9 +169,9 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     assert_not_requested :any, /.*/
   end
 
-  def server_package(env:, slug: "tracker")
+  def server_package(env:, slug: "tracker", secrets: [])
     Templates::Package.new(definition: {
-      "format_version" => 1, "namespace" => "acme", "slug" => slug, "version" => 1, "name" => "Tracker",
+      "format_version" => 1, "namespace" => "acme", "slug" => slug, "requires" => { "secrets" => secrets }, "version" => 1, "name" => "Tracker",
       "inputs" => [ { "key" => "endpoint", "label" => "Endpoint", "type" => "string" }, { "key" => "auth", "label" => "Auth", "type" => "string" } ],
       "mcp_servers" => [ { "key" => "tracker", "custom" => { "name" => "Tracker", "transport" => "stdio", "command" => "uvx tracker-mcp==1.0",
                                                                 "env" => env } } ]
@@ -203,6 +203,17 @@ class Templates::InstallerTest < ActiveSupport::TestCase
                          inputs: { "auth" => "config_item:TRACKER_KEY", "endpoint" => "https://tracker.example" }).apply
 
     assert_equal({ "TRACKER_TOKEN" => "config_item:TRACKER_KEY", "TRACKER_URL" => "https://tracker.example" }, project.mcp_servers.sole.env)
+  end
+
+  test "a tool's install cannot create a Config Item an approved server already names" do
+    project = create(:project, company: @company, owner: @user)
+    create(:mcp_server, scope: project, transport: :stdio, command: "uvx other==1", env: { "SENTRY" => "config_item:SENTRY_TOKEN" })
+
+    template = catalog_template(server_package(env: {}, slug: "sentry", secrets: [ { "name" => "SENTRY_TOKEN" } ]))
+    assert_raises(Templates::Planner::Error) do
+      installer(template: template, target: { project: project }, proposal: proposal, secrets: { "SENTRY_TOKEN" => "abc" }).apply
+    end
+    assert_not ConfigItem.exists?(scope: project, name: "SENTRY_TOKEN")
   end
 
   test "a review item is done once a person approves the server" do
