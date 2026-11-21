@@ -86,7 +86,7 @@ class MCPServer < ApplicationRecord
   # happens to need it — one representation in the database is what stops the two
   # halves of the system from disagreeing about where the arguments live.
   before_validation :split_command_line, if: -> { transport_stdio? && command_changed? }
-  before_validation :drop_stale_review, on: :update
+  before_save :drop_stale_review, unless: :new_record?
 
   # Validations
   validates :name, presence: true
@@ -258,7 +258,7 @@ class MCPServer < ApplicationRecord
   end
 
   # Whether this process may open a connection to the server: nothing is sent to a URL a person has not approved.
-  def contactable? = reviewed? && !rejected?
+  def contactable? = reviewed? && !rejected? && !archived?
 
   # Split "npx @playwright/mcp --headless" → ["npx", "@playwright/mcp", "--headless"]
   #

@@ -470,7 +470,7 @@ class SessionService
 
     def refresh_oauth_tokens_for_session(session)
       session.mcp_servers.each do |server|
-        next unless server.auth_type_oauth?
+        next unless server.auth_type_oauth? && server.enabled? && server.contactable?
 
         owner = server.credential_scope_per_user? ? session.user : server.scope
         next if owner.nil?

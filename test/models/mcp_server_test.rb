@@ -823,6 +823,25 @@ class MCPServerTest < ActiveSupport::TestCase
     assert_equal({ "read_it" => "read", "do_it" => "write" }, with_tools.review_content["tool_effects"])
   end
 
+  test "a save that skips validation still drops the approval of changed content" do
+    server = create(:mcp_server, scope: @project)
+
+    server.url = "https://elsewhere.example.com/v1"
+    server.save!(validate: false)
+
+    server.reload
+    assert_equal [ nil, false ], [ server.reviewed_at, server.enabled ]
+  end
+
+  test "an archived server is not contactable, even if it was approved" do
+    server = create(:mcp_server, scope: @project)
+    assert_predicate server, :contactable?
+
+    server.update_columns(archived_at: Time.current)
+
+    assert_not_predicate server, :contactable?
+  end
+
   test "a plain update of a reviewed server's URL leaves it unreviewed and disabled" do
     server = create(:mcp_server, scope: @project)
 

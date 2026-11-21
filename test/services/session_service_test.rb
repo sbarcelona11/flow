@@ -814,6 +814,21 @@ class SessionServiceTest < ActiveSupport::TestCase
     SessionService.send(:preflight_oauth!, @user, [ server.id ])
   end
 
+  test "session start refreshes no token for a server that went back to review after the session was created" do
+    server = create(:mcp_server, :custom, scope: @project, transport: :sse, auth_type: :oauth, credential_scope: :per_user)
+    client = OauthClient.create!(issuer: "https://provider.test5", authorization_endpoint: "https://provider.test5/a",
+                                 token_endpoint: "https://provider.test5/t", client_id: "c5", source: "static")
+    OauthCredential.create!(owner: @user, oauth_client: client, mcp_server: server, provider: "mcp:w", status: :active,
+                            access_token: "tok", expires_at: 30.minutes.from_now, refresh_token: "rt-w")
+    session = create(:terminal_session, user: @user, project: @project)
+    session.mcp_servers = [ server ]
+    server.update_columns(reviewed_at: nil, enabled: false)
+
+    Oauth::TokenService.expects(:refresh_if_expiring_soon).never
+
+    SessionService.send(:refresh_oauth_tokens_for_session, session.reload)
+  end
+
   test "preflight_oauth! does not refresh a token with more than PRE_START_SKEW remaining" do
     server = create(:mcp_server, :custom, scope: @project, transport: :sse,
                     auth_type: :oauth, credential_scope: :per_user)
