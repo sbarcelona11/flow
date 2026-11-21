@@ -135,7 +135,7 @@ Not built, and not needed to add a transport:
 - **Generator docs stub.** The generator creates no documentation stub.
 - **Blocks in `Actions::Catalog`.** Blocks are served by `GET /api/v1/projects/:project_id/blocks`, not as catalog targets.
 - **A `type_mismatch` fix suggestion.** The issue carries none.
-- **Review of MCP servers that tools create** (P5b). Connectors, operations and modules wait for review (`docs/architecture/workflows.md`, "Authoring"), but `create_mcp_server`, `install_connector` and the tool `install_template` still create enabled servers.
+- **MCP servers that tools create wait for review** (P5b, shipped). `install_connector` and the tool `install_template` create a disabled, waiting server; the transport lists only enabled, reviewed, unarchived servers and `MCP::ToolCaller` refuses an unreviewed one. See `docs/architecture/workflows.md`, "MCP server review (P5b)". Still open: a connector update is not previewed or digest-checked before it is stamped as the person's approval (I2).
 - **Binding a block to its connector by id.** `uses.connection` is a name; binding by id is planned for P6.
 - **Template export of workflows with blocks or REST actions.** Refused today; planned for P6, together with composite blocks (the export drops `composite` and the installer ignores it).
 - **Block `default` / `const` prefill.** A new step from a block starts with empty arguments.

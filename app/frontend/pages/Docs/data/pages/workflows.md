@@ -321,8 +321,14 @@ and every check runs on **Save** as for any other step.
 - Secrets are sent only to the host you saw in the review. A saved credential typed into an argument is warned
   about (an assistant is refused outright for known key formats), but a secret under an innocuous name is not
   detected: keep secrets in Secrets & Variables and reference them.
-- The Aixle Builder can still add and enable **MCP servers** without a review. Check **Connectors → MCP servers**
-  after a Builder session until MCP servers wait for review too.
+- **MCP servers wait for review too.** A server the Builder adds under **Connectors → MCP servers** is disabled and
+  shows **Waiting for review**; nothing connects to it until you approve it. The drawer shows the address or command
+  line, where each secret goes, every value the assistant typed into a header or variable, and who proposed it.
+  **Approve and enable** loads its tools; if the server changed while you read, you are asked to look again. Moving a
+  project to another company sends its approved MCP servers, REST services and blocks back to review, and an assistant
+  cannot change a secret or variable that an approved MCP server uses (ask it to tell you, and change it under
+  **Config Items**). Servers your assistants added before this review existed stay approved and are marked as such.
+  Anyone with write access to the project can approve, including the person whose assistant proposed it.
 - Changing the address or the secret of an approved connector by hand does not ask you to confirm again.
 
 ## Budget caps

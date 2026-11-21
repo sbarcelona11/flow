@@ -897,23 +897,81 @@ The limits reuse the web controllers' counters, so a person's tries and their ag
 - **Errors and scope.** Tool schemas are strict (unknown keys are refused by name), the tools return "not found"
   when the flag is off, and a refused or proposed result tells the user where to review it.
 
+##### MCP server review (P5b)
+
+An MCP server that the Aixle Builder or a personal token creates is **proposed, never enabled**. `create_mcp_server`,
+`install_connector` and the tool `install_template` (and a cross-project `duplicate_workflow`) go through
+`Authoring::Review.propose!`/`admit!`: the server is saved disabled with `reviewed_at` empty, and an `authoring.proposed`
+audit row is written. `update_mcp_server` can only switch a server off; any content change (URL, command, args,
+headers, env, transport, auth type, connector) goes through `resubmit!` and puts an approved server back to waiting.
+
+- **Columns** (`mcp_servers`): `origin` (`web`, `builder` or `mcp`; no default, so every creation site must declare its
+  door), `created_by_id`, `origin_session_id`, `reviewed_by_id`, `reviewed_at`, `rejected_by_id`, `rejected_at`. A
+  database check refuses an enabled row without `reviewed_at`. The migration backfills existing rows as reviewed.
+- **Backstop.** `MCPServer#drop_stale_review` (a `before_save` on update) clears `reviewed_at`/`reviewed_by_id` and
+  disables the row whenever a field in `REVIEW_RESET_FIELDS` changes, so a path that forgot to resubmit still fails
+  closed. A person's web edit of an approved server re-stamps it through the reviewer token
+  (`WebReviewer#restamp!`; `restamp_web!` is private and the guard test `authoring_review_callers_test` scans for callers).
+- **Nothing contacts or targets a waiting server.** `contactable?` (reviewed, not rejected, not archived) gates
+  `ToolListProbe`, `MCP::ToolCaller`, Refresh tools, OAuth connect and callback, the drift scan, `ProbeServersJob`, the
+  OAuth token refresh at session start, the connector transport and the session's MCP config.
+- **What the reviewer sees** (the drawer on **Connectors → MCP servers**, `review_payload`): the transport and the full
+  address or command line, each secret and where it goes (`config_item:NAME → host`), every literal header or env value
+  (`review_literals`: shown, labelled "written by the agent", when an agent wrote it; hidden when a person typed it, the key
+  is credential-named or the value looks like a credential), the baseline tools if any, and who proposed it and from which
+  session. The approve button posts the digest of `review_content` (which includes `origin` and `literals`; secret values
+  only as keyed HMACs); a changed server answers 409 and must be looked at again.
+- **Approve** needs a live, own, non-impersonated web session and project write (`AuthoringReviewPolicy`), takes the
+  row lock, compares the digest, and refuses archived, rejected and already-reviewed rows. After the commit an `http` or
+  `sse` server is contacted once to **load its tools** (a 401 switches it to OAuth and re-stamps the approval); a `stdio`
+  server is not launched. A failed probe leaves the server approved with no tools; Refresh tools loads them later.
+  **Reject** archives, disables and audits it, and frees the name.
+- **Moving a project** (`ProjectMove::Mover#send_back_to_review!`) sends every approved MCP server, REST connector,
+  operation and block back to waiting (and disabled), with one `authoring.proposed` audit row (`reason: project_moved`)
+  per row; the move preflight lists the counts. The same change makes `fk_api_connectors_project_company` and
+  `fk_module_definitions_project_company` deferrable, which fixes a crash that stopped any project with a REST connector
+  or module from being moved.
+- **Config Item guard.** `PersonalTools::ConfigItemGuard` refuses a tool's `create_config_item`, `update_config_item`
+  and `delete_config_item` for a name that an approved, unarchived MCP server of the project references (and an
+  `install_template` may not create such an item), because the value decides where the secret is sent at launch.
+  The message tells the agent to ask the person to change it under Config Items. A waiting proposal's items stay editable.
+- **Drift scan and sign-in.** The scheduled drift scan no longer switches `auth_type` to OAuth (a review-reset field, which
+  would silently un-approve the server). When a server answers 401 it records `connector_manifest["sign_in_required_at"]`,
+  writes an `mcp.sign_in_required` audit row and the page shows "Needs sign-in" while `auth_type` is `none`.
+
 ##### Known limitations and deferred work
 
 *Security*
 
-- **MCP servers that tools create are enabled without review.** `create_mcp_server`, `install_connector` and the tool
-  `install_template` create **enabled** servers (and `update_mcp_server` can re-enable one or re-point its URL). A
-  custom server's tools become action targets once any person clicks Refresh tools (it declares its own effect, so a
-  `readOnlyHint` server needs no approval) and are usable at once by agent steps; `install_connector` can route a named
-  secret (`config_item:NAME`) to the catalog host. This is the largest open gap (O6). The fix is **P5b**, about 1 to 1.5
-  days and 500 to 700 lines: review columns and the same database check on `MCPServer`, the three tools routed through
-  `propose!`, an approve and reject endpoint and drawer on the MCP page. It is a hard prerequisite for P6 packages that
-  install MCP servers. Until it ships, treat agent authoring as unsafe for production use.
+- **Agent-created MCP servers wait for review; what remains open.**
+  - *No second-person approval.* Any project writer, in their own signed-in session, can approve a proposal, including
+    the person whose agent made it.
+  - *Connector updates are not previewed (I2).* `Mcp::ConnectorUpdater` re-fetches the registry manifest at apply
+    time, re-stamps the result as the person's approval and carries stored header and env values to a new destination.
+    The update modal shows only "update to version X". The fix is a preview that returns the new destination and a
+    digest, an `apply(expected_digest:)` that refuses a mismatch, and no carrying of stored values when the destination
+    changes (about 350 to 400 lines with tests). The catalog install (`ConnectorsController#create`) likewise stamps the
+    live registry answer rather than the mirrored manifest the person saw.
+  - *Config Items of REST connectors are not guarded.* `PersonalTools::ConfigItemGuard` protects only the names an
+    approved MCP server references; an `ApiConnector` that names a Config Item can have its value changed by a tool.
+  - *Existing servers.* The migration backfilled every existing server as reviewed. Enabled servers that an agent
+    created before P5b stay approved and enabled, and the MCP page flags them ("created by an agent, approved
+    automatically when the review was introduced"). Disabled web-created servers are grandfathered too, even if a tool
+    re-pointed them before P5b.
+  - *Minor gaps.* `archive!` does not disable a server and `SessionContextService#resolve_mcp_servers` does not filter
+    archived ones (N4); a server's tools are not shown before its first approval, and `ToolDriftDetector.enrich` can
+    adopt live annotations without recording drift (N5); a cross-project web duplicate stamps the copy as approved
+    without showing it (N6); `config_key` collisions (`aixle-tools`, case variants) are possible and the drawer does not
+    warn (N7); after a person edits a waiting proposal it still reads "Proposed by Aixle Builder" and the values they
+    typed are labelled as written by the agent, and a web edit under impersonation raises `ImpersonationRefused` (a 500)
+    (N8); `update_columns` and `update_all` bypass the model backstop, which now runs in `before_save` (N2); a value over
+    2000 characters is cut in the drawer, though the digest covers all of it; a secret an agent pasted into a
+    non-credential-named key before P5b is shown unless it looks like a credential.
 - **Blocks bind to their connector by name.** Names are unique only among unarchived connectors, so archiving or
   renaming a connector and approving another of the same name re-points the block for new insertions, the drawer and
   `list_blocks`. Existing steps keep their operation id and fail `BlockCheck` on their next save (Detach is the
   way out); nothing runs against the new host. Binding by id (a nullable `module_definitions.bound_connection_*`,
-  outside the manifest digest) is a prerequisite task of P6.
+  outside the manifest digest) is the one prerequisite of P6 still open (Task 0a).
 - `WebReviewer` and `Authoring::Review` are guarded by a token and a source scan. Reflection in the same process
   (`send(:new)`, `allocate`, `Marshal`) can bypass them, with the same trust as any server code.
 - Reviewed manifests are immutable in the model only (`update_columns` bypasses it, and block immutability is shallow).

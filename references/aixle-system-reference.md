@@ -200,7 +200,11 @@ external.
 `enabled`. Servers installed from the connector catalog
 (`search_connector_catalog` → `get_connector` → `install_connector`) remember
 their connector and version. Header and env values reference secrets as
-`config_item:NAME`.
+`config_item:NAME`. A server that a tool creates (`create_mcp_server`, `install_connector`,
+`install_template`) is **disabled and waits for review** (`origin`, `reviewed_at`, `reviewed_by_id`,
+`rejected_at`); only a project writer in their own signed-in session can approve it, and approving loads its tools.
+`update_mcp_server` can only switch a server off; a content change sends it back to review, and a tool cannot change
+a Config Item that an approved server references.
 
 **REST connectors** (company flag `workflow_action_steps`; **Connectors → REST APIs**): an
 `api_connectors` row has `name`, an `https` `base_url` (including any base path; no
