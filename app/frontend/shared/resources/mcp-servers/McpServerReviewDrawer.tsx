@@ -18,12 +18,20 @@ import { ResourceDrawer } from 'shared/ui/ResourceDrawer';
 type Destination =
   { transport: 'stdio'; commandLine: string } | { transport: 'http' | 'sse'; origin: string; url: string };
 
+interface LiteralValue {
+  field: 'headers' | 'env';
+  key: string;
+  /** null when the value is hidden: a person typed it, or it sits in a credential-named key. */
+  value: string | null;
+  writtenBy: 'agent' | 'person';
+}
+
 interface McpServerReview {
   server: MCPServer;
   digest: string;
   destination: Destination;
   secretDestinations: { configItem: string; goesTo: string }[];
-  literalSecretKeys: string[];
+  literalValues: LiteralValue[];
   tools: { name: string; effect: string }[];
   proposedIn: { origin: MCPServer['origin']; sessionId: number | null; createdBy: string | null };
 }
@@ -60,6 +68,34 @@ const hostOf = (origin: string) => {
 
 const effectLabel = (effect: string) =>
   effect in EFFECT_LABELS ? EFFECT_LABELS[effect as ActionEffect] : plainLine(effect, 40);
+
+const WRITTEN_BY = { agent: 'written by the agent', person: 'typed into the form' } as const;
+
+function LiteralLine({ row }: { row: LiteralValue }) {
+  const where = row.field === 'headers' ? 'header' : 'env';
+  const key = (
+    <Text span fw={600} ff="monospace">
+      {plainLine(row.key, 80)}
+    </Text>
+  );
+  if (row.value === null) {
+    return (
+      <Text fz={13}>
+        {row.writtenBy === 'agent' ? 'A hidden value is sent in ' : 'A value typed into the form is sent in '}
+        {key}
+      </Text>
+    );
+  }
+  return (
+    <Text fz={13} style={{ wordBreak: 'break-all' }}>
+      {key}
+      {` (${where}, ${WRITTEN_BY[row.writtenBy]}): `}
+      <Text span ff="monospace">
+        {plainLine(row.value, 2000)}
+      </Text>
+    </Text>
+  );
+}
 
 function ToolsOutcome({ result, returnTo, serverId }: { result: Approved; returnTo: string; serverId: number }) {
   if (result.toolsLoaded) return <Text fz={13}>Tools loaded.</Text>;
@@ -228,13 +264,8 @@ export function McpServerReviewDrawer({
                   (row) => `${plainLine(row.configItem, 120)} → ${plainLine(row.goesTo, 200)}`,
                 )}
               />
-              {shown.literalSecretKeys.map((key) => (
-                <Text key={key} fz={13}>
-                  {'A value typed into the form is sent in '}
-                  <Text span fw={600} ff="monospace">
-                    {plainLine(key, 80)}
-                  </Text>
-                </Text>
+              {shown.literalValues.map((row) => (
+                <LiteralLine key={`${row.field}.${row.key}`} row={row} />
               ))}
             </ReviewSection>
 

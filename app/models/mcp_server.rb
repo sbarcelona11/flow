@@ -170,9 +170,9 @@ class MCPServer < ApplicationRecord
     (headers.values + env.values).flat_map { |value| value.to_s.scan(CONFIG_ITEM_REFERENCE).flatten }.uniq.sort
   end
 
-  # What a reviewer approves, and what the digest covers. A header or env value never appears: a reference to a Config
-  # Item keeps its name, anything else is the keyed fingerprint version snapshots use, so the digest of an audit row
-  # cannot be brute-forced back into a token.
+  # What a reviewer approves, and what the digest covers. A secret value never appears: a reference to a Config Item
+  # keeps its name, anything else is the keyed fingerprint version snapshots use, so the digest of an audit row cannot
+  # be brute-forced back into a token. The values the review shows in plain (review_literals) are in it as shown.
   def review_content
     embedded = {}
     secrets = SECRET_FIELDS.to_h do |field|
@@ -187,7 +187,25 @@ class MCPServer < ApplicationRecord
     { "name" => name, "description" => description, "kind" => kind.to_s, "transport" => transport.to_s, "url" => url,
       "command" => command, "launch_args" => launch_args, "auth_type" => auth_type.to_s,
       "credential_scope" => credential_scope.to_s, "connector_name" => connector_name,
-      "connector_version" => connector_version, "config_item_refs" => embedded, "tool_effects" => tool_effects }.merge(secrets)
+      "connector_version" => connector_version, "config_item_refs" => embedded, "tool_effects" => tool_effects,
+      "origin" => origin, "literals" => review_literals }.merge(secrets)
+  end
+
+  # Every header and env value that is not a whole Config Item reference, as the reviewer sees it. A value a tool wrote
+  # is shown, because it can decide where a secret goes (JIRA_URL next to JIRA_API_TOKEN) and the tool doors refuse a
+  # written secret. A value a person typed, one in a credential-named key, or one shaped like a credential is hidden.
+  def review_literals
+    secret_keys = MCP::ConnectorAttributes.secret_value_keys(installed_connector_target || {})
+    SECRET_FIELDS.flat_map do |field|
+      public_send(field).sort.filter_map do |key, value|
+        value = value.to_s
+        next if value.match?(WHOLE_CONFIG_ITEM_REFERENCE)
+
+        shown = value.match?(MCP::ConnectorInstaller::SECRET_REFERENCE) ||
+                (origin.present? && origin.to_s != "web" && !secret_value?(key, value, secret_keys))
+        { "field" => field.to_s, "key" => key, "value" => (value if shown) }
+      end
+    end
   end
 
   def secret_destinations
@@ -337,6 +355,13 @@ class MCPServer < ApplicationRecord
   end
 
   private
+
+  def secret_value?(key, value, secret_keys)
+    return true if Authoring::CredentialScan.credential?(value)
+    return false unless key.match?(MCP::ConnectorAttributes::CREDENTIAL_NAME) || secret_keys.include?(key)
+
+    !value.match?(MCP::ConnectorInstaller::SECRET_REFERENCE)
+  end
 
   def fingerprint(field, key, value)
     Versions::Snapshots::MCPServer.fingerprint(self, field.to_s, key, value)

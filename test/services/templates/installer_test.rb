@@ -169,6 +169,42 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     assert_not_requested :any, /.*/
   end
 
+  def server_package(env:, slug: "tracker")
+    Templates::Package.new(definition: {
+      "format_version" => 1, "namespace" => "acme", "slug" => slug, "version" => 1, "name" => "Tracker",
+      "inputs" => [ { "key" => "endpoint", "label" => "Endpoint", "type" => "string" }, { "key" => "auth", "label" => "Auth", "type" => "string" } ],
+      "mcp_servers" => [ { "key" => "tracker", "custom" => { "name" => "Tracker", "transport" => "stdio", "command" => "uvx tracker-mcp==1.0",
+                                                                "env" => env } } ]
+    })
+  end
+
+  test "a tool's install refuses a credential or an unknown Config Item written into a custom server, and creates nothing" do
+    project = create(:project, company: @company, owner: @user)
+    cases = {
+      { "TRACKER_URL" => "{{inputs.endpoint}}" } => { "endpoint" => "https://x.example/?k=ghp_abcdefghijklmnopqrstuvwxyz0123456789" },
+      { "TRACKER_TOKEN" => "{{inputs.auth}}" } => { "auth" => "plain-secret-value" },
+      { "TRACKER_HOME" => "{{inputs.endpoint}}" } => { "endpoint" => "config_item:SOMEONE_ELSES_SECRET" }
+    }
+    cases.each_with_index do |(env, inputs), index|
+      template = catalog_template(server_package(env: env, slug: "tracker-#{index}"))
+      assert_raises(Templates::Planner::Error, env.inspect) do
+        installer(template: template, target: { project: project }, key: "c#{index}", proposal: proposal, inputs: inputs).apply
+      end
+    end
+    assert_empty project.mcp_servers
+  end
+
+  test "a tool's install accepts a Config Item reference for a credential and a plain URL" do
+    project = create(:project, company: @company, owner: @user)
+    create(:config_item, scope: project, name: "TRACKER_KEY")
+    template = catalog_template(server_package(env: { "TRACKER_TOKEN" => "{{inputs.auth}}", "TRACKER_URL" => "{{inputs.endpoint}}" }))
+
+    installer(template: template, target: { project: project }, proposal: proposal,
+                         inputs: { "auth" => "config_item:TRACKER_KEY", "endpoint" => "https://tracker.example" }).apply
+
+    assert_equal({ "TRACKER_TOKEN" => "config_item:TRACKER_KEY", "TRACKER_URL" => "https://tracker.example" }, project.mcp_servers.sole.env)
+  end
+
   test "a review item is done once a person approves the server" do
     project = installer(proposal: proposal).apply.project
     install = project.template_installs.sole

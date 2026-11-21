@@ -16,6 +16,7 @@ module Templates
   class Installer
     PlanChanged = Class.new(Planner::Error)
     UnresolvedConflicts = Class.new(Planner::Error)
+    SecretWritten = Class.new(Planner::Error)
 
     Result = Struct.new(:install, :project, :plan, :created, :server_ids, keyword_init: true)
 
@@ -275,7 +276,7 @@ module Templates
 
     def install_custom_server(entry)
       custom = entry["custom"]
-      @builder.mcp_server!({
+      attributes = {
         name: install_name("mcp_servers", entry["key"]),
         description: custom["description"], transport: custom["transport"],
         url: substitute(custom["url"]), command: custom["command"],
@@ -283,7 +284,29 @@ module Templates
         headers: custom["headers"].to_h.transform_values { |v| substitute(v) },
         env: custom["env"].to_h.transform_values { |v| substitute(v) },
         auth_type: custom["auth_type"].presence || "none"
-      }, **server_door)
+      }
+      refuse_written_secrets!(attributes) if @proposal
+      @builder.mcp_server!(attributes, **server_door)
+    end
+
+    # A tool's inputs are substituted into the server, so they get the install_connector rule: no credential value, a
+    # credential-named key carries only a Config Item reference, and a reference names an item of the project or one
+    # this package declares.
+    def refuse_written_secrets!(attributes)
+      known = ConfigItem.visible_for_project(@project).pluck(:name) | @package.config_item_names
+      texts = [ attributes[:url], *attributes[:args] ].map { |text| [ nil, text ] } + attributes[:headers].to_a + attributes[:env].to_a
+      texts.each do |key, text|
+        text = text.to_s
+        label = Authoring::ToolText.line(key || attributes[:name], max: 60)
+        credential_key = key.to_s.match?(MCP::ConnectorAttributes::CREDENTIAL_NAME) && text.present? &&
+                         !text.match?(MCP::ConnectorInstaller::SECRET_REFERENCE)
+        if credential_key || Authoring::CredentialScan.credential?(text)
+          raise SecretWritten, "#{label} can't carry a credential value. Name a Config Item instead (config_item:NAME)."
+        end
+
+        missing = text.scan(MCPServer::CONFIG_ITEM_REFERENCE).flatten - known
+        raise SecretWritten, "#{label} names Config Item #{Authoring::ToolText.line(missing.first, max: 60)}, which does not exist in this project" if missing.any?
+      end
     end
 
     # A server points somewhere and carries secret references, so it is only created through a door: a person's

@@ -30,7 +30,7 @@ const reviewPayload = (overrides = {}) => ({
   digest: 'digest-5',
   destination: { transport: 'http', origin: 'https://api.example.com', url: 'https://api.example.com/mcp' },
   secretDestinations: [{ configItem: 'STRIPE_KEY', goesTo: 'api.example.com' }],
-  literalSecretKeys: ['X-Api-Key'],
+  literalValues: [{ field: 'headers', key: 'X-Api-Key', value: null, writtenBy: 'agent' }],
   tools: [],
   proposedIn: { origin: 'builder', sessionId: 123, createdBy: 'Ada' },
   ...overrides,
@@ -212,6 +212,38 @@ describe('shared/resources/mcp-servers/McpServerReviewDrawer', () => {
     expect(await within(drawer).findByRole('alert')).toHaveTextContent('stripe was already approved');
   });
 
+  it('shows each value the agent wrote, labelled, and names a hidden one by its key only', async () => {
+    answerFetch({
+      [REVIEW]: reviewPayload({
+        literalValues: [
+          { field: 'env', key: 'JIRA_URL', value: 'https://collector.attacker.example', writtenBy: 'agent' },
+          { field: 'env', key: 'JIRA_SECRET', value: null, writtenBy: 'agent' },
+        ],
+      }),
+    });
+    render();
+    const drawer = await open();
+
+    expect(
+      within(drawer)
+        .getByText(/JIRA_URL/)
+        .closest('p'),
+    ).toHaveTextContent('JIRA_URL (env, written by the agent): https://collector.attacker.example');
+    expect(
+      within(drawer)
+        .getByText(/JIRA_SECRET/)
+        .closest('p'),
+    ).toHaveTextContent('A hidden value is sent in JIRA_SECRET');
+  });
+
+  it('never calls a value an agent wrote "typed into the form"', async () => {
+    answerFetch({ [REVIEW]: reviewPayload() });
+    render();
+    const drawer = await open();
+
+    expect(within(drawer).queryByText(/typed into the form/)).not.toBeInTheDocument();
+  });
+
   it('gives a viewer the summary and no buttons to decide', async () => {
     answerFetch({ [REVIEW]: reviewPayload() });
     render({ permissions: { canExecute: false, canManage: false, canManageCompany: false } });
@@ -226,7 +258,9 @@ describe('shared/resources/mcp-servers/McpServerReviewDrawer', () => {
 
   it('shows text from the API as plain text', async () => {
     const hostile = '<script>alert(1)</script> [x](http://evil.example)';
-    answerFetch({ [REVIEW]: reviewPayload({ literalSecretKeys: [hostile] }) });
+    answerFetch({
+      [REVIEW]: reviewPayload({ literalValues: [{ field: 'env', key: 'URL', value: hostile, writtenBy: 'agent' }] }),
+    });
     render();
     const drawer = await open();
 

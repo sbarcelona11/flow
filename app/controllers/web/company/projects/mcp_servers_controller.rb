@@ -207,18 +207,16 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
     { toolsLoaded: loaded, needsAuth: server.reload.auth_type_oauth? && !loaded }
   end
 
-  # No header or env value goes out, masked or not: a secret is named by its Config Item, and a typed value only by
-  # the key that carries it.
+  # A secret value never goes out, masked or not: a secret is named by its Config Item, and a hidden value only by the
+  # key that carries it. What is shown here is what MCPServer#review_content (the digest) covers.
   def review_payload(server)
-    literal_keys = %i[headers env].flat_map do |field|
-      server.public_send(field).reject { |_key, value| value.to_s.match?(MCPServer::CONFIG_ITEM_REFERENCE) }.keys
-    end
+    written_by = server.origin.to_s == "web" ? "person" : "agent"
     {
       server: MCPServerResource.new(server, params: { user: current_user }).to_h.except("headers", "env"),
       digest: Authoring::Review.digest_for(server),
       destination: review_destination(server),
       secretDestinations: server.secret_destinations.map { |row| { configItem: row[:config_item], goesTo: row[:goes_to] } },
-      literalSecretKeys: literal_keys.sort,
+      literalValues: server.review_literals.map { |row| row.symbolize_keys.merge(writtenBy: written_by) },
       tools: server.review_content["tool_effects"].map { |name, effect| { name: name, effect: effect } },
       proposedIn: { origin: server.origin, sessionId: server.origin_session_id, createdBy: server.created_by&.name }
     }
