@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-class AddAuthoringReviewToMcpServers < ActiveRecord::Migration[8.1]
+class AddAuthoringReviewToMCPServers < ActiveRecord::Migration[8.1]
   def up
     add_column :mcp_servers, :origin, :string
     add_column :mcp_servers, :created_by_id, :bigint

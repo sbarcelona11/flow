@@ -24,7 +24,7 @@ class AuthoringReviewMcpServersMigrationTest < ActiveSupport::TestCase
     version_for(disabled_agent, source: "mcp", author: author)
     version_for(from_api, source: "api", author: nil)
     version_for(disabled_web, source: "ui", author: author)
-    migration = AddAuthoringReviewToMcpServers.new
+    migration = AddAuthoringReviewToMCPServers.new
 
     ActiveRecord::Migration.suppress_messages do
       migration.migrate(:down)
