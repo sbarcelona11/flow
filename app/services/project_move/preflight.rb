@@ -160,6 +160,17 @@ module ProjectMove
       people.reject { |user| with_credentials.include?(user.id) }
     end
 
+    # Approved MCP servers, REST connectors and operations, and modules. An approval was given by someone in the source
+    # company, so the move sends each back to review in the target.
+    def reviewed_authored
+      connectors = ApiConnector.where(project_id: project.id)
+      {
+        MCPServer => MCPServer.for_project(project), ApiConnector => connectors,
+        ApiOperation => ApiOperation.where(api_connector_id: connectors.select(:id)),
+        ModuleDefinition => ModuleDefinition.where(project_id: project.id)
+      }.transform_values { |relation| relation.where.not(reviewed_at: nil) }
+    end
+
     def to_h
       {
         "source_company" => company_row(source),
@@ -180,7 +191,8 @@ module ProjectMove
           { "id" => workflow.id, "name" => workflow.name, "archived" => workflow.archived?, "runner" => runner_name(workflow) }
         end,
         "cleared_runner_references" => runner_history,
-        "without_agent_credentials" => people_without_agent_credentials.map { |user| user_row(user) }
+        "without_agent_credentials" => people_without_agent_credentials.map { |user| user_row(user) },
+        "sent_back_to_review" => reviewed_authored.to_h { |model, relation| [ model.name, relation.count ] }.select { |_, count| count.positive? }
       }
     end
 

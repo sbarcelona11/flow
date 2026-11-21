@@ -90,6 +90,19 @@
   </section>
 <% end %>
 
+<% if report["sent_back_to_review"].present? %>
+  <section class="move-section move-section--warning">
+    <h2><%= verb.call("Will need approval again", "Sent back to review") %></h2>
+    <p class="move-muted">An approval belongs to the company that gave it. These switch off until someone in <%= target %> approves them again, so workflows and agents that use them stop working until then.</p>
+    <ul>
+      <% { "MCPServer" => "MCP servers", "ApiConnector" => "REST connectors", "ApiOperation" => "REST operations", "ModuleDefinition" => "Modules" }.each do |type, label| %>
+        <% next unless report["sent_back_to_review"][type] %>
+        <li><%= label %>: <%= report["sent_back_to_review"][type] %></li>
+      <% end %>
+    </ul>
+  </section>
+<% end %>
+
 <% if report["dropped_reservation"] %>
   <section class="move-section move-section--warning">
     <h2><%= verb.call("Session reservation to drop", "Session reservation dropped") %></h2>

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_18_210000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_18_220000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -2557,7 +2557,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_18_210000) do
   add_foreign_key "agents", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_agents_project_company", on_delete: :cascade, validate: false
   add_foreign_key "agents", "projects", on_delete: :cascade, validate: false
   add_foreign_key "api_connectors", "companies", on_delete: :cascade
-  add_foreign_key "api_connectors", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_api_connectors_project_company", on_delete: :cascade
+  add_foreign_key "api_connectors", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_api_connectors_project_company", on_delete: :cascade, deferrable: :immediate
   add_foreign_key "api_connectors", "projects", on_delete: :cascade
   add_foreign_key "api_connectors", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "api_operations", "api_connectors", on_delete: :cascade
@@ -2667,7 +2667,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_18_210000) do
   add_foreign_key "mcp_servers", "projects", on_delete: :cascade, validate: false
   add_foreign_key "mcp_servers", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "module_definitions", "companies", on_delete: :cascade
-  add_foreign_key "module_definitions", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_module_definitions_project_company", on_delete: :cascade
+  add_foreign_key "module_definitions", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_module_definitions_project_company", on_delete: :cascade, deferrable: :immediate
   add_foreign_key "module_definitions", "projects", on_delete: :cascade
   add_foreign_key "module_definitions", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "oauth_clients", "mcp_servers", on_delete: :cascade

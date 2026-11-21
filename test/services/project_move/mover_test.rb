@@ -41,7 +41,26 @@ class ProjectMove::MoverTest < ActiveSupport::TestCase
 
     assert_equal "Launchpad (2)", report.dig("name", "to")
     assert_equal [ "project_moved_in", "project_moved_out" ],
-                 Audit.where(associated: project).order(:action).pluck(:action)
+                 Audit.where(associated: project, auditable_type: "Company").order(:action).pluck(:action)
+  end
+
+  test "sends every reviewed MCP server, REST connector, operation and module back to review, and audits each" do
+    connector = create(:api_connector, scope: @s.project, reviewed_by: @s.owner)
+    operation = create(:api_operation, api_connector: connector)
+    definition = create(:module_definition, scope: @s.project)
+    proposal = create(:mcp_server, :proposed, scope: @s.project)
+
+    report = move(member_policy: "add")
+
+    [ @s.mcp_server, connector, operation, definition ].each do |record|
+      record.reload
+      assert_equal [ nil, nil, false ], [ record.reviewed_at, record.reviewed_by_id, record.enabled ], record.class.name
+      audit = Audit.find_by!(auditable: record, action: "authoring.proposed")
+      assert_equal "project_moved", audit.audited_changes["reason"]
+      assert_equal @super_admin, audit.user
+    end
+    assert_not Audit.exists?(auditable: proposal, action: "authoring.proposed")
+    assert_equal({ "MCPServer" => 1, "ApiConnector" => 1, "ApiOperation" => 1, "ModuleDefinition" => 1 }, report["sent_back_to_review"])
   end
 
   test "copies the company assets the workflow points at and moves every reference to the copy" do

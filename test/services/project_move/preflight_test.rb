@@ -24,6 +24,15 @@ class ProjectMove::PreflightTest < ActiveSupport::TestCase
     assert_equal "pending", @s.pending_run.reload.state
   end
 
+  test "counts the approved rows that will need approval again in the target" do
+    create(:api_connector, scope: @s.project)
+    create(:mcp_server, :proposed, scope: @s.project)
+
+    preflight = ProjectMove::Preflight.new(project: @s.project, target: @s.target)
+
+    assert_equal({ "MCPServer" => 1, "ApiConnector" => 1 }, preflight.to_h["sent_back_to_review"])
+  end
+
   test "a live agent, the project's own company and an inactive company each block the move" do
     create(:terminal_session, :agent_session, project: @s.project, user: @s.owner, state: "running")
     @s.target.suspend!

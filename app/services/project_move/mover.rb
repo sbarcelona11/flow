@@ -23,6 +23,10 @@ module ProjectMove
     SCOPED = [ Agent, Asset, ConfigItem, Folder, MCPServer, Repository, SessionConcurrencyLimit, Skill, Tool, Workflow ].freeze
     # Rows that carry both columns with nothing tying them together.
     DENORMALIZED = [ Integration, TerminalSession, TriggerEvent, EntityVersion, WebhookEndpoint, YoutrackPairing ].freeze
+    # Rows whose project_id and company_id are both NOT NULL under fk_<table>_project_company. The key is DEFERRABLE, so
+    # it is checked at commit, after the project and these rows have both moved.
+    DEFERRED = { ApiConnector => "fk_api_connectors_project_company",
+                 ModuleDefinition => "fk_module_definitions_project_company" }.freeze
 
     def initialize(project:, target:, owner:, member_policy:, confirm_cancellations:, actor:, request: nil)
       @project = project
@@ -93,6 +97,7 @@ module ProjectMove
       detach_links!(preflight)
       clear_runner_references!
       preflight.reservation&.destroy! if preflight.reservation_dropped?
+      send_back_to_review!(preflight)
       reparent!(preflight)
       report.merge!(resolve_people!(preflight, previous_owner_id))
       verify_tenant_columns!
@@ -144,13 +149,33 @@ module ProjectMove
       TerminalSession.where(project_id: @project.id).where.not(runner_id: nil).update_all(runner_id: nil, updated_at: now)
     end
 
+    # The nil-only write the review guard allows: the row is switched off and waits for someone in the target.
+    def send_back_to_review!(preflight)
+      now = Time.current
+      preflight.reviewed_authored.each do |model, relation|
+        ids = relation.pluck(:id)
+        next if ids.empty?
+
+        model.where(id: ids).update_all(reviewed_at: nil, reviewed_by_id: nil, enabled: false, updated_at: now)
+        ids.each do |id|
+          Audit.create!(auditable_type: model.name, auditable_id: id, associated: @project, user: @actor, username: @actor&.email,
+                        action: Authoring::Review::AUDIT_ACTIONS.fetch(:proposed),
+                        audited_changes: { "type" => model.name, "status" => "waiting", "reason" => "project_moved",
+                                           "from_company_id" => @source.id, "to_company_id" => @target.id },
+                        comment: "#{@actor&.email}: moved project #{@project.id}, so #{model.name} #{id} needs approval again",
+                        remote_address: @request&.remote_ip, request_uuid: @request&.uuid)
+        end
+      end
+    end
+
     def reparent!(preflight)
       SCOPED.each { |model| model.where(project_id: @project.id).update_all(project_id: nil, company_id: nil) }
+      Project.connection.execute("SET CONSTRAINTS #{DEFERRED.values.join(', ')} DEFERRED")
       @project.update_columns(company_id: @target.id, owner_id: @owner.id, name: preflight.name_after,
                               slug: preflight.slug_after, updated_at: Time.current)
       # Before the repositories: fk_repositories_integration_company holds a
       # repository's integration to the repository's company.
-      DENORMALIZED.each { |model| model.where(project_id: @project.id).update_all(company_id: @target.id) }
+      (DENORMALIZED + DEFERRED.keys).each { |model| model.where(project_id: @project.id).update_all(company_id: @target.id) }
       SCOPED.each do |model|
         model.where(scope_type: "Project", scope_id: @project.id).update_all(project_id: @project.id, company_id: @target.id)
       end
@@ -200,7 +225,7 @@ module ProjectMove
     end
 
     def verify_tenant_columns!
-      stale = (SCOPED + DENORMALIZED).select do |model|
+      stale = (SCOPED + DENORMALIZED + DEFERRED.keys).select do |model|
         model.where(project_id: @project.id).where.not(company_id: @target.id).exists?
       end
       raise "#{@project.name} still has #{stale.map(&:table_name).to_sentence} rows in another company" if stale.any?
