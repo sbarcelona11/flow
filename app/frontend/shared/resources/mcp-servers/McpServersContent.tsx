@@ -572,7 +572,7 @@ export function McpServersContent({
         }
       />
       <ToolDriftModal server={driftServer} basePath={basePath} onClose={() => setDriftServer(null)} />
-      <ConnectorUpdateModal server={updateServer} basePath={basePath} onClose={() => setUpdateServer(null)} />
+      <ConnectorUpdateModal server={updateServer} projectId={projectId} onClose={() => setUpdateServer(null)} />
       {catalogAvailable && (
         <ConnectorCatalogModal
           opened={catalogOpen}

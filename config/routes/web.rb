@@ -754,6 +754,7 @@ scope module: :web, defaults: { format: :html } do
             post :accept_tool_drift
             post :refresh_tools
             post :update_connector
+            get :connector_update
             get :review
             post :approve
             post :reject

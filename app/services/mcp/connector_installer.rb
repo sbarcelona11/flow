@@ -46,6 +46,7 @@ module MCP
 
     def call
       manifest, stale = resolve_manifest
+      refuse_unseen_change!(manifest) if @reviewer && !stale
       server = self.class.create_from_manifest(
         project: @project, manifest: manifest, target_id: @target_id, values: @values,
         fallback_name: @connector.name, pin: ->(target) { PackageVersionResolver.pin(target) }, actor: @actor,
@@ -153,6 +154,27 @@ module MCP
 
       Rails.logger.warn("[ConnectorInstaller] Falling back to mirrored manifest for #{@connector.name}")
       [ @connector.manifest, true ]
+    end
+
+    # The person picked this install from the mirrored entry, so the registry's answer now must build the same
+    # destination; otherwise their approval and the secrets they typed would go to something they never saw.
+    def refuse_unseen_change!(live)
+      current = ConnectorManifest.find_target(live, @target_id)
+      return if current.nil?
+
+      shown = ConnectorManifest.find_target(@connector.manifest, @target_id)
+      return if shown && built_destination(@connector.manifest, shown) == built_destination(live, current)
+
+      raise Error, "The registry now serves a different install for this connector than the catalog showed. " \
+                   "Reopen the catalog and try again."
+    end
+
+    def built_destination(manifest, target)
+      attributes = ConnectorAttributes.build(manifest: manifest, target: target, values: @values)
+      [ *attributes.values_at(:transport, :url, :command, :args), *attributes.values_at(:headers, :env).map { |map| map&.keys&.sort },
+        target["version"] ]
+    rescue ConnectorAttributes::UnsupportedTargetError
+      :unsupported
     end
 
     # "Linear" → "Linear (2)" on the second install into the same project.

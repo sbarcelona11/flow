@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
 class Web::Company::Projects::MCPServersController < Web::Company::Projects::ApplicationController
-  rate_limit to: 30, within: 1.minute, only: %i[approve reject], by: -> { current_user.id },
+  rate_limit to: 30, within: 1.minute, only: %i[approve reject update_connector], by: -> { current_user.id },
              with: -> { render json: { error: "Too many reviews. Try again in a minute." }, status: :too_many_requests }
-  rate_limit to: 60, within: 1.minute, only: :review, by: -> { current_user.id },
+  rate_limit to: 60, within: 1.minute, only: %i[review connector_update], by: -> { current_user.id },
              with: -> { render json: { error: "Too many requests. Try again in a minute." }, status: :too_many_requests }
 
   class BadRequest < StandardError; end
@@ -88,22 +88,29 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
   # Moves an install to the version the catalog now carries. Explicit on purpose:
   # updating changes which code runs, which is exactly what pinning a version
   # exists to prevent happening quietly.
-  def update_connector
-    server = current_project.mcp_servers.find(params[:id])
-    connector = Connector.find_by(name: server.connector_name)
-    return redirect_back_with(alert: "This connector is no longer in the catalog") if connector.nil?
-
-    MCP::ConnectorUpdater.apply(server: server, connector: connector, values: install_values, actor: version_actor,
-                                reviewer: Authoring::Review.web_reviewer(user_session: current_user_session))
-    redirect_to company_project_mcp_servers_path(current_project),
-                notice: "#{server.name} updated to #{server.connector_version}"
-  rescue MCP::ConnectorUpdater::Error, ActiveRecord::RecordInvalid => e
-    redirect_back_with(alert: e.message)
+  def connector_update
+    server = current_project.mcp_servers.unarchived.find(params[:id])
+    render json: connector_update_payload(MCP::ConnectorUpdater.preview(server: server, connector: catalog_connector!(server)))
   end
 
-  # Takes the server's current tool declarations as the approved baseline.
-  # Deliberately a human action on its own route: the drift sweep never moves
-  # a baseline by itself, or a rug pull would normalise itself away.
+  def update_connector
+    server = current_project.mcp_servers.unarchived.find(params[:id])
+    digest = params[:expected_digest].to_s
+    raise BadRequest, "Send the digest of the update you were shown." if digest.blank?
+
+    applied = MCP::ConnectorUpdater.apply(
+      server: server, connector: catalog_connector!(server), expected_digest: digest,
+      confirmed_secrets: Array(params[:confirmed_secrets]).grep(String), values: install_values, actor: version_actor,
+      reviewer: Authoring::Review.web_reviewer(user_session: current_user_session)
+    )
+    render json: { name: server.name, version: server.connector_version,
+                   droppedSecrets: applied.dropped_secrets.map { |row| connector_secret(row) } }
+  rescue MCP::ConnectorUpdater::PlanChanged => e
+    render json: { error: e.message }, status: :conflict
+  rescue MCP::ConnectorUpdater::Error, ActiveRecord::RecordInvalid => e
+    render json: { error: e.message }, status: :unprocessable_content
+  end
+
   def accept_tool_drift
     server = current_project.mcp_servers.find(params[:id])
     outcome = MCP::ToolDriftDetector.accept(server)
@@ -226,6 +233,32 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
     return { transport: "stdio", commandLine: server.command_line } if server.transport_stdio?
 
     { transport: server.transport.to_s, origin: MCPServer.origin_of(server.url), url: server.url }
+  end
+
+  def catalog_connector!(server)
+    Connector.find_by(name: server.connector_name) || raise(BadRequest, "This connector is no longer in the catalog")
+  end
+
+  def connector_update_payload(preview)
+    {
+      fromVersion: preview.from_version, toVersion: preview.to_version, blocked: preview.blocked?,
+      blockedReason: preview.target_missing? ? "This version no longer offers the install option you are using" : preview.blocked_reason,
+      from: destination_json(preview.from_destination), to: preview.to_destination && destination_json(preview.to_destination),
+      destinationChanged: preview.destination_changed?,
+      secrets: preview.secrets.map { |row| connector_secret(row) },
+      requiredInputs: preview.required_inputs.map { |input| input["key"] },
+      digest: preview.digest
+    }
+  end
+
+  def destination_json(view)
+    return { transport: "stdio", commandLine: view["command_line"] } if view["transport"] == "stdio"
+
+    { transport: view["transport"], origin: view["origin"], url: view["url"] }
+  end
+
+  def connector_secret(row)
+    { id: "#{row['field']}.#{row['key']}", field: row["field"], key: row["key"], configItems: row["config_items"] }
   end
 
   def redirect_back_with(alert:)

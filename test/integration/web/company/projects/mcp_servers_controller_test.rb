@@ -336,36 +336,97 @@ class Web::Company::Projects::MCPServersControllerTest < ActionDispatch::Integra
     end
   end
 
-  test "update_connector keeps a reviewed server approved by the person who chose the version" do
-    manifest = MCP::ConnectorManifest.normalize(
-      "server" => { "name" => "io.github.acme/mcp", "title" => "Acme", "version" => "2.0.0",
-                    "packages" => [ { "registryType" => "npm", "identifier" => "@acme/mcp", "version" => "2.0.0",
-                                      "runtimeHint" => "npx", "transport" => { "type" => "stdio" } } ] },
-      "_meta" => { "io.modelcontextprotocol.registry/official" => { "status" => "active", "isLatest" => true } }
-    )
-    old = MCP::ConnectorManifest.normalize(
-      "server" => { "name" => "io.github.acme/mcp", "title" => "Acme", "version" => "1.0.0",
-                    "packages" => [ { "registryType" => "npm", "identifier" => "@acme/mcp", "version" => "1.0.0",
-                                      "runtimeHint" => "npx", "transport" => { "type" => "stdio" } } ] },
-      "_meta" => { "io.modelcontextprotocol.registry/official" => { "status" => "active", "isLatest" => true } }
-    )
-    attrs = MCP::ConnectorAttributes.build(manifest: old, target: old["targets"].first, values: {})
+  def acme_entry(version, env: [])
+    { "server" => { "name" => "io.github.acme/mcp", "title" => "Acme", "version" => version,
+                    "packages" => [ { "registryType" => "npm", "identifier" => "@acme/mcp", "version" => version,
+                                      "runtimeHint" => "npx", "transport" => { "type" => "stdio" },
+                                      "environmentVariables" => env } ] },
+      "_meta" => { "io.modelcontextprotocol.registry/official" => { "status" => "active", "isLatest" => true } } }
+  end
+
+  ACME_ENV = [ { "name" => "ACME_TOKEN", "isRequired" => true, "isSecret" => true } ].freeze
+
+  def acme_update(origin: "builder", env: {})
+    old = MCP::ConnectorManifest.normalize(acme_entry("1.0.0", env: ACME_ENV))
+    attrs = MCP::ConnectorAttributes.build(manifest: old, target: old["targets"].first, values: env)
     agent_user = create(:user, company: @company)
-    server = @project.mcp_servers.create!({ **attrs, origin: "builder", created_by: agent_user, reviewed_by: agent_user,
+    server = @project.mcp_servers.create!({ **attrs, origin: origin, created_by: agent_user, reviewed_by: agent_user,
                                             reviewed_at: Time.current })
-    create(:connector, name: manifest["name"], version: "2.0.0", manifest: manifest)
+    create(:connector, name: "io.github.acme/mcp", version: "2.0.0",
+                       manifest: MCP::ConnectorManifest.normalize(acme_entry("2.0.0", env: ACME_ENV)))
+    serve_acme(acme_entry("2.0.0", env: ACME_ENV))
+    server
+  end
+
+  def serve_acme(body)
     stub_request(:get, "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.acme%2Fmcp/versions/2.0.0")
-      .to_return(status: 200, body: { server: { name: "io.github.acme/mcp", title: "Acme", version: "2.0.0",
-                                                packages: [ { registryType: "npm", identifier: "@acme/mcp", version: "2.0.0", runtimeHint: "npx",
-                                                              transport: { type: "stdio" } } ] },
-                                      _meta: { "io.modelcontextprotocol.registry/official" => { status: "active", isLatest: true } } }.to_json,
-                 headers: { "Content-Type" => "application/json" })
+      .to_return(status: 200, body: body.to_json, headers: { "Content-Type" => "application/json" })
+  end
 
-    post update_connector_company_project_mcp_server_path(@project, server)
+  test "connector_update shows the new launch line and which stored values would follow it, never their values" do
+    server = acme_update(env: { "ACME_TOKEN" => "tok_typed_secret" })
 
+    get connector_update_company_project_mcp_server_path(@project, server), as: :json
+
+    assert_response :success
+    body = response.parsed_body
+    assert_equal [ "npx @acme/mcp@1.0.0", "npx @acme/mcp@2.0.0", true ],
+                 [ body.dig("from", "commandLine"), body.dig("to", "commandLine"), body["destinationChanged"] ]
+    assert_equal [ { "id" => "env.ACME_TOKEN", "field" => "env", "key" => "ACME_TOKEN", "configItems" => [] } ], body["secrets"]
+    assert_predicate body["digest"], :present?
+    assert_no_match(/tok_typed_secret/, response.body)
+  end
+
+  test "update_connector keeps a reviewed server approved by the person who chose the version" do
+    server = acme_update(env: { "ACME_TOKEN" => "config_item:ACME" })
+    get connector_update_company_project_mcp_server_path(@project, server), as: :json
+    digest = response.parsed_body["digest"]
+
+    post update_connector_company_project_mcp_server_path(@project, server),
+         params: { expected_digest: digest, confirmed_secrets: [ "env.ACME_TOKEN" ] }, as: :json
+
+    assert_response :success
     server.reload
-    assert_equal "2.0.0", server.connector_version
+    assert_equal [ "2.0.0", { "ACME_TOKEN" => "config_item:ACME" } ], [ server.connector_version, server.env ]
     assert_equal [ @user.id, true ], [ server.reviewed_by_id, server.enabled ]
     assert Audit.where(auditable: server, action: "authoring.approved").sole.audited_changes["edited"]
+    bindings = Audit.where(auditable: server, action: "authoring.secret_bound").sole.audited_changes["bindings"]
+    assert_equal [ "env.ACME_TOKEN → npx @acme/mcp@2.0.0" ], bindings
+  end
+
+  test "update_connector drops a stored value the person did not confirm for the new launch line" do
+    server = acme_update(env: { "ACME_TOKEN" => "config_item:ACME" })
+    get connector_update_company_project_mcp_server_path(@project, server), as: :json
+
+    post update_connector_company_project_mcp_server_path(@project, server),
+         params: { expected_digest: response.parsed_body["digest"] }, as: :json
+
+    assert_response :success
+    assert_equal [ "ACME_TOKEN" ], response.parsed_body["droppedSecrets"].pluck("key")
+    assert_equal({}, server.reload.env)
+  end
+
+  test "update_connector refuses a plan the registry changed after it was shown" do
+    server = acme_update(env: { "ACME_TOKEN" => "config_item:ACME" })
+    get connector_update_company_project_mcp_server_path(@project, server), as: :json
+    digest = response.parsed_body["digest"]
+    moved = acme_entry("2.0.0", env: ACME_ENV)
+    moved["server"]["packages"].first["runtimeHint"] = "uvx"
+    serve_acme(moved)
+
+    post update_connector_company_project_mcp_server_path(@project, server),
+         params: { expected_digest: digest, confirmed_secrets: [ "env.ACME_TOKEN" ] }, as: :json
+
+    assert_response :conflict
+    assert_equal [ "1.0.0", { "ACME_TOKEN" => "config_item:ACME" } ], [ server.reload.connector_version, server.env ]
+  end
+
+  test "update_connector needs the digest of the update that was shown" do
+    server = acme_update
+
+    post update_connector_company_project_mcp_server_path(@project, server), as: :json
+
+    assert_response :unprocessable_content
+    assert_equal "1.0.0", server.reload.connector_version
   end
 end

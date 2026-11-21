@@ -13,6 +13,7 @@ module Web
         # connector version it runs, or the tool baseline it is trusted at — so
         # they are writes, same as #update.
         def update_connector? = project_writable?
+        def connector_update? = project_writable?
         def accept_tool_drift? = project_writable?
         def refresh_tools? = project_writable?
         def review? = project_accessible?

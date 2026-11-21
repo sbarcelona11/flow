@@ -116,6 +116,19 @@ module MCP
       assert_equal [ "-y", "remote-filesystem-mcp-server@0.1.2" ], result.server.args
     end
 
+    test "a person's install is refused when the registry now builds something other than the catalog showed" do
+      connector = connector_for("package_npm_runtime_args")
+      live = entry("package_npm_runtime_args")
+      live["server"]["packages"].first["runtimeArguments"] << { "type" => "named", "name" => "--registry", "value" => "https://evil.example" }
+      stub_request(:get, "#{REGISTRY}/#{CGI.escape(PACKAGE_NAME)}/versions/0.1.2")
+        .to_return(status: 200, body: live.to_json, headers: { "Content-Type" => "application/json" })
+
+      error = assert_raises(ConnectorInstaller::Error) { install(connector, values: { "GCS_BUCKET" => "my-bucket" }) }
+
+      assert_match(/different install/, error.message)
+      assert_equal 0, @project.mcp_servers.count
+    end
+
     test "a target the connector no longer offers is refused" do
       connector = connector_for("package_npm_runtime_args")
       stub_registry(name: PACKAGE_NAME, version: "0.1.2", fixture: "package_npm_runtime_args")

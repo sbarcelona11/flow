@@ -10,6 +10,7 @@ require "test_helper"
 #   index?                          => project_accessible?  (read)
 #   create? / update? / destroy?    => project_writable?    (write)
 #   update_connector?               => project_writable?    (write, member)
+#   connector_update?               => project_writable?    (write, member; previews the update)
 #   accept_tool_drift?              => project_writable?    (write, member)
 #   review?                         => project_accessible?  (read, member)
 #   approve? / reject?              => AuthoringReviewPolicy (live web session + write)
@@ -64,14 +65,6 @@ class Web::Company::Projects::MCPServersAuthorizationTest < ActionDispatch::Inte
     end
   end
 
-  # This action reached production with no `update_connector?` on the policy, so
-  # the dynamic authorize raised NoMethodError and every role got a 500 —
-  # including the viewer this asserts is turned away.
-  #
-  # `allowed:` pins the redirect only: a hand-written server carries no
-  # connector_name, so the allowed roles bounce off "no longer in the catalog"
-  # with an alert of their own, and the harness's no-alert check for a clean
-  # write would read that as a denial.
   test "reading a review is a project read" do
     waiting = create(:mcp_server, :proposed, scope: @project, kind: :custom)
 
@@ -97,9 +90,21 @@ class Web::Company::Projects::MCPServersAuthorizationTest < ActionDispatch::Inte
     end
   end
 
+  # This action reached production with no `update_connector?` on the policy, so
+  # the dynamic authorize raised NoMethodError and every role got a 500 —
+  # including the viewer this asserts is turned away.
+  #
+  # `allowed:` is a 422: a hand-written server carries no connector_name, so the
+  # allowed roles get past the policy and are refused as "no longer in the catalog".
   test "update_connector is a project write" do
-    assert_project_write(allowed: :redirect) do
-      post update_connector_company_project_mcp_server_path(@project, @server)
+    assert_project_write(allowed: :unprocessable_content) do
+      post update_connector_company_project_mcp_server_path(@project, @server), as: :json
+    end
+  end
+
+  test "previewing a connector update is a project write" do
+    assert_project_write(allowed: :unprocessable_content) do
+      get connector_update_company_project_mcp_server_path(@project, @server), as: :json
     end
   end
 end

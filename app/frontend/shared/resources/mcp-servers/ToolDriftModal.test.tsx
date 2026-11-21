@@ -3,6 +3,7 @@ import { router } from '@inertiajs/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { MCPServer } from '@/types/generated';
+import { answerFetch } from 'test/fetchStub';
 import { renderAuthedPage, screen, userEvent, within } from 'test/renderPage';
 
 import McpServersPage from 'pages/Projects/McpServers/McpServersPage';
@@ -158,19 +159,39 @@ describe('MCP server tool drift', () => {
   });
 
   it('offers an update from the row and applies it only on an explicit action', async () => {
-    const post = vi.spyOn(router, 'post').mockImplementation(() => undefined);
+    const spy = answerFetch({
+      'GET /company/projects/7/mcp_servers/5/connector_update': {
+        fromVersion: '1.0.0',
+        toVersion: '2.1.0',
+        blocked: false,
+        blockedReason: null,
+        from: { transport: 'http', origin: 'https://mcp.linear.app', url: 'https://mcp.linear.app/mcp' },
+        to: { transport: 'http', origin: 'https://mcp.linear.app', url: 'https://mcp.linear.app/mcp' },
+        destinationChanged: false,
+        secrets: [],
+        requiredInputs: [],
+        digest: 'plan-1',
+      },
+      'POST /company/projects/7/mcp_servers/5/update_connector': {
+        name: 'Linear',
+        version: '2.1.0',
+        droppedSecrets: [],
+      },
+    });
+    const applied = () => spy.mock.calls.some(([url]) => String(url).endsWith('/update_connector'));
     render([server({ connectorUpdateVersion: '2.1.0' })]);
 
     await userEvent.click(screen.getByRole('button', { name: /Update available/ }));
     const dialog = await screen.findByRole('dialog');
 
+    expect(await within(dialog).findByText('2.1.0')).toBeInTheDocument();
     expect(within(dialog).getByText('1.0.0')).toBeInTheDocument();
-    expect(within(dialog).getByText('2.1.0')).toBeInTheDocument();
-    expect(post).not.toHaveBeenCalled();
+    expect(applied()).toBe(false);
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Update' }));
 
-    expect(post).toHaveBeenCalledWith('/company/projects/7/mcp_servers/5/update_connector', {}, expect.anything());
+    expect(await screen.findByText('Linear updated to 2.1.0.')).toBeInTheDocument();
+    expect(applied()).toBe(true);
   });
 
   it('describes each health condition in text, not colour alone', () => {
