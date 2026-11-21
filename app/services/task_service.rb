@@ -203,13 +203,22 @@ class TaskService
 
     # `runner_id:` is a launch-time pick, as in WorkflowService.enqueue; left
     # out, the run takes its workflow's runner.
-    def trigger_workflow(task:, binding:, actor:, runner_id: WorkflowService::RUNNER_NOT_PICKED)
+    #
+    # Retrying a failed task starts a new run that sends its actions again, so
+    # `confirm_resend:` must be true when the failed run left calls that went
+    # out or may have — the refusal carries them for the confirmation dialog.
+    def trigger_workflow(task:, binding:, actor:, runner_id: WorkflowService::RUNNER_NOT_PICKED, confirm_resend: false)
       unless [ :manual, :auto ].include?(binding&.trigger_mode&.to_sym)
         return { error: "No workflow binding on current column" }
       end
 
       if task.workflow_runs.active.exists?
         return { error: "Active workflow run already exists for this task" }
+      end
+
+      unless confirm_resend
+        resend = resend_refusal(task)
+        return resend if resend
       end
 
       data = { "workflow_id" => binding.workflow_id, "column_id" => task.board_column_id,
@@ -417,6 +426,19 @@ class TaskService
     end
 
     private
+
+    # The failed run a retry would repeat, and the calls it would send again.
+    def resend_refusal(task)
+      failed = task.workflow_runs.order(:created_at, :id).last
+      return unless failed&.failed?
+
+      calls = failed.resendable_action_calls
+      return if calls.empty?
+
+      step_runs = failed.step_runs.includes(:step).index_by(&:id)
+      { error: WorkflowService.resend_refusal(calls.map(&:target_label).uniq),
+        resendable_actions: calls.map { |call| ResendableActionResource.new(call, params: { step_runs: step_runs }).to_h } }
+    end
 
     def triggered_within_cooldown?(binding, task)
       return false unless binding.cooldown_seconds.to_i.positive?

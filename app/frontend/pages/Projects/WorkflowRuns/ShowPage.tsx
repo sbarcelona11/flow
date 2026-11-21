@@ -32,6 +32,7 @@ import {
   finishApiV1TerminalSessionPath,
   shareApiV1ProjectWorkflowRunWorkflowRunAssetPath,
 } from 'shared/routes';
+import { ResendConfirmModal } from 'shared/ui/ResendConfirmModal';
 import {
   agentLabel,
   ConsoleFrame,
@@ -137,11 +138,6 @@ function groupSkippedSessions(steps: StepRun[]): SessionListEntry[] {
 // The step stays running until the workflow advances past it, so its console
 // outlives the session it shows.
 const ENDING_SESSION_STATES = new Set(['finishing', 'finished', 'failed', 'cancelled']);
-
-function outcomeLabel(outcome: string | null) {
-  if (outcome == null) return 'not finished';
-  return outcome === 'unknown' ? 'outcome unknown' : outcome;
-}
 
 function isSessionEnding(step: StepRun) {
   return step.terminalSessionState !== undefined && ENDING_SESSION_STATES.has(step.terminalSessionState);
@@ -758,40 +754,16 @@ const WorkflowRunShowPage = () => {
         </Group>
       </Modal>
 
-      <Modal
+      <ResendConfirmModal
         opened={retryStepId != null}
+        actions={retryStepId == null ? [] : resentBy(retryStepId)}
+        loading={actionLoading}
         onClose={() => setRetryStepId(null)}
-        title="Send these actions again?"
-        centered
-        size="md"
-      >
-        <Text size="sm" mb="sm">
-          Retrying this run would send these actions again. Check them first.
-        </Text>
-        <Stack gap={4} mb="md" component="ul" pl="md">
-          {(retryStepId == null ? [] : resentBy(retryStepId)).map((action) => (
-            <li key={`${action.stepRunId}-${action.targetLabel}`}>
-              <Text size="sm">
-                {action.stepName ?? 'Action'} — {action.targetLabel} ({action.effect}, {outcomeLabel(action.outcome)})
-              </Text>
-            </li>
-          ))}
-        </Stack>
-        <Group justify="flex-end">
-          <Button variant="default" onClick={() => setRetryStepId(null)}>
-            Cancel
-          </Button>
-          <Button
-            loading={actionLoading}
-            onClick={() => {
-              post(`${runPath}/retry_step`, { step_run_id: retryStepId, confirm_resend: true });
-              setRetryStepId(null);
-            }}
-          >
-            Retry and send again
-          </Button>
-        </Group>
-      </Modal>
+        onConfirm={() => {
+          post(`${runPath}/retry_step`, { step_run_id: retryStepId, confirm_resend: true });
+          setRetryStepId(null);
+        }}
+      />
 
       <Modal
         opened={!!promoteOpen}

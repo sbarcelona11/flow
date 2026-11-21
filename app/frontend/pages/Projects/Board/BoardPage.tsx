@@ -72,7 +72,6 @@ import { useUnsavedChanges } from 'shared/lib/unsaved-changes/useUnsavedChanges'
 import {
   apiV1ProjectTasksPath,
   apiV1ProjectTaskPath,
-  triggerWorkflowApiV1ProjectTaskPath,
   apiV1ProjectColumnsPath,
   apiV1ProjectColumnPath,
   reorderApiV1ProjectColumnsPath,
@@ -95,6 +94,7 @@ import { jsonHeaders, type BoardFilters, type Column, type Task } from './types'
 import { useBoardDnd } from './useBoardDnd';
 import { useBoardTaskPages } from './useBoardTaskPages';
 import { useBulkActions } from './useBulkActions';
+import { useTaskWorkflowTrigger } from './useTaskWorkflowTrigger';
 import { ViewPresetMenu } from './ViewPresetMenu';
 
 // Props a task-open/close visit needs — everything the sidebar renders, and nothing about
@@ -551,16 +551,15 @@ const BoardPage = () => {
   // and the compact "add column" strip.
   const allColumnsCollapsed = localColumns.length > 0 && localColumns.every((c) => collapsedColumns.has(c.id));
 
-  const handleRetryTask = useCallback(
-    async (task: Task) => {
-      const retried = await apiMutate(triggerWorkflowApiV1ProjectTaskPath(project.id, task.id), {
-        method: 'POST',
-        headers: jsonHeaders,
-      });
-      if (retried) router.reload({ only: ['tasks', 'selected_task', 'task_workflow_runs'] });
-    },
-    [project.id, jsonHeaders],
+  const reloadAfterRetry = useCallback(
+    () => router.reload({ only: ['tasks', 'selected_task', 'task_workflow_runs'] }),
+    [],
   );
+  const { trigger: handleRetryTask, confirmModal: retryConfirmModal } = useTaskWorkflowTrigger(
+    project.id,
+    reloadAfterRetry,
+  );
+  const retryTaskCard = useCallback((task: Task) => handleRetryTask(task.id), [handleRetryTask]);
 
   const handleRenameColumn = useCallback(
     async (columnId: number, name: string) => {
@@ -951,7 +950,7 @@ const BoardPage = () => {
                   taskHref={taskHref}
                   onAddTask={openCreateForColumn}
                   onTaskClick={openTask}
-                  onRetryTask={canExecute ? handleRetryTask : undefined}
+                  onRetryTask={canExecute ? retryTaskCard : undefined}
                   onTagClick={toggleTagFilter}
                   activeTags={filters.tags}
                   collapsed={collapsedColumns.has(col.id)}
@@ -1077,6 +1076,8 @@ const BoardPage = () => {
           onClose={() => setActivityOpen(false)}
         />
       </Box>
+
+      {retryConfirmModal}
 
       <TaskDetailSidebar
         task={selectedTask}

@@ -88,7 +88,6 @@ import {
   moveApiV1ProjectTaskPath,
   archiveApiV1ProjectTaskPath,
   unarchiveApiV1ProjectTaskPath,
-  triggerWorkflowApiV1ProjectTaskPath,
 } from 'shared/routes';
 import { CHART_SERIES } from 'shared/theme/chartPalette';
 import { MarkdownLink } from 'shared/ui/MarkdownLink';
@@ -113,6 +112,7 @@ import { TaskDetailSkeleton } from './TaskDetailSkeleton';
 import { WORKFLOW_ACTIVE_STATES } from './taskRuns';
 import { TaskRunsPanel } from './TaskRunsPanel';
 import { jsonHeaders, TASK_TYPE_COLORS, type Column, type Gate, type Task } from './types';
+import { useTaskWorkflowTrigger } from './useTaskWorkflowTrigger';
 
 const TRACKER_LABELS: Record<string, string> = {
   azure_devops: 'Azure Boards',
@@ -482,16 +482,20 @@ export function TaskDetailSidebar({
     setSubmittingComment(false);
   };
 
+  const reloadAfterTrigger = useCallback(
+    () => router.reload({ only: ['selected_task', 'task_workflow_runs', 'task_activities'] }),
+    [],
+  );
+  const { trigger: triggerWorkflow, confirmModal: resendConfirmModal } = useTaskWorkflowTrigger(
+    projectId,
+    reloadAfterTrigger,
+  );
   const handleTriggerWorkflow = useCallback(async () => {
     if (!task) return;
     setTriggeringWorkflow(true);
-    const triggered = await apiMutate(triggerWorkflowApiV1ProjectTaskPath(projectId, task.id), {
-      method: 'POST',
-      headers: jsonHeaders,
-    });
-    if (triggered) router.reload({ only: ['selected_task', 'task_workflow_runs', 'task_activities'] });
+    await triggerWorkflow(task.id);
     setTriggeringWorkflow(false);
-  }, [projectId, task]);
+  }, [task, triggerWorkflow]);
 
   const handleToggleArchive = useCallback(async () => {
     if (!task) return;
@@ -2168,6 +2172,7 @@ export function TaskDetailSidebar({
         onIndexChange={handlePreviewIndexChange}
         onClose={closePreview}
       />
+      {resendConfirmModal}
     </Drawer>
   );
 }

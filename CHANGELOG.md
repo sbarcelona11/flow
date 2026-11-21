@@ -69,6 +69,7 @@ governance, community health — carry none.
 - **Connectors**: The scheduled tool check no longer switches a server to OAuth sign-in, which took approved servers out of use; it shows **Needs sign-in** on the server instead.
 
 ### Fixed
+- **Tasks**: Retrying a failed task from the board ("Retry run" on a card or in the Runs tab) now asks first when the retry would send actions again, such as a call to a connected tool whose outcome succeeded, is unknown or never finished. The dialog lists those calls and the retry starts only once you confirm; the board endpoint refuses an unconfirmed retry (`confirm_resend`).
 - **Companies & projects**: A project that has a REST connector or a block could not be moved to another company (a database error); it moves now. Operators: the migration `make_authored_project_keys_deferrable` changes two foreign keys, and `db:migrate` also works again for the MCP review migration, whose class name made it abort.
 
 ## [1.15.0] - 2026-11-14

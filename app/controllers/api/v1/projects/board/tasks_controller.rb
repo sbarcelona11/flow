@@ -138,10 +138,13 @@ module Api
             binding = task.board_column.column_workflow_binding
             # `runner_id` (null for hosted) overrides the workflow's runner for this run.
             pick = params.key?(:runner_id) ? { runner_id: params[:runner_id].presence } : {}
-            result = TaskService.trigger_workflow(task: task, binding: binding, actor: current_user, **pick)
+            confirm_resend = ActiveModel::Type::Boolean.new.cast(params[:confirm_resend]) || false
+            result = TaskService.trigger_workflow(task: task, binding: binding, actor: current_user,
+                                                  confirm_resend: confirm_resend, **pick)
 
             if result.is_a?(Hash) && result[:error]
-              render json: { errors: [ result[:error] ] }, status: :unprocessable_entity
+              render json: { errors: [ result[:error] ], resendableActions: result[:resendable_actions] }.compact,
+                     status: :unprocessable_entity
             else
               render json: WorkflowRunResource.new(result, params: { viewer: current_user }).to_h
             end

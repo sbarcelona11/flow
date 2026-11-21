@@ -2986,6 +2986,63 @@ describe('Projects/Board/BoardPage', () => {
     expect(screen.queryByRole('button', { name: 'Retry run' })).not.toBeInTheDocument();
   });
 
+  describe('retrying a failed card', () => {
+    const failedTask = () =>
+      makeTask({
+        id: 1,
+        title: 'Wire up authentication',
+        boardColumnId: 100,
+        recentWorkflowRuns: [runOf({ state: 'failed' })],
+      });
+    const sent = {
+      stepRunId: 9,
+      stepId: 3,
+      stepName: 'Invoice',
+      targetLabel: 'Billing · create_invoice',
+      effect: 'write',
+      outcome: 'succeeded',
+    };
+    const bodiesOf = (fetchSpy: ReturnType<typeof answerFetch>) =>
+      fetchSpy.mock.calls.map(([, init]) => (init?.body ? JSON.parse(init.body as string) : null));
+
+    it('retries straight away when no action would be sent again', async () => {
+      const fetchSpy = answerFetch({ 'POST /api/v1/projects/7/tasks/1/trigger_workflow': { id: 5 } });
+      renderAuthedPage(<BoardPage />, { props: { ...populatedProps, tasks: [failedTask()] } });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Retry run' }));
+
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      expect(bodiesOf(fetchSpy)).toEqual([null]);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('lists the actions the server would send again and retries only once confirmed', async () => {
+      const fetchSpy = answerFetch({
+        'POST /api/v1/projects/7/tasks/1/trigger_workflow': (init?: RequestInit) =>
+          init?.body
+            ? { id: 5 }
+            : new Response(
+                JSON.stringify({ errors: ['This retry would send these actions again.'], resendableActions: [sent] }),
+                {
+                  status: 422,
+                  headers: { 'Content-Type': 'application/json' },
+                },
+              ),
+      });
+      renderAuthedPage(<BoardPage />, { props: { ...populatedProps, tasks: [failedTask()] } });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Retry run' }));
+
+      const dialog = await screen.findByRole('dialog', { name: 'Send these actions again?' });
+      expect(within(dialog).getByText(/Billing · create_invoice \(write, succeeded\)/)).toBeInTheDocument();
+      expect(bodiesOf(fetchSpy)).toEqual([null]);
+
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Retry and send again' }));
+
+      await waitFor(() => expect(bodiesOf(fetchSpy)).toEqual([null, { confirm_resend: true }]));
+    });
+  });
+
   it('does not show the Bulk button for view-only users', () => {
     renderAuthedPage(<BoardPage />, {
       props: { ...populatedProps, projectPermissions: { canExecute: false, canManage: false } },

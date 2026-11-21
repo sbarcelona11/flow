@@ -284,6 +284,10 @@ class WorkflowService
       send_signal(step_run.workflow_run, "step_skipped", step_run.id)
     end
 
+    def resend_refusal(labels, ending = "Check them, then confirm.")
+      "This retry would send these actions again: #{labels.join(', ')}. #{ending}"
+    end
+
     # The V1 execution does not poll: it waits on this signal for up to 23 hours,
     # so a wake-up that an open run never got is reported, not just logged.
     # TemporalService.send_signal returns { ok: false } instead of raising.
@@ -303,10 +307,6 @@ class WorkflowService
     end
 
     private
-
-    def resend_refusal(labels, ending = "Check them, then confirm.")
-      "This retry would send these actions again: #{labels.join(', ')}. #{ending}"
-    end
 
     def retry_step_in_place(run, step_run)
       new_step_run = StepRun.next_attempt!(workflow_run: run, step: step_run.step)

@@ -138,15 +138,10 @@ class WorkflowRunResource < ApplicationResource
     end
   end
 
-  typelize "Array<{ stepRunId: number; stepId: number; stepName: string | null; targetLabel: string; effect: string; " \
-           "outcome: string | null }>"
+  typelize "ResendableAction[]"
   attribute :resendable_actions do |run|
     step_runs = run.step_runs.index_by(&:id)
-    run.resendable_action_calls.map do |call|
-      step_run = step_runs[call.step_run_id]
-      { step_run_id: call.step_run_id, step_id: step_run&.step_id, step_name: step_run&.step&.name,
-        target_label: call.target_label, effect: call.effect, outcome: call.outcome }
-    end
+    run.resendable_action_calls.map { |call| ResendableActionResource.new(call, params: { step_runs: step_runs }).to_h }
   end
 
   private
