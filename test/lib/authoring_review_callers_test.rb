@@ -5,7 +5,7 @@ require "test_helper"
 # Approving, rejecting and stamping are the web UI's alone. Tools (the Builder toolset, personal
 # MCP handlers) may only call propose!.
 class AuthoringReviewCallersTest < ActiveSupport::TestCase
-  METHODS = %w[approve! reject! stamp_web! web_reviewer].freeze
+  METHODS = %w[approve! reject! stamp_web! restamp_web! web_reviewer].freeze
   # `Review.approve!` / `Authoring::Review.approve!` (any qualification, so the bare form inside
   # `module Authoring` counts), and the reflective forms with a symbol or string name.
   DIRECT = /\bReview\s*\.\s*(?:#{METHODS.map { |m| Regexp.escape(m) }.join('|')})/
@@ -31,9 +31,9 @@ class AuthoringReviewCallersTest < ActiveSupport::TestCase
     end
   end
 
-  def offenders
-    ROOTS.flat_map { |root| Dir[Rails.root.join("#{root}/**/*.{#{EXTENSIONS.join(',')}}")] }.filter_map do |path|
-      relative = Pathname(path).relative_path_from(Rails.root).to_s
+  def offenders(base = Rails.root)
+    ROOTS.flat_map { |root| Dir[File.join(base, "#{root}/**/*.{#{EXTENSIONS.join(',')}}")] }.filter_map do |path|
+      relative = Pathname(path).relative_path_from(Pathname(base)).to_s
       next if relative.start_with?(ALLOWED_PREFIX) || relative == DEFINITION
 
       text = File.read(path)
@@ -41,8 +41,22 @@ class AuthoringReviewCallersTest < ActiveSupport::TestCase
     end
   end
 
-  test "only web controllers call approve!, reject!, stamp_web! or web_reviewer" do
+  test "only web controllers call approve!, reject!, stamp_web!, restamp_web! or web_reviewer" do
     assert_empty offenders
+  end
+
+  test "a service that restamps a record outside a web controller is reported" do
+    Dir.mktmpdir do |base|
+      FileUtils.mkdir_p(File.join(base, "app/services"))
+      File.write(File.join(base, "app/services/sneaky.rb"), "Authoring::Review.restamp_web!(server, user, user_session: s) { server.save! }\n")
+      File.write(File.join(base, "app/services/reflective.rb"), "Authoring::Review.send(:restamp_web!, server, user)\n")
+
+      assert_equal %w[app/services/reflective.rb app/services/sneaky.rb], offenders(base).sort
+    end
+  end
+
+  test "restamp_web! is reachable only through the reviewer token" do
+    assert_not Authoring::Review.respond_to?(:restamp_web!)
   end
 
   test "only web controllers and Authoring::Review write the review columns or origin web" do
@@ -52,14 +66,16 @@ class AuthoringReviewCallersTest < ActiveSupport::TestCase
   test "the write scan sees the forms it is meant to catch and leaves reads alone" do
     [ "record.reviewed_at = Time.current", "update!(reviewed_at: Time.current)", "assign_attributes(origin: \"web\", reviewed_by: user)",
       "reviewed_by_id: user.id", "self.origin = \"web\"", "{ \"origin\" => \"web\" }" ].each { |source| assert_match REVIEW_WRITE, source }
-    [ "where(reviewed_at: nil)", "reviewed_at.present?", "origin == \"web\"", "reviewed_at == other", "validates :origin" ].each do |source|
+    [ "where(reviewed_at: nil)", "reviewed_at.present?", "origin == \"web\"", "reviewed_at == other", "validates :origin",
+      "assign_attributes(reviewed_at: nil, reviewed_by: nil, enabled: false)" ].each do |source|
       assert_no_match REVIEW_WRITE, source
     end
   end
 
   test "the scan sees the forms it is meant to catch" do
     [ "Authoring::Review.approve!(x)", "Review.reject!(x)", "Review .stamp_web!(x)", "Authoring::Review.send(:approve!, x)",
-      "Authoring::Review.public_send(\"reject!\", x)", "Authoring::Review.web_reviewer(user_session: s)", "Review.send(:web_reviewer, s)", "klass.send :stamp_web!, x" ].each do |source|
+      "Authoring::Review.public_send(\"reject!\", x)", "Authoring::Review.web_reviewer(user_session: s)", "Review.send(:web_reviewer, s)", "klass.send :stamp_web!, x",
+      "Authoring::Review.restamp_web!(x, u, user_session: s)", "Authoring::Review.send(:restamp_web!, x)" ].each do |source|
       assert source.match?(DIRECT) || source.match?(REFLECTIVE), source
     end
     [ "Authoring::Review::WebReviewer.send(:new, u, s)", "WebReviewer.allocate", "Marshal.load(Marshal.dump(WebReviewer))",

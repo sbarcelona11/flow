@@ -855,7 +855,7 @@ class MCPServerTest < ActiveSupport::TestCase
     server = create(:mcp_server, scope: @project)
     session = UserSession.start!(user: @user)
 
-    Authoring::Review.restamp_web!(server, @user, user_session: session) { |record| record.update!(url: "https://elsewhere.example.com/v1") }
+    Authoring::Review.web_reviewer(user_session: session).restamp!(server) { |record| record.update!(url: "https://elsewhere.example.com/v1") }
 
     server.reload
     assert_predicate server, :reviewed?

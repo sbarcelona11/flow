@@ -378,13 +378,13 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     assert_raises(Authoring::Review::Rejected) { Authoring::Review.resubmit!(rejected, user: @user, origin: "mcp") }
   end
 
-  test "restamp_web! keeps the row reviewed by the editor and audits an edit" do
+  test "a reviewer's restamp! keeps the row reviewed by the editor and audits an edit" do
     server = create(:mcp_server, scope: @project)
     editor = create(:user, company: @company)
     session = UserSession.start!(user: editor)
 
     assert_difference -> { Audit.where(action: "authoring.approved").count }, 1 do
-      Authoring::Review.restamp_web!(server, editor, user_session: session) { |record| record.update!(url: "https://new.example.com/v1") }
+      Authoring::Review.web_reviewer(user_session: session).restamp!(server) { |record| record.update!(url: "https://new.example.com/v1") }
     end
 
     server.reload
@@ -395,19 +395,20 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     assert_equal Authoring::Review.digest_for(server), audit.audited_changes["digest"]
   end
 
-  test "restamp_web! refuses an impersonated or dead session, a rejected row, an unreviewed row and a missing block" do
+  test "a reviewer's restamp! refuses an impersonated or dead session, a rejected row, an unreviewed row and a missing block" do
     server = create(:mcp_server, scope: @project)
     save = ->(record) { record.save! }
 
     impersonated = UserSession.start!(user: @user, impersonator: create(:user, :admin, company: @company))
-    assert_raises(Authoring::Review::ImpersonationRefused) { Authoring::Review.restamp_web!(server, @user, user_session: impersonated, &save) }
+    assert_raises(Authoring::Review::ImpersonationRefused) { Authoring::Review.web_reviewer(user_session: impersonated).restamp!(server, &save) }
+    token = Authoring::Review.web_reviewer(user_session: @user_session)
     @user_session.destroy
-    assert_raises(ArgumentError) { Authoring::Review.restamp_web!(server, @user, user_session: @user_session, &save) }
+    assert_raises(ArgumentError) { token.restamp!(server, &save) }
 
-    live = UserSession.start!(user: @user)
-    assert_raises(ArgumentError) { Authoring::Review.restamp_web!(server, @user, user_session: live) }
-    assert_raises(ArgumentError) { Authoring::Review.restamp_web!(create(:mcp_server, :proposed, scope: @project), @user, user_session: live, &save) }
+    live = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))
+    assert_raises(ArgumentError) { live.restamp!(server) }
+    assert_raises(ArgumentError) { live.restamp!(create(:mcp_server, :proposed, scope: @project), &save) }
     server.update_columns(rejected_at: Time.current, enabled: false, reviewed_at: nil)
-    assert_raises(Authoring::Review::Rejected) { Authoring::Review.restamp_web!(server, @user, user_session: live, &save) }
+    assert_raises(Authoring::Review::Rejected) { live.restamp!(server, &save) }
   end
 end

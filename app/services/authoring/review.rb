@@ -42,7 +42,7 @@ module Authoring
       end
 
       def restamp!(record, &)
-        Review.restamp_web!(record, user, user_session: user_session, &)
+        Review.send(:restamp_web!, record, user, user_session: user_session, &)
       end
 
       def dup = raise(TypeError, "a reviewer can't be copied")
@@ -163,25 +163,6 @@ module Authoring
 
       # A person changed a reviewed row on the web: they saw what they saved, so the row stays reviewed, by them. The
       # block assigns the change and saves; the stamp is assigned first so the same save keeps the row reviewed.
-      def restamp_web!(record, user, user_session:)
-        raise ArgumentError, "restamping saves through the block" unless block_given?
-
-        person!(user)
-        live_session!(user_session)
-        raise ArgumentError, "the session belongs to someone else" unless user_session.user_id == user.id
-        raise ArgumentError, "only a saved record can be restamped" unless record.persisted?
-        raise Rejected, "#{describe(record)} was rejected" if record.rejected?
-        raise ArgumentError, "#{describe(record)} was never reviewed, so an edit can't approve it" unless record.reviewed?
-
-        transaction do
-          record.assign_attributes(reviewed_by: user, reviewed_at: Time.current)
-          yield record
-          audit!(record, :approved, user, user_session, "edited" => true)
-        end
-        record
-      end
-
-      # expected_digests: { record => digest_for(record) as the reviewer saw it }, one per record.
       def approve!(records, user_session:, project:, expected_digests:)
         user = web_person!(user_session)
         records = Array(records)
@@ -232,6 +213,26 @@ module Authoring
 
       private
 
+      # Only WebReviewer#restamp! calls this, so a re-stamp always carries the token a web controller minted.
+      def restamp_web!(record, user, user_session:)
+        raise ArgumentError, "restamping saves through the block" unless block_given?
+
+        person!(user)
+        live_session!(user_session)
+        raise ArgumentError, "the session belongs to someone else" unless user_session.user_id == user.id
+        raise ArgumentError, "only a saved record can be restamped" unless record.persisted?
+        raise Rejected, "#{describe(record)} was rejected" if record.rejected?
+        raise ArgumentError, "#{describe(record)} was never reviewed, so an edit can't approve it" unless record.reviewed?
+
+        transaction do
+          record.assign_attributes(reviewed_by: user, reviewed_at: Time.current)
+          yield record
+          audit!(record, :approved, user, user_session, "edited" => true)
+        end
+        record
+      end
+
+      # expected_digests: { record => digest_for(record) as the reviewer saw it }, one per record.
       def transaction(&) = ApplicationRecord.transaction(&)
 
       def person!(user)

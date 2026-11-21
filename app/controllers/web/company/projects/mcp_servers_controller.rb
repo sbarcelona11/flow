@@ -289,7 +289,7 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
   def save_edit!(server)
     return server.save! unless server.reviewed? && server.approved_content_changed?
 
-    Authoring::Review.restamp_web!(server, current_user, user_session: current_user_session) { server.save! }
+    Authoring::Review.web_reviewer(user_session: current_user_session).restamp!(server) { server.save! }
   end
 
   def assign_server_params(server)
