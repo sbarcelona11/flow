@@ -117,6 +117,7 @@ class FullyWiredUserScenario
     conversation = ChatChannelTestHelper.connect_chat_channel(company: @company)
     ChatChannelConnection.find_by!(chat_conversation: conversation, company: @company).update!(requested_by: @user)
     ChatConnectCode.issue!(project: @project, provider: "slack", user: @user, channel: "#deploys")
+    create(:mcp_server, scope: @project, created_by: @user)
     connector = create(:api_connector, scope: @project, created_by: @user)
     create(:api_operation, api_connector: connector, created_by: @user)
     create(:module_definition, scope: @project, created_by: @user)

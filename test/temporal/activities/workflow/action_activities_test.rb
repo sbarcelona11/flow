@@ -244,7 +244,7 @@ module Activities
 
       test "a per-user server with no run owner fails as auth required" do
         resolve_hosts_publicly!
-        @server.update!(auth_type: :oauth, credential_scope: :per_user)
+        @server.update!(auth_type: :oauth, credential_scope: :per_user, reviewed_at: Time.current)
         @run.update!(user: nil)
         step_run = action_run
 
@@ -371,7 +371,7 @@ module Activities
 
       test "no secret value appears in the step note, error or action call" do
         create(:config_item, scope: @project, name: "BILLING_KEY", item_type: :secret, value: SECRET)
-        @server.update!(headers: { "X-Api-Key" => "config_item:BILLING_KEY" })
+        @server.update!(headers: { "X-Api-Key" => "config_item:BILLING_KEY" }, reviewed_at: Time.current)
         failing = action_run
         ::MCP::ToolCaller.stubs(:call).raises(RuntimeError, "request failed: X-Api-Key: #{SECRET}")
 
