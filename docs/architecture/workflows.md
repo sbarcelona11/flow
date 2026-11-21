@@ -938,6 +938,19 @@ headers, env, transport, auth type, connector) goes through `resubmit!` and puts
 - **Drift scan and sign-in.** The scheduled drift scan no longer switches `auth_type` to OAuth (a review-reset field, which
   would silently un-approve the server). When a server answers 401 it records `connector_manifest["sign_in_required_at"]`,
   writes an `mcp.sign_in_required` audit row and the page shows "Needs sign-in" while `auth_type` is `none`.
+- **Connector updates apply the plan that was shown.** `GET mcp_servers/:id/connector_update` (`ConnectorUpdater.preview`)
+  returns the destination before and after (origin, or the launch line with `<KEY>` in place of any typed value), the
+  stored header and env values the new version would use (by key and Config Item name, never by value), and a digest of
+  the plan: the server's `review_content`, the pinned target, the version, the description and that list. `POST
+  update_connector` must send the digest; `apply` rebuilds the plan under the row lock from the registry's answer at
+  that moment and answers 409 on a mismatch. When the destination changes (`MCPServer.destination`, so every stdio
+  version bump counts, because the version is in the launch line), only the values the person ticked in the modal are
+  sent; the rest are dropped and the server asks for them again. The confirmed pairs are audited as
+  `authoring.secret_bound`, the update itself as `authoring.approved` (`edited`), and the probe after it uses the saved
+  plan. Answers in `values` are accepted only for inputs the new version declares for the first time.
+- **Catalog install.** A person's install (`ConnectorInstaller` with a reviewer token) refuses when the registry's live
+  answer builds a different transport, URL, launch line, header or env key set or package version than the mirrored
+  entry the catalog showed. A tool's install is not compared: it is a proposal and the review shows what was saved.
 
 ##### Known limitations and deferred work
 
@@ -946,12 +959,11 @@ headers, env, transport, auth type, connector) goes through `resubmit!` and puts
 - **Agent-created MCP servers wait for review; what remains open.**
   - *No second-person approval.* Any project writer, in their own signed-in session, can approve a proposal, including
     the person whose agent made it.
-  - *Connector updates are not previewed (I2).* `Mcp::ConnectorUpdater` re-fetches the registry manifest at apply
-    time, re-stamps the result as the person's approval and carries stored header and env values to a new destination.
-    The update modal shows only "update to version X". The fix is a preview that returns the new destination and a
-    digest, an `apply(expected_digest:)` that refuses a mismatch, and no carrying of stored values when the destination
-    changes (about 350 to 400 lines with tests). The catalog install (`ConnectorsController#create`) likewise stamps the
-    live registry answer rather than the mirrored manifest the person saw.
+  - *Connector updates and catalog installs (I2, what remains).* An unpinned package is still pinned to the release
+    current at install time, which the catalog form does not show (an update's preview does show and digest it). The
+    install form never shows the launch line or URL; the install is only held to the mirrored entry. The update modal
+    lists newly required inputs but does not collect them. Values typed at install that fill a URL template or a package
+    argument are not stored, so an update cannot carry them and shows a changed destination instead.
   - *Config Items of REST connectors are not guarded.* `PersonalTools::ConfigItemGuard` protects only the names an
     approved MCP server references; an `ApiConnector` that names a Config Item can have its value changed by a tool.
   - *Existing servers.* The migration backfilled every existing server as reviewed. Enabled servers that an agent
