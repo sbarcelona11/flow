@@ -3,6 +3,7 @@ import {
   IconAlertHexagon,
   IconAlertTriangle,
   IconArrowUpCircle,
+  IconKey,
   IconLockOpen,
   IconShieldQuestion,
 } from '@tabler/icons-react';
@@ -18,6 +19,7 @@ import { serverHealthSignals, type ServerHealthSignal } from './serverHealth';
 const ICON: Record<ServerHealthSignal['kind'], typeof IconAlertTriangle> = {
   drift: IconAlertTriangle,
   delisted: IconAlertHexagon,
+  signin: IconKey,
   unpinned: IconLockOpen,
   unverified: IconShieldQuestion,
   update: IconArrowUpCircle,

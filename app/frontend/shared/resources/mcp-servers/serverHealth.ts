@@ -9,7 +9,7 @@ import type { MCPServer } from '@/types/generated';
 type ServerHealthLevel = 'critical' | 'warning' | 'info';
 
 export interface ServerHealthSignal {
-  kind: 'drift' | 'delisted' | 'unpinned' | 'unverified' | 'update';
+  kind: 'drift' | 'delisted' | 'signin' | 'unpinned' | 'unverified' | 'update';
   level: ServerHealthLevel;
   /** Two or three words, readable without the tooltip open. */
   label: string;
@@ -57,6 +57,16 @@ export const serverHealthSignals = (server: MCPServer): ServerHealthSignal[] => 
       level: 'warning',
       label: 'Deprecated upstream',
       detail: 'The registry marked this connector deprecated. It still works, but it is no longer maintained.',
+    });
+  }
+
+  if (server.signInRequired) {
+    signals.push({
+      kind: 'signin',
+      level: 'warning',
+      label: 'Needs sign-in',
+      detail:
+        'The daily check got "not authorized" from this server. If it asks for a sign-in, switch it to OAuth in Edit and connect it; if it uses a token, check that the token is still valid.',
     });
   }
 

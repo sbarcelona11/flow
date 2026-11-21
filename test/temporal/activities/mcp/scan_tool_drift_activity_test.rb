@@ -104,18 +104,24 @@ class Activities::MCP::ScanToolDriftActivityTest < ActiveSupport::TestCase
     assert_predicate server.reload, :tool_baseline?
   end
 
-  # Installs predating auth detection, and rows created outside the install flow,
-  # otherwise sit as "no auth" forever while no agent can actually use them.
-  test "marks a server that answers 401 as needing sign-in" do
-    server = @project.mcp_servers.create!(origin: "web", reviewed_at: Time.current, name: "Needs auth", url: MCP_URL, transport: :http,
-                                          connector_name: "app.linear/linear")
+  # A 401 can be an expired static token or a passing upstream error, so the scan records it for a person instead of
+  # changing what was approved: switching auth_type would send the server back to review and off every session.
+  test "notes a server that answers 401 as needing sign-in and keeps it approved" do
+    reviewed_at = 1.day.ago.change(usec: 0)
+    server = @project.mcp_servers.create!(origin: "web", reviewed_at: reviewed_at, created_by: @user, reviewed_by: @user, name: "Needs auth",
+                                          url: MCP_URL, transport: :http, connector_name: "app.linear/linear")
     WebMock.reset!
     stub_request(:post, MCP_URL).to_return(status: 401, headers: { "WWW-Authenticate" => "Bearer" })
 
     result = run_activity(Activities::MCP::ScanToolDriftActivity)
 
-    assert_predicate server.reload, :auth_type_oauth?
+    server.reload
+    assert_predicate server, :auth_type_none?
+    assert_predicate server, :sign_in_required?
+    assert_equal [ reviewed_at, @user.id, true ], [ server.reviewed_at, server.reviewed_by_id, server.enabled ]
     assert_equal 1, result["auth_detected"]
+    audit = Audit.find_by!(auditable: server, action: "mcp.sign_in_required")
+    assert_equal({ "status" => "unauthorized" }, audit.audited_changes)
   end
 
   test "leaves a working public server alone" do

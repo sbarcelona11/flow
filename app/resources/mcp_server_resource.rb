@@ -121,6 +121,12 @@ class MCPServerResource < ApplicationResource
     catalog_version == server.connector_version ? nil : catalog_version
   end
 
+  # The drift scan saw a 401 from a server approved without auth. A person switches it to OAuth or fixes its token.
+  typelize :boolean
+  attribute :sign_in_required do |server|
+    server.sign_in_required?
+  end
+
   # Whether the tools this server declares were ever recorded. stdio servers
   # are never probed (that would mean executing their package here), so the UI
   # must present absence as "not checked", never as "verified".

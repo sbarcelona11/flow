@@ -51,17 +51,18 @@ module Activities
 
       private
 
-      # A server that answers 401 requires a sign-in, whatever it was configured
-      # as. Installs made before this was detected — and any row created outside
-      # the install flow — otherwise sit as `auth_type: none` forever, looking
-      # configured while no agent can actually use them. Recording the truth is
-      # not a silent change of intent: the UI immediately shows "Not connected",
-      # which is the accurate state.
+      # A server that answers 401 requires a sign-in, or its static token expired. Either way a person decides:
+      # switching auth_type here would change what they approved, which un-approves the server and drops it from every
+      # session. The scan notes it for the MCP servers page and audits the note.
       def adopt_auth_requirement(server, outcome)
         return false unless outcome.status == :unauthorized && server.auth_type_none? && !server.transport_stdio?
+        return true if server.sign_in_required?
 
-        server.update!(auth_type: :oauth)
-        log(:info, "mcp_server #{server.id} (#{server.name}) requires sign-in; marked for OAuth")
+        server.note_sign_in_required!
+        Audit.create!(auditable: server, associated: server.scope, action: "mcp.sign_in_required",
+                      audited_changes: { "status" => "unauthorized" },
+                      comment: "drift scan: mcp_server #{server.id} answered 401 without auth")
+        log(:info, "mcp_server #{server.id} (#{server.name}) requires sign-in; noted for a person")
         true
       end
 

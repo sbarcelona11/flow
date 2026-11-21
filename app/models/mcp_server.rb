@@ -242,6 +242,16 @@ class MCPServer < ApplicationRecord
   # Convenience predicate for the delivery/UI layer.
   def oauth? = auth_type_oauth?
 
+  # The drift scan's note that the server answered 401 while configured without auth. Kept outside review_content: a
+  # background job may not change what a person approved, so a person switches it to OAuth (or fixes its token).
+  def sign_in_required?
+    auth_type_none? && connector_manifest["sign_in_required_at"].present?
+  end
+
+  def note_sign_in_required!
+    update!(connector_manifest: connector_manifest.merge("sign_in_required_at" => Time.current.iso8601))
+  end
+
   # Whether this process may open a connection to the server: nothing is sent to a URL a person has not approved.
   def contactable? = reviewed? && !rejected?
 

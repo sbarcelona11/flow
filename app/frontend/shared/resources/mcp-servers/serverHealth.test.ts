@@ -42,6 +42,7 @@ const server = (overrides: Partial<MCPServer> = {}): MCPServer => ({
   reviewedAt: '2026-01-01T00:00:00Z',
   reviewedByName: 'Ada',
   archivedAt: null,
+  signInRequired: false,
   ...overrides,
 });
 
@@ -89,6 +90,12 @@ describe('serverHealthSignals', () => {
     const [signal] = serverHealthSignals(server({ connectorStatus: 'deprecated' }));
 
     expect(signal.level).toBe('warning');
+  });
+
+  it('warns when the daily check found that the server needs a sign-in', () => {
+    const [signal] = serverHealthSignals(server({ signInRequired: true }));
+
+    expect(signal).toMatchObject({ kind: 'signin', level: 'warning', label: 'Needs sign-in' });
   });
 
   it('warns when the registry published no fixed version', () => {

@@ -31,6 +31,7 @@ const server = (overrides: Partial<MCPServer> = {}): MCPServer => ({
   connectorVersion: '1.0.0',
   connectorVersionPinned: true,
   connectorUpdateVersion: null,
+  signInRequired: false,
   toolBaseline: true,
   tools: [],
   toolDrift: null,
