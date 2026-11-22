@@ -27,7 +27,7 @@ class Web::Company::Projects::ModuleDefinitionsController < Web::Company::Projec
     render json: { error: "#{error.message}. Reload and look at it again before approving." }, status: :conflict
   end
   rescue_from Authoring::Review::AlreadyReviewed, Authoring::Review::Rejected, Authoring::Review::Archived,
-              Authoring::Review::ConnectorNotReviewed do |error|
+              Authoring::Review::ConnectorNotReviewed, Authoring::Review::Revoked do |error|
     render json: { error: error.message }, status: :unprocessable_content
   end
 
@@ -203,6 +203,7 @@ class Web::Company::Projects::ModuleDefinitionsController < Web::Company::Projec
 
   def assess(definition, registry)
     return [ nil, nil ] if definition.archived?
+    return [ "invalid", "was revoked by its publisher: #{Packages::RevocationCheck.reason_of(definition)}" ] if definition.package_revoked?
 
     registry ||= Modules::Registry.new(current_project)
     registry = registry.with_overlay(definition.parsed_manifest, binding: definition.connection_binding) unless definition.enabled?

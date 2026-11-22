@@ -187,4 +187,65 @@ describe('Projects/TemplateInstalls/ShowPage', () => {
 
     expect(screen.queryByText(/Update available/)).not.toBeInTheDocument();
   });
+
+  it('says the package was revoked, with the reason as one plain line', () => {
+    renderAuthedPage(<ShowPage />, {
+      props: { ...props([]), revocation: { kind: 'revoked', reason: 'leaks\ndata\u202e → evil.example' } },
+    });
+
+    expect(screen.getByText('Revoked by its publisher')).toBeInTheDocument();
+    expect(screen.getByText(/^leaks data - evil\.example\./)).toBeInTheDocument();
+    expect(screen.getByText(/connectors and blocks are disabled/)).toBeInTheDocument();
+  });
+
+  it('says a withdrawn package keeps working', () => {
+    renderAuthedPage(<ShowPage />, { props: { ...props([]), revocation: { kind: 'withdrawn', reason: 'moved' } } });
+
+    expect(screen.getByText('Withdrawn by its publisher')).toBeInTheDocument();
+    expect(screen.getByText(/It keeps working/)).toBeInTheDocument();
+  });
+
+  it('lists what blocks the uninstall and offers no button while anything uses it', () => {
+    renderAuthedPage(<ShowPage />, {
+      props: {
+        ...props([]),
+        uninstall: {
+          uninstalledAt: null,
+          canUninstall: true,
+          blockers: [
+            {
+              workflow: { id: 3, name: 'Weekly' },
+              step: { id: 4, name: 'List' },
+              what: 'uses block acme/list-items@1',
+            },
+            { workflow: null, step: null, what: 'acme/report@1 depends on it' },
+          ],
+        },
+      },
+    });
+
+    expect(screen.getByText('Weekly · List uses block acme/list-items@1')).toBeInTheDocument();
+    expect(screen.getByText('acme/report@1 depends on it')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Uninstall' })).not.toBeInTheDocument();
+  });
+
+  it('uninstalls after a confirmation', async () => {
+    renderAuthedPage(<ShowPage />, {
+      props: { ...props([]), uninstall: { uninstalledAt: null, canUninstall: true, blockers: [] } },
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Uninstall' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, uninstall' }));
+
+    expect(router.delete).toHaveBeenCalledWith('/company/projects/5/template_installs/9', expect.anything());
+  });
+
+  it('shows a removed install as removed, with nothing to uninstall', () => {
+    renderAuthedPage(<ShowPage />, {
+      props: { ...props([]), uninstall: { uninstalledAt: '2026-11-20T10:00:00Z', canUninstall: true, blockers: [] } },
+    });
+
+    expect(screen.getByText(/This package was uninstalled/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Uninstall' })).not.toBeInTheDocument();
+  });
 });

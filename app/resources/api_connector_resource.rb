@@ -30,6 +30,11 @@ class ApiConnectorResource < ApplicationResource
     connector.review_state
   end
 
+  typelize :boolean
+  attribute :package_revoked do |connector|
+    connector.package_revoked?
+  end
+
   typelize :number
   attribute :operations_count do |connector|
     (params[:operation_counts] || {}).fetch(connector.id) { connector.api_operations.size }

@@ -193,6 +193,15 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_equal 1, @project.template_installs.count
   end
 
+  test "an install whose version was revoked is not upgraded in place, even to a newer unrevoked version" do
+    v2 = record_version(px(2))
+    @v1.revoke!(kind: "revoked", reason: "leaks data", by: @user)
+    Packages::RevocationSweepJob.perform_now([ @v1.id ])
+
+    assert_includes upgrader(v2).plan.blockers, "version 1 was revoked by its publisher; uninstall it instead"
+    assert_nil Packages::Upgrader.available(@install.reload)
+  end
+
   test "rows still waiting for review, a run in progress, and a refused approval each leave the install as it was" do
     v2 = record_version(px(2, connectors: [ connector(description: "two") ]))
     @list.update_columns(reviewed_at: nil, enabled: false)

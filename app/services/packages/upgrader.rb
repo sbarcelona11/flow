@@ -59,8 +59,10 @@ module Packages
                     .where(namespace: install.namespace, slug: install.slug, company_id: install.package_version.company_id)
     end
 
+    # A revoked install is never upgraded in place: its rows stay revoked, so the way out is uninstall and a new install.
     def self.upgradable?(install)
-      install.package_version_id.present? && install.uninstalled_at.nil? && !TemplateInstall.exists?(upgraded_from_id: install.id)
+      install.package_version_id.present? && install.uninstalled_at.nil? && install.package_version.revocation_kind != "revoked" &&
+        !TemplateInstall.exists?(upgraded_from_id: install.id)
     end
 
     def initialize(install:, to:, user:)

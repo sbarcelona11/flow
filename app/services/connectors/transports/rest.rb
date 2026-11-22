@@ -17,6 +17,8 @@ module Connectors
 
       def connection_of(action_call) = action_call.api_operation
 
+      def unavailable_reason(kind_config, project) = Packages::RevocationCheck.new(project).refusal(kind_config)
+
       def connection_associations = [ { api_operation: :api_connector } ]
 
       def operations(api_operation)

@@ -110,6 +110,11 @@ module Modules
       definitions.filter_map do |definition|
         next if definition.namespace == BUILTIN_NAMESPACE
 
+        if definition.package_revoked?
+          @broken << broken_entry(definition, "was revoked by its publisher: #{Packages::RevocationCheck.reason_of(definition)}")
+          next
+        end
+
         begin
           Manifest.from_hash(definition.manifest).tap do |manifest|
             @bindings[[ manifest.kind, manifest.key ]] = definition.connection_binding if definition.connection_binding
@@ -122,11 +127,15 @@ module Modules
       end
     end
 
+    # Revoked definitions are read too, so that their refs are reported invalid with the publisher's reason rather than
+    # unknown.
     def definitions
       scope = ModuleDefinition.for_project(@project)
-      return scope.enabled unless @include_awaiting_review
-
-      scope.where(enabled: true).or(scope.where(reviewed_at: nil, rejected_at: nil, package_revoked_at: nil))
+      usable = @include_awaiting_review ? scope.where(enabled: true).or(scope.where(reviewed_at: nil, rejected_at: nil)) : scope.enabled
+      found = usable.or(scope.where.not(package_revoked_at: nil)).to_a
+      revoked = found.select(&:package_revoked?)
+      ActiveRecord::Associations::Preloader.new(records: revoked, associations: { template_install: :package_version }).call if revoked.any?
+      found
     end
 
     def broken_entry(definition, reason)

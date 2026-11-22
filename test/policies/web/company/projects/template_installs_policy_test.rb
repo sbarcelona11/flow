@@ -26,6 +26,13 @@ module Web
           assert_not policy_for(@owner, session: nil).approve?
           assert_not policy_for(@owner, session: UserSession.start!(user: @owner, impersonator: @viewer)).approve?
         end
+
+        test "only a writer in their own web session uninstalls" do
+          assert policy_for(@owner).destroy?
+          assert_not policy_for(@viewer).destroy?
+          assert_not policy_for(@owner, session: nil).destroy?
+          assert_not policy_for(@owner, session: UserSession.start!(user: @owner, impersonator: @viewer)).destroy?
+        end
       end
     end
   end

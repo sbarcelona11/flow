@@ -34,9 +34,17 @@ class Web::Company::Projects::TemplateInstallsController < Web::Company::Project
     redirect_to company_project_template_install_path(current_project, install), notice: "Approved and enabled."
   end
 
+  def destroy
+    install = current_project.template_installs.find(params[:id])
+    result = Packages::Uninstaller.new(install: install, user: current_user).call
+    return render_show(install.reload, status: :unprocessable_content, uninstall_blockers: result.blockers) unless result.ok
+
+    redirect_to company_project_template_install_path(current_project, install), notice: "Uninstalled. Its connectors and blocks are archived."
+  end
+
   private
 
-  def render_show(install, status: :ok, error: nil)
+  def render_show(install, status: :ok, error: nil, uninstall_blockers: nil)
     Templates::SetupChecklist.new(install, user: current_user).refresh!
     template = install.catalog_template
 
@@ -52,8 +60,18 @@ class Web::Company::Projects::TemplateInstallsController < Web::Company::Project
       review_error: error,
       review_paths: { connectors: company_project_api_connectors_path(current_project),
                       modules: company_project_module_definitions_path(current_project) },
-      update: update_available(install)
+      update: update_available(install),
+      revocation: revocation(install),
+      uninstall: { uninstalled_at: install.uninstalled_at, can_uninstall: policy(policy_method_params).destroy?,
+                   blockers: uninstall_blockers || Packages::Uninstaller.new(install: install, user: current_user).blockers }
     }
+  end
+
+  def revocation(install)
+    version = install.package_version
+    return unless version&.revocation_kind
+
+    { kind: version.revocation_kind, reason: Authoring::ToolText.line(version.revocation_reason.to_s, max: Packages::RevocationCheck::REASON_MAX) }
   end
 
   def update_available(install)

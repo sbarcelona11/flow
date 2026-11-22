@@ -86,7 +86,10 @@ class AwaitingReviewTargetsTest < ActiveSupport::TestCase
   test "a revoked block is not offered while it waits" do
     proposed_block(package_revoked_at: Time.current)
 
-    assert_raises(Modules::Registry::Unknown) { Modules::Registry.new(@project, include_awaiting_review: true).block("acme/entries@1") }
+    entry = Modules::Registry.new(@project, include_awaiting_review: true).block("acme/entries@1")
+
+    assert_equal [ "invalid", false ], [ entry.status, entry.awaiting_review ]
+    assert_match(/\Awas revoked by its publisher/, entry.reason)
   end
 
   test "a reviewed operation someone switched off is not awaiting review" do

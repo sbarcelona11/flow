@@ -152,7 +152,11 @@ const ApiConnectorsPage = () => {
                       <Text fz={13}>{connector.operationsCount}</Text>
                     </Table.Td>
                     <Table.Td>
-                      {connector.reviewState === 'waiting' ? (
+                      {connector.packageRevoked ? (
+                        <StatusBadge tone="danger" size="sm">
+                          Revoked by its publisher
+                        </StatusBadge>
+                      ) : connector.reviewState === 'waiting' ? (
                         <StatusBadge tone="info" size="sm">
                           Waiting for review
                         </StatusBadge>

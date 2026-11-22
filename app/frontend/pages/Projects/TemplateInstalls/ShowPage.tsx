@@ -27,6 +27,9 @@ import { approveCompanyProjectTemplateInstallPath } from 'shared/routes';
 import { MarkdownLink } from 'shared/ui/MarkdownLink';
 import { PageHeader } from 'shared/ui/PageHeader';
 
+import { RevocationNotice, UninstallCard } from './components/PackageStatus';
+import type { Revocation, UninstallState } from './components/PackageStatus';
+
 interface SetupItem {
   id: number;
   kind: 'secret' | 'integration' | 'repository' | 'oauth' | 'review' | 'probe' | 'trigger' | 'board';
@@ -67,6 +70,8 @@ interface Props {
   reviewError?: string | null;
   reviewPaths?: { connectors: string; modules: string };
   update?: { version: number; ref: string; path: string } | null;
+  revocation?: Revocation | null;
+  uninstall?: UninstallState;
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -272,6 +277,7 @@ const ShowPage = () => {
             </Text>
           </Group>
         )}
+        <RevocationNotice revocation={props.revocation} />
         {props.update && (
           <Alert color="blue" variant="light" title={`Update available: version ${props.update.version}`}>
             <Group justify="space-between" gap="sm">
@@ -323,6 +329,7 @@ const ShowPage = () => {
             ))}
           </Card>
         )}
+        <UninstallCard projectId={props.project.id} installId={install.id} uninstall={props.uninstall} />
         <Anchor href={`/company/projects/${props.project.id}/overview`} size="sm">
           Go to the project
         </Anchor>

@@ -29,6 +29,18 @@ describe('Projects/ApiConnectors/ApiConnectorsPage', () => {
     );
   });
 
+  it('says when a connector was revoked by the publisher of its package', () => {
+    renderAuthedPage(<ApiConnectorsPage />, {
+      props: {
+        project,
+        apiConnectors: [buildApiConnector({ name: 'billing', enabled: false, packageRevoked: true })],
+        archivedConnectors: [],
+      },
+    });
+
+    expect(screen.getByText('Revoked by its publisher')).toBeInTheDocument();
+  });
+
   it('shows the REST APIs tab as selected next to MCP servers', () => {
     renderAuthedPage(<ApiConnectorsPage />, {
       props: { project, apiConnectors: [], archivedConnectors: [] },

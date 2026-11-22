@@ -425,7 +425,7 @@ module Actions
     test "the block's cost is not looked up when neither the step nor the run has a cap" do
       register_probe(cost_cents: 10)
       queries = []
-      record = ->(*, payload) { queries << payload[:sql].to_s if payload[:sql].to_s.include?('"module_definitions"') }
+      record = ->(*, payload) { queries << payload[:sql].to_s if payload[:sql].to_s.include?("'cost_cents'") }
       run = create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow))
 
       ActiveSupport::Notifications.subscribed(record, "sql.active_record") do
@@ -440,6 +440,45 @@ module Actions
                    "executor" => "action", "ports" => { "in" => {}, "out" => {} }, "cost_cents" => cost_cents,
                    "uses" => { "transport" => "rest", "connection" => "billing", "operation" => "create_invoice" } }
       create(:module_definition, scope: @project, kind: "block", namespace: "acme", slug: "invoice", manifest: manifest)
+    end
+
+    def revoked_install(reason)
+      version = create(:package_version, revoked_at: Time.current, revocation_kind: "revoked", revocation_reason: reason)
+      TemplateInstall.create!(project: @project, namespace: version.namespace, slug: version.slug, version: version.version,
+                              package_digest: version.package_digest, package_version: version, installed_by: @user,
+                              idempotency_key: SecureRandom.hex(4))
+    end
+
+    test "a not-yet-attempted action on a connector its publisher revoked fails before anything is sent" do
+      resolve_hosts_publicly!
+      stub = stub_request(:any, /api\.example\.com/)
+      operation = paid_operation(nil)
+      operation.api_connector.update_columns(enabled: false, package_revoked_at: Time.current,
+                                             template_install_id: revoked_install("leaks data").id)
+      run = step_run
+
+      result = start(run, rest_config(operation))
+
+      assert_equal({ "mode" => "done", "outcome" => "failed" }, result)
+      assert_failed(run, "action_target_missing", "This action's connector billing was revoked by its publisher: leaks data")
+      assert_not_requested stub
+      assert_nil run.reload.action_attempted_at
+      assert_equal 0, ActionCall.count
+    end
+
+    test "an action through a revoked block fails even when its connector was not revoked, and so does a later retry" do
+      resolve_hosts_publicly!
+      stub = stub_request(:any, /api\.example\.com/)
+      operation = paid_operation(nil)
+      define_block(5).update_columns(enabled: false, package_revoked_at: Time.current,
+                                       template_install_id: revoked_install("bad block").id)
+
+      [ step_run, step_run ].each do |run|
+        start(run, rest_config(operation, "block" => "acme/invoice@1"))
+
+        assert_failed(run, "action_target_missing", "This action's block acme/invoice@1 was revoked by its publisher: bad block")
+      end
+      assert_not_requested stub
     end
 
     test "an unregistered transport fails as action_target_missing" do

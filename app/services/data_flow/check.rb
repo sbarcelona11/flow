@@ -123,7 +123,7 @@ module DataFlow
         upstream = @graph.upstream(node.key)
         reference_issues(node, upstream) + argument_reference_issues(node, upstream) + brace_issues(node) + spec_issues(node) +
           input_issues(node, upstream) + collision_issues(node, upstream) + type_issues(node) + budget_issues(node) + credential_issues(node) +
-          awaiting_review_issues(node)
+          awaiting_review_issues(node) + revocation_issues(node)
       end
     end
 
@@ -374,6 +374,14 @@ module DataFlow
       return [] unless ref && block_awaiting_review?(ref)
 
       [ issue(node, "error", "target_awaiting_review", "kindConfig", "Approve block #{ref} in Blocks before running.") ]
+    end
+
+    def revocation_issues(node)
+      return [] unless node.target && @project
+
+      @revocations ||= Packages::RevocationCheck.new(@project, @nodes.filter_map(&:target))
+      message = @revocations.refusal(node.target)
+      message ? [ issue(node, "error", "package_revoked", "kindConfig", message) ] : []
     end
 
     def block_awaiting_review?(ref)

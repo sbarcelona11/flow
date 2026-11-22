@@ -132,6 +132,9 @@ module Actions
     end
 
     def check(depends_on, outputs)
+      revoked = project && Packages::RevocationCheck.new(project).refusal(@config)
+      return Refusal.new(:action_target_missing, revoked) if revoked
+
       resolved = project && Catalog.new(project).resolve(@config)
       unless resolved && resolved.transport.scope_of(resolved.connection) == project
         return Refusal.new(:action_target_missing, "The action's tool is not available in this project.")

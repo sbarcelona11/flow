@@ -14,6 +14,7 @@ export const buildApiConnector = (overrides: Partial<ApiConnector> = {}): ApiCon
   origin: 'web',
   reviewState: 'reviewed',
   reviewDigest: 'digest-connector-3',
+  packageRevoked: false,
   ...overrides,
 });
 

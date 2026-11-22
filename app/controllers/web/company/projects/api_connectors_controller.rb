@@ -13,7 +13,7 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
   class BadRequest < StandardError; end
 
   rescue_from BadRequest, Authoring::Review::AlreadyReviewed, Authoring::Review::Rejected, Authoring::Review::Archived,
-              Authoring::Review::ConnectorNotReviewed do |error|
+              Authoring::Review::ConnectorNotReviewed, Authoring::Review::Revoked do |error|
     render json: { error: error.message }, status: :unprocessable_content
   end
   rescue_from Authoring::Review::ContentChanged do |error|

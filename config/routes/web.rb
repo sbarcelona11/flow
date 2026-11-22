@@ -651,7 +651,7 @@ scope module: :web, defaults: { format: :html } do
         resource :favorite, only: %i[create destroy]
         resource :board, only: %i[show]
         resources :package_publications, only: %i[new create]
-        resources :template_installs, only: %i[show] do
+        resources :template_installs, only: %i[show destroy] do
           post :approve, on: :member
           resources :setup_items, only: %i[update]
           resource :upgrade, only: %i[new create], controller: "template_install_upgrades"

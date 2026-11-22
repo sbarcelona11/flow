@@ -88,6 +88,9 @@ class WorkflowService
       validate_mode!(run, workflow, overrides)
       return run if run.errors.any?
 
+      validate_revocations!(run, workflow, project)
+      return run if run.errors.any?
+
       validate_data_flow!(run, workflow, project, input_asset_ids)
       return run if run.errors.any?
 
@@ -389,6 +392,17 @@ class WorkflowService
 
       names = blocking_steps.map(&:name)
       run.errors.add(:mode, "Cannot run fully automatic: steps #{names.join(', ')} require user interaction")
+    end
+
+    # A step on content its publisher revoked is refused before the run exists. Unlike the data-flow check below, a
+    # check that cannot finish refuses the run too: this one is a security stop.
+    def validate_revocations!(run, workflow, project)
+      errors = Packages::RevocationCheck.errors(workflow, project: project)
+      run.errors.add(:base, "This workflow can't run: #{errors.first(3).join(' ')}") if errors.any?
+    rescue StandardError => e
+      Rails.logger.error("[WorkflowService] Revocation check crashed: #{e.class}: #{e.message}")
+      Sentry.capture_exception(e) if defined?(Sentry)
+      run.errors.add(:base, "This workflow can't run: checking whether a package it uses was revoked failed. Try again.")
     end
 
     # What would fail a step for certain — a reference that cannot be honoured, a
