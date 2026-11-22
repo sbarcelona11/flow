@@ -204,7 +204,7 @@ class Web::Company::Projects::ModuleDefinitionsController < Web::Company::Projec
     return [ nil, nil ] if definition.archived?
 
     registry ||= Modules::Registry.new(current_project)
-    registry = registry.with_overlay(definition.parsed_manifest) unless definition.enabled?
+    registry = registry.with_overlay(definition.parsed_manifest, binding: definition.connection_binding) unless definition.enabled?
     entry = registry.public_send(definition.kind, "#{definition.namespace}/#{definition.slug}@#{definition.version}")
     [ entry.status, entry.reason ]
   rescue Modules::Registry::Unknown, Modules::Manifest::Invalid => e

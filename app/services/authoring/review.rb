@@ -110,6 +110,7 @@ module Authoring
         raise ArgumentError, "the session belongs to someone else" unless user_session.user_id == user.id
 
         record.assign_attributes(origin: "web", created_by: user, reviewed_by: user, reviewed_at: Time.current)
+        bind_connection(record)
         record
       end
 
@@ -174,8 +175,9 @@ module Authoring
             raise ContentChanged, "#{describe(record)} changed after it was shown for review" unless digest_for(record) == expected
 
             ensure_connector_reviewed!(record)
+            bound = bind_connection(record)
             record.update!(reviewed_by: user, reviewed_at: Time.current, enabled: true)
-            audit!(record, :approved, user, user_session)
+            audit!(record, :approved, user, user_session, bound ? { "bound_connection" => record.connection_binding } : {})
           end
         end
         records
@@ -278,6 +280,11 @@ module Authoring
         return if connector.reviewed? && !connector.archived?
 
         raise ConnectorNotReviewed, "#{describe(record)} belongs to a connector that is not approved"
+      end
+
+      # Not part of the digest: the reviewed manifest stays the same bytes, and the binding is what its name meant when approved.
+      def bind_connection(record)
+        record.bind_connection if record.is_a?(ModuleDefinition)
       end
 
       def describe(record) = "#{record.class.name} #{record.id}"

@@ -183,6 +183,34 @@ class Web::Company::Projects::ModuleDefinitionsControllerTest < ActionDispatch::
     assert_response :created
     assert_equal "invalid", json["status"]
     assert_match(/elsewhere/, json["reason"])
+    assert_nil ModuleDefinition.last.bound_connection
+  end
+
+  test "a block built on an operation is bound to its connector, and a request can't choose the binding" do
+    foreign = create(:api_connector, scope: create(:project, company: @company, owner: @user), name: "billing")
+    params = from_operation.merge(bound_connection_type: "ApiConnector", bound_connection_id: foreign.id,
+                                  module_definition: { bound_connection_id: foreign.id })
+
+    enabled { post company_project_module_definitions_path(@project), params: params, as: :json }
+
+    assert_response :created
+    assert_equal @connector, ModuleDefinition.last.bound_connection
+  end
+
+  test "a block whose connector was replaced shows as invalid, and its calls say so" do
+    enabled { post company_project_module_definitions_path(@project), params: from_operation, as: :json }
+    block = ModuleDefinition.last
+    @connector.archive!
+    replacement = create(:api_connector, scope: @project, name: "billing", base_url: "https://elsewhere.example.net/v1")
+    create(:api_operation, api_connector: replacement, name: "create_invoice", http_method: "POST", effect: "write")
+
+    enabled { get company_project_module_definition_path(@project, block), as: :json }
+    assert_equal({ "resolved" => true, "replaced" => true, "host" => "elsewhere.example.net" }, json["calls"].slice("resolved", "replaced", "host"))
+
+    block.update!(enabled: false)
+    enabled { get company_project_module_definitions_path(@project), as: :json }
+    listed = json["definitions"].find { |definition| definition["id"] == block.id }
+    assert_equal [ "invalid", "its connector was replaced; review the block again." ], listed.values_at("status", "reason")
   end
 
   test "create needs exactly one of from_operation and manifest" do

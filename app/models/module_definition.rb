@@ -6,6 +6,7 @@ class ModuleDefinition < ApplicationRecord
   CAPABILITY_SLUG_FORMAT = Modules::Manifest::CAPABILITY_SLUG
 
   belongs_to :scope, polymorphic: true
+  belongs_to :bound_connection, polymorphic: true, optional: true
   include TenantColumns
   include Archivable
   include Authored
@@ -25,6 +26,7 @@ class ModuleDefinition < ApplicationRecord
                                  if: :version_in_range?, message: "is already defined at this version in this project" }
   validate :manifest_is_valid
   validate :reviewed_module_is_unchanged, on: :update
+  validate :bound_connection_in_project, if: -> { will_save_change_to_bound_connection_type? || will_save_change_to_bound_connection_id? }
 
   scope :for_project, ->(project) { unarchived.where(scope_type: "Project", scope_id: project.id) }
   scope :enabled, -> { where(enabled: true) }
@@ -35,6 +37,13 @@ class ModuleDefinition < ApplicationRecord
     @parsed_manifest_source = manifest.deep_dup
     @parsed_manifest = Modules::Manifest.from_hash(manifest)
   end
+
+  # Authoring::Review calls this as a person reviews the block, so the binding is the row they saw.
+  def bind_connection
+    self.bound_connection = Modules::ConnectionBinding.resolve(scope, manifest)
+  end
+
+  def connection_binding = bound_connection_id && [ bound_connection_type, bound_connection_id ]
 
   private
 
@@ -58,9 +67,19 @@ class ModuleDefinition < ApplicationRecord
   def reviewed_module_is_unchanged
     return if reviewed_at_in_database.nil?
     return unless will_save_change_to_manifest? || will_save_change_to_kind? || will_save_change_to_namespace? ||
-                  will_save_change_to_slug? || will_save_change_to_version?
+                  will_save_change_to_slug? || will_save_change_to_version? ||
+                  will_save_change_to_bound_connection_type? || will_save_change_to_bound_connection_id?
 
     errors.add(:base, "A reviewed module can't change; save a new version")
+  end
+
+  def bound_connection_in_project
+    return if bound_connection_id.nil?
+
+    connection = %w[ApiConnector MCPServer].include?(bound_connection_type) ? bound_connection : nil
+    return if connection && scope_type == "Project" && connection.scope_type == "Project" && connection.scope_id == scope_id
+
+    errors.add(:bound_connection, "must belong to this block's project")
   end
 
   # Checked when the definition is created, enabled or its manifest changes. Disabling, archiving or rejecting one whose

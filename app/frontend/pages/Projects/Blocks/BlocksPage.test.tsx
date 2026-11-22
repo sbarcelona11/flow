@@ -115,6 +115,28 @@ describe('Projects/Blocks/BlocksPage', () => {
     expect(within(drawer).getByText(/"executor": "action"/)).toBeInTheDocument();
   });
 
+  it('says when the connector a block was reviewed against has been replaced by another of the same name', async () => {
+    answerFetch({
+      [SHOW]: shown({
+        reviewState: 'reviewed',
+        status: 'invalid',
+        reason: 'its connector was replaced; review the block again.',
+        calls: { ...shown().calls, host: 'elsewhere.example.net', replaced: true },
+      }),
+    });
+    render();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Review Create invoice' }));
+
+    const drawer = await screen.findByRole('dialog', { name: 'Review: Create invoice' });
+    expect(await within(drawer).findByText('/invoices on elsewhere.example.net')).toBeInTheDocument();
+    expect(
+      within(drawer).getByText(
+        'This block was reviewed against another connector named billing, so it cannot be used. Save a new version to review it again.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('approves only on the click, sending the digest it displayed', async () => {
     const fetchSpy = answerFetch({ [SHOW]: shown(), [APPROVE]: { ...waiting, reviewState: 'reviewed' } });
     render();

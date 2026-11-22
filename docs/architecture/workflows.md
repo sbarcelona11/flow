@@ -439,7 +439,8 @@ A **block** is a pre-configured view of exactly one transport operation, defined
 `ports` (`in` / `out`, each name mapped to a type reference), a `config` JSON Schema
 (the settings the builder shows) and a `uses` that names the operation (`transport`, `connection`, `operation`) or a
 `capability`, and an optional `effect` that can only raise the operation's own. The registry marks a block
-`invalid` when its config properties aren't a subset of the operation's input properties,
+`invalid` when its config properties aren't a subset of the operation's input properties, when its connection name
+now resolves to another connector or server than the one it was reviewed against (`bound_connection_*`, see Known limitations),
 or when a type, port or `x-type` reference doesn't resolve in the project (a Wrapper block is always invalid today: a Wrapper has no owner name to match the manifest's required `uses.connection`); a block that
 uses a capability is `unresolved`, because no connection can provide one yet.
 
@@ -979,11 +980,19 @@ headers, env, transport, auth type, connector) goes through `resubmit!` and puts
     (N8); `update_columns` and `update_all` bypass the model backstop, which now runs in `before_save` (N2); a value over
     2000 characters is cut in the drawer, though the digest covers all of it; a secret an agent pasted into a
     non-credential-named key before P5b is shown unless it looks like a credential.
-- **Blocks bind to their connector by name.** Names are unique only among unarchived connectors, so archiving or
-  renaming a connector and approving another of the same name re-points the block for new insertions, the drawer and
-  `list_blocks`. Existing steps keep their operation id and fail `BlockCheck` on their next save (Detach is the
-  way out); nothing runs against the new host. Binding by id (a nullable `module_definitions.bound_connection_*`,
-  outside the manifest digest) is the one prerequisite of P6 still open (Task 0a).
+- **Blocks bind to their connector by id (resolved; P6 Task 0a).** When a person reviews a REST or MCP block
+  (`stamp_web!` at creation, `approve!` for a proposal), `Authoring::Review` stores the connector or MCP server its
+  `uses.connection` name resolves to in that project as `module_definitions.bound_connection_type`/`_id`. The
+  binding is outside the manifest digest, can't change once the block is reviewed, and must name a row of the same
+  project. If the name later resolves to another row, after an archive or a rename, the Registry marks the block
+  `invalid` ("its connector was replaced; review the block again"), so `add_block_step`, `list_blocks`, Add from
+  a block and `BlockCheck` refuse or flag it, and the drawer says so. What remains:
+  - Rows reviewed before the binding existed have a null binding and still follow the name. There is no backfill.
+  - A block whose name resolved to nothing at review stays unbound.
+  - The binding is what the name resolves to when **Approve** is clicked, not an id the drawer sent back, so a
+    connector replaced while the drawer was open is the one bound. Archiving a connector is a person's act.
+  - The same connector edited and approved again (a new host included) stays the same binding: that edit is the
+    connector's own review.
 - `WebReviewer` and `Authoring::Review` are guarded by a token and a source scan. Reflection in the same process
   (`send(:new)`, `allocate`, `Marshal`) can bypass them, with the same trust as any server code.
 - Reviewed manifests are immutable in the model only (`update_columns` bypasses it, and block immutability is shallow).

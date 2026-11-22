@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_18_220000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -1191,10 +1191,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_18_220000) do
     t.datetime "reviewed_at"
     t.datetime "rejected_at"
     t.bigint "rejected_by_id"
+    t.string "bound_connection_type"
+    t.bigint "bound_connection_id"
+    t.index ["bound_connection_type", "bound_connection_id"], name: "index_module_definitions_on_bound_connection"
     t.index ["company_id"], name: "index_module_definitions_on_company_id"
     t.index ["created_by_id"], name: "index_module_definitions_on_created_by_id"
     t.index ["project_id", "kind", "namespace", "slug", "version"], name: "index_module_definitions_on_project_and_reference", unique: true, where: "(archived_at IS NULL)"
     t.index ["project_id"], name: "index_module_definitions_on_project_id"
+    t.check_constraint "(bound_connection_type IS NULL) = (bound_connection_id IS NULL) AND (bound_connection_type IS NULL OR (bound_connection_type::text = ANY (ARRAY['ApiConnector'::character varying, 'MCPServer'::character varying]::text[])))", name: "module_definitions_bound_connection"
     t.check_constraint "NOT enabled OR reviewed_at IS NOT NULL", name: "module_definitions_enabled_requires_review"
     t.check_constraint "kind::text = ANY (ARRAY['type'::character varying, 'capability'::character varying, 'block'::character varying]::text[])", name: "module_definitions_kind"
     t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying]::text[])", name: "module_definitions_origin"

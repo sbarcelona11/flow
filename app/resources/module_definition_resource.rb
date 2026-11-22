@@ -10,7 +10,7 @@ class ModuleDefinitionResource < ApplicationResource
            created_by: "{ id: number; name: string | null } | null",
            status: "'valid' | 'invalid' | 'unresolved' | null", reason: "string | null",
            manifest: "Record<string, unknown> | null",
-           calls: "{ resolved: boolean; connector?: string; operation?: string; method?: string; path?: string; host?: string; effect?: string; connectorState?: string; secretBindings?: string[] } | null"
+           calls: "{ resolved: boolean; connector?: string; operation?: string; method?: string; path?: string; host?: string; effect?: string; connectorState?: string; secretBindings?: string[]; replaced?: boolean } | null"
   attributes :id, :kind, :namespace, :slug, :version, :enabled, :archived_at, :origin, :origin_session_id, :reviewed_at
 
   attribute(:key) { |definition| "#{definition.namespace}/#{definition.slug}@#{definition.version}" }

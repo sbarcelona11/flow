@@ -165,6 +165,11 @@ export function BlockReviewDrawer({ projectId, definitionId, canAct, onClose, on
                     fz={12}
                     c="dimmed"
                   >{`The ${plainLine(calls.operation, 120)} operation of ${plainLine(calls.connector, 120)}.`}</Text>
+                  {calls.replaced && (
+                    <Text fz={12} c="red">
+                      {`This block was reviewed against another connector named ${plainLine(calls.connector, 120)}, so it cannot be used. Save a new version to review it again.`}
+                    </Text>
+                  )}
                   {calls.connectorState && calls.connectorState !== 'reviewed' && (
                     <Text fz={12} c="orange">
                       {`That connector is ${calls.connectorState === 'waiting' ? 'waiting for review' : calls.connectorState}, so the block cannot run yet.`}

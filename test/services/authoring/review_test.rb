@@ -299,6 +299,68 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     assert_not block.reload.update(manifest: block.manifest.merge("label" => "Changed"))
   end
 
+  def rest_block_manifest(slug: "invoice", connection: "billing", operation: "get_invoice")
+    { "kind" => "block", "namespace" => "acme", "slug" => slug, "version" => 1, "label" => "Invoice", "executor" => "action",
+      "uses" => { "transport" => "rest", "connection" => connection, "operation" => operation }, "ports" => { "in" => {}, "out" => {} } }
+  end
+
+  def rest_block(**options)
+    build(:module_definition, :proposed, scope: @project, kind: "block", namespace: "acme", slug: options.fetch(:slug, "invoice"),
+                                         manifest: rest_block_manifest(**options))
+  end
+
+  test "approve! binds a block to the connector its name resolves to, without changing the digest the reviewer saw" do
+    connector = create(:api_connector, scope: @project, name: "billing")
+    create(:api_connector, scope: create(:project, company: @company, owner: @user), name: "billing")
+    block = Authoring::Review.propose!(rest_block, user: @user, origin: "builder")
+    seen = Authoring::Review.digest_for(block)
+    assert_nil block.bound_connection
+
+    approve(block)
+
+    assert_equal connector, block.reload.bound_connection
+    assert_equal seen, Authoring::Review.digest_for(block)
+    approved = Audit.where(action: "authoring.approved", auditable: block).last.audited_changes
+    assert_equal [ seen, [ "ApiConnector", connector.id ] ], approved.values_at("digest", "bound_connection")
+  end
+
+  test "approve! binds an MCP block to its server, and a block naming nothing stays unbound" do
+    server = create(:mcp_server, scope: @project, name: "Search")
+    mcp = rest_block(slug: "find").tap { |block| block.manifest = block.manifest.merge("uses" => { "transport" => "mcp", "connection" => "Search", "operation" => "search" }) }
+    nothing = rest_block(slug: "nothing", connection: "nobody")
+    [ mcp, nothing ].each { |block| Authoring::Review.propose!(block, user: @user, origin: "builder") }
+
+    approve(mcp, nothing)
+
+    assert_equal server, mcp.reload.bound_connection
+    assert_nil nothing.reload.bound_connection
+  end
+
+  test "stamp_web! binds a new block to the connector the person built it on" do
+    connector = create(:api_connector, scope: @project, name: "billing")
+    block = build(:module_definition, scope: @project, kind: "block", namespace: "acme", slug: "invoice", manifest: rest_block_manifest)
+
+    Authoring::Review.stamp_web!(block, @user, user_session: @user_session)
+    block.save!
+
+    assert_equal [ "ApiConnector", connector.id ], [ block.bound_connection_type, block.bound_connection_id ]
+  end
+
+  test "a reviewed block's binding can't be re-pointed, and never at another project's connector" do
+    create(:api_connector, scope: @project, name: "billing")
+    block = Authoring::Review.propose!(rest_block, user: @user, origin: "builder")
+    foreign = create(:api_connector, scope: create(:project, company: @company, owner: @user), name: "billing")
+
+    block.bound_connection = foreign
+    assert_not block.valid?
+    assert_includes block.errors[:bound_connection], "must belong to this block's project"
+
+    block.reload
+    approve(block)
+    block.bound_connection = create(:api_connector, scope: @project, name: "other")
+    assert_not block.save
+  end
+
   test "archive! retires a record, disables it and audits who did it" do
     connector = create(:api_connector, scope: @project)
 

@@ -10,6 +10,7 @@ module Modules
     BUILTIN_NAMESPACE = "aixle"
     MAX_TYPE_DEPTH = 8
     X_TYPE = "x-type"
+    REPLACED = "its connector was replaced; review the block again."
 
     Entry = Data.define(:kind, :key, :manifest, :builtin, :status, :reason, :operation, :target) do
       def initialize(operation: nil, target: nil, **attributes) = super
@@ -34,19 +35,23 @@ module Modules
       @builtin_types ||= Dir[BUILTIN_DIR.join("*.json")].map { |path| Manifest.parse(File.read(path)) }.freeze
     end
 
-    def initialize(project, overlay: nil)
+    def initialize(project, overlay: nil, binding: nil)
       @project = project
       @overlay = overlay
+      @overlay_binding = binding
       @type_problems = {}
       @heights = {}
       @operation_index = {}
       @broken = []
+      @bindings = {}
     end
 
     # A registry that also holds one candidate manifest, sharing this one's already validated manifests and operation index.
-    def with_overlay(overlay)
+    # `binding` is the candidate's own connection binding, when it is a saved definition that has one.
+    def with_overlay(overlay, binding: nil)
       base_manifests
-      self.class.new(@project, overlay: overlay).tap { |other| other.share_base(@base_manifests, @operation_index, @broken) }
+      self.class.new(@project, overlay: overlay, binding: binding)
+                .tap { |other| other.share_base(@base_manifests, @operation_index, @broken, @bindings) }
     end
 
     def type(ref) = entry(:type, ref)
@@ -97,11 +102,14 @@ module Modules
 
     def project_manifests
       @broken = []
+      @bindings = {}
       ModuleDefinition.for_project(@project).enabled.filter_map do |definition|
         next if definition.namespace == BUILTIN_NAMESPACE
 
         begin
-          Manifest.from_hash(definition.manifest)
+          Manifest.from_hash(definition.manifest).tap do |manifest|
+            @bindings[[ manifest.kind, manifest.key ]] = definition.connection_binding if definition.connection_binding
+          end
         rescue Manifest::Invalid => e
           @broken << broken_entry(definition, e.message)
           nil
@@ -303,6 +311,8 @@ module Modules
         return [ "invalid", "uses #{transport_key} operation #{uses['operation'].inspect} on connection #{uses['connection'].inspect}, which this project does not have." ]
       end
 
+      return [ "invalid", REPLACED ] if replaced?(manifest, transport, connection)
+
       problem = operation_problem(manifest, operation)
       return [ "invalid", problem ] if problem
 
@@ -323,6 +333,19 @@ module Modules
       "config property #{stray.first} is not an argument of #{manifest.uses['operation']}" if stray.any?
     end
 
+    # A block with no binding (made before bindings existed) still follows its connection's name.
+    def replaced?(manifest, transport, connection)
+      bound = binding_for(manifest)
+      !bound.nil? && bound != ConnectionBinding.key_of(transport, connection)
+    end
+
+    def binding_for(manifest)
+      return @overlay_binding if @overlay && [ @overlay.kind, @overlay.key ] == [ manifest.kind, manifest.key ]
+
+      base_manifests
+      @bindings[[ manifest.kind, manifest.key ]]
+    end
+
     def find_operation(transport, connection_name, operation_name)
       operation_index(transport).fetch(connection_name, []).find { |_, op| op.key == operation_name || op.name == operation_name }
     end
@@ -335,10 +358,11 @@ module Modules
 
     protected
 
-    def share_base(base_manifests, operation_index, broken)
+    def share_base(base_manifests, operation_index, broken, bindings)
       @base_manifests = base_manifests
       @operation_index = operation_index
       @broken = broken
+      @bindings = bindings
     end
   end
 end

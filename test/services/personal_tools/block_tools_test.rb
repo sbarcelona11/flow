@@ -106,6 +106,22 @@ module PersonalTools
       assert_not ApiConnector.find(proposal["connector"]["id"]).enabled
     end
 
+    test "a block whose connector was replaced by another of the same name is flagged and refused" do
+      ref, definition = approved_block!
+      assert_equal @connector, definition.bound_connection
+      @connector.archive!
+      replacement = create(:api_connector, scope: @project, name: "billing", base_url: "https://elsewhere.example.net/v1")
+      create(:api_operation, api_connector: replacement, name: "get_invoice", path: "/invoices")
+
+      listed = assert_ok(run_tool(ListBlocks, {}))["blocks"].sole
+      result = add(ref)
+
+      assert_equal [ ref, "invalid" ], listed.values_at("ref", "status")
+      assert_equal "its connector was replaced; review the block again.", listed["reason"]["untrusted_text"]
+      assert_refused(result, /connector was replaced/)
+      assert_equal 0, @workflow.steps.count
+    end
+
     test "an approved action block becomes one action step, built as the builder builds it, in one new version" do
       ref, = approved_block!
 
