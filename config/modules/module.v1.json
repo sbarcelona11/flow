@@ -186,6 +186,8 @@
       "additionalProperties": false
     },
     "composite_id_list": { "type": "array", "maxItems": 100, "items": { "type": "integer", "minimum": 1 } },
+    "composite_package_key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 64 },
+    "composite_package_keys": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/composite_package_key" } },
     "composite_kind_config": {
       "type": "object",
       "properties": {
@@ -198,6 +200,10 @@
         "tool": { "type": "string", "maxLength": 200 },
         "tool_id": { "type": "integer", "minimum": 1 },
         "api_operation_id": { "type": "integer", "minimum": 1 },
+        "mcp_server": { "$ref": "#/$defs/composite_package_key" },
+        "api_connector": { "$ref": "#/$defs/composite_package_key" },
+        "api_operation": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+        "package": { "type": "string", "maxLength": 140, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+([.-][a-z0-9]+)*$" },
         "effect": { "$ref": "#/$defs/effect" },
         "output_name": { "type": "string", "minLength": 1, "maxLength": 200 },
         "block": { "$ref": "#/$defs/ref" },
@@ -238,6 +244,12 @@
         "repository_ids": { "$ref": "#/$defs/composite_id_list" },
         "asset_ids": { "$ref": "#/$defs/composite_id_list" },
         "config_item_ids": { "$ref": "#/$defs/composite_id_list" },
+        "agent": { "$ref": "#/$defs/composite_package_key" },
+        "tools": { "$ref": "#/$defs/composite_package_keys" },
+        "skills": { "$ref": "#/$defs/composite_package_keys" },
+        "mcp_servers": { "$ref": "#/$defs/composite_package_keys" },
+        "assets": { "$ref": "#/$defs/composite_package_keys" },
+        "config_items": { "type": "array", "maxItems": 100, "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$", "maxLength": 128 } },
         "preferred_model": { "type": "string", "maxLength": 128 },
         "required_agent_runtime": { "type": "string", "maxLength": 64 },
         "on_failure": { "enum": ["retry", "skip", "fail"] },

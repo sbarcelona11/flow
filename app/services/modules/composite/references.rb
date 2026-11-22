@@ -36,6 +36,9 @@ module Modules
 
       # The first sentence to say why the composite cannot be used in this project, or nil.
       def problem
+        keyed = @steps.find { |step| PackageKeys.keyed?(step) }
+        return "step #{keyed['key']} names package keys, which only the package it came from can resolve." if keyed
+
         foreign_ids = foreign
         return "it names #{foreign_ids.keys.first.to_s.tr('_', ' ')} ids outside this project (#{foreign_ids.values.first.sort.join(', ')})." if foreign_ids.any?
 

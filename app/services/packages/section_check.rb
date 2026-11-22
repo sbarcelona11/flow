@@ -168,15 +168,36 @@ module Packages
       @errors << "#{label}: it uses #{connection.inspect}, which is not a connector of this package, and the package requires no other" if known.exclude?(connection)
     end
 
-    # A composite names project rows by id, which mean nothing in another project. The manifest
-    # schema has no field for a package key, so a packaged composite can't name any row.
+    # A composite names rows by package key. An id means nothing in another project, so one is refused, and a key must
+    # name an entry of this package (or, for a REST operation, a dependency's connector).
     def check_composite_keys(manifest, label)
       steps = manifest.data.dig("graph", "steps") || []
       named = Modules::Composite::References.new(nil, steps).lists.reject { |_, ids| ids.empty? }.keys
       named += steps.flat_map { |step| step["kind_config"].to_h.keys & ID_FIELDS }.map { |field| field.delete_suffix("_id") }
-      return if named.empty?
+      if named.any?
+        @errors << "#{label}: its graph names project ids (#{named.uniq.join(', ')}); a package names rows by package key"
+        return
+      end
 
-      @errors << "#{label}: its graph names project ids (#{named.uniq.join(', ')}); a package names rows by package key"
+      steps.each { |step| check_composite_step_keys(step, "#{label} step #{step['key']}") }
+    end
+
+    def check_composite_step_keys(step, where)
+      known = { "agent" => "agents", "tools" => "tools", "skills" => "skills", "mcp_servers" => "mcp_servers", "assets" => "assets" }
+      known.each do |field, section|
+        Array(step[field]).each do |key|
+          @errors << "#{where}: #{field.delete_suffix('s')} #{key} is not in this package's #{section}" if @package.section(section).pluck("key").exclude?(key)
+        end
+      end
+      names = @package.variables.pluck("name") + @package.secrets.pluck("name")
+      Array(step["config_items"]).each do |name|
+        @errors << "#{where}: config item #{name} is neither a variable nor a secret of this package" if names.exclude?(name)
+      end
+      config = step["kind_config"].to_h
+      if config["mcp_server"] && @package.section("mcp_servers").pluck("key").exclude?(config["mcp_server"])
+        @errors << "#{where}: MCP server #{config['mcp_server']} is not in this package's mcp_servers"
+      end
+      @errors.concat(rest_target_errors(config, where)) if config["target"] == "rest_operation"
     end
 
     def check_credentials

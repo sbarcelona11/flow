@@ -528,6 +528,29 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     end
   end
 
+  test "a composite's package keys must name entries of the package" do
+    agent = { "key" => "writer", "name" => "writer", "title" => "Writer", "persona" => "Writes." }
+    config = { "target" => "rest_operation", "api_connector" => "acme", "api_operation" => "list_clients", "effect" => "read" }
+    keyed = [ { "key" => "think", "kind" => "agent", "name" => "Think", "agent" => "writer", "config_items" => [ "ACME_TOKEN" ] },
+              { "key" => "call", "kind" => "action", "name" => "Call", "kind_config" => config } ]
+    path = "modules/block/flow@1.json"
+    bytes = composite_bytes(keyed)
+    declare = lambda do |&edit|
+      api_errors(files: Templates::Package.from_directory(API).files.merge(path => bytes)) do |d|
+        d["agents"] = [ agent ]
+        d["modules"] << { "kind" => "block", "ref" => "acme/flow@1", "path" => path, "sha256" => Digest::SHA256.hexdigest(bytes) }
+        edit&.call(d)
+      end
+    end
+
+    assert_empty declare.call
+
+    missing = declare.call { |d| d["agents"] = [] }
+    assert(missing.any? { |e| e.include?("agent writer is not in this package's agents") })
+    undeclared = declare.call { |d| d["requires"]["secrets"] = [] }
+    assert(undeclared.any? { |e| e.include?("config item ACME_TOKEN is neither a variable nor a secret") })
+  end
+
   def report_errors(&) = api_errors(REPORT, &)
 
   test "a REST step resolves to a connector and an operation, or to a declared dependency" do

@@ -35,6 +35,20 @@ module Modules
       assert_equal "summarise", manifest.ports.dig("out", "summary", "step")
     end
 
+    test "a composite step may name package keys, and a malformed key is refused" do
+      steps = [ { "key" => "think", "kind" => "agent", "name" => "Think", "agent" => "writer", "tools" => [ "lint" ], "skills" => [ "style" ],
+                  "mcp_servers" => [ "docs" ], "assets" => [ "logo" ], "config_items" => [ "TEAM_NAME" ] },
+                { "key" => "send", "kind" => "action", "name" => "Send",
+                  "kind_config" => { "target" => "rest_operation", "api_connector" => "billing", "api_operation" => "get_invoice",
+                                     "package" => "acme/billing", "effect" => "read" } } ]
+      assert Manifest.from_hash(composite(steps: steps, ports: { "in" => {}, "out" => {} }))
+
+      [ { "agent" => "Writer" }, { "tools" => [ "../x" ] }, { "config_items" => [ "lower" ] } ].each do |bad|
+        refused(composite(steps: [ steps.first.merge(bad) ], ports: { "in" => {}, "out" => {} }))
+      end
+      refused(composite(steps: [ steps.last.deep_merge("kind_config" => { "package" => "no spaces/here" }) ], ports: { "in" => {}, "out" => {} }))
+    end
+
     test "the schema's step cap mirrors Composite::MAX_STEPS" do
       steps = Array.new(Composite::MAX_STEPS) { |i| { "key" => "s#{i}", "kind" => "agent", "name" => "S#{i}" } }
       assert Manifest.from_hash(composite(steps: steps, ports: { "in" => {}, "out" => {} }))
