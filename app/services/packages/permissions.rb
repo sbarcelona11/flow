@@ -1,0 +1,90 @@
+# frozen_string_literal: true
+
+module Packages
+  # What installing packages would allow, in the terms a person approves it (C10, C14): the hosts the project would call,
+  # which secret goes to which host, what each operation can do, the modules, and who published each package. The
+  # summary's digest is part of the plan digest, so an install applies only what the person saw.
+  module Permissions
+    EFFECT_ORDER = Step::ACTION_EFFECTS.reverse.freeze
+
+    Summary = Data.define(:hosts, :secrets, :operations, :modules, :packages, :trust) do
+      def operations_by_effect = operations.group_by { |operation| operation[:effect] }
+
+      def digest = Digest::SHA256.hexdigest(JSON.generate(to_h))
+    end
+
+    module_function
+
+    # @param packages [Array<Hash>] `{version: PackageVersion, package: Templates::Package}`, dependencies first
+    # @param name_map [Hash] `{identifier => {connector key => installed name}}` for connectors a conflict renamed
+    # @param bindings [Hash] `{secret name => descriptor}` as the person bound it; nil when unbound
+    def for(packages, name_map:, project:, bindings: {})
+      known = known_hosts(project)
+      hosts = []
+      secrets = []
+      operations = []
+      modules = []
+      packages.each do |source|
+        package = source[:package]
+        names = name_map.fetch(package.identifier, {})
+        package.api_connectors.each do |connector|
+          name = names.fetch(connector["key"], connector["name"])
+          host = host_of(connector["base_url"])
+          hosts << { host: host, connector: name, new_to_project: known.exclude?(host) }
+          ConnectorRules.secret_names(connector["auth_type"], connector["auth_config"]).each do |secret|
+            secrets << { name: secret, host: host, connector: name, binding: bindings[secret] }
+          end
+          base_path = path_of(connector["base_url"])
+          Array(connector["operations"]).each do |operation|
+            operations << { connector: name, label: "#{operation['http_method']} #{base_path}#{operation['path']}",
+                            effect: operation["effect"], package: "#{package.identifier}@#{package.version}" }
+          end
+        end
+        modules.concat(module_rows(package))
+      end
+      Summary.new(hosts: hosts.uniq, secrets: secrets.uniq, operations: sort(operations), modules: modules,
+                  packages: packages.map { |source| package_row(source, packages.last) }, trust: trust(packages.last&.dig(:version)))
+    end
+
+    def sort(operations)
+      operations.each_with_index.sort_by { |operation, index| [ EFFECT_ORDER.index(operation[:effect]) || EFFECT_ORDER.size, index ] }.map(&:first)
+    end
+
+    def module_rows(package)
+      package.modules.map do |entry|
+        manifest = package.module_manifest(entry)
+        { ref: entry["ref"], kind: entry["kind"], label: manifest.label, effect: manifest.kind == "block" ? manifest.effect : nil }
+      end
+    end
+
+    def package_row(source, root)
+      version = source[:version]
+      { ref: version.ref, digest: version.package_digest, trust: trust(version), dependency: !source.equal?(root) }
+    end
+
+    def trust(version)
+      return nil unless version
+
+      version.trust(version.private? ? nil : CatalogNamespace.find_by(name: version.namespace))
+    end
+
+    def known_hosts(project)
+      return Set.new unless project
+
+      urls = ApiConnector.for_project(project).pluck(:base_url) + MCPServer.for_project(project).where.not(url: nil).pluck(:url)
+      urls.to_set { |url| host_of(url) }
+    end
+
+    def host_of(url)
+      URI.parse(url.to_s).host.to_s.downcase
+    rescue URI::InvalidURIError
+      ""
+    end
+
+    def path_of(url)
+      URI.parse(url.to_s).path.to_s.delete_suffix("/")
+    rescue URI::InvalidURIError
+      ""
+    end
+  end
+end

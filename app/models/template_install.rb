@@ -15,7 +15,8 @@ class TemplateInstall < ApplicationRecord
   has_many :setup_items, -> { order(:position, :id) }, class_name: "TemplateSetupItem", dependent: :delete_all,
                                                         inverse_of: :template_install
 
-  validates :namespace, :slug, :commit_sha, :package_digest, :idempotency_key, presence: true
+  validates :namespace, :slug, :package_digest, :idempotency_key, presence: true
+  validates :commit_sha, presence: true, unless: :package_version_id?
   validates :version, numericality: { only_integer: true, greater_than: 0 }
   validates :idempotency_key, uniqueness: { scope: :installed_by_id }
 

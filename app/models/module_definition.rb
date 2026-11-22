@@ -101,7 +101,7 @@ class ModuleDefinition < ApplicationRecord
     check_composite_references(parsed)
     return unless parsed.kind == "type" && errors.empty? && scope_type == "Project" && scope.present?
 
-    problem = Modules::Registry.new(scope, overlay: parsed).type_problem(parsed.key)
+    problem = Modules::Registry.new(scope, overlay: parsed, include_awaiting_review: true).type_problem(parsed.key)
     errors.add(:manifest, problem) if problem
   rescue Modules::Manifest::Invalid => e
     errors.add(:manifest, e.message)

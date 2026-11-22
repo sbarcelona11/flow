@@ -33,6 +33,8 @@ module Connectors
     def finish(_handle) = async_only(:finish)
 
     def find_operation(connection, _kind_config) = operations(connection).first
+    def awaiting_connections(_project) = []
+    def awaiting_connection_for(_kind_config, _project) = nil
     def awaiting_operations?(_kind_config, _project) = false
     def unavailable_reason(_kind_config, _project) = nil
     def action_blocker(_input_schema, _arguments = {}) = nil

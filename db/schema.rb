@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_22_152000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_22_153000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -1986,7 +1986,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_152000) do
   end
 
   create_table "template_installs", force: :cascade do |t|
-    t.string "commit_sha", null: false
+    t.string "commit_sha"
     t.datetime "created_at", null: false
     t.string "idempotency_key", null: false
     t.bigint "installed_by_id"
@@ -2009,6 +2009,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_152000) do
     t.index ["required_by_id"], name: "index_template_installs_on_required_by_id"
     t.index ["uninstalled_by_id"], name: "index_template_installs_on_uninstalled_by_id"
     t.index ["upgraded_from_id"], name: "index_template_installs_on_upgraded_from_id"
+    t.check_constraint "commit_sha IS NOT NULL OR package_version_id IS NOT NULL", name: "template_installs_source"
   end
 
   create_table "template_setup_items", force: :cascade do |t|

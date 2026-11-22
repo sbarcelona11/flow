@@ -15,7 +15,7 @@ module Actions
     def self.errors(project, kind_config) = new(project, kind_config).errors
 
     def initialize(project, kind_config)
-      @catalog = Catalog.new(project)
+      @catalog = Catalog.new(project, include_awaiting_review: true)
       @config = kind_config.to_h
     end
 

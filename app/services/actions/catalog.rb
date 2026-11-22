@@ -9,8 +9,11 @@ module Actions
 
     NO_REFERENCES = { mcp_server_id: nil, tool: nil, tool_id: nil, api_operation_id: nil, http_method: nil, path: nil }.freeze
 
-    def initialize(project)
+    # @param include_awaiting_review [Boolean] also resolve targets that wait for their first review (C12). Only the
+    #   save-time checks pass it; a run resolves enabled targets only.
+    def initialize(project, include_awaiting_review: false)
       @project = project
+      @include_awaiting_review = include_awaiting_review
     end
 
     def targets
@@ -30,8 +33,19 @@ module Actions
       config = kind_config.to_h
       transport = transport_for(config["target"])
       connection = transport&.connection_for(config, @project)
+      connection ||= transport.awaiting_connection_for(config, @project) if transport && @include_awaiting_review
       operation = connection && transport.find_operation(connection, config)
       operation && Resolved.new(transport, connection, operation)
+    end
+
+    # The target exists but waits for review, so a step may name it and a run may not.
+    def awaiting_review?(kind_config)
+      config = kind_config.to_h
+      transport = transport_for(config["target"])
+      return false if transport.nil? || transport.connection_for(config, @project)
+
+      connection = transport.awaiting_connection_for(config, @project)
+      !connection.nil? && !transport.find_operation(connection, config).nil?
     end
 
     def awaiting_tool_list?(kind_config)

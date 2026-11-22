@@ -495,16 +495,31 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     assert_raises(Authoring::Review::Revoked) { approve(definition) }
   end
 
-  test "a package-origin proposal waits for review like any tool proposal" do
+  test "a package row waits for review like any tool proposal, tied to its install" do
+    version = create(:package_version)
+    install = @project.template_installs.create!(namespace: version.namespace, slug: version.slug, version: 1, commit_sha: version.commit_sha,
+                                                 package_digest: version.package_digest, package_version: version, idempotency_key: "k")
     connector = build(:api_connector, :proposed, scope: @project)
 
-    Authoring::Review.propose!(connector, user: @user, origin: "package")
+    Authoring::Review.propose_package!(connector, install: install, user: @user)
 
-    assert_equal [ "package", false, "waiting" ], [ connector.origin, connector.enabled, connector.review_state ]
-    assert_difference -> { Audit.where(action: "authoring.proposed").count }, 0 do
-      assert_raises(ArgumentError) { Authoring::Review.propose!(build(:api_connector, scope: @project), user: @user, origin: "web") }
-    end
+    assert_equal [ "package", false, "waiting", install ], [ connector.origin, connector.enabled, connector.review_state, connector.template_install ]
+    audit = Audit.where(action: "authoring.proposed", auditable: connector).sole
+    assert_equal [ install.id, version.id ], audit.audited_changes.values_at("template_install_id", "package_version_id")
     approve(connector)
     assert_predicate connector.reload, :enabled?
+  end
+
+  test "a package row needs an install of a recorded version in its own project" do
+    legacy = @project.template_installs.create!(namespace: "acme", slug: "x", version: 1, commit_sha: "abc", package_digest: "d", idempotency_key: "k")
+    version = create(:package_version)
+    elsewhere = create(:project, :standalone).template_installs.create!(namespace: "acme", slug: "x", version: 1, commit_sha: "abc",
+                                                                        package_digest: "d", package_version: version, idempotency_key: "k2")
+
+    assert_raises(ArgumentError) { Authoring::Review.propose_package!(build(:api_connector, scope: @project), install: legacy, user: @user) }
+    assert_raises(Authoring::Review::WrongProject) do
+      Authoring::Review.propose_package!(build(:api_connector, scope: @project), install: elsewhere, user: @user)
+    end
+    assert_raises(ArgumentError) { Authoring::Review.propose_package!(build(:mcp_server, scope: @project), install: elsewhere, user: @user) }
   end
 end

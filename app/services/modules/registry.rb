@@ -12,8 +12,8 @@ module Modules
     X_TYPE = "x-type"
     REPLACED = "its connector was replaced; review the block again."
 
-    Entry = Data.define(:kind, :key, :manifest, :builtin, :status, :reason, :operation, :target) do
-      def initialize(operation: nil, target: nil, **attributes) = super
+    Entry = Data.define(:kind, :key, :manifest, :builtin, :status, :reason, :operation, :target, :awaiting_review) do
+      def initialize(operation: nil, target: nil, awaiting_review: false, **attributes) = super
 
       def label = manifest&.label || key
       def executor = manifest&.executor
@@ -35,10 +35,14 @@ module Modules
       @builtin_types ||= Dir[BUILTIN_DIR.join("*.json")].map { |path| Manifest.parse(File.read(path)) }.freeze
     end
 
-    def initialize(project, overlay: nil, binding: nil)
+    # @param include_awaiting_review [Boolean] also hold the definitions and operations that wait for their first review,
+    #   flagged `awaiting_review` (C12). Save-time checks pass it; whatever runs or offers blocks does not.
+    def initialize(project, overlay: nil, binding: nil, include_awaiting_review: false)
       @project = project
       @overlay = overlay
       @overlay_binding = binding
+      @include_awaiting_review = include_awaiting_review
+      @awaiting = Set.new
       @type_problems = {}
       @heights = {}
       @operation_index = {}
@@ -50,8 +54,8 @@ module Modules
     # `binding` is the candidate's own connection binding, when it is a saved definition that has one.
     def with_overlay(overlay, binding: nil)
       base_manifests
-      self.class.new(@project, overlay: overlay, binding: binding)
-                .tap { |other| other.share_base(@base_manifests, @operation_index, @broken, @bindings) }
+      self.class.new(@project, overlay: overlay, binding: binding, include_awaiting_review: @include_awaiting_review)
+                .tap { |other| other.share_base(@base_manifests, @operation_index, @broken, @bindings, @awaiting) }
     end
 
     def type(ref) = entry(:type, ref)
@@ -103,18 +107,26 @@ module Modules
     def project_manifests
       @broken = []
       @bindings = {}
-      ModuleDefinition.for_project(@project).enabled.filter_map do |definition|
+      definitions.filter_map do |definition|
         next if definition.namespace == BUILTIN_NAMESPACE
 
         begin
           Manifest.from_hash(definition.manifest).tap do |manifest|
             @bindings[[ manifest.kind, manifest.key ]] = definition.connection_binding if definition.connection_binding
+            @awaiting << [ manifest.kind, manifest.key ] unless definition.enabled?
           end
         rescue Manifest::Invalid => e
           @broken << broken_entry(definition, e.message)
           nil
         end
       end
+    end
+
+    def definitions
+      scope = ModuleDefinition.for_project(@project)
+      return scope.enabled unless @include_awaiting_review
+
+      scope.where(enabled: true).or(scope.where(reviewed_at: nil, rejected_at: nil, package_revoked_at: nil))
     end
 
     def broken_entry(definition, reason)
@@ -162,8 +174,10 @@ module Modules
 
     def entry_for(manifest)
       status, reason, resolved = assess(manifest)
+      resolved = resolved.to_h
+      awaiting = resolved.delete(:awaiting_review) == true || @awaiting.include?([ manifest.kind, manifest.key ])
       Entry.new(kind: manifest.kind, key: manifest.key, manifest: manifest, builtin: manifest.namespace == BUILTIN_NAMESPACE,
-                status: status, reason: reason, **resolved.to_h)
+                status: status, reason: reason, awaiting_review: awaiting, **resolved)
     end
 
     def assess(manifest)
@@ -317,7 +331,7 @@ module Modules
       return [ "invalid", problem ] if problem
 
       target = Actions::Catalog.new(@project).target_for(transport, connection, operation)
-      [ "valid", nil, { operation: operation, target: target } ]
+      [ "valid", nil, { operation: operation, target: target, awaiting_review: @awaiting.include?([ transport.class, connection.id ]) } ]
     end
 
     def operation_problem(manifest, operation)
@@ -351,18 +365,23 @@ module Modules
     end
 
     def operation_index(transport)
-      @operation_index[transport.class] ||= transport.connections(@project).to_a.each_with_object({}) do |connection, index|
-        (index[transport.owner(connection)] ||= []).concat(transport.operations(connection).map { |operation| [ connection, operation ] })
+      @operation_index[transport.class] ||= begin
+        waiting = @include_awaiting_review ? transport.awaiting_connections(@project).to_a : []
+        waiting.each { |connection| @awaiting << [ transport.class, connection.id ] }
+        (transport.connections(@project).to_a + waiting).each_with_object({}) do |connection, index|
+          (index[transport.owner(connection)] ||= []).concat(transport.operations(connection).map { |operation| [ connection, operation ] })
+        end
       end
     end
 
     protected
 
-    def share_base(base_manifests, operation_index, broken, bindings)
+    def share_base(base_manifests, operation_index, broken, bindings, awaiting)
       @base_manifests = base_manifests
       @operation_index = operation_index
       @broken = broken
       @bindings = bindings
+      @awaiting = awaiting
     end
   end
 end

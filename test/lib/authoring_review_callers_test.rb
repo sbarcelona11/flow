@@ -41,6 +41,45 @@ class AuthoringReviewCallersTest < ActiveSupport::TestCase
     end
   end
 
+  # Rows that came from a package are proposed through one door, which ties them to the install that recorded the
+  # package version. Only the installer opens it, and nothing else may write origin "package".
+  PACKAGE_DOOR = /\bpropose_package!|\borigin(?:\s*:\s*|\s*=\s*|"\s*=>\s*)"package"|\b(?:propose|resubmit|admit)!\s*\(?[^\n]*"package"/
+  PACKAGE_DOOR_ALLOWED = [ "app/services/packages/install_records.rb", DEFINITION ].freeze
+
+  def package_door_offenders(base = Rails.root)
+    ROOTS.flat_map { |root| Dir[File.join(base, "#{root}/**/*.{#{EXTENSIONS.join(',')}}")] }.filter_map do |path|
+      relative = Pathname(path).relative_path_from(Pathname(base)).to_s
+      next if PACKAGE_DOOR_ALLOWED.include?(relative) || relative.start_with?(*WRITE_ALLOWED)
+
+      relative if File.read(path).match?(PACKAGE_DOOR)
+    end
+  end
+
+  test "only the package installer proposes package rows" do
+    assert_empty package_door_offenders
+  end
+
+  test "a service that proposes or writes a package row outside the installer is reported" do
+    Dir.mktmpdir do |base|
+      FileUtils.mkdir_p(File.join(base, "app/services"))
+      File.write(File.join(base, "app/services/door.rb"), "Authoring::Review.propose_package!(row, install: i, user: u)\n")
+      File.write(File.join(base, "app/services/origin.rb"), "row.update!(origin: \"package\")\n")
+      File.write(File.join(base, "app/services/tool.rb"), "Authoring::Review.propose!(row, user: u, origin: \"package\")\n")
+      File.write(File.join(base, "app/services/fine.rb"), "Authoring::Review.propose!(row, user: u, origin: \"mcp\")\n")
+
+      assert_equal %w[app/services/door.rb app/services/origin.rb app/services/tool.rb], package_door_offenders(base).sort
+    end
+  end
+
+  test "propose! and resubmit! refuse the package origin" do
+    connector = build(:api_connector, :proposed)
+    user = create(:user)
+
+    error = assert_raises(ArgumentError) { Authoring::Review.propose!(connector, user: user, origin: "package") }
+    assert_match(/propose_package!/, error.message)
+    assert_raises(ArgumentError) { Authoring::Review.resubmit!(create(:api_connector), user: user, origin: "package") }
+  end
+
   test "only web controllers call approve!, reject!, stamp_web!, restamp_web! or web_reviewer" do
     assert_empty offenders
   end

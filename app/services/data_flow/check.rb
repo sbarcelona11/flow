@@ -13,9 +13,10 @@ module DataFlow
     # `block` is an action step's module block reference and its arguments, when it has one; `arguments` is any
     # action step's, whose `{{output:…}}` tokens read the files of earlier steps.
     # `budget_cents` and `runtime` are an agent step's cap and pinned runtime (`required_agent_runtime`), nil on any other.
+    # `target` is an action step's kind_config.
     Node = Data.define(:key, :name, :instructions, :depends_on, :asset_ids, :attached, :inputs, :outputs, :block, :arguments,
-                       :budget_cents, :runtime) do
-      def initialize(block: nil, arguments: nil, budget_cents: nil, runtime: nil, **attributes) = super
+                       :budget_cents, :runtime, :target) do
+      def initialize(block: nil, arguments: nil, budget_cents: nil, runtime: nil, target: nil, **attributes) = super
     end
 
     # A reference to a resource a session is entitled to the way
@@ -57,7 +58,8 @@ module DataFlow
                  attached: RESOURCES.transform_values { |r| integers(step.public_send(r.column)) },
                  inputs: step.input_specs, outputs: step.output_specs,
                  block: (block_of(step.kind_config) if step.action?), arguments: (arguments_of(step.kind_config) if step.action?),
-                 budget_cents: (step.budget_cents if step.kind_agent?), runtime: (step.required_agent_runtime.presence if step.kind_agent?))
+                 budget_cents: (step.budget_cents if step.kind_agent?), runtime: (step.required_agent_runtime.presence if step.kind_agent?),
+                 target: (step.kind_config.to_h.stringify_keys if step.action?))
       end
       new(project: project, nodes: nodes, config: workflow.linked_config, run_input_asset_ids: run_input_asset_ids)
     end
@@ -75,7 +77,8 @@ module DataFlow
                  block: (block_of(step["kind_config"]) if step["kind"] == "action"),
                  arguments: (arguments_of(step["kind_config"]) if step["kind"] == "action"),
                  budget_cents: (step["budget_cents"] if step["kind"].blank? || step["kind"] == "agent"),
-                 runtime: (step["required_agent_runtime"].presence if step["kind"].blank? || step["kind"] == "agent"))
+                 runtime: (step["required_agent_runtime"].presence if step["kind"].blank? || step["kind"] == "agent"),
+                 target: (step["kind_config"].to_h.stringify_keys if step["kind"] == "action"))
       end
       new(project: project, nodes: nodes, config: workflow.linked_config.merge(payload["config"].to_h))
     end
@@ -119,7 +122,8 @@ module DataFlow
       @issues ||= @nodes.flat_map do |node|
         upstream = @graph.upstream(node.key)
         reference_issues(node, upstream) + argument_reference_issues(node, upstream) + brace_issues(node) + spec_issues(node) +
-          input_issues(node, upstream) + collision_issues(node, upstream) + type_issues(node) + budget_issues(node) + credential_issues(node)
+          input_issues(node, upstream) + collision_issues(node, upstream) + type_issues(node) + budget_issues(node) + credential_issues(node) +
+          awaiting_review_issues(node)
       end
     end
 
@@ -354,6 +358,32 @@ module DataFlow
       when Hash then value.each { |key, item| walk_arguments(item, "#{path}.#{key.to_s.first(40)}", &block) }
       when Array then value.each_with_index { |item, index| walk_arguments(item, "#{path}.#{index}", &block) }
       end
+    end
+
+    # A step saved against a connector, operation or block that waits for review (C12): the run is refused until a
+    # person approves it.
+    def awaiting_review_issues(node)
+      return [] unless node.target && @project
+
+      catalog = Actions::Catalog.new(@project)
+      if catalog.awaiting_review?(node.target)
+        name = Actions::Catalog.new(@project, include_awaiting_review: true).find(node.target)&.server_name
+        return [ issue(node, "error", "target_awaiting_review", "kindConfig", "Approve #{name} in Connectors → REST APIs before running.") ]
+      end
+      ref = node.block && node.block["ref"]
+      return [] unless ref && block_awaiting_review?(ref)
+
+      [ issue(node, "error", "target_awaiting_review", "kindConfig", "Approve block #{ref} in Blocks before running.") ]
+    end
+
+    def block_awaiting_review?(ref)
+      return false if block_entry(ref)&.status == "valid"
+
+      @awaiting_registry ||= Modules::Registry.new(@project, include_awaiting_review: true)
+      entry = @awaiting_registry.block(ref)
+      entry.status == "valid" && entry.awaiting_review
+    rescue Modules::Registry::Unknown
+      false
     end
 
     def budget_issues(node)

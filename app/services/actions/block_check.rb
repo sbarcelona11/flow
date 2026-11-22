@@ -21,7 +21,7 @@ module Actions
     end
 
     def errors
-      entry = Modules::Registry.new(@project).block(@ref)
+      entry = Modules::Registry.new(@project, include_awaiting_review: true).block(@ref)
       return [ "The block #{@ref} is #{entry.status}: #{entry.reason}" ] unless entry.status == "valid"
       return [ "The block #{@ref} is not an action block." ] unless entry.executor == "action" && entry.target
 
@@ -49,7 +49,7 @@ module Actions
     end
 
     def same_target?(block_target)
-      target = Catalog.new(@project).find(@config)
+      target = Catalog.new(@project, include_awaiting_review: true).find(@config)
       !target.nil? && IDENTITY.all? { |field| target.public_send(field) == block_target.public_send(field) }
     end
 

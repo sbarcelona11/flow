@@ -19,6 +19,8 @@ module Authoring
                       secret_bound: "authoring.secret_bound" }.freeze
     ARGUMENT_DIGEST_PURPOSE = "rest test call arguments"
     TOOL_ORIGINS = (Authored::ORIGINS - [ "web" ]).freeze
+    PACKAGE_ORIGIN = "package"
+    PROPOSAL_ORIGINS = (TOOL_ORIGINS - [ PACKAGE_ORIGIN ]).freeze
     CONTENT_COLUMNS = {
       "ApiConnector" => %w[scope_type scope_id name base_url auth_type auth_config default_headers description],
       "ApiOperation" => %w[api_connector_id name http_method path summary description effect input_schema cost_cents],
@@ -132,23 +134,33 @@ module Authoring
       end
 
       def propose!(record, user:, origin:, session: nil)
-        raise ArgumentError, "a proposal comes from a tool: #{TOOL_ORIGINS.join(' or ')}" unless TOOL_ORIGINS.include?(origin)
-        raise ArgumentError, "a proposal is a new record; propose a new version instead" unless record.new_record?
-
-        person!(user)
-        record.assign_attributes(origin: origin, created_by: user, origin_session_id: session&.id, enabled: false,
-                                 reviewed_by: nil, reviewed_at: nil, rejected_by: nil, rejected_at: nil)
-        transaction do
-          record.save!
-          audit!(record, :proposed, user, nil)
+        if origin == PACKAGE_ORIGIN
+          raise ArgumentError, "a package row is proposed with propose_package!, which ties it to its install"
         end
-        record
+        raise ArgumentError, "a proposal comes from a tool: #{PROPOSAL_ORIGINS.join(' or ')}" unless PROPOSAL_ORIGINS.include?(origin)
+
+        proposal!(record, user: user, origin: origin, session: session)
+      end
+
+      # A connector, operation or module an install created from a recorded package version. It waits for review like any
+      # proposal, and points at the install, so its source and its revocation can always be traced.
+      def propose_package!(record, install:, user:)
+        unless install.is_a?(TemplateInstall) && install.persisted? && install.package_version_id.present?
+          raise ArgumentError, "a package row needs the install of a recorded package version"
+        end
+        raise ArgumentError, "#{record.class.name} does not come from packages" unless record.is_a?(PackageProvenance)
+
+        record.template_install = install
+        raise WrongProject, "#{record.class.name} belongs to another project than its install" unless project_of(record) == install.project
+
+        proposal!(record, user: user, origin: PACKAGE_ORIGIN, session: nil, "template_install_id" => install.id,
+                                                                            "package_version_id" => install.package_version_id)
       end
 
       # A tool changed a row a person had approved: it goes back to waiting, disabled, whoever approved it before. The
       # block assigns the change; nothing is saved outside the transaction that audits it.
       def resubmit!(record, user:, origin:, session: nil)
-        raise ArgumentError, "a resubmission comes from a tool: #{TOOL_ORIGINS.join(' or ')}" unless TOOL_ORIGINS.include?(origin)
+        raise ArgumentError, "a resubmission comes from a tool: #{PROPOSAL_ORIGINS.join(' or ')}" unless PROPOSAL_ORIGINS.include?(origin)
         raise ArgumentError, "only a saved record can be resubmitted" unless record.persisted?
         raise Archived, "#{describe(record)} is archived" if record.respond_to?(:archived?) && record.archived?
         raise Rejected, "#{describe(record)} was rejected" if record.rejected?
@@ -217,6 +229,19 @@ module Authoring
       end
 
       private
+
+      def proposal!(record, user:, origin:, session:, **audit_extra)
+        raise ArgumentError, "a proposal is a new record; propose a new version instead" unless record.new_record?
+
+        person!(user)
+        record.assign_attributes(origin: origin, created_by: user, origin_session_id: session&.id, enabled: false,
+                                 reviewed_by: nil, reviewed_at: nil, rejected_by: nil, rejected_at: nil)
+        transaction do
+          record.save!
+          audit!(record, :proposed, user, nil, audit_extra)
+        end
+        record
+      end
 
       # Only WebReviewer#restamp! calls this, so a re-stamp always carries the token a web controller minted.
       def restamp_web!(record, user, user_session:)

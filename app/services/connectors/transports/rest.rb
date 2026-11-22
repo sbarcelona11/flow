@@ -11,6 +11,10 @@ module Connectors
 
       def connection_for(kind_config, project) = scoped(project).find_by(id: kind_config["api_operation_id"])
 
+      def awaiting_connections(project) = awaiting_scoped(project).order("api_connectors.name", :name)
+
+      def awaiting_connection_for(kind_config, project) = awaiting_scoped(project).find_by(id: kind_config["api_operation_id"])
+
       def connection_of(action_call) = action_call.api_operation
 
       def connection_associations = [ { api_operation: :api_connector } ]
@@ -65,6 +69,17 @@ module Connectors
 
       def scoped(project)
         ApiOperation.enabled.joins(:api_connector).merge(ApiConnector.for_project(project).enabled).includes(:api_connector)
+      end
+
+      # The operation and its connector are each enabled or waiting for their first review, and at least one waits. A row a
+      # person reviewed and then switched off, rejected or that its publisher revoked is never usable.
+      def awaiting_scoped(project)
+        usable = lambda do |table|
+          "(#{table}.enabled OR (#{table}.reviewed_at IS NULL AND #{table}.rejected_at IS NULL AND #{table}.package_revoked_at IS NULL))"
+        end
+        ApiOperation.joins(:api_connector).merge(ApiConnector.for_project(project))
+                    .where(usable.call("api_operations")).where(usable.call("api_connectors"))
+                    .where.not("api_operations.enabled AND api_connectors.enabled").includes(:api_connector)
       end
     end
   end
