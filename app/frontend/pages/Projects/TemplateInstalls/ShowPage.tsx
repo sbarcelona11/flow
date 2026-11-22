@@ -66,6 +66,7 @@ interface Props {
   review?: ReviewRow[];
   reviewError?: string | null;
   reviewPaths?: { connectors: string; modules: string };
+  update?: { version: number; ref: string; path: string } | null;
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -270,6 +271,18 @@ const ShowPage = () => {
               {finished} of {items.length} done
             </Text>
           </Group>
+        )}
+        {props.update && (
+          <Alert color="blue" variant="light" title={`Update available: version ${props.update.version}`}>
+            <Group justify="space-between" gap="sm">
+              <Text size="sm">
+                {`${plainLine(props.update.ref, 120)} is published. See what it changes before anything moves.`}
+              </Text>
+              <Anchor href={props.update.path} size="sm">
+                Review the update
+              </Anchor>
+            </Group>
+          </Alert>
         )}
         <WaitingForReview props={props} />
         {install.setup && (

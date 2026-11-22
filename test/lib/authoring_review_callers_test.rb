@@ -42,9 +42,9 @@ class AuthoringReviewCallersTest < ActiveSupport::TestCase
   end
 
   # Rows that came from a package are proposed through one door, which ties them to the install that recorded the
-  # package version. Only the installer opens it, and nothing else may write origin "package".
+  # package version. Only the installer and the upgrader open it, and nothing else may write origin "package".
   PACKAGE_DOOR = /\bpropose_package!|\borigin(?:\s*:\s*|\s*=\s*|"\s*=>\s*)"package"|\b(?:propose|resubmit|admit)!\s*\(?[^\n]*"package"/
-  PACKAGE_DOOR_ALLOWED = [ "app/services/packages/install_records.rb", DEFINITION ].freeze
+  PACKAGE_DOOR_ALLOWED = [ "app/services/packages/install_records.rb", "app/services/packages/upgrader/apply.rb", DEFINITION ].freeze
 
   def package_door_offenders(base = Rails.root)
     ROOTS.flat_map { |root| Dir[File.join(base, "#{root}/**/*.{#{EXTENSIONS.join(',')}}")] }.filter_map do |path|
@@ -66,8 +66,12 @@ class AuthoringReviewCallersTest < ActiveSupport::TestCase
       File.write(File.join(base, "app/services/origin.rb"), "row.update!(origin: \"package\")\n")
       File.write(File.join(base, "app/services/tool.rb"), "Authoring::Review.propose!(row, user: u, origin: \"package\")\n")
       File.write(File.join(base, "app/services/fine.rb"), "Authoring::Review.propose!(row, user: u, origin: \"mcp\")\n")
+      FileUtils.mkdir_p(File.join(base, "app/services/packages/upgrader"))
+      File.write(File.join(base, "app/services/packages/upgrader/plan_builder.rb"), "Authoring::Review.propose_package!(row, install: i, user: u)\n")
+      File.write(File.join(base, "app/services/packages/upgrader/apply.rb"), "Authoring::Review.propose_package!(row, install: i, user: u)\n")
 
-      assert_equal %w[app/services/door.rb app/services/origin.rb app/services/tool.rb], package_door_offenders(base).sort
+      assert_equal %w[app/services/door.rb app/services/origin.rb app/services/packages/upgrader/plan_builder.rb app/services/tool.rb],
+                   package_door_offenders(base).sort
     end
   end
 

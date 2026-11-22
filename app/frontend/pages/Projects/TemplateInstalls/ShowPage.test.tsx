@@ -162,4 +162,29 @@ describe('Projects/TemplateInstalls/ShowPage', () => {
       expect.anything(),
     );
   });
+
+  it('offers a newer version of the package with a link to its upgrade page', () => {
+    renderAuthedPage(<ShowPage />, {
+      props: {
+        ...props([]),
+        update: {
+          version: 2,
+          ref: 'acme/px-api@2',
+          path: '/company/projects/5/template_installs/9/upgrade/new?version=2',
+        },
+      },
+    });
+
+    expect(screen.getByText('Update available: version 2')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review the update' })).toHaveAttribute(
+      'href',
+      '/company/projects/5/template_installs/9/upgrade/new?version=2',
+    );
+  });
+
+  it('shows no update notice when none is available', () => {
+    renderAuthedPage(<ShowPage />, { props: { ...props([]), update: null } });
+
+    expect(screen.queryByText(/Update available/)).not.toBeInTheDocument();
+  });
 });

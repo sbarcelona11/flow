@@ -275,6 +275,7 @@ namespace :api, defaults: { format: :json } do
             resource :aggregate, only: %i[update] do
               post :check
             end
+            resources :step_upgrades, only: %i[create]
           end
         end
 
@@ -653,6 +654,7 @@ scope module: :web, defaults: { format: :html } do
         resources :template_installs, only: %i[show] do
           post :approve, on: :member
           resources :setup_items, only: %i[update]
+          resource :upgrade, only: %i[new create], controller: "template_install_upgrades"
         end
         resources :sessions, only: %i[index new show] do
           get :rows, on: :collection

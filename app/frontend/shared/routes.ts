@@ -592,6 +592,11 @@ export function apiV1ProjectWorkflowAggregatePath(project_id: ScalarType, workfl
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "aggregate" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","workflow_id","format"]);
 }
 
+/** /api/v1/projects/:project_id/workflows/:workflow_id/step_upgrades(.:format) */
+export function apiV1ProjectWorkflowStepUpgradesPath(project_id: ScalarType, workflow_id: ScalarType, options?: object): string {
+  return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "step_upgrades" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","workflow_id","format"]);
+}
+
 /** /api/v1/projects/:project_id/workflows/:id(.:format) */
 export function apiV1ProjectWorkflowPath(project_id: ScalarType, id: ScalarType, options?: object): string {
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","id","format"]);
@@ -1885,6 +1890,16 @@ export function approveCompanyProjectTemplateInstallPath(project_id: ScalarType,
 /** /company/projects/:project_id/template_installs/:template_install_id/setup_items/:id(.:format) */
 export function companyProjectTemplateInstallSetupItemPath(project_id: ScalarType, template_install_id: ScalarType, id: ScalarType, options?: object): string {
   return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "template_installs" + "/" + template_install_id + "/" + "setup_items" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","template_install_id","id","format"]);
+}
+
+/** /company/projects/:project_id/template_installs/:template_install_id/upgrade/new(.:format) */
+export function newCompanyProjectTemplateInstallUpgradePath(project_id: ScalarType, template_install_id: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "template_installs" + "/" + template_install_id + "/" + "upgrade" + "/" + "new" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","template_install_id","format"]);
+}
+
+/** /company/projects/:project_id/template_installs/:template_install_id/upgrade(.:format) */
+export function companyProjectTemplateInstallUpgradePath(project_id: ScalarType, template_install_id: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "template_installs" + "/" + template_install_id + "/" + "upgrade" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","template_install_id","format"]);
 }
 
 /** /company/projects/:project_id/template_installs/:id(.:format) */

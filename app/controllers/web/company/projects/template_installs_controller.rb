@@ -51,8 +51,15 @@ class Web::Company::Projects::TemplateInstallsController < Web::Company::Project
       review: waiting_rows(install).map { |record| review_row(record) },
       review_error: error,
       review_paths: { connectors: company_project_api_connectors_path(current_project),
-                      modules: company_project_module_definitions_path(current_project) }
+                      modules: company_project_module_definitions_path(current_project) },
+      update: update_available(install)
     }
+  end
+
+  def update_available(install)
+    version = Packages::Upgrader.available(install)
+    version && { version: version.version, ref: version.ref,
+                 path: new_company_project_template_install_upgrade_path(current_project, install, version: version.version) }
   end
 
   # What this install and the dependencies it brought still wait for, connectors first: nothing of it can run until a
