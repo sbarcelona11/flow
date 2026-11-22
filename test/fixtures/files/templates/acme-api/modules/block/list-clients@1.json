@@ -1,0 +1,12 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "acme",
+  "slug": "list-clients",
+  "version": 1,
+  "label": "List Acme clients",
+  "executor": "action",
+  "ports": { "in": {}, "out": { "clients": "list<acme/client@1>" } },
+  "effect": "read",
+  "uses": { "transport": "rest", "connection": "Acme", "operation": "list_clients" }
+}

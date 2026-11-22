@@ -27,14 +27,18 @@ module Templates
     REFERENCE_VALUE = /\A((Bearer|Token|Basic) )?(config_item:[A-Z][A-Z0-9_]*|\{\{\s*inputs\.[a-z][a-z0-9_]*\s*\}\})\z/
     CONFIG_ITEM_REF = /config_item:([A-Z][A-Z0-9_]*)/
 
-    def initialize(package)
+    # @param public_catalog [Boolean] whether the package is for the public repository. The default
+    #   is the strict one: a public package can't depend on a company's private one, so a caller that
+    #   validates a private package (the company catalog) says so.
+    def initialize(package, public_catalog: true)
       @package = package
       @definition = package.definition
+      @sections = Packages::SectionCheck.new(package, public_catalog: public_catalog)
       @errors = []
     end
 
-    def self.validate!(package)
-      errors = new(package).errors
+    def self.validate!(package, **options)
+      errors = new(package, **options).errors
       raise InvalidPackage, errors if errors.any?
 
       package
@@ -61,6 +65,7 @@ module Templates
       check_asset_names
       check_authored_skills
       check_connector_targets
+      @errors.concat(@sections.errors)
       @errors
     end
 
@@ -76,7 +81,7 @@ module Templates
     def keys(section) = @package.section(section).pluck("key")
 
     def check_unique_keys
-      %w[agents skills mcp_servers tools assets workflows].each { |section| check_unique(keys(section), section) }
+      %w[agents skills api_connectors mcp_servers tools assets workflows].each { |section| check_unique(keys(section), section) }
       check_unique(Array(@package.board&.dig("columns")).pluck("key"), "board.columns")
       check_unique(Array(@package.requires["repositories"]).pluck("key"), "requires.repositories")
       check_unique(@package.inputs.pluck("key"), "inputs")
@@ -132,11 +137,12 @@ module Templates
 
           label = "workflow #{workflow['key']} step #{step['key']}"
           config = step["kind_config"]
-          if config["target"] == "mcp_tool"
-            unknown_refs([ config["mcp_server"] ], keys("mcp_servers"), "#{label} action server")
-          else
-            unknown_refs([ config["tool"] ], keys("tools"), "#{label} action tool")
+          case config["target"]
+          when "mcp_tool" then unknown_refs([ config["mcp_server"] ], keys("mcp_servers"), "#{label} action server")
+          when "rest_operation" then nil
+          else unknown_refs([ config["tool"] ], keys("tools"), "#{label} action tool")
           end
+          @errors.concat(@sections.action_step_errors(config, label))
           check_output_references(step, steps, label)
           next unless Actions::Effect.needs_approval?(config["effect"])
           next if Array(step["depends_on"]).any? { |key| blocking_approval?(steps[key]) }

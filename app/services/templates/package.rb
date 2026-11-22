@@ -8,7 +8,7 @@ module Templates
     FORMAT_VERSION = 1
     SCHEMA_PATH = Rails.root.join("config/templates/template.v1.json")
 
-    KINDS = %w[project workflow board agent skill connector].freeze
+    KINDS = %w[project workflow board agent skill api module connector].freeze
     DEFINITION_FILE = "template.yaml"
     README_FILE = "README.md"
     SETUP_FILE = "SETUP.md"
@@ -63,20 +63,42 @@ module Templates
 
     # Derived, not declared: the sections present decide what the template is,
     # most encompassing first. An agent template may bring skills and servers
-    # along; a connector template is servers and tools only.
+    # along; an api template is REST connectors (with the modules built on them),
+    # a module template is modules only, and a connector template is MCP servers
+    # and tools only.
     def kind
       if board && section("workflows").any? then "project"
       elsif section("workflows").any? then "workflow"
       elsif board then "board"
       elsif section("agents").any? then "agent"
       elsif section("skills").any? then "skill"
+      elsif section("api_connectors").any? then "api"
+      elsif section("modules").any? then "module"
       else "connector"
       end
     end
 
-    RESOURCE_SECTIONS = %w[board agents skills mcp_servers tools assets workflows].freeze
+    RESOURCE_SECTIONS = %w[board agents skills api_connectors modules mcp_servers tools assets workflows].freeze
 
     def empty? = RESOURCE_SECTIONS.none? { |key| definition[key].present? }
+
+    def api_connectors = section("api_connectors")
+    def modules = section("modules")
+
+    # `requires.packages`, normalised: the exact versions this package needs.
+    def dependencies
+      Array(requires["packages"]).map do |entry|
+        { ref: entry["ref"], digest: entry["digest"], source: entry["source"] }
+      end
+    end
+
+    # The manifest a `modules` entry points at, parsed and validated as a module
+    # manifest (every Modules::Manifest hardening applies).
+    # @raise [Modules::Manifest::Invalid] when the file is missing or the manifest is refused
+    def module_manifest(entry)
+      bytes = file(entry["path"]) or raise Modules::Manifest::Invalid, "#{entry['path']} is missing from the package."
+      Modules::Manifest.parse(bytes)
+    end
 
     def inputs = section("inputs")
     def requires = definition["requires"] || {}

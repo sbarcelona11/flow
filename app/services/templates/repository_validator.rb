@@ -22,7 +22,14 @@ module Templates
 
     def self.call(...) = new(...).call
 
+    # Notes that do not fail CI (a dependency pinned to an older version than the head), by
+    # "namespace/slug". Filled by #call.
+    # @return [Hash{String => Array<String>}]
+    attr_reader :warnings
+
     def initialize(root:, base_root: nil, author: nil, author_is_maintainer: false)
+      @warnings = Hash.new { |h, k| h[k] = [] }
+      @tree = {}
       @root = Pathname(root)
       @base_root = base_root && Pathname(base_root)
       @author = author.presence
@@ -84,10 +91,42 @@ module Templates
       errors << "directory does not match namespace/slug #{package.identifier.inspect}" if package.identifier != identifier
       errors << "#{Package::SETUP_FILE} is required when the template has requirements" if needs_setup?(package)
       errors << "#{Package::README_FILE} is missing" if package.readme.blank?
+      errors.concat(dependency_errors(package, identifier))
       errors.concat(version_errors(package, identifier))
       errors
     rescue Psych::Exception => e
       [ "#{Package::DEFINITION_FILE}: #{e.message}" ]
+    end
+
+    # The repository keeps one version of each template, so a dependency is satisfied at the head's
+    # version and digest. An older pin can't be checked against the tree and may still install from a
+    # mirror that kept that version (the mirror keeps history), so it is a warning, not an error.
+    def dependency_errors(package, identifier)
+      package.dependencies.filter_map do |dependency|
+        namespace, slug, version = Modules::Manifest.split_ref(dependency[:ref])
+        next if namespace.nil?
+
+        head = tree_package("#{namespace}/#{slug}")
+        next "requires.packages: #{dependency[:ref]} is not in this repository" if head.nil?
+
+        if head.version.to_i < version
+          "requires.packages: #{dependency[:ref]} is newer than the repository's version #{head.version}"
+        elsif head.version.to_i > version
+          @warnings[identifier] << "depends on #{namespace}/#{slug}@#{version}; the repository has #{head.version}"
+          nil
+        elsif head.digest != dependency[:digest]
+          "requires.packages: #{dependency[:ref]} has a different digest in the repository (#{head.digest})"
+        end
+      end
+    end
+
+    def tree_package(identifier)
+      @tree.fetch(identifier) do
+        dir = @root.join(CatalogSync::TEMPLATES_DIR, identifier)
+        @tree[identifier] = dir.join(Package::DEFINITION_FILE).file? ? Package.from_directory(dir) : nil
+      rescue Psych::Exception
+        @tree[identifier] = nil
+      end
     end
 
     def needs_setup?(package)

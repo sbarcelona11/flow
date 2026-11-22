@@ -32,23 +32,9 @@ class ApiOperation < ApplicationRecord
     attributes
   end
 
-  def self.minimum_effect_for(http_method)
-    http_method == "GET" ? "read" : "write"
-  end
+  def self.minimum_effect_for(http_method) = Packages::ConnectorRules.minimum_effect(http_method)
 
-  def self.path_errors(value)
-    value = value.to_s
-    return [ "can't be blank" ] if value.blank?
-
-    errors = []
-    errors << "is too long (maximum #{PATH_MAX} characters)" if value.length > PATH_MAX
-    return errors << "must be a path starting with / and using only URL-safe characters" unless value.match?(PATH_FORMAT)
-
-    errors << "can't contain //" if value.include?("//")
-    errors << "can't contain an encoded / or \\" if value.match?(/%(2f|5c)/i)
-    errors << "can't contain . or .. segments" if value.split("/").any? { |segment| %w[. ..].include?(segment.gsub(/%2e/i, ".")) }
-    errors
-  end
+  def self.path_errors(value) = Packages::ConnectorRules.path_errors(value)
 
   def minimum_effect
     self.class.minimum_effect_for(http_method)
@@ -70,10 +56,7 @@ class ApiOperation < ApplicationRecord
   end
 
   def effect_not_below_minimum
-    return unless METHODS.include?(http_method) && Step::ACTION_EFFECTS.include?(effect)
-    return if Step::ACTION_EFFECTS.index(effect) >= Step::ACTION_EFFECTS.index(minimum_effect)
-
-    errors.add(:effect, "can't be lower than #{minimum_effect} for a #{http_method} operation")
+    Packages::ConnectorRules.effect_floor_errors(http_method, effect).each { |message| errors.add(:effect, message) }
   end
 
   def path_template
@@ -81,35 +64,6 @@ class ApiOperation < ApplicationRecord
   end
 
   def input_schema_shape
-    schema = input_schema
-    return errors.add(:input_schema, "must be an object schema") unless schema.is_a?(Hash)
-
-    SchemaHygiene.errors_for(schema).each { |message| errors.add(:input_schema, message) }
-    return if errors[:input_schema].any?
-
-    properties = schema["properties"]
-    return errors.add(:input_schema, "properties must be an object") unless properties.nil? || properties.is_a?(Hash)
-
-    (properties || {}).each do |group, group_schema|
-      if ARGUMENT_GROUPS.exclude?(group)
-        errors.add(:input_schema, "can only group arguments as path, query and body (found #{group})")
-      elsif !group_schema.is_a?(Hash) || group_schema["type"] != "object"
-        errors.add(:input_schema, "#{group} must be an object schema")
-      end
-    end
-    path_placeholders_are_required
-  end
-
-  def path_placeholders_are_required
-    path_schema = input_schema.dig("properties", "path")
-    path_schema = {} unless path_schema.is_a?(Hash)
-    declared = path_schema["properties"].is_a?(Hash) ? path_schema["properties"].keys : []
-    required = Array(path_schema["required"])
-
-    placeholders.uniq.each do |placeholder|
-      next if declared.include?(placeholder) && required.include?(placeholder)
-
-      errors.add(:path, "placeholder {#{placeholder}} must be a required path parameter in the input schema")
-    end
+    Packages::ConnectorRules.input_schema_errors(input_schema, path).each { |attribute, message| errors.add(attribute, message) }
   end
 end

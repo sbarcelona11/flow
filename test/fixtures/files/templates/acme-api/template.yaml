@@ -1,0 +1,58 @@
+format_version: 1
+namespace: acme
+slug: acme-api
+version: 1
+name: Acme API
+summary: A REST connector for the Acme API with a client type and a list block.
+categories: [integrations]
+authors: [{ github: acme-platform }]
+
+requires:
+  secrets:
+    - name: ACME_TOKEN
+      description: Acme API token.
+      prompt_at_install: true
+
+api_connectors:
+  - key: acme
+    name: Acme
+    description: The Acme billing API.
+    base_url: https://api.example.com/v1
+    auth_type: bearer
+    auth_config: { config_item_name: ACME_TOKEN }
+    default_headers: { X-Client: aixle }
+    operations:
+      - name: list_clients
+        http_method: GET
+        path: /clients
+        summary: List clients.
+        effect: read
+        input_schema:
+          type: object
+          properties:
+            query:
+              type: object
+              properties:
+                limit: { type: integer }
+      - name: create_invoice
+        http_method: POST
+        path: /clients/{client_id}/invoices
+        summary: Create an invoice.
+        effect: write
+        cost_cents: 2
+        input_schema:
+          type: object
+          properties:
+            path:
+              type: object
+              properties:
+                client_id: { type: string }
+              required: [client_id]
+            body:
+              type: object
+              properties:
+                amount_cents: { type: integer }
+
+modules:
+  - { kind: type, ref: "acme/client@1", path: "modules/type/client@1.json", sha256: c5bb73cc01b65765e841a52293ba3a50390e3627100bd48a354687b6a83343f2 }
+  - { kind: block, ref: "acme/list-clients@1", path: "modules/block/list-clients@1.json", sha256: ebb0a4e1f329e3c5c53797d8f2de2ba0eaa0c2b10ab56db2c71c32656be91163 }

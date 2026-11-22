@@ -109,6 +109,17 @@ module Modules
         !match.nil? && match[:version].to_i <= MAX_VERSION
       end
 
+      # The checks a manifest applies to its schemas, for another tenant-authored JSON Schema (a package's
+      # connector operation): a sentence ("uses format regex, ...") or nil.
+      def schema_problem(schema)
+        keyword = forbidden_keyword(schema)
+        keyword ? "uses unsupported keyword #{keyword}" : regex_problem(schema)
+      end
+
+      # Where a schema carries a credential (a fixed value under a credential-named property, or a
+      # credential-shaped default, const, enum or example), as a path, or nil.
+      def schema_credential(schema, path = "schema") = credential_default(schema, path)
+
       private
 
       def decode(text)

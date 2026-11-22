@@ -1,0 +1,9 @@
+{
+  "kind": "type",
+  "format_version": 1,
+  "namespace": "acme",
+  "slug": "client",
+  "version": 1,
+  "label": "Client",
+  "schema": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "required": [ "id" ] }
+}

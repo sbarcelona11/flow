@@ -57,12 +57,7 @@ class ApiConnector < ApplicationRecord
   end
 
   def base_url_shape
-    uri = UrlSafetyValidator.safe_parse(base_url)
-    return if uri.nil? || base_url.blank?
-
-    errors.add(:base_url, "must have a host") if uri.host.blank?
-    errors.add(:base_url, "can't carry credentials") if uri.userinfo.present?
-    errors.add(:base_url, "can't carry a query or fragment") if uri.query || uri.fragment || base_url.match?(/[?#]/)
+    Packages::ConnectorRules.base_url_shape_errors(base_url).each { |message| errors.add(:base_url, message) }
   end
 
   def base_url_safety
@@ -70,57 +65,10 @@ class ApiConnector < ApplicationRecord
   end
 
   def auth_config_shape
-    config = auth_config
-    return errors.add(:auth_config, "must be an object") unless config.is_a?(Hash)
-
-    case auth_type
-    when "bearer"
-      require_item(config, "config_item_name")
-    when "api_key_header"
-      require_item(config, "config_item_name")
-      require_format(config, "header_name", HEADER_NAME)
-      reserved_header_name(config["header_name"])
-    when "api_key_query"
-      require_item(config, "config_item_name")
-      require_format(config, "query_param", QUERY_PARAM)
-    when "basic"
-      require_item(config, "username_item")
-      require_item(config, "password_item")
-    end
-  end
-
-  def reserved_header_name(name)
-    return unless name.is_a?(String) && (name.match?(TRANSPORT_HEADER) || name.match?(FRAMING_HEADER))
-
-    errors.add(:auth_config, "header_name #{name} is set by Aixle Flow and can't carry the API key")
-  end
-
-  def require_item(config, key)
-    require_format(config, key, ITEM_NAME, "must name a Config Item (uppercase letters, digits, underscores)")
-  end
-
-  def require_format(config, key, format, message = "is invalid")
-    value = config[key]
-    if value.blank?
-      errors.add(:auth_config, "#{key} is required for #{auth_type} auth")
-    elsif !value.is_a?(String) || !value.match?(format)
-      errors.add(:auth_config, "#{key} #{message}")
-    end
+    Packages::ConnectorRules.auth_config_errors(auth_type, auth_config).each { |message| errors.add(:auth_config, message) }
   end
 
   def default_headers_are_not_credentials
-    return errors.add(:default_headers, "must be an object") unless default_headers.is_a?(Hash)
-
-    default_headers.each do |header, value|
-      if !header.to_s.match?(HEADER_NAME)
-        errors.add(:default_headers, "#{header} is not a valid header name")
-      elsif header.to_s.match?(TRANSPORT_HEADER)
-        errors.add(:default_headers, "#{header} is set by Aixle Flow and can't be overridden")
-      elsif header.to_s.match?(CREDENTIAL_HEADER)
-        errors.add(:default_headers, "#{header} looks like a credential; use the connector's authentication instead")
-      elsif !value.is_a?(String) || value.match?(/[\r\n]/)
-        errors.add(:default_headers, "#{header} must be a single-line text value")
-      end
-    end
+    Packages::ConnectorRules.default_header_errors(default_headers).each { |message| errors.add(:default_headers, message) }
   end
 end

@@ -178,6 +178,34 @@
               "name"
             ]
           }
+        },
+        "packages": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "string",
+                "maxLength": 140,
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*@[1-9][0-9]{0,9}$"
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "source": {
+                "enum": [
+                  "company"
+                ]
+              }
+            },
+            "required": [
+              "ref",
+              "digest"
+            ]
+          }
         }
       }
     },
@@ -422,6 +450,74 @@
             ]
           }
         ]
+      }
+    },
+    "api_connectors": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 64 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "description": { "type": "string", "maxLength": 2000 },
+          "base_url": { "type": "string", "minLength": 1, "maxLength": 2048 },
+          "auth_type": { "enum": [ "none", "bearer", "api_key_header", "api_key_query", "basic" ] },
+          "auth_config": {
+            "type": "object",
+            "maxProperties": 5,
+            "additionalProperties": { "type": "string", "maxLength": 128 }
+          },
+          "default_headers": {
+            "type": "object",
+            "maxProperties": 20,
+            "additionalProperties": { "type": "string", "maxLength": 1024 }
+          },
+          "operations": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+                "http_method": { "enum": [ "GET", "POST", "PUT", "PATCH", "DELETE" ] },
+                "path": { "type": "string", "maxLength": 512 },
+                "summary": { "type": "string", "maxLength": 500 },
+                "description": { "type": "string", "maxLength": 5000 },
+                "effect": { "enum": [ "read", "write", "send", "irreversible" ] },
+                "input_schema": { "type": "object" },
+                "cost_cents": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+              },
+              "required": [ "name", "http_method", "path", "effect", "input_schema" ]
+            }
+          }
+        },
+        "required": [ "key", "name", "base_url", "auth_type", "operations" ]
+      }
+    },
+    "modules": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "enum": [ "type", "capability", "block" ] },
+          "ref": {
+            "type": "string",
+            "maxLength": 140,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+([.-][a-z0-9]+)*@[1-9][0-9]{0,9}$"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^modules/(type|capability|block)/[a-z0-9]+([.-][a-z0-9]+)*@[1-9][0-9]{0,9}\\.json$"
+          },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        },
+        "required": [ "kind", "ref", "path", "sha256" ]
       }
     },
     "mcp_servers": {
@@ -1056,14 +1152,15 @@
                       "kind_config"
                     ],
                     "properties": {
-                      "kind_config": {
+"kind_config": {
                         "type": "object",
                         "additionalProperties": false,
                         "properties": {
                           "target": {
                             "enum": [
                               "mcp_tool",
-                              "wrapper"
+                              "wrapper",
+                              "rest_operation"
                             ]
                           },
                           "mcp_server": {
@@ -1075,6 +1172,25 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 255
+                          },
+                          "api_connector": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_]*$",
+                            "maxLength": 64
+                          },
+                          "api_operation": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                          },
+                          "package": {
+                            "type": "string",
+                            "maxLength": 105,
+                            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*$"
+                          },
+                          "block": {
+                            "type": "string",
+                            "maxLength": 140,
+                            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*@[1-9][0-9]{0,9}$"
                           },
                           "arguments": {
                             "type": "object"
@@ -1095,35 +1211,71 @@
                         },
                         "required": [
                           "target",
-                          "tool",
                           "effect"
                         ],
-                        "if": {
-                          "properties": {
-                            "target": {
-                              "const": "mcp_tool"
-                            }
-                          }
-                        },
-                        "then": {
-                          "required": [
-                            "mcp_server"
-                          ]
-                        },
-                        "else": {
-                          "properties": {
-                            "tool": {
-                              "type": "string",
-                              "pattern": "^[a-z][a-z0-9_]*$",
-                              "maxLength": 64
+                        "allOf": [
+                          {
+                            "if": {
+                              "properties": {
+                                "target": {
+                                  "const": "rest_operation"
+                                }
+                              }
+                            },
+                            "then": {
+                              "required": [
+                                "api_connector",
+                                "api_operation"
+                              ],
+                              "not": {
+                                "anyOf": [
+                                  { "required": [ "tool" ] },
+                                  { "required": [ "mcp_server" ] }
+                                ]
+                              }
+                            },
+                            "else": {
+                              "required": [
+                                "tool"
+                              ],
+                              "not": {
+                                "anyOf": [
+                                  { "required": [ "api_connector" ] },
+                                  { "required": [ "api_operation" ] },
+                                  { "required": [ "package" ] }
+                                ]
+                              }
                             }
                           },
-                          "not": {
-                            "required": [
-                              "mcp_server"
-                            ]
+                          {
+                            "if": {
+                              "properties": {
+                                "target": {
+                                  "const": "mcp_tool"
+                                }
+                              }
+                            },
+                            "then": {
+                              "required": [
+                                "mcp_server"
+                              ]
+                            },
+                            "else": {
+                              "properties": {
+                                "tool": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9_]*$",
+                                  "maxLength": 64
+                                }
+                              },
+                              "not": {
+                                "required": [
+                                  "mcp_server"
+                                ]
+                              }
+                            }
                           }
-                        }
+                        ]
                       }
                     }
                   }

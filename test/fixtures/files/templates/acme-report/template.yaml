@@ -1,0 +1,31 @@
+format_version: 1
+namespace: acme
+slug: acme-report
+version: 1
+name: Acme report
+summary: A workflow that lists Acme clients.
+categories: [reporting]
+authors: [{ github: acme-platform }]
+
+requires:
+  packages:
+    - ref: "acme/acme-api@1"
+      digest: a570123ad7f666f5fd4e6a36fafc122d2fc01fbc16c1309bd76442765e783b40
+
+workflows:
+  - key: report
+    name: Client report
+    description: Lists the clients of the Acme API.
+    steps:
+      - key: list_clients
+        name: List clients
+        kind: action
+        kind_config:
+          target: rest_operation
+          package: acme/acme-api
+          api_connector: acme
+          api_operation: list_clients
+          block: "acme/list-clients@1"
+          effect: read
+          output_name: clients.json
+          arguments: { query: { limit: 50 } }

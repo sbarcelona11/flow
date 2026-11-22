@@ -167,14 +167,14 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     assert errors.any? { |error| error.include?("/workflows/0/steps/2/kind_config") }, errors.inspect
   end
 
-  test "an action step can't target a REST operation" do
+  test "a REST action step names its connector and operation, never a tool" do
     errors = errors_for do |d|
       d["workflows"].first["steps"] << { "key" => "rest", "name" => "Rest", "kind" => "action",
                                          "kind_config" => { "target" => "rest_operation", "tool" => "charge",
                                                             "effect" => "write" } }
     end
 
-    assert errors.any? { |error| error.include?("/workflows/0/steps/2/kind_config/target") }, errors.inspect
+    assert errors.any? { |error| error.include?("/workflows/0/steps/2/kind_config") }, errors.inspect
   end
 
   test "a cycle in depends_on is refused" do
@@ -356,5 +356,222 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
 
     error = assert_raises(Templates::Validator::InvalidPackage) { Templates::Validator.validate!(invalid) }
     assert_match(/reasoning_effort: gemini_cli with model gemini-2\.5-pro takes no reasoning effort/, error.message)
+  end
+
+  API = Rails.root.join("test/fixtures/files/templates/acme-api")
+  REPORT = Rails.root.join("test/fixtures/files/templates/acme-report")
+  BLOCK_PATH = "modules/block/list-clients@1.json"
+  TYPE_PATH = "modules/type/client@1.json"
+
+  def api_package(dir = API, files: nil)
+    base = Templates::Package.from_directory(dir)
+    definition = base.definition.deep_dup
+    yield definition if block_given?
+    Templates::Package.new(definition: definition, files: files || base.files)
+  end
+
+  def api_errors(dir = API, public_catalog: true, **, &) = Templates::Validator.new(api_package(dir, **, &), public_catalog: public_catalog).errors
+
+  # Replaces a module file and keeps its listed sha256 in step, so the manifest's own rules are what refuse it.
+  def with_module_file(path, bytes)
+    base = Templates::Package.from_directory(API)
+    api_errors(files: base.files.merge(path => bytes)) do |definition|
+      definition["modules"].find { |entry| entry["path"] == path }["sha256"] = Digest::SHA256.hexdigest(bytes)
+    end
+  end
+
+  def manifest_json(path) = JSON.parse(Templates::Package.from_directory(API).file(path))
+
+  test "the connector and module fixtures are valid, and the dependent workflow pins the api package" do
+    assert_empty api_errors
+    assert_empty api_errors(REPORT)
+    assert_equal Templates::Package.from_directory(API).digest, Templates::Package.from_directory(REPORT).dependencies.first[:digest],
+                 "acme-report pins acme-api by digest: update it when acme-api's files change"
+  end
+
+  test "a connector whose URL is not a public https name is refused" do
+    [ "http://api.example.com", "https://10.0.0.1", "https://localhost", "https://user:pw@api.example.com" ].each do |url|
+      errors = api_errors { |d| d["api_connectors"][0]["base_url"] = url }
+
+      assert(errors.any? { |e| e.start_with?("api connector acme base_url:") }, "#{url}: #{errors.inspect}")
+    end
+  end
+
+  test "a credential header or a credential in any connector text is refused" do
+    assert(api_errors { |d| d["api_connectors"][0]["default_headers"] = { "Authorization" => "x" } }.any? { |e| e.include?("looks like a credential") })
+
+    [ "Use key sk-live_abcdefghijklmnop for tests.", "AKIAABCDEFGHIJKLMNOP", "see https://user:secret@example.com/x" ].each do |text|
+      errors = api_errors { |d| d["api_connectors"][0]["description"] = text }
+
+      assert_includes errors, "api_connectors[0].description must not carry credentials", text
+    end
+    assert_empty api_errors { |d| d["api_connectors"][0]["description"] = "Uses Bearer authentication; see the docs." }
+
+    schema = { "type" => "object", "properties" => { "body" => { "type" => "object", "properties" => { "api_key" => { "type" => "string", "default" => "s3cr3t" } } } } }
+    assert(api_errors { |d| d["api_connectors"][0]["operations"][0]["input_schema"] = schema }.any? { |e| e.include?("must not carry credentials") })
+  end
+
+  test "an auth_config item missing from requires.secrets, or an extra key in auth_config, is refused" do
+    assert_includes api_errors { |d| d["requires"]["secrets"] = [] }, "api connector acme: secret ACME_TOKEN is used but not declared in requires.secrets"
+    assert(api_errors { |d| d["api_connectors"][0]["auth_config"]["token"] = "x" }.any? { |e| e.include?("token is not used by bearer auth") })
+  end
+
+  test "operations follow the model's rules" do
+    errors = api_errors do |d|
+      d["api_connectors"][0]["operations"][1].merge!("effect" => "read", "path" => "/a/../b")
+      d["api_connectors"][0]["operations"][0]["name"] = "create_invoice"
+    end
+
+    assert(errors.any? { |e| e.include?("can't be lower than write for a POST operation") })
+    assert(errors.any? { |e| e.include?("can't contain . or .. segments") })
+    assert_includes errors, "api connector acme operations: duplicate create_invoice"
+  end
+
+  test "connector keys and names are unique" do
+    errors = api_errors do |d|
+      d["api_connectors"] << d["api_connectors"][0].deep_dup
+    end
+
+    assert_includes errors, "api_connectors: duplicate key acme"
+    assert_includes errors, "api_connectors names: duplicate Acme"
+  end
+
+  test "more than 20 connectors, 500 operations or 200 modules are refused" do
+    many = api_errors { |d| d["api_connectors"] = Array.new(21) { |i| d["api_connectors"][0].merge("key" => "c#{i}", "name" => "C#{i}") } }
+    assert(many.any? { |e| e.include?("greater than: 20") || e.include?("at most 20 REST connectors") }, many.inspect)
+
+    operations = api_errors do |d|
+      connector = d["api_connectors"][0]
+      d["api_connectors"] = Array.new(11) { |i| connector.merge("key" => "c#{i}", "name" => "C#{i}", "operations" => Array.new(46) { |j| connector["operations"][0].merge("name" => "op_#{j}") }) }
+    end
+    assert_includes operations, "a package can have at most 500 REST operations (this one has 506)"
+  end
+
+  test "a module file whose sha256 differs is refused and not parsed" do
+    errors = api_errors { |d| d["modules"][0]["sha256"] = "0" * 64 }
+
+    assert_includes errors, "file #{TYPE_PATH} does not match its sha256"
+  end
+
+  test "a module in another namespace, or in aixle, is refused" do
+    other = api_errors { |d| d["modules"][0]["ref"] = "mallory/client@1" }
+    assert(other.any? { |e| e.include?("its namespace must be this package's (acme)") })
+
+    built_in = api_errors { |d| d["modules"][0]["ref"] = "aixle/client@1" }
+    assert(built_in.any? { |e| e.include?("modules of the aixle namespace are built in") })
+
+    inside = manifest_json(TYPE_PATH).merge("namespace" => "mallory")
+    assert(with_module_file(TYPE_PATH, JSON.generate(inside)).any? { |e| e.include?("its namespace must be this package's") })
+  end
+
+  test "an entry's kind, ref and path must be the manifest's own" do
+    assert(api_errors { |d| d["modules"][0]["kind"] = "capability" }.any?, "kind")
+    assert(with_module_file(TYPE_PATH, JSON.generate(manifest_json(TYPE_PATH).merge("version" => 2))).any? { |e| e.include?("the manifest says acme/client@2") })
+    assert(api_errors { |d| d["modules"][0]["path"] = "modules/type/other@1.json" }.any? { |e| e.include?("path must be modules/type/client@1.json") })
+  end
+
+  test "a module file that the package does not list is refused" do
+    files = Templates::Package.from_directory(API).files.merge("modules/type/extra@1.json" => "{}")
+
+    assert_includes api_errors(files: files), "file modules/type/extra@1.json is in modules/ but not listed in modules"
+  end
+
+  test "a manifest with YAML aliases or a catastrophic pattern is refused with the manifest's own message" do
+    aliased = "kind: type\nformat_version: 1\nnamespace: acme\nslug: client\nversion: 1\nlabel: &l Client\ndescription: *l\nschema: { type: object }\n"
+    assert(with_module_file(TYPE_PATH, aliased).any? { |e| e == "#{TYPE_PATH}: #{Modules::Manifest::ALIASES}" })
+
+    pattern = manifest_json(TYPE_PATH).merge("schema" => { "type" => "string", "pattern" => "(a+)\\1$" })
+    assert(with_module_file(TYPE_PATH, JSON.generate(pattern)).any? { |e| e.include?("has a pattern that is not accepted") })
+  end
+
+  test "a credential anywhere in a manifest is refused" do
+    block = manifest_json(BLOCK_PATH).merge("description" => "Call it with sk-live_abcdefghijklmnop")
+
+    assert(with_module_file(BLOCK_PATH, JSON.generate(block)).any? { |e| e.include?("must not carry credentials") })
+  end
+
+  test "a block over a connector this package does not declare needs a dependency" do
+    block = manifest_json(BLOCK_PATH)
+    block["uses"]["connection"] = "Elsewhere"
+
+    assert(with_module_file(BLOCK_PATH, JSON.generate(block)).any? { |e| e.include?('it uses "Elsewhere"') })
+    bytes = JSON.generate(block)
+    errors = api_errors(files: Templates::Package.from_directory(API).files.merge(BLOCK_PATH => bytes)) do |d|
+      d["modules"][1]["sha256"] = Digest::SHA256.hexdigest(bytes)
+      d["requires"]["packages"] = [ { "ref" => "acme/other@1", "digest" => "a" * 64 } ]
+    end
+
+    assert_empty errors
+  end
+
+  def composite_bytes(steps)
+    JSON.generate("kind" => "block", "format_version" => 1, "namespace" => "acme", "slug" => "flow", "version" => 1, "label" => "Flow",
+                  "executor" => "composite", "ports" => { "in" => {}, "out" => {} }, "graph" => { "steps" => steps })
+  end
+
+  def composite_errors(steps)
+    path = "modules/block/flow@1.json"
+    bytes = composite_bytes(steps)
+    api_errors(files: Templates::Package.from_directory(API).files.merge(path => bytes)) do |d|
+      d["modules"] << { "kind" => "block", "ref" => "acme/flow@1", "path" => path, "sha256" => Digest::SHA256.hexdigest(bytes) }
+    end
+  end
+
+  test "a composite graph names no project ids" do
+    assert_empty composite_errors([ { "key" => "think", "kind" => "agent", "name" => "Think" } ])
+
+    [ { "agent_id" => 7 }, { "tool_ids" => [ 3 ] }, { "mcp_server_ids" => [ 2 ] }, { "asset_ids" => [ 1 ] },
+      { "instructions" => "Read {{asset:12}}" }, { "kind" => "action", "kind_config" => { "target" => "rest_operation", "api_operation_id" => 1, "effect" => "read" } } ].each do |extra|
+      errors = composite_errors([ { "key" => "think", "kind" => "agent", "name" => "Think" }.merge(extra) ])
+
+      assert(errors.any? { |e| e.include?("its graph names project ids") }, extra.inspect)
+    end
+  end
+
+  def report_errors(&) = api_errors(REPORT, &)
+
+  test "a REST step resolves to a connector and an operation, or to a declared dependency" do
+    local = report_errors { |d| d["workflows"][0]["steps"][0]["kind_config"].delete("package") }
+    assert(local.any? { |e| e.include?("unknown api connector acme") })
+
+    undeclared = report_errors { |d| d["workflows"][0]["steps"][0]["kind_config"]["package"] = "acme/unknown" }
+    assert(undeclared.any? { |e| e.include?("package acme/unknown is not in requires.packages") })
+
+    own = api_package(API) do |d|
+      d["workflows"] = [ { "key" => "w", "name" => "W", "steps" => [ { "key" => "s", "name" => "S", "kind" => "action",
+                          "kind_config" => { "target" => "rest_operation", "api_connector" => "acme", "api_operation" => "nope", "effect" => "read" } } ] } ]
+    end
+    assert(Templates::Validator.new(own).errors.any? { |e| e.include?("has no operation nope") })
+  end
+
+  test "a REST step that writes still needs an approval step before it" do
+    errors = report_errors { |d| d["workflows"][0]["steps"][0]["kind_config"]["effect"] = "send" }
+
+    assert(errors.any? { |e| e.include?("approval") })
+  end
+
+  test "a block ref on a step must be in the package or come from a dependency" do
+    errors = api_errors do |d|
+      d["workflows"] = [ { "key" => "w", "name" => "W", "steps" => [ { "key" => "s", "name" => "S", "kind" => "action",
+                          "kind_config" => { "target" => "rest_operation", "api_connector" => "acme", "api_operation" => "list_clients",
+                                             "effect" => "read", "block" => "acme/ghost@1" } } ] } ]
+    end
+
+    assert(errors.any? { |e| e.include?("block acme/ghost@1 is not in this package") })
+  end
+
+  test "requires.packages refuses self-dependencies, duplicates, a public package on a company one, and malformed pins" do
+    pin = { "ref" => "acme/other@1", "digest" => "a" * 64 }
+
+    assert_empty api_errors { |d| d["requires"]["packages"] = [ pin ] }
+    assert(api_errors { |d| d["requires"]["packages"] = [ pin.merge("ref" => "acme/acme-api@1") ] }.any? { |e| e.include?("requires the package itself") })
+    assert(api_errors { |d| d["requires"]["packages"] = [ pin, pin.merge("ref" => "acme/other@2") ] }.any? { |e| e.include?("acme/other is listed twice") })
+    assert(api_errors { |d| d["requires"]["packages"] = [ pin.merge("source" => "company") ] }.any? { |e| e.include?("a public package can't depend on") })
+    assert_empty api_errors(public_catalog: false) { |d| d["requires"]["packages"] = [ pin.merge("source" => "company") ] }
+    [ { "ref" => "acme/other" }, { "ref" => "acme/other@0" }, { "ref" => "acme/other@1", "digest" => "xyz" }, { "ref" => "acme/other@1" },
+      { "ref" => "acme/other@1", "digest" => "a" * 64, "source" => "public" } ].each do |bad|
+      assert_predicate api_errors { |d| d["requires"]["packages"] = [ bad ] }, :any?, bad.inspect
+    end
+    assert_predicate api_errors { |d| d["requires"]["packages"] = Array.new(20) { |i| pin.merge("ref" => "acme/p#{i}@1") } }, :any?
   end
 end

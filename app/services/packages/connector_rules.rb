@@ -1,0 +1,215 @@
+# frozen_string_literal: true
+
+module Packages
+  # The rules a REST connector and its operations must satisfy, on plain values.
+  # ApiConnector and ApiOperation call them when a row is written; the template
+  # Validator calls them on a package's hashes, with no database and no network
+  # (the package is untrusted input, and the Validator stays free of both).
+  module ConnectorRules
+    ITEM_KEYS = {
+      "none" => [].freeze,
+      "bearer" => %w[config_item_name].freeze,
+      "api_key_header" => %w[config_item_name header_name].freeze,
+      "api_key_query" => %w[config_item_name query_param].freeze,
+      "basic" => %w[username_item password_item].freeze
+    }.freeze
+
+    HOST_LABEL = /\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/
+    LOCAL_SUFFIXES = %w[.localhost .internal .local .localdomain .lan .home.arpa .intranet .corp .private].freeze
+    MAX_URL_BYTES = 2048
+
+    module_function
+
+    # Messages for ApiConnector#base_url, whatever the source of the URL.
+    def base_url_shape_errors(url)
+      uri = UrlSafetyValidator.safe_parse(url)
+      return [] if uri.nil? || url.blank?
+
+      errors = []
+      errors << "must have a host" if uri.host.blank?
+      errors << "can't carry credentials" if uri.userinfo.present?
+      errors << "can't carry a query or fragment" if uri.query || uri.fragment || url.match?(/[?#]/)
+      errors
+    end
+
+    # With `dns: false` (sync and publish) nothing is resolved, so the host must
+    # be a plain public DNS name: an IP literal in any notation, a name with no
+    # dot and the local suffixes are refused outright. With `dns: true` (install)
+    # the same checks run and the name is then resolved as well.
+    def base_url_errors(url, dns: false)
+      return [ "is required" ] if url.blank?
+      return [ "is too long" ] if url.to_s.bytesize > MAX_URL_BYTES
+
+      errors = base_url_shape_errors(url)
+      uri = UrlSafetyValidator.safe_parse(url)
+      return errors << "is not a valid URL" if uri.nil?
+
+      errors << "must use https" unless uri.scheme == "https"
+      errors.concat(host_syntax_errors(uri.host.to_s.downcase))
+      errors.concat(path_errors(uri.path)) if uri.path.present? && uri.path != "/"
+      errors.concat(UrlSafetyValidator.errors_for(url, require_https: true)) if dns && errors.empty?
+      errors.uniq
+    end
+
+    def host_syntax_errors(host)
+      return [] if host.blank?
+      return [ "cannot point to internal services" ] if UrlSafetyValidator::BLOCKED_HOSTS.include?(host)
+      return [ "must be a DNS name, not an IP address" ] if UrlSafetyValidator.ip_or_nil(host) || host.start_with?("[")
+      return [ "cannot point to internal services" ] if host == "localhost" || LOCAL_SUFFIXES.any? { |suffix| host.end_with?(suffix) }
+
+      labels = host.split(".", -1)
+      valid = labels.size >= 2 && labels.all? { |label| label.match?(HOST_LABEL) } && labels.last.match?(/[a-z]/) &&
+              !labels.last.match?(/\A\h+\z/) && host.length <= 253
+      valid ? [] : [ "must be a public DNS name" ]
+    end
+
+    # `strict` is for packages: a key the connector's auth type does not read
+    # is refused, since nothing else would stop a literal secret riding in it.
+    def auth_config_errors(auth_type, config, strict: false)
+      return [ "must be an object" ] unless config.is_a?(Hash)
+
+      errors = case auth_type
+      when "bearer" then item_errors(config, "config_item_name", auth_type)
+      when "api_key_header"
+        item_errors(config, "config_item_name", auth_type) +
+          format_errors(config, "header_name", ApiConnector::HEADER_NAME, "is invalid", auth_type) +
+          reserved_header_errors(config["header_name"])
+      when "api_key_query"
+        item_errors(config, "config_item_name", auth_type) +
+          format_errors(config, "query_param", ApiConnector::QUERY_PARAM, "is invalid", auth_type)
+      when "basic" then item_errors(config, "username_item", auth_type) + item_errors(config, "password_item", auth_type)
+      else []
+      end
+      return errors unless strict
+
+      errors + (config.keys.map(&:to_s) - ITEM_KEYS.fetch(auth_type.to_s, [])).map { |key| "#{key} is not used by #{auth_type} auth" }
+    end
+
+    # The Config Item names an auth_config reads, in a hash that passed auth_config_errors.
+    def secret_names(auth_type, config)
+      return [] unless config.is_a?(Hash)
+
+      ITEM_KEYS.fetch(auth_type.to_s, []).filter_map { |key| config[key] if key.end_with?("item_name", "_item") }.grep(String)
+    end
+
+    def default_header_errors(headers)
+      return [ "must be an object" ] unless headers.is_a?(Hash)
+
+      headers.filter_map do |header, value|
+        if !header.to_s.match?(ApiConnector::HEADER_NAME)
+          "#{header} is not a valid header name"
+        elsif header.to_s.match?(ApiConnector::TRANSPORT_HEADER)
+          "#{header} is set by Aixle Flow and can't be overridden"
+        elsif header.to_s.match?(ApiConnector::CREDENTIAL_HEADER)
+          "#{header} looks like a credential; use the connector's authentication instead"
+        elsif !value.is_a?(String) || value.match?(/[\r\n]/)
+          "#{header} must be a single-line text value"
+        end
+      end
+    end
+
+    def path_errors(value)
+      value = value.to_s
+      return [ "can't be blank" ] if value.blank?
+
+      errors = []
+      errors << "is too long (maximum #{ApiOperation::PATH_MAX} characters)" if value.length > ApiOperation::PATH_MAX
+      return errors << "must be a path starting with / and using only URL-safe characters" unless value.match?(ApiOperation::PATH_FORMAT)
+
+      errors << "can't contain //" if value.include?("//")
+      errors << "can't contain an encoded / or \\" if value.match?(/%(2f|5c)/i)
+      errors << "can't contain . or .. segments" if value.split("/").any? { |segment| %w[. ..].include?(segment.gsub(/%2e/i, ".")) }
+      errors
+    end
+
+    def minimum_effect(http_method)
+      http_method == "GET" ? "read" : "write"
+    end
+
+    def effect_floor_errors(http_method, effect)
+      return [] unless ApiOperation::METHODS.include?(http_method) && Step::ACTION_EFFECTS.include?(effect)
+      return [] if Step::ACTION_EFFECTS.index(effect) >= Step::ACTION_EFFECTS.index(minimum_effect(http_method))
+
+      [ "can't be lower than #{minimum_effect(http_method)} for a #{http_method} operation" ]
+    end
+
+    # [[attribute, message]] for ApiOperation#input_schema and the path placeholders it must declare.
+    # `strict` adds what a package must also satisfy: no `$schema`/`$id`/anchors, linear-time
+    # patterns and no `format: regex`.
+    def input_schema_errors(schema, path, strict: false)
+      return [ [ :input_schema, "must be an object schema" ] ] unless schema.is_a?(Hash)
+
+      problems = SchemaHygiene.errors_for(schema)
+      problems << Modules::Manifest.schema_problem(schema) if strict && problems.empty? && Modules::Manifest.schema_problem(schema)
+      return problems.map { |message| [ :input_schema, message ] } if problems.any?
+
+      properties = schema["properties"]
+      return [ [ :input_schema, "properties must be an object" ] ] unless properties.nil? || properties.is_a?(Hash)
+
+      errors = (properties || {}).filter_map do |group, group_schema|
+        if ApiOperation::ARGUMENT_GROUPS.exclude?(group)
+          [ :input_schema, "can only group arguments as path, query and body (found #{group})" ]
+        elsif !group_schema.is_a?(Hash) || group_schema["type"] != "object"
+          [ :input_schema, "#{group} must be an object schema" ]
+        end
+      end
+      errors + placeholder_errors(schema, path).map { |message| [ :path, message ] }
+    end
+
+    def placeholder_errors(schema, path)
+      path_schema = schema.dig("properties", "path")
+      path_schema = {} unless path_schema.is_a?(Hash)
+      declared = path_schema["properties"].is_a?(Hash) ? path_schema["properties"].keys : []
+      required = Array(path_schema["required"])
+
+      path.to_s.scan(ApiOperation::PLACEHOLDER).flatten.uniq.filter_map do |placeholder|
+        next if declared.include?(placeholder) && required.include?(placeholder)
+
+        "placeholder {#{placeholder}} must be a required path parameter in the input schema"
+      end
+    end
+
+    # [[attribute, message]] for an operation given as a hash (string keys). The
+    # whole of ApiOperation's rules for one operation, for code that has no record.
+    def operation_errors(attrs, strict: true)
+      attrs = attrs.to_h.stringify_keys
+      errors = []
+      errors << [ :name, "is invalid" ] unless attrs["name"].is_a?(String) && attrs["name"].match?(ApiOperation::NAME_FORMAT)
+      errors << [ :http_method, "is not included in the list" ] unless ApiOperation::METHODS.include?(attrs["http_method"])
+      errors << [ :effect, "is not included in the list" ] unless Step::ACTION_EFFECTS.include?(attrs["effect"])
+      errors.concat(effect_floor_errors(attrs["http_method"], attrs["effect"]).map { |message| [ :effect, message ] })
+      errors.concat(cost_errors(attrs["cost_cents"]).map { |message| [ :cost_cents, message ] })
+      errors.concat(path_errors(attrs["path"]).map { |message| [ :path, message ] })
+      errors.concat(input_schema_errors(attrs["input_schema"], attrs["path"], strict: strict))
+      errors
+    end
+
+    def cost_errors(value)
+      return [] if value.nil?
+      return [] if value.is_a?(Integer) && (0..Budgets::MAX_CENTS).cover?(value)
+
+      [ "must be a whole number from 0 to #{Budgets::MAX_CENTS}" ]
+    end
+
+    def item_errors(config, key, auth_type)
+      format_errors(config, key, ApiConnector::ITEM_NAME, "must name a Config Item (uppercase letters, digits, underscores)", auth_type)
+    end
+
+    def format_errors(config, key, format, message, auth_type)
+      value = config[key]
+      if value.blank?
+        [ "#{key} is required for #{auth_type} auth" ]
+      elsif !value.is_a?(String) || !value.match?(format)
+        [ "#{key} #{message}" ]
+      else
+        []
+      end
+    end
+
+    def reserved_header_errors(name)
+      return [] unless name.is_a?(String) && (name.match?(ApiConnector::TRANSPORT_HEADER) || name.match?(ApiConnector::FRAMING_HEADER))
+
+      [ "header_name #{name} is set by Aixle Flow and can't carry the API key" ]
+    end
+  end
+end
