@@ -47,6 +47,8 @@ class PackageVersion < ApplicationRecord
 
   def revoked? = revoked_at.present?
 
+  def installable? = definition["format_version"] == Templates::Package::FORMAT_VERSION
+
   def to_package
     Templates::Package.new(
       definition: definition,

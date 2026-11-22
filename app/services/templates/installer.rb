@@ -13,12 +13,21 @@ module Templates
   # `apply` re-plans inside the transaction; if the plan moved since the user
   # confirmed it (a same-named agent appeared, the mirror synced a new version)
   # it raises PlanChanged instead of installing something nobody reviewed.
+  #
+  # A package with REST connectors or modules installs its dependencies first, one
+  # TemplateInstall per version, and proposes every connector, operation and module
+  # it brings (Packages::InstallRecords). Nothing here approves them: the web page's
+  # "Install and enable" does that afterwards, in the same request (C11).
   class Installer
     PlanChanged = Class.new(Planner::Error)
     UnresolvedConflicts = Class.new(Planner::Error)
     SecretWritten = Class.new(Planner::Error)
 
-    Result = Struct.new(:install, :project, :plan, :created, :server_ids, keyword_init: true)
+    # installs: one per package version installed, the dependencies first. created_records: every connector, operation and
+    # module proposed, connectors first, then operations, then modules (the order they can be approved in).
+    Result = Struct.new(:install, :project, :plan, :created, :server_ids, :installs, :created_records, keyword_init: true)
+
+    RECORD_ORDER = %w[ApiConnector ApiOperation ModuleDefinition].freeze
 
     STEP_SETTINGS = %w[on_failure skip_policy max_retries preferred_model reasoning_effort required_agent_runtime
                        allow_non_interactive bmad_enabled input_asset_specs output_asset_specs kind kind_config
@@ -27,9 +36,15 @@ module Templates
     # @param secrets [Hash{String => String}] secret values typed on the install page
     # @param idempotency_key [String] one per install attempt: a double click or a
     #   retried MCP call returns the first install instead of creating a second
-    def initialize(catalog_template:, user:, target:, idempotency_key:, inputs: {}, secrets: {}, resolutions: {},
-                   expected: nil, confirmed_digest: nil, actor: nil, reviewer: nil, proposal: nil)
+    # @param package_version [PackageVersion] install this recorded version instead of a catalog head
+    # @param secret_bindings [Hash] connector secret name => {"value" => ...} | {"config_item_id" => id} (C10)
+    def initialize(user:, target:, idempotency_key:, catalog_template: nil, package_version: nil, inputs: {}, secrets: {},
+                   resolutions: {}, expected: nil, confirmed_digest: nil, actor: nil, reviewer: nil, proposal: nil,
+                   secret_bindings: {})
       @catalog_template = catalog_template
+      @package_version = package_version
+      @source = catalog_template || package_version
+      @secret_bindings = secret_bindings.to_h.to_h { |name, binding| [ name.to_s, binding.to_h.stringify_keys ] }
       @user = user
       @actor = actor || Versions::Actor.ui(user)
       @target = target
@@ -45,10 +60,10 @@ module Templates
 
     attr_reader :idempotency_key
 
-    def plan(require_inputs: true)
-      Planner.new(catalog_template: @catalog_template, user: @user, target: @target, inputs: @inputs,
-                  resolutions: @resolutions, expected: @expected, provided_secrets: @secrets.keys,
-                  require_inputs: require_inputs).call
+    def plan(require_inputs: true, lock: false)
+      Planner.new(catalog_template: @catalog_template, package_version: @package_version, user: @user, target: @target,
+                  inputs: @inputs, resolutions: @resolutions, expected: @expected, provided_secrets: @secrets.keys,
+                  require_inputs: require_inputs, secret_bindings: @secret_bindings, lock: lock).call
     end
 
     def apply
@@ -57,7 +72,7 @@ module Templates
       previous = TemplateInstall.find_by(installed_by: @user, idempotency_key: @idempotency_key)
       return Result.new(install: previous, project: previous.project, created: false) if previous
 
-      result = ActiveRecord::Base.transaction { install!(plan) }
+      result = ActiveRecord::Base.transaction { install!(plan(lock: true)) }
       probe_servers(result)
       result
     rescue ActiveRecord::RecordNotUnique
@@ -74,8 +89,12 @@ module Templates
     end
 
     def install!(plan)
+      raise Planner::NotInstallable, "This package can't be installed: #{plan.errors.join('; ')}" if plan.errors.any?
       raise UnresolvedConflicts, "Resolve every conflict before installing" unless plan.resolved?
       raise PlanChanged, "What this install would do changed since you reviewed it — review it again" if @confirmed_digest && @confirmed_digest != plan.digest
+      if @proposal && plan.secret_bindings.each_value.any? { |binding| binding.kind == "config_item" }
+        raise Planner::NotAllowed, "Only a person on the install page can send an existing secret to a package's host"
+      end
 
       @plan = plan
       @package = plan.package
@@ -84,25 +103,30 @@ module Templates
       @builder = ProjectResources::Builder.new(@project, actor: @actor)
 
       install = @project.template_installs.create!(
-        installed_by: @user, namespace: @catalog_template.namespace, slug: @catalog_template.slug,
-        version: @catalog_template.version,
-        commit_sha: @catalog_template.commit_sha, package_digest: @catalog_template.package_digest,
+        installed_by: @user, namespace: @source.namespace, slug: @source.slug, version: @source.version,
+        commit_sha: @source.commit_sha, package_digest: @source.package_digest, package_version: plan.root_version,
         idempotency_key: @idempotency_key
       )
 
       create_config_items
+      create_connector_secrets
       create_board
       create_assets
       create_agents
       create_skills
       create_tools
       create_mcp_servers
+      installs, records = install_packages(install)
       create_workflows
       triggers = create_triggers
       create_setup_items(install, triggers)
-      @catalog_template.increment!(:install_count)
+      @catalog_template&.increment!(:install_count)
+      audit_package_installs(installs, records)
 
-      Result.new(install: install, project: @project, plan: plan, created: true, server_ids: created_server_ids)
+      Result.new(install: install, project: @project, plan: plan, created: true, server_ids: created_server_ids,
+                 installs: installs, created_records: records)
+    rescue Packages::InstallRecords::Refused => e
+      raise Planner::NotInstallable, "This package can't be installed: #{e.message}"
     end
 
     def create_project!
@@ -140,13 +164,108 @@ module Templates
         ).id
       end
       @package.secrets.each do |secret|
-        next if reuse?("config_items", secret["name"])
+        next if @plan.secret_bindings.key?(secret["name"]) || reuse?("config_items", secret["name"])
         next if @secrets[secret["name"]].blank?
 
         refuse_filling_approved_reference!(secret["name"])
         @ids["config_items"][secret["name"]] = @project.config_items.create!(
           name: secret["name"], item_type: "secret", value: @secrets[secret["name"]], description: secret["description"]
         ).id
+      end
+    end
+
+    # The Config Items a package's connectors read, as the plan bound them. An unbound one is created from the checklist.
+    def create_connector_secrets
+      @plan.secret_bindings.each_value do |binding|
+        case binding.kind
+        when "config_item" then @ids["config_items"][binding.name] = binding.config_item_id
+        when "value"
+          value = @secret_bindings.dig(binding.name, "value").presence || @secrets[binding.name]
+          refuse_filling_approved_reference!(binding.install_name)
+          @ids["config_items"][binding.name] = @project.config_items.create!(
+            name: binding.install_name, item_type: "secret", value: value, description: secret_description(binding.name)
+          ).id
+        end
+      end
+    end
+
+    def secret_description(name)
+      @plan.packages.lazy.filter_map { |planned| planned.package.secrets.find { |secret| secret["name"] == name } }.first&.dig("description")
+    end
+
+    # ---- packages (connectors, operations, modules) ----------------------
+
+    # One install per package version, the dependencies first, each created row proposed and tied to its own install.
+    def install_packages(root_install)
+      @package_rows = {}
+      return [ [], [] ] unless @plan.root_version
+
+      @plan.reused.each_value { |install| @package_rows[install.identifier] = installed_rows(install) }
+      installs = []
+      records = []
+      @plan.packages.each do |planned|
+        install = planned.root ? root_install : dependency_install(planned, root_install)
+        records.concat(Packages::InstallRecords.new(
+          install: install, package: planned.package, items: package_items(planned), user: @user, known: @package_rows,
+          secret_names: @plan.secret_bindings.transform_values(&:install_name),
+          rows: planned.root ? composite_rows : {}, mcp_servers: planned.root ? mcp_servers_by_name : {}
+        ).call)
+        planned.version.increment!(:install_count)
+        installs << install
+      end
+      [ installs, records.sort_by.with_index { |record, index| [ RECORD_ORDER.index(record.class.name), index ] } ]
+    end
+
+    def dependency_install(planned, root_install)
+      version = planned.version
+      @project.template_installs.create!(
+        installed_by: @user, namespace: version.namespace, slug: version.slug, version: version.version, commit_sha: version.commit_sha,
+        package_digest: version.package_digest, package_version: version, required_by: root_install,
+        idempotency_key: "#{@idempotency_key}:#{version.ref}"
+      )
+    end
+
+    def package_items(planned)
+      items = @plan.items.select { |item| item.package == planned.identifier }
+      { connectors: items.select { |item| item.section == "api_connectors" }.index_by(&:key),
+        modules: items.select { |item| item.section == "modules" }.index_by(&:key) }
+    end
+
+    def installed_rows(install)
+      connectors = ApiConnector.for_project(@project).where(template_install: install).includes(:api_operations).to_a
+      names = install.package_version.to_package.api_connectors.to_h { |entry| [ entry["key"], entry["name"] ] }
+      { connectors: connectors.index_by(&:package_key), names: names,
+        operations: connectors.flat_map { |connector| connector.api_operations.map { |operation| [ [ connector.package_key, operation.name ], operation ] } }.to_h,
+        modules: ModuleDefinition.for_project(@project).where(template_install: install).index_by { |definition| "#{definition.namespace}/#{definition.slug}@#{definition.version}" } }
+    end
+
+    def composite_rows
+      { agents: @ids["agents"], tools: @ids["tools"], skills: @ids["skills"], mcp_servers: @ids["mcp_servers"],
+        assets: @ids["assets"], config_items: @ids["config_items"] }
+    end
+
+    def mcp_servers_by_name
+      @package.section("mcp_servers").each_with_object({}) do |entry, found|
+        id = @ids["mcp_servers"][entry["key"]]
+        name = entry.dig("custom", "name") || entry.dig("connector", "name")
+        found[name] = MCPServer.find(id) if id && name
+      end
+    end
+
+    def audit_package_installs(installs, records)
+      return unless @plan.root_version
+
+      trust = @plan.permissions.packages.to_h { |row| [ row[:ref], row[:trust] ] }
+      installs.each do |install|
+        version = install.package_version
+        own = records.select { |record| record.template_install_id == install.id }.group_by { |record| record.class.name }
+        Audit.create!(
+          auditable: install, associated: @project, user: @user, username: @user.email, action: "package.installed",
+          audited_changes: { "ref" => version.ref, "digest" => version.package_digest, "trust" => trust[version.ref],
+                             "permissions_digest" => @plan.permissions.digest, "required_by" => install.required_by&.package_version&.ref,
+                             "created" => own.transform_values(&:size) },
+          comment: "#{@user.email}: installed #{version.ref}"
+        )
       end
     end
 
@@ -386,11 +505,27 @@ module Templates
 
     def install_action_config(config)
       config = config.to_h
+      check_installed_block!(config["block"]) if config["block"]
       case config["target"]
       when "mcp_tool" then config.except("mcp_server").merge("mcp_server_id" => @ids["mcp_servers"].fetch(config["mcp_server"]))
       when "wrapper" then config.merge("tool_id" => @ids["tools"].fetch(config["tool"])).except("tool")
+      when "rest_operation" then config.except("api_connector", "api_operation", "package").merge("api_operation_id" => installed_operation(config).id)
       else config
       end
+    end
+
+    # A REST step names its connector by package key (C5); the operation is the one this install created or reused.
+    def installed_operation(config)
+      identifier = config["package"] || @package.identifier
+      @package_rows.dig(identifier, :operations, [ config["api_connector"], config["api_operation"] ]) or
+        raise Planner::NotInstallable, "This package can't be installed: no installed REST operation for " \
+                                       "#{[ config['package'], config['api_connector'], config['api_operation'] ].compact.join(' / ')}"
+    end
+
+    def check_installed_block!(ref)
+      return if @package_rows.to_h.each_value.any? { |rows| rows[:modules].key?(ref) }
+
+      raise Planner::NotInstallable, "This package can't be installed: block #{ref} is not installed by it or its dependencies"
     end
 
     def install_arguments(config, step_ids)

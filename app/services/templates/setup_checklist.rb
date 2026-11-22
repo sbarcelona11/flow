@@ -25,7 +25,7 @@ module Templates
         when "integration" then connected.include?(item.detail["provider"])
         when "oauth" then oauth_connected?(item)
         when "review" then MCPServer.where(scope: @project, id: item.detail["server_id"]).where.not(reviewed_at: nil).exists?
-        when "secret" then adopt_existing_secret(item)
+        when "secret" then !item.detail["connector"] && adopt_existing_secret(item)
         else false
         end
         item.update!(status: "done") if done
@@ -39,9 +39,13 @@ module Templates
       raise Error, "Enter a value" if value.blank?
 
       ActiveRecord::Base.transaction do
-        config_item = ConfigItem.for_project(@project).find_by(name: item.detail["name"]) ||
-                      @project.config_items.create!(name: item.detail["name"], item_type: "secret", value: value,
-                                                    description: item.detail["description"])
+        config_item = ConfigItem.for_project(@project).find_by(name: item.detail["name"])
+        if config_item && item.detail["connector"]
+          raise Error, "#{item.detail['name']} already exists in this project; check which host it goes to in Connectors → REST APIs"
+        end
+
+        config_item ||= @project.config_items.create!(name: item.detail["name"], item_type: "secret", value: value,
+                                                      description: item.detail["description"])
         attach!(item, workflow_key: "base_config_item_ids", step_column: :config_item_ids, id: config_item.id)
         item.update!(status: "done")
       end
@@ -109,7 +113,9 @@ module Templates
     end
 
     # A secret with the same name added elsewhere (the project's config page)
-    # counts: it is attached where the template needed it.
+    # counts: it is attached where the template needed it. Never for a
+    # connector's secret (C10): that one is only ever typed here or bound on the
+    # install page, so an existing secret can't reach a package's host unseen.
     def adopt_existing_secret(item)
       config_item = ConfigItem.for_project(@project).find_by(name: item.detail["name"])
       return false unless config_item

@@ -55,4 +55,4 @@ api_connectors:
 
 modules:
   - { kind: type, ref: "acme/client@1", path: "modules/type/client@1.json", sha256: c5bb73cc01b65765e841a52293ba3a50390e3627100bd48a354687b6a83343f2 }
-  - { kind: block, ref: "acme/list-clients@1", path: "modules/block/list-clients@1.json", sha256: ebb0a4e1f329e3c5c53797d8f2de2ba0eaa0c2b10ab56db2c71c32656be91163 }
+  - { kind: block, ref: "acme/list-clients@1", path: "modules/block/list-clients@1.json", sha256: 42769f162ec6907e5b384ad59eac22cc42ea799b5dcafdce30ed2b3bee681c4b }

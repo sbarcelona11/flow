@@ -8,5 +8,6 @@
   "executor": "action",
   "ports": { "in": {}, "out": { "clients": "list<acme/client@1>" } },
   "effect": "read",
+  "config": { "type": "object", "properties": { "query": { "type": "object", "properties": { "limit": { "type": "integer" } } } } },
   "uses": { "transport": "rest", "connection": "Acme", "operation": "list_clients" }
 }

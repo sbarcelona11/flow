@@ -16,27 +16,51 @@ module Templates
     StaleTemplate = Class.new(Error)
     InvalidInputs = Class.new(Error)
 
-    # action: create | reuse | conflict (unresolved) | copy (resolved: install as a copy)
-    Item = Struct.new(:section, :key, :name, :action, :existing_id, :install_name, keyword_init: true) do
-      def ref = "#{section}.#{key}"
+    # action: create | reuse | conflict (unresolved) | copy (resolved: install as a copy) | error (a module ref that is
+    # taken by other content). `package` is the identifier of the package a connector or module comes from.
+    Item = Struct.new(:section, :key, :name, :action, :existing_id, :install_name, :package, keyword_init: true) do
+      def ref = package ? "#{section}.#{package}.#{key}" : "#{section}.#{key}"
       def to_h = super.compact
+    end
+
+    PlannedPackage = Data.define(:version, :package, :root) do
+      def identifier = package.identifier
+      def ref = version.ref
+    end
+
+    # kind: value (a new Config Item holding what the person typed), config_item (an existing one the person picked) or
+    # unbound (a name no Config Item holds yet, added from the checklist). A same-named item is never adopted (C10).
+    SecretBinding = Data.define(:name, :kind, :install_name, :config_item_id) do
+      def descriptor = { kind: kind, install_name: install_name, config_item_id: config_item_id }.compact
     end
 
     Plan = Struct.new(:catalog_template, :package, :target_kind, :company, :project, :project_name, :inputs,
                       :items, :board_action, :column_map, :warnings, :checklist, :platform_tools,
-                      :internal_servers, keyword_init: true) do
+                      :internal_servers, :root_version, :packages, :reused, :permissions, :secret_bindings, :name_map,
+                      :errors, keyword_init: true) do
       def conflicts = items.select { |item| item.action == "conflict" }
-      def resolved? = conflicts.empty?
-      def item(section, key) = items.find { |i| i.section == section && i.key == key }
+      def resolved? = conflicts.empty? && errors.empty?
+      def item(section, key, package: nil) = items.find { |i| i.section == section && i.key == key && i.package == package }
+      def dependencies = packages.reject(&:root)
 
       # What the user confirmed: which package, where, and every create / reuse /
       # copy decision. Input values and the new project's name are left out —
       # they are typed on the same page, and inputs only matter here through the
-      # decisions they change, which are in.
+      # decisions they change, which are in. A package with connectors or modules
+      # adds every version it installs or reuses, what they would be allowed to
+      # do, the connector names and how each secret is bound.
       def digest
         decisions = [ catalog_template.package_digest, target_kind, project&.id,
                       items.map(&:to_h), board_action, column_map.sort ]
+        decisions << package_decisions if root_version
         Digest::SHA256.hexdigest(decisions.to_json)
+      end
+
+      def package_decisions
+        { "packages" => packages.map { |planned| [ planned.ref, planned.version.package_digest ] },
+          "reused" => reused.map { |ref, install| [ ref, install.id, install.package_digest ] }.sort,
+          "permissions" => permissions.digest, "names" => name_map.sort.to_h { |id, names| [ id, names.sort.to_h ] },
+          "secrets" => secret_bindings.sort.to_h { |name, binding| [ name, binding.descriptor ] } }
       end
     end
 
@@ -51,9 +75,18 @@ module Templates
     # @param provided_secrets [Array<String>] names of the secrets the user is supplying now
     # @param require_inputs [Boolean] false lets a required input stay blank: the install page
     #   shows the plan before the user has typed the inputs, which only the install itself needs
-    def initialize(catalog_template:, user:, target:, inputs: {}, resolutions: {}, expected: nil, provided_secrets: [],
-                   require_inputs: true)
+    # @param package_version [PackageVersion] install this version (a company's private one) instead of a catalog head
+    # @param secret_bindings [Hash{String => Hash}] connector secret name => {"value" => ...} or {"config_item_id" => id}
+    # @param lock [Boolean] share-lock the version rows read, as the installer does inside its transaction
+    def initialize(user:, target:, catalog_template: nil, package_version: nil, inputs: {}, resolutions: {}, expected: nil,
+                   provided_secrets: [], require_inputs: true, secret_bindings: {}, lock: false)
+      raise ArgumentError, "pass catalog_template: or package_version:" if catalog_template.nil? == package_version.nil?
+
       @catalog_template = catalog_template
+      @package_version = package_version
+      @source = catalog_template || package_version
+      @secret_bindings = secret_bindings.to_h.to_h { |name, binding| [ name.to_s, binding.to_h.stringify_keys ] }
+      @lock = lock
       @require_inputs = require_inputs
       @user = user
       @target = target.to_h.symbolize_keys
@@ -71,17 +104,29 @@ module Templates
       Skills::SkillMarkdown.name(package.file(entry["path"]).to_s.dup.force_encoding(Encoding::UTF_8)) || entry["key"]
     end
 
+    def self.catalog_package?(package) = package.api_connectors.any? || package.modules.any? || package.dependencies.any?
+
     def call
-      check_installable!
-      package = Validator.validate!(@catalog_template.to_package)
-      project, company, target_kind = resolve_target!(package)
+      if @package_version
+        project, company, target_kind = resolve_target!(@package_version)
+        raise NotInstallable, "This package was not found" unless @package_version.company_id.nil? || @package_version.company_id == company.id
+
+        check_installable!
+        package = Validator.validate!(@package_version.to_package, public_catalog: !@package_version.private?)
+      else
+        check_installable!
+        package = Validator.validate!(@catalog_template.to_package)
+        project, company, target_kind = resolve_target!(package)
+      end
 
       plan = Plan.new(
-        catalog_template: @catalog_template, package: package, target_kind: target_kind,
+        catalog_template: @source, package: package, target_kind: target_kind,
         company: company, project: project, project_name: new_project_name(company),
         inputs: resolve_inputs!(package), items: [], warnings: [], checklist: [], column_map: {},
-        platform_tools: resolve_platform_tools!(package), internal_servers: resolve_internal_servers!(package)
+        platform_tools: resolve_platform_tools!(package), internal_servers: resolve_internal_servers!(package),
+        packages: [], reused: {}, secret_bindings: {}, name_map: {}, errors: []
       )
+      plan_packages(plan)
       plan_resources(plan)
       plan_board(plan)
       plan_checklist(plan)
@@ -95,12 +140,12 @@ module Templates
     # ---- target and preconditions ----------------------------------------
 
     def check_installable!
-      raise NotInstallable, "This template has been withdrawn: #{@catalog_template.revocation_reason}" if @catalog_template.revoked?
-      raise NotInstallable, "This template needs a newer version of Flow" unless @catalog_template.installable?
+      raise NotInstallable, "This template has been withdrawn: #{@source.revocation_reason}" if @source.revoked?
+      raise NotInstallable, "This template needs a newer version of Flow" unless @source.installable?
       return unless @expected
 
-      stale = @expected[:version].present? && @expected[:version].to_i != @catalog_template.version
-      stale ||= @expected[:commit_sha].present? && @expected[:commit_sha] != @catalog_template.commit_sha
+      stale = @expected[:version].present? && @expected[:version].to_i != @source.version
+      stale ||= @expected[:commit_sha].present? && @expected[:commit_sha] != @source.commit_sha
       raise StaleTemplate, "This template changed since you opened it — review the new version first" if stale
     end
 
@@ -126,7 +171,7 @@ module Templates
     def new_project_name(company)
       return nil if @target[:project]
 
-      base = @target[:project_name].presence || @catalog_template.name
+      base = @target[:project_name].presence || @source.name
       taken = company.projects.where("name = ? OR name LIKE ?", base, "#{Project.sanitize_sql_like(base)} (%)").pluck(:name)
       return base if taken.exclude?(base)
 
@@ -187,6 +232,8 @@ module Templates
                                install_name: unique_workflow_name(plan, workflow["name"]))
       end
       plan.package.config_item_names.each do |name|
+        next if plan.secret_bindings.key?(name)
+
         existing = plan.project && ConfigItem.for_project(plan.project).find_by(name: name)
         plan.items << Item.new(section: "config_items", key: name, name: name,
                                action: existing ? "reuse" : "create", existing_id: existing&.id)
@@ -298,9 +345,16 @@ module Templates
     # OAuth sign-in found by the post-install probe) are added by the installer.
     def plan_checklist(plan)
       plan.package.secrets.each do |secret|
+        next if plan.secret_bindings.key?(secret["name"])
         next if plan.item("config_items", secret["name"])&.action == "reuse" || @provided_secrets.include?(secret["name"])
 
         plan.checklist << { kind: "secret", ref: "secret:#{secret['name']}", detail: secret.slice("name", "description") }
+      end
+      plan.secret_bindings.each_value do |binding|
+        next unless binding.kind == "unbound"
+
+        plan.checklist << { kind: "secret", ref: "secret:#{binding.install_name}",
+                            detail: { "name" => binding.install_name, "description" => secret_description(plan, binding.name), "connector" => true } }
       end
       connected = plan.project ? Tool.active_integration_providers(plan.project) : company_integration_providers(plan.company)
       Array(plan.package.requires["integrations"]).each do |provider|
@@ -318,6 +372,202 @@ module Templates
 
     def company_integration_providers(company)
       Integration.active.where(company_id: company.id, project_id: nil).distinct.pluck(:provider)
+    end
+
+    # ---- packages with connectors and modules (P6) --------------------------
+
+    def plan_packages(plan)
+      return unless self.class.catalog_package?(plan.package)
+      unless Feature.enabled?(:workflow_action_steps, company: plan.company)
+        raise NotAllowed, "This package brings REST connectors or blocks, which need action steps; they are not enabled for this company."
+      end
+
+      root = root_version!(plan)
+      result = Packages::Resolver.new(root: root, company: plan.company, project: plan.project, lock: @lock).call
+      raise NotInstallable, "This package can't be installed: #{result.errors.join('; ')}" if result.errors.any?
+
+      plan.root_version = root
+      plan.reused = result.reused
+      plan.packages = result.order.map do |version|
+        PlannedPackage.new(version: version, package: version == root ? plan.package : version.to_package, root: version == root)
+      end
+      @taken_connector_names = plan.project ? ApiConnector.for_project(plan.project).pluck(:name).to_set : Set.new
+      @planned_refs = {}
+      plan.packages.each do |planned|
+        planned.package.api_connectors.each { |entry| plan.items << plan_connector(plan, planned, entry) }
+        planned.package.modules.each { |entry| plan.items << plan_module(plan, planned, entry) }
+      end
+      plan.name_map = connector_name_map(plan)
+      check_package_references(plan)
+      plan_secret_bindings(plan)
+      plan.permissions = Packages::Permissions.for(plan.packages.map { |planned| { version: planned.version, package: planned.package } },
+                                                   name_map: plan.name_map, project: plan.project,
+                                                   bindings: plan.secret_bindings.transform_values(&:descriptor))
+    end
+
+    # The version row the package is installed from. A catalog head must be the very bytes of its mirrored version.
+    def root_version!(plan)
+      root = @package_version || @catalog_template.current_version
+      raise NotInstallable, "This package's versions are not mirrored yet; try again after the next catalog sync" unless root
+      raise NotInstallable, "This package was not found" unless root.company_id.nil? || root.company_id == plan.company.id
+      unless plan.package.digest == root.package_digest && @source.package_digest == root.package_digest
+        raise NotInstallable, "This package does not match its recorded version; try again after the next catalog sync"
+      end
+
+      root
+    end
+
+    def plan_connector(plan, planned, entry)
+      base = { section: "api_connectors", key: entry["key"], name: entry["name"], package: planned.identifier }
+      same = same_connector(plan.project, planned, entry)
+      return Item.new(**base, action: "reuse", existing_id: same.id) if same
+
+      name = entry["name"]
+      if @taken_connector_names.exclude?(name)
+        @taken_connector_names << name
+        return Item.new(**base, action: "create", install_name: name)
+      end
+
+      existing = plan.project && ApiConnector.for_project(plan.project).find_by(name: name)
+      return Item.new(**base, action: "conflict", existing_id: existing&.id) unless @resolutions["api_connectors.#{planned.identifier}.#{entry['key']}"] == "copy"
+
+      copy = connector_copy_name(name, planned.package.namespace)
+      @taken_connector_names << copy
+      Item.new(**base, action: "copy", existing_id: existing&.id, install_name: copy)
+    end
+
+    # A connector an earlier install of these very bytes created, still as the package describes it.
+    def same_connector(project, planned, entry)
+      return unless project
+
+      ApiConnector.for_project(project).where(package_key: entry["key"], rejected_at: nil, package_revoked_at: nil)
+                  .joins(:template_install)
+                  .where(template_installs: { namespace: planned.package.namespace, slug: planned.package.slug,
+                                              package_digest: planned.version.package_digest, uninstalled_at: nil })
+                  .detect { |connector| connector_matches?(connector, entry) }
+    end
+
+    def connector_matches?(connector, entry)
+      return false unless connector.base_url == entry["base_url"].to_s.sub(%r{/+\z}, "") && connector.auth_type == entry["auth_type"] &&
+                          connector.default_headers.to_h == entry["default_headers"].to_h
+
+      operations = connector.api_operations.where(rejected_at: nil, package_revoked_at: nil).index_by(&:name)
+      Array(entry["operations"]).all? do |operation|
+        found = operations[operation["name"]]
+        found && [ found.http_method, found.path, found.effect ] == operation.values_at("http_method", "path", "effect")
+      end
+    end
+
+    def connector_copy_name(name, namespace)
+      candidates = [ "#{name} (#{namespace})" ] + (2..50).map { |n| "#{name} (#{namespace} #{n})" }
+      candidates.find { |candidate| @taken_connector_names.exclude?(candidate) } || "#{name} (#{SecureRandom.hex(3)})"
+    end
+
+    # A module ref can't be renamed: the same bytes from the same package are reused, anything else is an error.
+    def plan_module(plan, planned, entry)
+      base = { section: "modules", key: entry["ref"], name: entry["ref"], package: planned.identifier }
+      if (other = @planned_refs[[ entry["kind"], entry["ref"] ]])
+        plan.errors << "#{entry['ref']} is in both #{other} and #{planned.identifier}"
+        return Item.new(**base, action: "error")
+      end
+      @planned_refs[[ entry["kind"], entry["ref"] ]] = planned.identifier
+
+      namespace, slug, version = Modules::Manifest.split_ref(entry["ref"])
+      existing = plan.project && ModuleDefinition.for_project(plan.project)
+                                                 .find_by(kind: entry["kind"], namespace: namespace, slug: slug, version: version)
+      return Item.new(**base, action: "create") unless existing
+
+      if existing.source_digest == entry["sha256"] && existing.template_install&.identifier == planned.identifier &&
+         !existing.rejected? && !existing.package_revoked?
+        return Item.new(**base, action: "reuse", existing_id: existing.id)
+      end
+
+      plan.errors << "#{entry['ref']} is already in this project with other content; a module version can't be replaced"
+      Item.new(**base, action: "error", existing_id: existing.id)
+    end
+
+    def connector_name_map(plan)
+      plan.items.select { |item| item.section == "api_connectors" }.each_with_object({}) do |item, map|
+        name = item.action == "reuse" ? ApiConnector.find(item.existing_id).name : item.install_name
+        (map[item.package] ||= {})[item.key] = name if name
+      end
+    end
+
+    # The names a package uses across packages (C4, C5) must exist in its direct dependencies, which the validator can't see.
+    def check_package_references(plan)
+      packages = plan.packages.to_h { |planned| [ planned.identifier, planned.package ] }
+      plan.reused.each_value { |install| packages[install.identifier] ||= install.package_version.to_package }
+      plan.packages.each do |planned|
+        own = planned.package
+        dependencies = own.dependencies.map { |dependency| dependency[:ref].to_s.split("@").first }.filter_map { |id| packages[id] }
+        own.modules.each { |entry| check_block_connection(plan, own, entry, dependencies) }
+        own.section("workflows").each do |workflow|
+          workflow["steps"].select { |step| step["kind"] == "action" }.each do |step|
+            check_step_target(plan, own, "#{workflow['key']}.#{step['key']}", step["kind_config"].to_h, packages, dependencies)
+          end
+        end
+      end
+    end
+
+    def check_block_connection(plan, own, entry, dependencies)
+      manifest = own.module_manifest(entry)
+      uses = manifest.uses.to_h
+      return unless manifest.kind == "block" && uses["transport"] == "rest" && uses["connection"]
+      return if own.api_connectors.any? { |connector| connector["name"] == uses["connection"] }
+
+      owners = dependencies.count { |dependency| dependency.api_connectors.any? { |connector| connector["name"] == uses["connection"] } }
+      return if owners == 1
+
+      plan.errors << "#{entry['ref']} uses #{uses['connection'].inspect}, which #{owners.zero? ? 'none' : 'more than one'} of its packages has"
+    end
+
+    def check_step_target(plan, own, where, config, packages, dependencies)
+      if config["target"] == "rest_operation"
+        owner = config["package"] ? packages[config["package"]] : own
+        connector = owner&.api_connectors&.find { |entry| entry["key"] == config["api_connector"] }
+        unless connector && Array(connector["operations"]).any? { |operation| operation["name"] == config["api_operation"] }
+          plan.errors << "step #{where} targets #{[ config['package'], config['api_connector'], config['api_operation'] ].compact.join(' / ')}, which no package has"
+        end
+      end
+      ref = config["block"]
+      return if ref.nil? || ([ own ] + dependencies).any? { |package| package.modules.any? { |entry| entry["ref"] == ref } }
+
+      plan.errors << "step #{where} uses block #{ref}, which neither this package nor its dependencies has"
+    end
+
+    def plan_secret_bindings(plan)
+      created = plan.items.select { |item| item.section == "api_connectors" && item.action != "reuse" }
+      names = created.flat_map do |item|
+        entry = plan.packages.find { |planned| planned.identifier == item.package }.package.api_connectors.find { |e| e["key"] == item.key }
+        Packages::ConnectorRules.secret_names(entry["auth_type"], entry["auth_config"])
+      end.uniq
+      visible = plan.project ? ConfigItem.visible_for_project(plan.project) : ConfigItem.none
+      taken = visible.pluck(:name).to_set
+      names.each do |name|
+        chosen = @secret_bindings.fetch(name, {})
+        plan.secret_bindings[name] =
+          if chosen.key?("config_item_id")
+            item = visible.find_by(id: chosen["config_item_id"])
+            raise InvalidInputs, "#{name} can only be bound to a Config Item of this project" unless item
+
+            SecretBinding.new(name: name, kind: "config_item", install_name: item.name, config_item_id: item.id)
+          else
+            install_name = free_item_name(name, taken)
+            taken << install_name
+            kind = chosen["value"].present? || @provided_secrets.include?(name) ? "value" : "unbound"
+            SecretBinding.new(name: name, kind: kind, install_name: install_name, config_item_id: nil)
+          end
+      end
+    end
+
+    def free_item_name(name, taken)
+      return name if taken.exclude?(name)
+
+      (2..99).map { |n| "#{name}_#{n}" }.find { |candidate| taken.exclude?(candidate) } || "#{name}_#{SecureRandom.hex(3).upcase}"
+    end
+
+    def secret_description(plan, name)
+      plan.packages.lazy.filter_map { |planned| planned.package.secrets.find { |secret| secret["name"] == name } }.first&.dig("description")
     end
 
     # ---- package helpers --------------------------------------------------

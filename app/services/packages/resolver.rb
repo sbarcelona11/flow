@@ -104,12 +104,16 @@ module Packages
         @errors << "#{identifier} is installed at version #{installs.map(&:version).max} in this project; upgrade it to version #{number} first"
         return true
       end
-      if same.package_version&.revocation_kind == "revoked"
+      unless same.package_version
+        @errors << "#{identifier}@#{number} in this project was installed before package versions were recorded; uninstall it first"
+        return true
+      end
+      if same.package_version.revocation_kind == "revoked"
         @errors << "#{identifier}@#{number} in this project was revoked by its publisher: #{same.package_version.revocation_reason}"
         return true
       end
 
-      @seen[identifier] = [ number, digest, same.package_version&.private? || false ]
+      @seen[identifier] = [ number, digest, same.package_version.private? ]
       @reused["#{identifier}@#{number}"] = same
       true
     end
