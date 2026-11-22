@@ -1,4 +1,4 @@
-import type { TemplateDetail, TemplateSummary } from 'pages/Templates/types';
+import type { PackagePermissions, TemplateDetail, TemplateSummary } from 'pages/Templates/types';
 
 export const buildTemplateSummary = (overrides: Partial<TemplateSummary> = {}): TemplateSummary => ({
   identifier: 'acme/dev-team-sdlc',
@@ -8,6 +8,7 @@ export const buildTemplateSummary = (overrides: Partial<TemplateSummary> = {}): 
   name: 'Dev team SDLC',
   summary: 'Board, agents and a delivery workflow for a code repository.',
   kind: 'project',
+  trust: 'community',
   version: 3,
   commitSha: 'a'.repeat(40),
   categories: ['engineering'],
@@ -31,10 +32,43 @@ export const buildTemplateDetail = (overrides: Partial<TemplateDetail> = {}): Te
     workflows: [{ name: 'Delivery', steps: ['Tech design', 'Implement'] }],
     triggers: [{ kind: 'column', workflow: 'delivery', column: 'design' }],
     variables: ['SENTRY_ORG'],
+    apiConnectors: [],
+    modules: [],
   },
   boardColumns: ['Backlog', 'Tech Design', 'Done'],
+  dependencies: [],
   revoked: false,
   revocationReason: null,
   runsThirdPartyImages: true,
+  ...overrides,
+});
+
+export const buildPackagePermissions = (overrides: Partial<PackagePermissions> = {}): PackagePermissions => ({
+  hosts: [{ host: 'api.example.com', connector: 'Acme', authType: 'bearer', newToProject: true }],
+  secrets: [
+    {
+      name: 'ACME_TOKEN',
+      host: 'api.example.com',
+      connector: 'Acme',
+      binding: { kind: 'unbound', installName: 'ACME_TOKEN' },
+    },
+  ],
+  operations: [
+    {
+      connector: 'Acme',
+      label: 'POST /v1/messages',
+      effect: 'send',
+      costCents: 2,
+      package: 'acme/acme-api@1',
+    },
+    { connector: 'Acme', label: 'GET /v1/clients', effect: 'read', costCents: null, package: 'acme/acme-api@1' },
+  ],
+  modules: [
+    { ref: 'acme/list-clients@1', kind: 'block', label: 'List Acme clients', effect: 'read', composite: false },
+  ],
+  packages: [
+    { ref: 'acme/acme-api@1', digest: 'f'.repeat(64), trust: 'community', publisher: 'Acme', dependency: false },
+  ],
+  trust: 'community',
   ...overrides,
 });

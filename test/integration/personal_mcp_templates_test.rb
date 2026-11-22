@@ -101,6 +101,60 @@ class PersonalMCPTemplatesTest < ActionDispatch::IntegrationTest
     assert_match(/bin\/validate/, guide)
   end
 
+  def install_package_catalog
+    project = create(:project, company: @company, owner: @user)
+    flag = FeatureFlag.find_or_create_by!(key: "workflow_action_steps")
+    flag.overrides.find_or_initialize_by(company: @company).update!(enabled: true, reason: "test")
+    resolve_hosts_publicly!
+    package = Templates::Package.from_directory(Rails.root.join("test/fixtures/files/templates/acme-api"))
+    version = record_version(package)
+    CatalogTemplate.new.assign_package(package, commit_sha: version.commit_sha).save!
+    project
+  end
+
+  test "a package's dry run shows what it may do; the install leaves it waiting for review on the web" do
+    project = install_package_catalog
+
+    plan = payload(call_tool("install_template", { template: "acme/acme-api", project_id: project.id, idempotency_key: "d", dry_run: true }))["plan"]
+    assert_equal [ "api.example.com" ], plan["permissions"]["hosts"].pluck("host")
+    assert_equal [ [ "ACME_TOKEN", "api.example.com" ] ], plan["permissions"]["secrets"].map { |secret| secret.values_at("name", "host") }
+    assert_equal %w[write read], plan["permissions"]["operations"].pluck("effect")
+    assert_equal [], plan["dependencies"]
+    assert_match(/\A\h{64}\z/, plan["digest"])
+
+    result = payload(call_tool("install_template", { template: "acme/acme-api", project_id: project.id, idempotency_key: "i", enable_now: true }))
+    connector = ApiConnector.for_project(project).sole
+    assert_equal [ false, nil, "package" ], [ connector.enabled, connector.reviewed_at, connector.origin ]
+    assert_equal 0, Audit.where(action: "authoring.approved").count
+    assert_match %r{/company/projects/#{project.id}/template_installs/#{result['template_install_id']}\z}, result["review_url"]
+    assert_match(/waiting for review/, result["note"])
+  end
+
+  test "get_template describes a package's connectors, blocks, dependencies and trust" do
+    install_package_catalog
+
+    detail = payload(call_tool("get_template", { template: "acme/acme-api" }))
+
+    assert_equal [ "community", [] ], detail.values_at("trust", "dependencies")
+    assert_equal [ { "name" => "Acme", "host" => "api.example.com", "auth_type" => "bearer",
+                     "operations" => [ { "label" => "GET /v1/clients", "effect" => "read", "cost_cents" => nil },
+                                       { "label" => "POST /v1/clients/{client_id}/invoices", "effect" => "write", "cost_cents" => 2 } ] } ],
+                 detail["contents"]["api_connectors"]
+    assert_equal [ %w[acme/client@1 type], %w[acme/list-clients@1 block] ], detail["contents"]["modules"].map { |row| row.values_at("ref", "kind") }
+    assert_equal({ "api_connectors" => 1, "modules" => 2 }, detail["includes"].slice("api_connectors", "modules"))
+  end
+
+  test "the tool can't send an existing secret to a package's host" do
+    project = install_package_catalog
+    item = project.config_items.create!(name: "BILLING_KEY", item_type: "secret", value: "s")
+
+    body = call_tool("install_template", { template: "acme/acme-api", project_id: project.id, idempotency_key: "s",
+                                           secret_bindings: { "ACME_TOKEN" => { "config_item_id" => item.id } } })
+
+    assert_match(/Only a person on the install page/, text(body))
+    assert_empty ApiConnector.for_project(project)
+  end
+
   test "a stale version is refused as a tool error" do
     body = call_tool("install_template", { template: "acme/dev-team-sdlc", company_id: @company.id, idempotency_key: "c",
                                            version: @template.version + 1 })

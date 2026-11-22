@@ -17,6 +17,8 @@ import {
   CHANGED_WHILE_OPEN,
   isContentChanged,
   plainLine,
+  packageLine,
+  type PackageSource,
   proposedBy,
   schemaSummary,
 } from 'shared/resources/connectors/reviewText';
@@ -35,6 +37,7 @@ interface ConnectorReview {
   secretBindings: string[];
   operations: ApiOperation[];
   blocks: ModuleDefinition[];
+  packageSource?: PackageSource | null;
 }
 
 interface ConnectorReviewDrawerProps {
@@ -170,6 +173,11 @@ export function ConnectorReviewDrawer({
               <Text fz={12} c="dimmed">
                 {proposedBy(connector.origin, null, null)}
               </Text>
+              {review.packageSource && (
+                <Text fz={12} c="dimmed">
+                  {packageLine(review.packageSource)}
+                </Text>
+              )}
               {connector.description && <Text fz={13}>{plainLine(connector.description, 500)}</Text>}
             </Stack>
 

@@ -1,5 +1,6 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import {
+  Alert,
   Anchor,
   Badge,
   Button,
@@ -19,6 +20,10 @@ import remarkGfm from 'remark-gfm';
 
 import { AuthLayout } from 'layouts/AuthLayout';
 
+import { formatCostCents } from 'shared/lib/formatUsage';
+import { EffectLine, SecretLines } from 'shared/resources/connectors/reviewParts';
+import { plainLine } from 'shared/resources/connectors/reviewText';
+import { approveCompanyProjectTemplateInstallPath } from 'shared/routes';
 import { MarkdownLink } from 'shared/ui/MarkdownLink';
 import { PageHeader } from 'shared/ui/PageHeader';
 
@@ -31,6 +36,24 @@ interface SetupItem {
   detail: Record<string, unknown>;
 }
 
+/** A row this install created that still waits for review, with the digest of what is shown. */
+interface ReviewRow {
+  type: 'ApiConnector' | 'ApiOperation' | 'ModuleDefinition';
+  id: number;
+  digest: string;
+  package: string | null;
+  name: string;
+  host?: string;
+  authType?: string;
+  secretBindings?: string[];
+  connector?: string;
+  label?: string;
+  effect?: string | null;
+  costCents?: number | null;
+  ref?: string;
+  kind?: string;
+}
+
 interface Props {
   [key: string]: unknown;
   project: { id: number; name: string };
@@ -39,6 +62,98 @@ interface Props {
   repositories: { id: number; fullName: string }[];
   integrationsPath: string;
   mcpServersPath: string;
+  waitingForReview?: { connectors: number; operations: number; modules: number };
+  review?: ReviewRow[];
+  reviewError?: string | null;
+  reviewPaths?: { connectors: string; modules: string };
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function ReviewRowLine({ row }: { row: ReviewRow }) {
+  if (row.type === 'ApiConnector') {
+    return (
+      <Stack gap={4}>
+        <Text size="sm" fw={600}>
+          {`Connector ${plainLine(row.name, 80)}: calls ${plainLine(row.host)}`}
+        </Text>
+        <SecretLines bindings={row.secretBindings ?? []} />
+      </Stack>
+    );
+  }
+  if (row.type === 'ApiOperation') {
+    return (
+      <Stack gap={2}>
+        <Text size="sm" ff="monospace">
+          {`${plainLine(row.label)} · ${plainLine(row.connector, 80)}${
+            row.costCents ? ` · ${formatCostCents(row.costCents)} per call` : ''
+          }`}
+        </Text>
+        <EffectLine effect={row.effect ?? undefined} />
+      </Stack>
+    );
+  }
+  return <Text size="sm">{`${plainLine(row.name, 120)} — ${plainLine(row.kind, 20)} ${plainLine(row.ref, 120)}`}</Text>;
+}
+
+function WaitingForReview({ props }: { props: Props }) {
+  const waiting = props.waitingForReview;
+  const rows = props.review ?? [];
+  const [approving, setApproving] = useState(false);
+  if (!waiting || rows.length === 0) return null;
+
+  const summary = [
+    waiting.connectors > 0 && count(waiting.connectors, 'connector', 'connectors'),
+    waiting.operations > 0 && count(waiting.operations, 'operation', 'operations'),
+    waiting.modules > 0 && count(waiting.modules, 'block or type', 'blocks and types'),
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const packages = [...new Set(rows.map((row) => row.package).filter((ref): ref is string => !!ref))];
+  const approve = () => {
+    setApproving(true);
+    router.post(
+      approveCompanyProjectTemplateInstallPath(props.project.id, props.install.id),
+      { digests: rows.map((row) => ({ type: row.type, id: row.id, digest: row.digest })) },
+      { preserveScroll: true, onFinish: () => setApproving(false) },
+    );
+  };
+
+  return (
+    <Card withBorder padding="lg" radius="md">
+      <Stack gap="sm">
+        <Title order={2} size="h4">
+          {`Waiting for review: ${summary}`}
+        </Title>
+        <Text size="sm" c="var(--app-text-secondary)">
+          {`From package ${packages.map((ref) => plainLine(ref, 120)).join(', ')}. Nothing of it runs until a project writer approves it.`}
+        </Text>
+        {props.reviewError && (
+          <Alert color="red" variant="light" role="alert">
+            {plainLine(props.reviewError, 300)}
+          </Alert>
+        )}
+        {rows.map((row) => (
+          <ReviewRowLine key={`${row.type}:${row.id}`} row={row} />
+        ))}
+        <Group justify="space-between">
+          {props.reviewPaths && (
+            <Group gap="sm">
+              <Anchor href={props.reviewPaths.connectors} size="sm">
+                Review in Connectors → REST APIs
+              </Anchor>
+              <Anchor href={props.reviewPaths.modules} size="sm">
+                Review in Blocks
+              </Anchor>
+            </Group>
+          )}
+          <Button onClick={approve} loading={approving}>
+            Approve all and enable
+          </Button>
+        </Group>
+      </Stack>
+    </Card>
+  );
 }
 
 const STATUS_COLORS: Record<SetupItem['status'], string> = {
@@ -156,6 +271,7 @@ const ShowPage = () => {
             </Text>
           </Group>
         )}
+        <WaitingForReview props={props} />
         {install.setup && (
           <Card withBorder padding="lg" radius="md">
             <Typography>

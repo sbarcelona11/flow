@@ -23,10 +23,18 @@ import { useState } from 'react';
 import { AuthLayout } from 'layouts/AuthLayout';
 
 import { useUnsavedChanges } from 'shared/lib/unsaved-changes/useUnsavedChanges';
+import { plainLine } from 'shared/resources/connectors/reviewText';
 import { PageHeader } from 'shared/ui/PageHeader';
 
 import { KindBadge } from './components/KindBadge';
-import { templatePath, type TemplateDetail, type TemplateInput } from './types';
+import { PermissionsSummary, type SecretChoice } from './components/PermissionsSummary';
+import {
+  type PackageDependency,
+  type PackagePermissions,
+  templatePath,
+  type TemplateDetail,
+  type TemplateInput,
+} from './types';
 
 interface Pair {
   key: string;
@@ -37,9 +45,10 @@ interface PlanItem {
   section: string;
   key: string;
   name: string;
-  action: 'create' | 'reuse' | 'copy' | 'conflict';
+  action: 'create' | 'reuse' | 'copy' | 'conflict' | 'error';
   existingId?: number;
   installName?: string;
+  package?: string;
 }
 
 interface Plan {
@@ -50,7 +59,10 @@ interface Plan {
   items: PlanItem[];
   boardAction: string;
   warnings: string[];
+  errors?: string[];
   checklist: { kind: string; ref: string }[];
+  permissions?: PackagePermissions | null;
+  dependencies?: PackageDependency[];
 }
 
 interface Props {
@@ -59,19 +71,41 @@ interface Props {
   idempotencyKey: string;
   companyName: string;
   projects: { id: number; name: string }[];
-  selection: { projectId: number | null; projectName: string | null; inputs: Pair[]; resolutions: Pair[] };
+  configItems?: { id: number; name: string }[];
+  selection: {
+    projectId: number | null;
+    projectName: string | null;
+    inputs: Pair[];
+    resolutions: Pair[];
+    secretBindings?: Pair[];
+  };
   plan: Plan | null;
   error: string | null;
 }
 
 const toRecord = (pairs: Pair[]) => Object.fromEntries(pairs.map((p) => [p.key, p.value]));
 
+/** What the plan is computed with: the kind of each binding, never a typed value. */
+const plannedBindings = (choices: Record<string, SecretChoice>) =>
+  Object.fromEntries(
+    Object.entries(choices)
+      .filter(([, choice]) => choice !== '')
+      .map(([name, choice]) => [
+        name,
+        choice.startsWith('item:') ? { config_item_id: choice.slice('item:'.length) } : { value: '' },
+      ]),
+  );
+
 const ACTION_LABELS: Record<PlanItem['action'], string> = {
   create: 'Create',
   reuse: 'Use existing',
   copy: 'Install as copy',
   conflict: 'Conflict',
+  error: 'Can’t install',
 };
+
+const itemRef = (item: PlanItem) =>
+  item.package ? `${item.section}.${item.package}.${item.key}` : `${item.section}.${item.key}`;
 
 function InputField({
   input,
@@ -106,26 +140,41 @@ function InputField({
 
 const InstallPage = () => {
   const { template, idempotencyKey, companyName, projects, selection, plan, error } = usePage<Props>().props;
+  const configItems = usePage<Props>().props.configItems ?? [];
+  const permissions = plan?.permissions ?? null;
 
   const [inputs, setInputs] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(template.inputs.map((i) => [i.key, i.default === undefined ? '' : String(i.default)])),
     ...toRecord(selection.inputs),
   }));
   const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [projectName, setProjectName] = useState(selection.projectName ?? '');
   const [submitting, setSubmitting] = useState(false);
-  const entered = JSON.stringify({ inputs, secrets, projectName });
+  const entered = JSON.stringify({ inputs, secrets, secretValues, projectName });
   const [initiallyEntered] = useState(entered);
   useUnsavedChanges({ dirty: entered !== initiallyEntered, saving: submitting });
 
   const resolutions = toRecord(selection.resolutions);
+  const choices: Record<string, SecretChoice> = toRecord(selection.secretBindings ?? []);
   const intoExisting = selection.projectId !== null;
-  const promptedSecrets = template.requires.secrets.filter((s) => s.promptAtInstall);
+  const connectorSecrets = new Set(permissions?.secrets.map((s) => s.name) ?? []);
+  const promptedSecrets = template.requires.secrets.filter((s) => s.promptAtInstall && !connectorSecrets.has(s.name));
 
-  // The plan depends on where the template goes and how conflicts are resolved,
-  // so those changes re-plan on the server; inputs and secrets stay client-side.
-  const replan = (changes: { projectId?: number | null; resolutions?: Record<string, string> }) => {
+  // The plan depends on where the template goes, how conflicts are resolved and
+  // how each connector secret is bound, so those changes re-plan on the server;
+  // inputs and secret values stay client-side.
+  const replan = (changes: {
+    projectId?: number | null;
+    resolutions?: Record<string, string>;
+    choices?: Record<string, SecretChoice>;
+  }) => {
     const projectId = changes.projectId === undefined ? selection.projectId : changes.projectId;
+    // Another project has other secrets, so a picked one can't follow.
+    const nextChoices =
+      changes.projectId === undefined
+        ? (changes.choices ?? choices)
+        : Object.fromEntries(Object.entries(choices).filter(([, choice]) => !choice.startsWith('item:')));
     router.get(
       '/company/template_installs/new',
       {
@@ -136,12 +185,25 @@ const InstallPage = () => {
         ...(projectName ? { project_name: projectName } : {}),
         inputs,
         resolutions: changes.resolutions ?? resolutions,
+        secret_bindings: plannedBindings(nextChoices),
       },
       { preserveState: true, preserveScroll: true, replace: true },
     );
   };
 
-  const install = () => {
+  const postedBindings = () =>
+    Object.fromEntries(
+      Object.entries(choices)
+        .filter(([, choice]) => choice !== '')
+        .map(([name, choice]) => [
+          name,
+          choice.startsWith('item:')
+            ? { config_item_id: choice.slice('item:'.length) }
+            : { value: secretValues[name] ?? '' },
+        ]),
+    );
+
+  const install = (enableNow = false) => {
     if (!plan) return;
     setSubmitting(true);
     router.post(
@@ -157,6 +219,7 @@ const InstallPage = () => {
         resolutions,
         digest: plan.digest,
         idempotency_key: idempotencyKey,
+        ...(permissions ? { secret_bindings: postedBindings(), enable_now: enableNow } : {}),
       },
       { onFinish: () => setSubmitting(false) },
     );
@@ -164,11 +227,17 @@ const InstallPage = () => {
 
   const shown = plan?.items.filter((item) => item.section !== 'config_items') ?? [];
   const missingRequired = template.inputs.some((input) => input.required && !(inputs[input.key] ?? '').trim());
-  const installLabel = () => {
+  const missingSecretValue = Object.entries(choices).some(
+    ([name, choice]) => choice === 'value' && !(secretValues[name] ?? '').trim(),
+  );
+  const blockedReason = () => {
+    if (plan?.errors?.length) return 'This package can’t be installed here';
     if (!plan?.resolved) return 'Resolve the conflicts first';
     if (missingRequired) return 'Fill in the required settings first';
-    return 'Install';
+    if (missingSecretValue) return 'Enter every secret value first';
+    return null;
   };
+  const blocked = blockedReason();
 
   return (
     <AuthLayout>
@@ -260,6 +329,25 @@ const InstallPage = () => {
           </Alert>
         )}
 
+        {plan && permissions && (
+          <Card withBorder padding="lg" radius="md">
+            <Stack gap="sm">
+              <Title order={2} size="h4">
+                What this package may do
+              </Title>
+              <PermissionsSummary
+                permissions={permissions}
+                dependencies={plan.dependencies ?? []}
+                configItems={configItems}
+                choices={choices}
+                values={secretValues}
+                onChoose={(name, choice) => replan({ choices: { ...choices, [name]: choice } })}
+                onValue={(name, value) => setSecretValues((prev) => ({ ...prev, [name]: value }))}
+              />
+            </Stack>
+          </Card>
+        )}
+
         {plan && (
           <Card withBorder padding="lg" radius="md">
             <Stack gap="sm">
@@ -269,6 +357,11 @@ const InstallPage = () => {
               {plan.warnings.map((warning) => (
                 <Alert key={warning} color="yellow" p="sm">
                   {warning}
+                </Alert>
+              ))}
+              {(plan.errors ?? []).map((problem) => (
+                <Alert key={problem} color="red" p="sm">
+                  {plainLine(problem, 300)}
                 </Alert>
               ))}
               {template.runsThirdPartyImages && (
@@ -285,12 +378,21 @@ const InstallPage = () => {
                 </Table.Thead>
                 <Table.Tbody>
                   {shown.map((item) => {
-                    const ref = `${item.section}.${item.key}`;
+                    const ref = itemRef(item);
+                    // A package connector can only be installed under another name: using an existing one would send
+                    // the package's calls and secrets to a host nobody reviewed for it.
+                    const options =
+                      item.section === 'api_connectors'
+                        ? [{ value: 'copy', label: 'Install as copy' }]
+                        : [
+                            { value: 'copy', label: 'Install as copy' },
+                            { value: 'use_existing', label: 'Use existing' },
+                          ];
                     const isConflict = item.action === 'conflict' || resolutions[ref] !== undefined;
                     return (
                       <Table.Tr key={ref}>
                         <Table.Td>
-                          <Text size="sm">{item.name}</Text>
+                          <Text size="sm">{plainLine(item.name, 120)}</Text>
                           <Text size="xs" c="var(--app-text-tertiary)">
                             {item.section.replace(/_/g, ' ')}
                           </Text>
@@ -299,28 +401,31 @@ const InstallPage = () => {
                           {isConflict ? (
                             <Stack gap={4}>
                               <Text size="xs" c="var(--app-warning-fg)">
-                                A different {item.name} already exists in this project.
+                                A different {plainLine(item.name, 120)} already exists in this project.
                               </Text>
                               <SegmentedControl
                                 size="xs"
                                 aria-label={`Resolve ${item.name}`}
                                 value={resolutions[ref] ?? ''}
                                 onChange={(value) => replan({ resolutions: { ...resolutions, [ref]: value } })}
-                                data={[
-                                  { value: 'copy', label: 'Install as copy' },
-                                  { value: 'use_existing', label: 'Use existing' },
-                                ]}
+                                data={options}
                               />
                               {item.action === 'copy' && item.installName && (
                                 <Text size="xs" c="var(--app-text-tertiary)">
-                                  Installs as {item.installName}
+                                  Installs as {plainLine(item.installName, 120)}
                                 </Text>
                               )}
                             </Stack>
                           ) : (
-                            <Badge variant="light" color={item.action === 'create' ? 'green' : 'gray'} tt="none">
+                            <Badge
+                              variant="light"
+                              color={item.action === 'create' ? 'green' : item.action === 'error' ? 'red' : 'gray'}
+                              tt="none"
+                            >
                               {ACTION_LABELS[item.action]}
-                              {item.installName && item.installName !== item.name ? ` as ${item.installName}` : ''}
+                              {item.installName && item.installName !== item.name
+                                ? ` as ${plainLine(item.installName, 120)}`
+                                : ''}
                             </Badge>
                           )}
                         </Table.Td>
@@ -335,10 +440,32 @@ const InstallPage = () => {
                   the setup checklist. Every trigger starts inactive until you activate it there.
                 </Text>
               )}
+              {permissions && (
+                <Text size="sm" c="var(--app-text-secondary)">
+                  Its connectors, operations and blocks stay disabled until a project writer approves them. Install and
+                  enable approves them now, as you, for exactly what is listed above.
+                </Text>
+              )}
+              {permissions && blocked && (
+                <Text size="sm" c="var(--app-warning-fg)">
+                  {blocked}
+                </Text>
+              )}
               <Group justify="flex-end">
-                <Button onClick={install} loading={submitting} disabled={!plan.resolved || missingRequired}>
-                  {installLabel()}
-                </Button>
+                {permissions ? (
+                  <>
+                    <Button variant="default" onClick={() => install(false)} loading={submitting} disabled={!!blocked}>
+                      Install for review
+                    </Button>
+                    <Button onClick={() => install(true)} loading={submitting} disabled={!!blocked}>
+                      Install and enable
+                    </Button>
+                  </>
+                ) : (
+                  <Button onClick={() => install(false)} loading={submitting} disabled={!!blocked}>
+                    {blocked ?? 'Install'}
+                  </Button>
+                )}
               </Group>
             </Stack>
           </Card>

@@ -99,15 +99,16 @@ class Web::Company::TemplateInstallsControllerTest < ActionDispatch::Integration
     assert_equal "Install failed: Kind Action steps are not enabled for this company.", flash[:alert]
   end
 
-  test "a plan that moved since the page was rendered sends the user back to review it" do
+  test "a plan that moved since the page was rendered answers 409 with the plan to review again" do
     sign_in_as(@user)
 
     assert_no_difference -> { Project.count } do
       post company_template_installs_path, params: { namespace: "acme", slug: "dev-team-sdlc", version: 3, idempotency_key: "p", digest: "stale" }
     end
 
-    assert_redirected_to new_company_template_install_path(namespace: "acme", slug: "dev-team-sdlc")
-    assert_match(/review it again/, flash[:alert])
+    assert_response :conflict
+    assert_inertia_component "Templates/InstallPage"
+    assert_inertia_props { |props| props[:plan][:digest].present? && props[:error].include?("review it again") }
   end
 
   test "a viewer cannot open the install page" do

@@ -642,6 +642,7 @@ scope module: :web, defaults: { format: :html } do
         resource :favorite, only: %i[create destroy]
         resource :board, only: %i[show]
         resources :template_installs, only: %i[show] do
+          post :approve, on: :member
           resources :setup_items, only: %i[update]
         end
         resources :sessions, only: %i[index new show] do

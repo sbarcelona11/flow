@@ -45,6 +45,7 @@ class Web::Company::Projects::ModuleDefinitionsController < Web::Company::Projec
   def show
     definition = project_definitions.find(params[:id])
     render json: present(definition, with_manifest: true, calls: Modules::BlockCalls.for(project: current_project, definition: definition))
+      .merge(packageSource: Packages::Permissions.source_of(definition))
   end
 
   def create

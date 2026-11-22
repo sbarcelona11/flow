@@ -17,13 +17,15 @@ class Packages::PermissionsTest < ActiveSupport::TestCase
   test "it lists every host, which secret goes to which host, the operations by effect and the modules" do
     result = summary
 
-    assert_equal [ { host: "api.billing.example.com", connector: "Billing", new_to_project: true } ], result.hosts
+    assert_equal [ { host: "api.billing.example.com", connector: "Billing", auth_type: "bearer", new_to_project: true } ], result.hosts
     assert_equal [ { name: "BILLING_TOKEN", host: "api.billing.example.com", connector: "Billing", binding: nil } ], result.secrets
-    assert_equal [ { connector: "Billing", label: "POST /v1/items", effect: "write", package: "acme/billing@1" },
-                   { connector: "Billing", label: "GET /v1/items", effect: "read", package: "acme/billing@1" } ], result.operations
+    assert_equal [ { connector: "Billing", label: "POST /v1/items", effect: "write", cost_cents: nil, package: "acme/billing@1" },
+                   { connector: "Billing", label: "GET /v1/items", effect: "read", cost_cents: nil, package: "acme/billing@1" } ], result.operations
     assert_equal %w[write read], result.operations_by_effect.keys
-    assert_equal [ { ref: "acme/list-items@1", kind: "block", label: "List items", effect: "read" } ], result.modules
+    assert_equal [ { ref: "acme/list-items@1", kind: "block", label: "List items", effect: "read", composite: false } ], result.modules
     assert_equal "community", result.trust
+    assert_equal [ { ref: "acme/billing@1", digest: @version.package_digest, trust: "community", publisher: "acme", dependency: false } ],
+                 result.packages
   end
 
   test "a host the project already calls is not new, and the name map shows installed names" do
@@ -31,17 +33,37 @@ class Packages::PermissionsTest < ActiveSupport::TestCase
 
     result = summary(name_map: { "acme/billing" => { "billing" => "Billing (acme)" } })
 
-    assert_equal [ { host: "api.billing.example.com", connector: "Billing (acme)", new_to_project: false } ], result.hosts
+    assert_equal [ { host: "api.billing.example.com", connector: "Billing (acme)", auth_type: "bearer", new_to_project: false } ], result.hosts
     assert_equal "Billing (acme)", result.secrets.sole[:connector]
   end
 
-  test "trust follows the source: a company package, a verified publisher and the community" do
-    company_version = record_version(api_package("ledger", namespace: @project.company.slug), company: @project.company)
+  test "trust and publisher follow the source: a company package, a verified publisher and the community" do
+    member = create(:user, name: "Ada Lovelace")
+    company_version = record_version(api_package("ledger", namespace: @project.company.slug), company: @project.company, publisher: member)
     CatalogNamespace.create!(name: "verified-co", display_name: "Verified Co", synced_at: Time.current, verified: true)
     verified = api_package("tools", namespace: "verified-co")
 
-    assert_equal "company", summary(packages: [ { version: company_version, package: company_version.to_package } ]).trust
-    assert_equal "verified", summary(packages: [ { version: record_version(verified), package: verified } ]).trust
+    company = summary(packages: [ { version: company_version, package: company_version.to_package } ])
+    assert_equal [ "company", "Ada Lovelace" ], [ company.trust, company.packages.sole[:publisher] ]
+    verified_summary = summary(packages: [ { version: record_version(verified), package: verified } ])
+    assert_equal [ "verified", "Verified Co" ], [ verified_summary.trust, verified_summary.packages.sole[:publisher] ]
+  end
+
+  test "an operation's cost and a composite block are shown, and the cost is in the digest" do
+    composite = { "kind" => "block", "format_version" => 1, "namespace" => "acme", "slug" => "digest", "version" => 1, "label" => "Digest",
+                  "executor" => "composite", "ports" => { "in" => {}, "out" => { "items" => { "step" => "fetch", "output" => "items.json" } } },
+                  "graph" => { "steps" => [ { "key" => "fetch", "kind" => "action", "name" => "Fetch",
+                                              "kind_config" => { "target" => "rest_operation", "api_connector" => "billing", "api_operation" => "list_items",
+                                                                 "effect" => "read", "output_name" => "items.json" } } ] } }
+    api = api_package("billing", host: "api.billing.example.com", secret: "BILLING_TOKEN", connector: "Billing",
+                                 modules: { "modules/block/digest@1.json" => composite })
+    api.definition["api_connectors"].first["operations"].first["cost_cents"] = 25
+
+    result = summary(packages: [ { version: @version, package: api } ])
+
+    assert_equal 25, result.operations.find { |operation| operation[:label] == "GET /v1/items" }[:cost_cents]
+    assert result.modules.sole[:composite]
+    assert_not_equal summary.digest, result.digest
   end
 
   test "the digest changes when what the person would allow changes" do

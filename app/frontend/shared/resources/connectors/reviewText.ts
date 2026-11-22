@@ -31,6 +31,17 @@ export const proposedBy = (origin: string, sessionId: number | null, creator: st
   return `Created on the web${who}`;
 };
 
+export interface PackageSource {
+  ref: string;
+  trust: 'company' | 'verified' | 'community' | null;
+}
+
+const TRUST_TEXT = { company: 'Your company', verified: 'Verified publisher', community: 'Community' } as const;
+
+/** "From package acme/projectx-api@2 (Verified publisher)" for a row a package installed. */
+export const packageLine = (source: PackageSource | null | undefined) =>
+  source ? `From package ${plainLine(source.ref, 120)}${source.trust ? ` (${TRUST_TEXT[source.trust]})` : ''}` : null;
+
 const asObject = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 

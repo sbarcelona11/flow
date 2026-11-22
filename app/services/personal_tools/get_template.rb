@@ -6,7 +6,10 @@ module PersonalTools
       display_name "Get Template"
       description "Read a catalog template in full: what it creates, the inputs it asks for, and what it " \
                   "leaves to set up afterwards (secrets, integrations, repositories). Pass its version and " \
-                  "commit_sha to install_template so the install refuses if the template changed meanwhile."
+                  "commit_sha to install_template so the install refuses if the template changed meanwhile. " \
+                  "A package lists its REST connectors (host, auth type, operations and their effects), its " \
+                  "modules, its pinned dependencies and its trust (verified publisher or community). What it " \
+                  "installs arrives disabled, waiting for a project writer to approve it in the web UI."
       audience :user
       tags :templates
       read_only

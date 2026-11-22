@@ -18,7 +18,7 @@ interface Props {
   signedIn: boolean;
 }
 
-const KIND_FILTERS: TemplateKind[] = ['project', 'workflow', 'board', 'agent', 'skill', 'connector'];
+const KIND_FILTERS: TemplateKind[] = ['project', 'workflow', 'board', 'agent', 'skill', 'api', 'module', 'connector'];
 
 function requirementLine(template: TemplateSummary): string {
   const { integrations, repositories, secrets } = template.requires;

@@ -91,4 +91,75 @@ describe('Projects/TemplateInstalls/ShowPage', () => {
     expect(screen.getByRole('columnheader', { name: 'Set it when' })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'SPEC_PATH' })).toBeInTheDocument();
   });
+
+  it('lists what the install waits for and approves every row in one post, with the digests it showed', async () => {
+    const review = [
+      {
+        type: 'ApiConnector',
+        id: 11,
+        digest: 'd-c',
+        package: 'acme/acme-api@1',
+        name: 'Acme',
+        host: 'api.example.com',
+        authType: 'bearer',
+        secretBindings: ['ACME_TOKEN → api.example.com'],
+      },
+      {
+        type: 'ApiOperation',
+        id: 12,
+        digest: 'd-o',
+        package: 'acme/acme-api@1',
+        name: 'create_invoice',
+        connector: 'Acme',
+        label: 'POST /clients/{client_id}/invoices',
+        effect: 'write',
+        costCents: 2,
+      },
+      {
+        type: 'ModuleDefinition',
+        id: 13,
+        digest: 'd-m',
+        package: 'acme/acme-api@1',
+        name: 'List Acme clients',
+        ref: 'acme/list-clients@1',
+        kind: 'block',
+        effect: 'read',
+      },
+    ];
+    renderAuthedPage(<ShowPage />, {
+      props: {
+        ...props([]),
+        waitingForReview: { connectors: 1, operations: 1, modules: 1 },
+        review,
+        reviewError: null,
+        reviewPaths: {
+          connectors: '/company/projects/5/api_connectors',
+          modules: '/company/projects/5/module_definitions',
+        },
+      },
+    });
+
+    expect(
+      screen.getByRole('heading', { name: 'Waiting for review: 1 connector, 1 operation, 1 block or type' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/From package acme\/acme-api@1/)).toBeInTheDocument();
+    expect(screen.getByText('ACME_TOKEN → api.example.com')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review in Connectors → REST APIs' })).toHaveAttribute(
+      'href',
+      '/company/projects/5/api_connectors',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Approve all and enable' }));
+
+    expect(router.post).toHaveBeenCalledWith(
+      '/company/projects/5/template_installs/9/approve',
+      {
+        digests: [
+          { type: 'ApiConnector', id: 11, digest: 'd-c' },
+          { type: 'ApiOperation', id: 12, digest: 'd-o' },
+          { type: 'ModuleDefinition', id: 13, digest: 'd-m' },
+        ],
+      },
+      expect.anything(),
+    );
+  });
 });

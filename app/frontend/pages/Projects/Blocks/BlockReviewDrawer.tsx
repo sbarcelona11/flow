@@ -12,7 +12,14 @@ import {
   ReviewSection,
   SecretLines,
 } from 'shared/resources/connectors/reviewParts';
-import { CHANGED_WHILE_OPEN, isContentChanged, plainLine, proposedBy } from 'shared/resources/connectors/reviewText';
+import {
+  CHANGED_WHILE_OPEN,
+  isContentChanged,
+  packageLine,
+  type PackageSource,
+  plainLine,
+  proposedBy,
+} from 'shared/resources/connectors/reviewText';
 import {
   approveCompanyProjectModuleDefinitionPath,
   companyProjectModuleDefinitionPath,
@@ -44,7 +51,9 @@ const failure = (error: unknown) =>
 
 /** Approve and Reject only ever run on a click, and Approve sends the digest of the definition shown here. */
 export function BlockReviewDrawer({ projectId, definitionId, canAct, onClose, onChanged }: BlockReviewDrawerProps) {
-  const [definition, setDefinition] = useState<ModuleDefinition | null>(null);
+  const [definition, setDefinition] = useState<(ModuleDefinition & { packageSource?: PackageSource | null }) | null>(
+    null,
+  );
   const [problem, setProblem] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -52,7 +61,11 @@ export function BlockReviewDrawer({ projectId, definitionId, canAct, onClose, on
   const load = useCallback(
     async (id: number) => {
       try {
-        setDefinition(await apiRequest<ModuleDefinition>(companyProjectModuleDefinitionPath(projectId, id)));
+        setDefinition(
+          await apiRequest<ModuleDefinition & { packageSource?: PackageSource | null }>(
+            companyProjectModuleDefinitionPath(projectId, id),
+          ),
+        );
       } catch (error) {
         setProblem(failure(error));
       }
@@ -144,6 +157,11 @@ export function BlockReviewDrawer({ projectId, definitionId, canAct, onClose, on
               <Text fz={12} c="dimmed">
                 {proposedBy(definition.origin, definition.originSessionId, definition.createdBy?.name ?? null)}
               </Text>
+              {definition.packageSource && (
+                <Text fz={12} c="dimmed">
+                  {packageLine(definition.packageSource)}
+                </Text>
+              )}
               {definition.description && <Text fz={13}>{plainLine(definition.description, 500)}</Text>}
             </Stack>
 

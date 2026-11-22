@@ -87,6 +87,20 @@ describe('Projects/ApiConnectors/ConnectorReviewDrawer', () => {
     expect(within(drawer).queryByText(/"inputSchema"/)).not.toBeInTheDocument();
   });
 
+  it('says which package a connector came from and who stands behind it', async () => {
+    answerFetch({
+      [REVIEW]: reviewPayload({
+        connector: { ...connector, origin: 'package' },
+        packageSource: { ref: 'acme/acme-api@1', trust: 'verified' },
+      }),
+    });
+    render();
+
+    const drawer = await open();
+
+    expect(within(drawer).getByText('From package acme/acme-api@1 (Verified publisher)')).toBeInTheDocument();
+  });
+
   it('approves the connector and the operations it shows with their digests, only after the click', async () => {
     const fetchSpy = answerFetch({ [REVIEW]: reviewPayload(), [APPROVE]: {} });
     render();

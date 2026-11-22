@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { router } from '@inertiajs/react';
 import { describe, expect, it } from 'vitest';
 
-import { buildTemplateDetail } from 'test/factories/template';
+import { buildPackagePermissions, buildTemplateDetail } from 'test/factories/template';
 import { renderAuthedPage, screen, userEvent } from 'test/renderPage';
 
 import InstallPage from './InstallPage';
@@ -108,5 +108,92 @@ describe('Templates/InstallPage', () => {
 
     expect(screen.getByText('This template has been withdrawn')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Install' })).not.toBeInTheDocument();
+  });
+
+  describe('a package with REST connectors', () => {
+    const packageProps = (overrides: Record<string, unknown> = {}) =>
+      props({
+        template: buildTemplateDetail({
+          kind: 'api',
+          slug: 'acme-api',
+          inputs: [],
+          requires: { integrations: [], repositories: [], secrets: [{ name: 'ACME_TOKEN', promptAtInstall: true }] },
+        }),
+        projects: [{ id: 7, name: 'Payments' }],
+        configItems: [{ id: 4, name: 'BILLING_KEY' }],
+        selection: { projectId: 7, projectName: null, inputs: [], resolutions: [], secretBindings: [] },
+        plan: plan({
+          target: 'existing_project',
+          items: [{ section: 'api_connectors', key: 'acme', name: 'Acme', action: 'create', package: 'acme/acme-api' }],
+          permissions: buildPackagePermissions(),
+          dependencies: [],
+          errors: [],
+        }),
+        ...overrides,
+      });
+
+    it('shows what the package may do and asks for its secret only there, never as a plain setting', () => {
+      renderAuthedPage(<InstallPage />, { props: packageProps() });
+
+      expect(screen.getByRole('region', { name: 'What this package may do' })).toBeInTheDocument();
+      expect(screen.getByText('ACME_TOKEN → api.example.com')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Settings' })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('ACME_TOKEN')).not.toBeInTheDocument();
+      expect(screen.queryByText(/[{}]/)).not.toBeInTheDocument();
+    });
+
+    it('re-plans when a secret binding changes, without sending any value', async () => {
+      renderAuthedPage(<InstallPage />, { props: packageProps() });
+
+      await userEvent.click(screen.getByText('Use an existing secret'));
+
+      expect(router.get).toHaveBeenCalledWith(
+        '/company/template_installs/new',
+        expect.objectContaining({ project_id: 7, secret_bindings: { ACME_TOKEN: { config_item_id: '4' } } }),
+        expect.anything(),
+      );
+    });
+
+    it('Install and enable posts the typed secret, enable_now and the confirmed plan digest', async () => {
+      renderAuthedPage(<InstallPage />, {
+        props: packageProps({
+          selection: {
+            projectId: 7,
+            projectName: null,
+            inputs: [],
+            resolutions: [],
+            secretBindings: [{ key: 'ACME_TOKEN', value: 'value' }],
+          },
+        }),
+      });
+
+      expect(screen.getByRole('button', { name: 'Install and enable' })).toBeDisabled();
+      await userEvent.type(screen.getByLabelText('Value for ACME_TOKEN'), 'tok-1');
+      await userEvent.click(screen.getByRole('button', { name: 'Install and enable' }));
+
+      expect(router.post).toHaveBeenCalledWith(
+        '/company/template_installs',
+        expect.objectContaining({
+          enable_now: true,
+          digest: 'digest-1',
+          secret_bindings: { ACME_TOKEN: { value: 'tok-1' } },
+        }),
+        expect.anything(),
+      );
+    });
+
+    it('Install for review completes from the keyboard alone and does not enable', async () => {
+      renderAuthedPage(<InstallPage />, { props: packageProps() });
+
+      const button = screen.getByRole('button', { name: 'Install for review' });
+      while (document.activeElement !== button) await userEvent.tab();
+      await userEvent.keyboard('{Enter}');
+
+      expect(router.post).toHaveBeenCalledWith(
+        '/company/template_installs',
+        expect.objectContaining({ enable_now: false, secret_bindings: {}, digest: 'digest-1' }),
+        expect.anything(),
+      );
+    });
   });
 });

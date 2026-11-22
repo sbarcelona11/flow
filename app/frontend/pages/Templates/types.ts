@@ -1,4 +1,7 @@
-export type TemplateKind = 'project' | 'workflow' | 'board' | 'agent' | 'skill' | 'connector';
+export type TemplateKind = 'project' | 'workflow' | 'board' | 'agent' | 'skill' | 'api' | 'module' | 'connector';
+
+/** C14: who stands behind a package. Information for the reviewer, never a reason to skip review. */
+export type TemplateTrust = 'company' | 'verified' | 'community';
 
 export interface TemplateRequires {
   integrations: string[];
@@ -21,6 +24,7 @@ export interface TemplateSummary {
   name: string;
   summary: string | null;
   kind: TemplateKind;
+  trust: TemplateTrust;
   version: number;
   commitSha: string;
   categories: string[];
@@ -48,6 +52,50 @@ export interface TemplateContents {
   workflows: { name: string; steps: string[] }[];
   triggers: { kind: string; workflow: string; column?: string; cron?: string }[];
   variables: string[];
+  apiConnectors: TemplateApiConnector[];
+  modules: PackageModule[];
+}
+
+export interface TemplateApiConnector {
+  name: string;
+  host: string;
+  authType: string;
+  operations: { label: string; effect: string; costCents: number | null }[];
+}
+
+export interface PackageModule {
+  ref: string;
+  kind: 'type' | 'capability' | 'block';
+  label: string;
+  effect: string | null;
+  composite: boolean;
+}
+
+/** What installing a package would allow, as the server computed it; its digest is part of the plan digest. */
+export interface PackagePermissions {
+  hosts: { host: string; connector: string; authType: string; newToProject: boolean }[];
+  secrets: {
+    name: string;
+    host: string;
+    connector: string;
+    binding: { kind: 'value' | 'config_item' | 'unbound'; installName: string; configItemId?: number } | null;
+  }[];
+  operations: { connector: string; label: string; effect: string; costCents: number | null; package: string }[];
+  modules: PackageModule[];
+  packages: PackageRow[];
+  trust: TemplateTrust | null;
+}
+
+export interface PackageRow {
+  ref: string;
+  digest: string;
+  trust: TemplateTrust | null;
+  publisher: string | null;
+  dependency: boolean;
+}
+
+export interface PackageDependency extends PackageRow {
+  action: 'install' | 'reuse';
 }
 
 export interface TemplateDetail extends TemplateSummary {
@@ -56,6 +104,7 @@ export interface TemplateDetail extends TemplateSummary {
   inputs: TemplateInput[];
   contents: TemplateContents;
   boardColumns: string[];
+  dependencies: { ref: string; digest: string; source?: 'company' }[];
   revoked: boolean;
   revocationReason: string | null;
   runsThirdPartyImages: boolean;
@@ -67,6 +116,8 @@ export const KIND_LABELS: Record<TemplateKind, string> = {
   board: 'Board',
   agent: 'Agent',
   skill: 'Skill',
+  api: 'REST API',
+  module: 'Module',
   connector: 'Connector',
 };
 
@@ -76,7 +127,15 @@ export const KIND_COLORS: Record<TemplateKind, string> = {
   board: 'violet',
   agent: 'orange',
   skill: 'yellow',
+  api: 'cyan',
+  module: 'grape',
   connector: 'teal',
+};
+
+export const TRUST_LABELS: Record<TemplateTrust, string> = {
+  company: 'Your company',
+  verified: 'Verified publisher',
+  community: 'Community',
 };
 
 const INCLUDE_LABELS: Record<string, [string, string]> = {
@@ -89,6 +148,8 @@ const INCLUDE_LABELS: Record<string, [string, string]> = {
   mcpServers: ['MCP server', 'MCP servers'],
   assets: ['asset', 'assets'],
   triggers: ['trigger', 'triggers'],
+  apiConnectors: ['REST connector', 'REST connectors'],
+  modules: ['module', 'modules'],
 };
 
 export const templatePath = (t: { namespace: string; slug: string }) => `/templates/${t.namespace}/${t.slug}`;

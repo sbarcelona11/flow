@@ -143,6 +143,7 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
       connector: ApiConnectorResource.new(connector, params: { operation_counts: { connector.id => operations.size } }).to_h,
       host: connector.host,
       secretBindings: Rest::SecretBindings.for(auth_config: connector.auth_config, base_url: connector.base_url),
+      packageSource: Packages::Permissions.source_of(connector),
       operations: operations.map { |operation| ApiOperationResource.new(operation).to_h },
       blocks: blocks.map { |definition| ModuleDefinitionResource.new(definition, params: { assessment: [ nil, nil ] }).to_h }
     }

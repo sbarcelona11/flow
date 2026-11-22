@@ -6,7 +6,8 @@ module Templates
   module Presenter
     SECTION_LABELS = {
       "agents" => "agents", "skills" => "skills", "tools" => "tools", "mcp_servers" => "MCP servers",
-      "assets" => "assets", "workflows" => "workflows", "triggers" => "triggers"
+      "assets" => "assets", "workflows" => "workflows", "triggers" => "triggers",
+      "api_connectors" => "REST connectors", "modules" => "modules"
     }.freeze
 
     module_function
@@ -18,6 +19,7 @@ module Templates
       {
         identifier: template.identifier, namespace: template.namespace, slug: template.slug,
         publisher: publisher_view(publisher, template.namespace),
+        trust: publisher&.verified ? "verified" : "community",
         name: template.name, summary: template.summary, kind: template.kind,
         version: template.version, commit_sha: template.commit_sha, categories: template.categories,
         install_count: template.install_count, requires: requires(package), includes: includes(package)
@@ -36,6 +38,7 @@ module Templates
         inputs: package.inputs.map { |i| i.slice("key", "label", "description", "type", "options", "default", "required") },
         contents: contents(package),
         board_columns: Array(package.board&.dig("columns")).pluck("name"),
+        dependencies: package.dependencies.map { |dependency| dependency.slice(:ref, :digest, :source).compact },
         revoked: template.revoked?, revocation_reason: template.revocation_reason,
         runs_third_party_images: package.section("tools").any? { |t| t["docker_image"] }
       )
@@ -67,8 +70,29 @@ module Templates
         assets: package.section("assets").pluck("name"),
         workflows: package.section("workflows").map { |w| { name: w["name"], steps: w["steps"].pluck("name") } },
         triggers: package.section("triggers").map { |t| t.slice("kind", "workflow", "column", "cron") },
-        variables: package.variables.pluck("name")
+        variables: package.variables.pluck("name"),
+        api_connectors: package.api_connectors.map { |entry| api_connector(entry) },
+        modules: package.modules.map { |entry| module_entry(package, entry) }
       }
+    end
+
+    def api_connector(entry)
+      base = URI.parse(entry["base_url"].to_s)
+      { name: entry["name"], host: base.host.to_s.downcase, auth_type: entry["auth_type"],
+        operations: Array(entry["operations"]).map do |operation|
+          { label: "#{operation['http_method']} #{base.path.to_s.delete_suffix('/')}#{operation['path']}",
+            effect: operation["effect"], cost_cents: operation["cost_cents"] }
+        end }
+    rescue URI::InvalidURIError
+      { name: entry["name"], host: "", auth_type: entry["auth_type"], operations: [] }
+    end
+
+    def module_entry(package, entry)
+      manifest = package.module_manifest(entry)
+      { ref: entry["ref"], kind: entry["kind"], label: manifest.label, effect: manifest.kind == "block" ? manifest.effect : nil,
+        composite: manifest.executor == "composite" }
+    rescue Modules::Manifest::Invalid
+      { ref: entry["ref"], kind: entry["kind"], label: entry["ref"], effect: nil, composite: false }
     end
 
     def plan(plan)
@@ -79,8 +103,22 @@ module Templates
         company_id: plan.company.id, digest: plan.digest, resolved: plan.resolved?,
         items: plan.items.map(&:to_h), conflicts: plan.conflicts.map(&:to_h),
         board_action: plan.board_action, warnings: plan.warnings, errors: plan.errors,
-        checklist: plan.checklist.map { |item| item.slice(:kind, :ref, :detail) }
+        checklist: plan.checklist.map { |item| item.slice(:kind, :ref, :detail) },
+        permissions: plan.permissions&.to_h, dependencies: dependencies(plan)
       }
+    end
+
+    # The packages installed with this one (exact version and digest) and the ones already in the project that it reuses.
+    def dependencies(plan)
+      return [] unless plan.root_version
+
+      installed = plan.permissions.packages.select { |row| row[:dependency] }.map { |row| row.merge(action: "install") }
+      reused = plan.reused.values.map do |install|
+        version = install.package_version
+        { ref: version.ref, digest: version.package_digest, trust: Packages::Permissions.trust(version),
+          publisher: Packages::Permissions.publisher(version), dependency: true, action: "reuse" }
+      end
+      installed + reused.sort_by { |row| row[:ref] }
     end
 
     def setup_item(item)

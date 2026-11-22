@@ -16,7 +16,11 @@ module PersonalTools
                   "you resolve through `resolutions` (\"agents.<key>\": \"use_existing\" | \"copy\"). " \
                   "Every trigger is installed inactive; the result names the checklist page where the user " \
                   "activates them and adds what is still missing. Third-party containers and prompt text " \
-                  "come with the template — confirm with the user before installing."
+                  "come with the template — confirm with the user before installing. A package that brings REST " \
+                  "connectors or blocks: the dry run's `permissions` lists every host it calls, which secret goes to " \
+                  "which host and what each operation can do, and `dependencies` the packages it brings. Show these " \
+                  "to the user. Its connectors, operations and blocks arrive disabled, waiting for a project writer " \
+                  "to approve them in the web UI (`review_url`); this tool can't approve or enable them."
       audience :user
       tags :templates
       param :template, type: :string, description: "Template identifier, namespace/slug.", required: true
@@ -30,6 +34,10 @@ module PersonalTools
                       description: "Secret values to store now, keyed by secret name. Write-only: never returned. " \
                                    "Leave out to have the user add them on the checklist page."
       param :resolutions, type: :object, description: "Conflict decisions from the dry run's plan."
+      param :secret_bindings, type: :object,
+                              description: "A package connector's secrets, keyed by secret name: {\"value\": \"...\"} " \
+                                           "stores a new Config Item. Binding an existing Config Item is only possible " \
+                                           "on the web install page. Leave out to have the user add them on the checklist page."
       param :idempotency_key, type: :string,
                               description: "Any unique string for this install; repeating a call with the same key " \
                                            "returns the first install instead of creating another.",
@@ -45,7 +53,7 @@ module PersonalTools
         catalog_template: template, user: user, target: target, idempotency_key: params[:idempotency_key],
         inputs: hash_param(:inputs), secrets: hash_param(:secrets), resolutions: hash_param(:resolutions),
         expected: { version: params[:version], commit_sha: params[:commit_sha] }.compact, actor: version_actor,
-        proposal: proposal_door
+        proposal: proposal_door, secret_bindings: secret_bindings
       )
       plan = installer.plan
       return success(installed: false, plan: Templates::Presenter.plan(plan)) if params[:dry_run] || !plan.resolved?
@@ -54,7 +62,7 @@ module PersonalTools
       success(installed: true, created: result.created, project_id: result.project.id,
               project_name: result.project.name, template_install_id: result.install.id,
               checklist: result.install.setup_items.map { |item| Templates::Presenter.setup_item(item) },
-              checklist_url: checklist_url(result))
+              checklist_url: checklist_url(result), **review(result))
     rescue Templates::Planner::Error => e
       error(e.message)
     rescue ActiveRecord::RecordInvalid => e
@@ -74,6 +82,21 @@ module PersonalTools
     def hash_param(key)
       value = params[key]
       value.is_a?(Hash) ? value.to_h.transform_values { |v| v.is_a?(Hash) ? v : v.to_s } : {}
+    end
+
+    def review(result)
+      return {} if Array(result.created_records).empty?
+
+      { review_url: checklist_url(result),
+        note: "#{result.created_records.size} connectors, operations and blocks are waiting for review. " \
+              "Ask a project writer to approve them in the web UI before anything runs." }
+    end
+
+    def secret_bindings
+      value = params[:secret_bindings]
+      return {} unless value.is_a?(Hash)
+
+      value.to_h.to_h { |name, binding| [ name.to_s, binding.is_a?(Hash) ? binding.to_h.slice("value", "config_item_id", :value, :config_item_id) : {} ] }
     end
 
     def checklist_url(result)

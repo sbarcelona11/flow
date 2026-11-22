@@ -1847,6 +1847,11 @@ export function companyProjectBoardPath(project_id: ScalarType, options?: object
   return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "board" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
 }
 
+/** /company/projects/:project_id/template_installs/:id/approve(.:format) */
+export function approveCompanyProjectTemplateInstallPath(project_id: ScalarType, id: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "template_installs" + "/" + id + "/" + "approve" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","id","format"]);
+}
+
 /** /company/projects/:project_id/template_installs/:template_install_id/setup_items/:id(.:format) */
 export function companyProjectTemplateInstallSetupItemPath(project_id: ScalarType, template_install_id: ScalarType, id: ScalarType, options?: object): string {
   return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "template_installs" + "/" + template_install_id + "/" + "setup_items" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","template_install_id","id","format"]);

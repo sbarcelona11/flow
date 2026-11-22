@@ -19,6 +19,8 @@ import type { ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { type ActionEffect, EFFECT_LABELS } from 'shared/lib/actionEffects';
+import { plainLine } from 'shared/resources/connectors/reviewText';
 import { MarkdownLink } from 'shared/ui/MarkdownLink';
 import { PageHeader } from 'shared/ui/PageHeader';
 
@@ -64,6 +66,9 @@ function Chips({ items }: { items: string[] }) {
   );
 }
 
+const effectLabel = (effect: string | null) =>
+  effect && effect in EFFECT_LABELS ? EFFECT_LABELS[effect as ActionEffect] : plainLine(effect, 40);
+
 function WhatGetsCreated({ template }: { template: TemplateDetail }) {
   const { contents } = template;
   const pieces = [
@@ -98,6 +103,34 @@ function WhatGetsCreated({ template }: { template: TemplateDetail }) {
       {pieces.length > 0 && (
         <Section title="Skills, tools, connectors" count={pieces.length}>
           <Chips items={pieces} />
+        </Section>
+      )}
+      {contents.apiConnectors.length > 0 && (
+        <Section title="REST connectors" count={contents.apiConnectors.length}>
+          {contents.apiConnectors.map((connector) => (
+            <Stack key={connector.name} gap={2}>
+              <Text size="sm" fw={600}>
+                {`${plainLine(connector.name, 80)}: calls ${plainLine(connector.host)}`}
+              </Text>
+              {connector.operations.map((operation) => (
+                <Text key={operation.label} size="sm" ff="var(--app-font-mono)">
+                  {`${plainLine(operation.label)} · ${effectLabel(operation.effect)}`}
+                </Text>
+              ))}
+            </Stack>
+          ))}
+          <Text size="xs" c="var(--app-text-tertiary)">
+            Installed disabled: they wait for a project writer to approve them.
+          </Text>
+        </Section>
+      )}
+      {contents.modules.length > 0 && (
+        <Section title="Blocks and types" count={contents.modules.length}>
+          <Chips
+            items={contents.modules.map(
+              (module) => `${module.composite ? 'composite' : module.kind} · ${plainLine(module.label, 80)}`,
+            )}
+          />
         </Section>
       )}
       {contents.triggers.length > 0 && (
@@ -167,7 +200,7 @@ const ShowPage = () => {
         <Grid.Col span={{ base: 12, md: 8 }}>
           <Group gap="xs" mb={6}>
             <KindBadge kind={template.kind} />
-            <PublisherLabel publisher={template.publisher} />
+            <PublisherLabel publisher={template.publisher} trust={template.trust} />
           </Group>
           <PageHeader
             title={template.name}
@@ -220,6 +253,20 @@ const ShowPage = () => {
                 Before you install
               </Title>
               <Requirements template={template} />
+              {template.dependencies.length > 0 && (
+                <Stack gap={4}>
+                  <Text size="sm" fw={600}>
+                    Packages it needs
+                  </Text>
+                  {template.dependencies.map((dependency) => (
+                    <Text key={dependency.ref} size="xs" ff="var(--app-font-mono)">
+                      {`${plainLine(dependency.ref, 120)} · ${dependency.digest.slice(0, 12)}${
+                        dependency.source === 'company' ? ' · your company' : ''
+                      }`}
+                    </Text>
+                  ))}
+                </Stack>
+              )}
               {template.runsThirdPartyImages && (
                 <Alert color="yellow" icon={<IconAlertTriangle size={16} />} p="sm">
                   Runs a third-party container image and third-party prompt text. Reviewed and pinned by digest — still

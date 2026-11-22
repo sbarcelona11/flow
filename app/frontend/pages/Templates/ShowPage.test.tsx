@@ -65,4 +65,33 @@ describe('Templates/ShowPage', () => {
     expect(screen.getByText('Ships a broken image.')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Install' })).not.toBeInTheDocument();
   });
+
+  it('shows what a package calls, the blocks it adds, the packages it needs and its trust', () => {
+    const template = buildTemplateDetail({
+      kind: 'api',
+      trust: 'community',
+      contents: {
+        ...buildTemplateDetail().contents,
+        apiConnectors: [
+          {
+            name: 'Acme',
+            host: 'api.example.com',
+            authType: 'bearer',
+            operations: [{ label: 'POST /v1/messages', effect: 'send', costCents: null }],
+          },
+        ],
+        modules: [
+          { ref: 'acme/list-clients@1', kind: 'block', label: 'List Acme clients', effect: 'read', composite: false },
+        ],
+      },
+      dependencies: [{ ref: 'acme/acme-types@2', digest: 'b'.repeat(64) }],
+    });
+    renderAuthedPage(<ShowPage />, { props: { template, installPath, signedIn: true } });
+
+    expect(screen.getByText('Community')).toBeInTheDocument();
+    expect(screen.getByText('Acme: calls api.example.com')).toBeInTheDocument();
+    expect(screen.getByText('POST /v1/messages · Send')).toBeInTheDocument();
+    expect(screen.getByText('block · List Acme clients')).toBeInTheDocument();
+    expect(screen.getByText(`acme/acme-types@2 · ${'b'.repeat(12)}`)).toBeInTheDocument();
+  });
 });

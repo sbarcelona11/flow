@@ -17,7 +17,8 @@ module Templates
   # A package with REST connectors or modules installs its dependencies first, one
   # TemplateInstall per version, and proposes every connector, operation and module
   # it brings (Packages::InstallRecords). Nothing here approves them: the web page's
-  # "Install and enable" does that afterwards, in the same request (C11).
+  # "Install and enable" passes `apply` a block that does, which runs inside the
+  # install's transaction, so a refused approval leaves nothing installed (C11).
   class Installer
     PlanChanged = Class.new(Planner::Error)
     UnresolvedConflicts = Class.new(Planner::Error)
@@ -72,7 +73,7 @@ module Templates
       previous = TemplateInstall.find_by(installed_by: @user, idempotency_key: @idempotency_key)
       return Result.new(install: previous, project: previous.project, created: false) if previous
 
-      result = ActiveRecord::Base.transaction { install!(plan(lock: true)) }
+      result = ActiveRecord::Base.transaction { install!(plan(lock: true)).tap { |installed| yield installed if block_given? } }
       probe_servers(result)
       result
     rescue ActiveRecord::RecordNotUnique

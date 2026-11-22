@@ -30,14 +30,14 @@ module Packages
         package.api_connectors.each do |connector|
           name = names.fetch(connector["key"], connector["name"])
           host = host_of(connector["base_url"])
-          hosts << { host: host, connector: name, new_to_project: known.exclude?(host) }
+          hosts << { host: host, connector: name, auth_type: connector["auth_type"], new_to_project: known.exclude?(host) }
           ConnectorRules.secret_names(connector["auth_type"], connector["auth_config"]).each do |secret|
             secrets << { name: secret, host: host, connector: name, binding: bindings[secret] }
           end
           base_path = path_of(connector["base_url"])
           Array(connector["operations"]).each do |operation|
             operations << { connector: name, label: "#{operation['http_method']} #{base_path}#{operation['path']}",
-                            effect: operation["effect"], package: "#{package.identifier}@#{package.version}" }
+                            effect: operation["effect"], cost_cents: operation["cost_cents"], package: "#{package.identifier}@#{package.version}" }
           end
         end
         modules.concat(module_rows(package))
@@ -53,20 +53,37 @@ module Packages
     def module_rows(package)
       package.modules.map do |entry|
         manifest = package.module_manifest(entry)
-        { ref: entry["ref"], kind: entry["kind"], label: manifest.label, effect: manifest.kind == "block" ? manifest.effect : nil }
+        { ref: entry["ref"], kind: entry["kind"], label: manifest.label, effect: manifest.kind == "block" ? manifest.effect : nil,
+          composite: manifest.executor == "composite" }
       end
     end
 
     def package_row(source, root)
       version = source[:version]
-      { ref: version.ref, digest: version.package_digest, trust: trust(version), dependency: !source.equal?(root) }
+      { ref: version.ref, digest: version.package_digest, trust: trust(version), publisher: publisher(version),
+        dependency: !source.equal?(root) }
     end
 
     def trust(version)
       return nil unless version
 
-      version.trust(version.private? ? nil : CatalogNamespace.find_by(name: version.namespace))
+      version.trust(namespace_of(version))
     end
+
+    # A company package names the member who published it; a public one, its namespace's publisher.
+    def publisher(version)
+      return version.published_by&.name if version.private?
+
+      namespace_of(version)&.display_name.presence || version.namespace
+    end
+
+    # Which package version a connector, operation or module came from, and its trust; nil for one made in the project.
+    def source_of(record)
+      version = record.try(:template_install)&.package_version
+      version && { ref: version.ref, trust: trust(version) }
+    end
+
+    def namespace_of(version) = version.private? ? nil : CatalogNamespace.find_by(name: version.namespace)
 
     def known_hosts(project)
       return Set.new unless project
