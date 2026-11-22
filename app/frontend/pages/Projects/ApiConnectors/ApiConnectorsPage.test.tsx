@@ -67,4 +67,17 @@ describe('Projects/ApiConnectors/ApiConnectorsPage', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Add a REST service' });
     expect(within(dialog).getByRole('heading', { name: 'Where is the API described?' })).toBeInTheDocument();
   });
+
+  it('offers publishing to the company catalog only when the server says this person can', () => {
+    const { unmount } = renderAuthedPage(<ApiConnectorsPage />, {
+      props: { project, apiConnectors: [], archivedConnectors: [], canPublish: true },
+    });
+    expect(screen.getByRole('button', { name: 'Publish to company catalog' })).toBeInTheDocument();
+    unmount();
+
+    renderAuthedPage(<ApiConnectorsPage />, {
+      props: { project, apiConnectors: [], archivedConnectors: [], canPublish: false },
+    });
+    expect(screen.queryByRole('button', { name: 'Publish to company catalog' })).not.toBeInTheDocument();
+  });
 });

@@ -1832,6 +1832,26 @@ export function newCompanyTemplateInstallPath(options?: object): string {
   return "/" + "company" + "/" + "template_installs" + "/" + "new" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
 }
 
+/** /company/packages/:slug/versions/:version/withdraw(.:format) */
+export function withdrawVersionCompanyCompanyPackagePath(slug: ScalarType, version: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "packages" + "/" + slug + "/" + "versions" + "/" + version + "/" + "withdraw" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["slug","version","format"]);
+}
+
+/** /company/packages/:slug/versions/:version/revoke(.:format) */
+export function revokeVersionCompanyCompanyPackagePath(slug: ScalarType, version: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "packages" + "/" + slug + "/" + "versions" + "/" + version + "/" + "revoke" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["slug","version","format"]);
+}
+
+/** /company/packages(.:format) */
+export function companyCompanyPackagesPath(options?: object): string {
+  return "/" + "company" + "/" + "packages" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
+}
+
+/** /company/packages/:slug(.:format) */
+export function companyCompanyPackagePath(slug: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "packages" + "/" + slug + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["slug","format"]);
+}
+
 /** /company/projects/:project_id/overview(.:format) */
 export function companyProjectOverviewIndexPath(project_id: ScalarType, options?: object): string {
   return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "overview" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
@@ -1845,6 +1865,16 @@ export function companyProjectFavoritePath(project_id: ScalarType, options?: obj
 /** /company/projects/:project_id/board(.:format) */
 export function companyProjectBoardPath(project_id: ScalarType, options?: object): string {
   return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "board" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
+}
+
+/** /company/projects/:project_id/package_publications(.:format) */
+export function companyProjectPackagePublicationsPath(project_id: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "package_publications" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
+}
+
+/** /company/projects/:project_id/package_publications/new(.:format) */
+export function newCompanyProjectPackagePublicationPath(project_id: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "package_publications" + "/" + "new" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
 }
 
 /** /company/projects/:project_id/template_installs/:id/approve(.:format) */

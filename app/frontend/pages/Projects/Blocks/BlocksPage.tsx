@@ -2,7 +2,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { Box, Button, Group, Stack, Table, Text } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { notifications } from '@mantine/notifications';
-import { IconBox, IconPlus } from '@tabler/icons-react';
+import { IconBox, IconBuildingCommunity, IconPlus } from '@tabler/icons-react';
 import { useState } from 'react';
 
 import type { ModuleDefinition, Project } from '@/types/generated';
@@ -21,6 +21,7 @@ import { PageHeader } from 'shared/ui/PageHeader';
 import { ResourceTableShell, ResourceTh } from 'shared/ui/ResourceTable';
 import { StatusBadge, type StatusTone } from 'shared/ui/StatusBadge';
 
+import { PublishDialog } from '../Packages/PublishDialog';
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
 
 import { BlockReviewDrawer } from './BlockReviewDrawer';
@@ -31,6 +32,7 @@ type Props = {
   definitions: ModuleDefinition[];
   operations: BlockSourceOperation[];
   truncated: boolean;
+  canPublish?: boolean;
   [key: string]: unknown;
 };
 
@@ -62,10 +64,11 @@ const groupOf = (definition: ModuleDefinition): Group => {
 const refresh = () => router.reload({ only: ['definitions', 'truncated'] });
 
 const BlocksPage = () => {
-  const { project, definitions, operations, truncated } = usePage<Props>().props;
+  const { project, definitions, operations, truncated, canPublish = false } = usePage<Props>().props;
   const { canExecute } = useProjectPermissions();
   const [reviewing, setReviewing] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [versioning, setVersioning] = useState<ModuleDefinition | null>(null);
 
   const blocks = definitions.filter((definition) => definition.kind === 'block');
@@ -104,9 +107,20 @@ const BlocksPage = () => {
           subtitle="Ready-made steps built from an operation. Anything proposed by Aixle Builder or a token waits here until you approve it."
           actions={
             canExecute && (
-              <Button leftSection={<IconPlus size={16} />} onClick={() => setCreating(true)}>
-                New block
-              </Button>
+              <>
+                {canPublish && (
+                  <Button
+                    variant="default"
+                    leftSection={<IconBuildingCommunity size={16} />}
+                    onClick={() => setPublishing(true)}
+                  >
+                    Publish to company catalog
+                  </Button>
+                )}
+                <Button leftSection={<IconPlus size={16} />} onClick={() => setCreating(true)}>
+                  New block
+                </Button>
+              </>
             )
           }
         />
@@ -245,6 +259,7 @@ const BlocksPage = () => {
         onClose={() => setReviewing(null)}
         onChanged={refresh}
       />
+      {publishing && <PublishDialog opened projectId={project.id} onClose={() => setPublishing(false)} />}
       {(creating || versioning) && (
         <NewBlockDialog
           opened

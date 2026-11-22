@@ -76,6 +76,24 @@ Anything that cannot be carried safely stops the export with a reason — for
 example a literal value in an MCP header, which has to become a
 [secret](/docs/secrets) first.
 
+## Publishing to your company
+
+To share connectors, blocks and workflows with your own company only, open a
+project's **Blocks** or **REST APIs** tab and press **Publish to company
+catalog**. Pick what to include, name the package and give it a version. Only
+reviewed, enabled connectors and blocks can be published, and the export
+stops with a reason when something cannot travel. The package is a snapshot:
+it names the secrets it needs and never carries their values, and a published
+version never changes. To change it, publish a higher version.
+
+Your company's packages are listed under **Your company** on the Templates
+page, with the member who published each one. Only members of your company can
+see or install them, and installing one shows what it calls and asks for approval
+first, as for any package. A company admin, or the member who published a version, can
+**withdraw** it (nobody can install it any more; what is installed keeps working) or
+**revoke** it. Publishing needs your own signed-in session, so a personal token
+cannot publish.
+
 ## For operators
 
 - Every installation mirrors the same public repository and shows only what it

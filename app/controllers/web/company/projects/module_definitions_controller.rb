@@ -39,7 +39,7 @@ class Web::Company::Projects::ModuleDefinitionsController < Web::Company::Projec
     listing = { definitions: rows.map { |definition| present(definition, registry: registry) }, truncated: truncated }
     return render json: listing if request.format.json?
 
-    render inertia: "Projects/Blocks/BlocksPage", props: listing.merge(project: project_props, operations: block_source_operations)
+    render inertia: "Projects/Blocks/BlocksPage", props: listing.merge(project: project_props, operations: block_source_operations, can_publish: can_publish_packages?)
   end
 
   def show

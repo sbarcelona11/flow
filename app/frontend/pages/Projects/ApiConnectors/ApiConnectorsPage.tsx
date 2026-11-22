@@ -1,6 +1,14 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { ActionIcon, Box, Button, Group, Table, Text, Tooltip } from '@mantine/core';
-import { IconApi, IconArchive, IconEdit, IconPlus, IconRestore, IconWand } from '@tabler/icons-react';
+import {
+  IconApi,
+  IconArchive,
+  IconBuildingCommunity,
+  IconEdit,
+  IconPlus,
+  IconRestore,
+  IconWand,
+} from '@tabler/icons-react';
 import { useState } from 'react';
 
 import type { ApiConnector, Project } from '@/types/generated';
@@ -19,6 +27,7 @@ import { PageHeader } from 'shared/ui/PageHeader';
 import { ResourceTableShell, ResourceTh } from 'shared/ui/ResourceTable';
 import { StatusBadge } from 'shared/ui/StatusBadge';
 
+import { PublishDialog } from '../Packages/PublishDialog';
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
 
 import { AUTH_LABELS } from './apiConnectorLabels';
@@ -30,14 +39,22 @@ type Props = {
   apiConnectors: ApiConnector[];
   archivedConnectors: ApiConnector[];
   configItemNames?: string[];
+  canPublish?: boolean;
   [key: string]: unknown;
 };
 
 const ApiConnectorsPage = () => {
-  const { project, apiConnectors, archivedConnectors, configItemNames = [] } = usePage<Props>().props;
+  const {
+    project,
+    apiConnectors,
+    archivedConnectors,
+    configItemNames = [],
+    canPublish = false,
+  } = usePage<Props>().props;
   const { canExecute } = useProjectPermissions();
   const [view, setView] = useState<ArchiveView>('active');
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [reviewing, setReviewing] = useState<number | null>(null);
   const shown = view === 'active' ? apiConnectors : archivedConnectors;
 
@@ -52,6 +69,15 @@ const ApiConnectorsPage = () => {
           actions={
             canExecute && (
               <>
+                {canPublish && (
+                  <Button
+                    variant="default"
+                    leftSection={<IconBuildingCommunity size={16} />}
+                    onClick={() => setPublishing(true)}
+                  >
+                    Publish to company catalog
+                  </Button>
+                )}
                 <Button
                   component={Link}
                   href={newCompanyProjectApiConnectorPath(project.id)}
@@ -203,6 +229,7 @@ const ApiConnectorsPage = () => {
         onClose={() => setReviewing(null)}
         onChanged={() => router.reload({ only: ['apiConnectors', 'archivedConnectors'] })}
       />
+      {publishing && <PublishDialog opened projectId={project.id} onClose={() => setPublishing(false)} />}
       {wizardOpen && (
         <ServiceWizard
           opened

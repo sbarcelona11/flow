@@ -196,4 +196,33 @@ describe('Templates/InstallPage', () => {
       );
     });
   });
+
+  it('installs a package of the company from its own catalog: the source travels with the post', async () => {
+    renderAuthedPage(<InstallPage />, {
+      props: props({
+        template: buildTemplateDetail({
+          kind: 'api',
+          source: 'company',
+          trust: 'company',
+          path: '/company/packages/dev-team-sdlc',
+          requires: { integrations: [], repositories: [], secrets: [] },
+          inputs: [],
+        }),
+        projects: [{ id: 9, name: 'Polaris' }],
+        selection: { projectId: 9, projectName: null, inputs: [], resolutions: [] },
+      }),
+    });
+
+    expect(screen.getByRole('link', { name: 'Dev team SDLC' })).toHaveAttribute(
+      'href',
+      '/company/packages/dev-team-sdlc',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Install' }));
+
+    expect(router.post).toHaveBeenCalledWith(
+      '/company/template_installs',
+      expect.objectContaining({ slug: 'dev-team-sdlc', version: 3, source: 'company', project_id: 9 }),
+      expect.anything(),
+    );
+  });
 });

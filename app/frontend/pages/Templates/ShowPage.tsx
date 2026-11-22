@@ -207,8 +207,8 @@ const ShowPage = () => {
             subtitle={template.summary ?? undefined}
             meta={
               <Text size="xs" ff="var(--app-font-mono)" c="var(--app-text-tertiary)">
-                {template.identifier} · v{template.version} · {template.commitSha.slice(0, 7)} · {template.installCount}{' '}
-                installs here
+                {template.identifier} · v{template.version} · {template.commitSha?.slice(0, 7) ?? 'company'} ·{' '}
+                {template.installCount} installs here
               </Text>
             }
           />

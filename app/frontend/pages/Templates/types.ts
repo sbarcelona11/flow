@@ -25,8 +25,14 @@ export interface TemplateSummary {
   summary: string | null;
   kind: TemplateKind;
   trust: TemplateTrust;
+  /** Where it is published: the public repository's mirror, or the company's own private catalog. */
+  source: 'public' | 'company';
+  /** A company package names the member who published it. */
+  publishedBy: string | null;
+  /** The page of a company package; a public one lives at `templatePath`. */
+  path: string | null;
   version: number;
-  commitSha: string;
+  commitSha: string | null;
   categories: string[];
   installCount: number;
   requires: TemplateRequires;

@@ -70,4 +70,46 @@ describe('Templates/IndexPage', () => {
     expect(await screen.findByText('No templates match')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Sentry (remote MCP)')).not.toBeInTheDocument());
   });
+
+  describe('Your company tab', () => {
+    const mine = buildTemplateSummary({
+      identifier: 'acme-corp/billing',
+      namespace: 'acme-corp',
+      slug: 'billing',
+      name: 'Billing',
+      kind: 'api',
+      trust: 'company',
+      source: 'company',
+      publishedBy: 'Ada Lovelace',
+      path: '/company/packages/billing',
+      commitSha: null,
+      publisher: { name: 'acme-corp', displayName: 'Acme Corp', url: null, verified: false },
+      requires: { integrations: [], repositories: [], secrets: [] },
+      includes: { apiConnectors: 1 },
+    });
+
+    it('shows no tab to a guest or to a company without the feature', () => {
+      renderAuthedPage(<IndexPage />, { props: { templates, signedIn: true, companyPackages: null, tab: 'public' } });
+
+      expect(screen.queryByRole('radio', { name: /Your company/ })).not.toBeInTheDocument();
+    });
+
+    it('lists the company packages with their named publisher, linking to the company page', async () => {
+      renderAuthedPage(<IndexPage />, { props: { templates, signedIn: true, companyPackages: [mine], tab: 'public' } });
+
+      expect(screen.getByRole('link', { name: 'Dev team SDLC' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('radio', { name: /Your company/ }));
+
+      expect(screen.getByRole('link', { name: 'Billing' })).toHaveAttribute('href', '/company/packages/billing');
+      expect(screen.getByText('Published by Ada Lovelace')).toBeInTheDocument();
+      expect(screen.getByText('Your company')).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Dev team SDLC' })).not.toBeInTheDocument();
+    });
+
+    it('opens on the company tab when the server says so, and explains an empty one', () => {
+      renderAuthedPage(<IndexPage />, { props: { templates, signedIn: true, companyPackages: [], tab: 'company' } });
+
+      expect(screen.getByText('Nothing published yet')).toBeInTheDocument();
+    });
+  });
 });

@@ -634,6 +634,14 @@ scope module: :web, defaults: { format: :html } do
     get "integrations/github_setup", to: "integrations/github_setup#github_setup",
         as: :integrations_github_setup
     resources :template_installs, only: %i[new create]
+    # The company's private catalog: packages published from its projects, visible to its members only. A version is
+    # addressed by its number under the package's slug, always inside the current company.
+    resources :company_packages, path: "packages", param: :slug, only: %i[index show] do
+      member do
+        post "versions/:version/withdraw", action: :withdraw, as: :withdraw_version
+        post "versions/:version/revoke", action: :revoke, as: :revoke_version
+      end
+    end
     resources :projects, only: %i[index show create destroy] do
       scope module: :projects do
         resources :overview, only: :index
@@ -641,6 +649,7 @@ scope module: :web, defaults: { format: :html } do
         # favorite per (user, project), and the actor is always current_user.
         resource :favorite, only: %i[create destroy]
         resource :board, only: %i[show]
+        resources :package_publications, only: %i[new create]
         resources :template_installs, only: %i[show] do
           post :approve, on: :member
           resources :setup_items, only: %i[update]

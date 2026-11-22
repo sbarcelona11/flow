@@ -75,6 +75,11 @@ class Web::Company::Projects::ApplicationController < Web::Company::ApplicationC
     { can_transfer: true, candidates: candidates }
   end
 
+  # Whether the "Publish to company catalog" button is offered: only a project writer in a live web session, with the feature.
+  def can_publish_packages?
+    Web::Company::Projects::PackagePublicationsPolicy.new(policy_context, :package_publications).create?
+  end
+
   def project_permissions_props
     {
       canExecute: current_project_membership.present? && !current_project_membership.viewer?,

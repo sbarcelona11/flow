@@ -27,6 +27,13 @@ class PackageVersion < ApplicationRecord
 
   # Adds a version to the public history. :inserted for a new (namespace, slug, version), :unchanged for the same bytes,
   # :changed when the version number is mirrored already with another digest, in which case nothing is written.
+  # The newest installable version of each package, in the given companies' private catalogs.
+  def self.newest_installable(company_ids)
+    newest = where(company_id: company_ids).installable.order(:company_id, :slug, version: :desc)
+                                           .select("DISTINCT ON (package_versions.company_id, package_versions.slug) package_versions.id")
+    where(id: newest)
+  end
+
   def self.record_public!(package, commit_sha)
     existing = public_catalog.find_by(namespace: package.namespace, slug: package.slug, version: package.version)
     return (existing.package_digest == package.digest ? :unchanged : :changed) if existing
@@ -47,6 +54,8 @@ class PackageVersion < ApplicationRecord
 
   def revoked? = revoked_at.present?
 
+  def installable_now? = !revoked? && installable?
+
   def installable? = definition["format_version"] == Templates::Package::FORMAT_VERSION
 
   def to_package
@@ -57,6 +66,12 @@ class PackageVersion < ApplicationRecord
   end
 
   # "company" (published by a member), "verified" (public, verified namespace) or "community" (public, maintainer-reviewed).
+  def readme = to_package.readme
+
+  def setup_markdown = to_package.setup_markdown
+
+  def categories = []
+
   def trust(publisher)
     return "company" if private?
 

@@ -181,6 +181,7 @@ const InstallPage = () => {
         namespace: template.namespace,
         slug: template.slug,
         version: template.version,
+        ...(template.source === 'company' ? { source: 'company' } : {}),
         ...(projectId ? { project_id: projectId } : {}),
         ...(projectName ? { project_name: projectName } : {}),
         inputs,
@@ -212,6 +213,7 @@ const InstallPage = () => {
         namespace: template.namespace,
         slug: template.slug,
         version: template.version,
+        ...(template.source === 'company' ? { source: 'company' } : {}),
         project_id: selection.projectId,
         project_name: projectName,
         inputs,
@@ -242,7 +244,7 @@ const InstallPage = () => {
   return (
     <AuthLayout>
       <Head title={`Install ${template.name}`} />
-      <Anchor component={Link} href={templatePath(template)} size="sm" c="var(--app-text-tertiary)">
+      <Anchor component={Link} href={template.path ?? templatePath(template)} size="sm" c="var(--app-text-tertiary)">
         {template.name}
       </Anchor>
       <PageHeader

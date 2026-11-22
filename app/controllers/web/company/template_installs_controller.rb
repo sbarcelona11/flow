@@ -113,21 +113,32 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
   def require_auth_remembering_template
     return if signed_in?
 
-    if params[:namespace].present? && params[:slug].present?
+    if params[:namespace].present? && params[:slug].present? && params[:source].blank?
       remember_pending_template_install(namespace: params[:namespace], slug: params[:slug], version: params[:version])
     end
     redirect_to login_path
   end
 
-  def find_template = CatalogTemplate.find_by!(namespace: params[:namespace], slug: params[:slug])
+  # A company's own package is looked up inside the current company only, by exact version; anything else is a public head.
+  def find_template
+    if params[:source] == "company"
+      return PackageVersion.for_company(current_company).find_by!(namespace: params[:namespace], slug: params[:slug], version: params[:version])
+    end
+
+    CatalogTemplate.find_by!(namespace: params[:namespace], slug: params[:slug])
+  end
 
   def build_installer(template, idempotency_key:, secrets: nil, confirmed_digest: nil, reviewer: nil, secret_bindings: {})
     Templates::Installer.new(
-      catalog_template: template, user: current_user, target: target(template), idempotency_key: idempotency_key,
+      **template_source(template), user: current_user, target: target(template), idempotency_key: idempotency_key,
       inputs: hash_param(:inputs), secrets: hash_param(:secrets, secrets), resolutions: hash_param(:resolutions),
       expected: { version: params[:version].presence }.compact, confirmed_digest: confirmed_digest.presence,
       actor: version_actor, reviewer: reviewer, secret_bindings: secret_bindings
     )
+  end
+
+  def template_source(template)
+    template.is_a?(PackageVersion) ? { package_version: template } : { catalog_template: template }
   end
 
   def target(template)
@@ -191,6 +202,7 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
 
   def retry_params(template)
     { namespace: template&.namespace || params[:namespace], slug: template&.slug || params[:slug],
+      source: params[:source].presence, version: (params[:version].presence if params[:source] == "company"),
       project_id: params[:project_id].presence,
       project_name: params[:project_name].presence, inputs: hash_param(:inputs).presence,
       resolutions: hash_param(:resolutions).presence }.compact

@@ -77,6 +77,26 @@ describe('Projects/Blocks/BlocksPage', () => {
     expect(screen.getByText('No blocks yet')).toBeInTheDocument();
   });
 
+  it('opens the publish dialog from the header when the server offers publishing, and hides it otherwise', async () => {
+    answerFetch({
+      'GET /company/projects/7/package_publications/new': {
+        namespace: 'acme',
+        connectors: [],
+        blocks: [],
+        workflows: [],
+        published: [],
+      },
+    });
+    const { unmount } = render({ definitions: [] }, { canPublish: true });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Publish to company catalog' }));
+    expect(await screen.findByRole('dialog', { name: 'Publish to company catalog' })).toBeInTheDocument();
+    unmount();
+
+    render({ definitions: [] }, { canPublish: false });
+    expect(screen.queryByRole('button', { name: 'Publish to company catalog' })).not.toBeInTheDocument();
+  });
+
   it('groups blocks by status and says who proposed what', () => {
     render({
       definitions: [

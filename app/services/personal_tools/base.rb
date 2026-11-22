@@ -84,6 +84,13 @@ module PersonalTools
         end
     end
 
+    # The companies whose private package catalog this call may read: an active membership the token reaches, and the
+    # REST and blocks feature on. Never a company the user is not an active member of.
+    def catalog_company_ids
+      memberships = user.company_memberships.active.where(company_id: membership_company_ids).includes(:company)
+      memberships.map(&:company).select { |company| Feature.enabled?(:workflow_action_steps, company: company) }.map(&:id)
+    end
+
     # Without this, a token whose proofs no company accepts answers every list
     # with an empty result and no error, which reads as an account with nothing in it.
     def refuse_token_reaching_no_company!

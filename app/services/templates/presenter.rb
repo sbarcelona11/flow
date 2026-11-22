@@ -15,14 +15,29 @@ module Templates
     # @param publishers [Hash{String => CatalogNamespace}] preloaded, to avoid a query per row
     def summary(template, publishers: nil)
       package = template.to_package
+      return company_summary(template, package) if template.is_a?(PackageVersion) && template.private?
+
       publisher = publishers ? publishers[template.namespace] : template.publisher
       {
         identifier: template.identifier, namespace: template.namespace, slug: template.slug,
         publisher: publisher_view(publisher, template.namespace),
-        trust: publisher&.verified ? "verified" : "community",
+        trust: publisher&.verified ? "verified" : "community", source: "public", published_by: nil, path: nil,
         name: template.name, summary: template.summary, kind: template.kind,
         version: template.version, commit_sha: template.commit_sha, categories: template.categories,
         install_count: template.install_count, requires: requires(package), includes: includes(package)
+      }
+    end
+
+    # A version of the company's own catalog: the "publisher" is the company, and the member who published it is named.
+    def company_summary(version, package)
+      {
+        identifier: version.identifier, namespace: version.namespace, slug: version.slug,
+        publisher: { name: version.namespace, display_name: version.company.name, url: nil, verified: false },
+        trust: "company", source: "company", published_by: version.published_by&.name,
+        path: Rails.application.routes.url_helpers.company_company_package_path(version.slug),
+        name: version.name, summary: version.summary, kind: version.kind,
+        version: version.version, commit_sha: nil, categories: [],
+        install_count: version.install_count, requires: requires(package), includes: includes(package)
       }
     end
 

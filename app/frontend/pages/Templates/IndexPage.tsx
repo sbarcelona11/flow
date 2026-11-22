@@ -4,6 +4,7 @@ import { useDebouncedValue } from '@mantine/hooks';
 import { IconSearch, IconTemplate } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
 
+import { plainLine } from 'shared/resources/connectors/reviewText';
 import { EmptyState } from 'shared/ui';
 import { PageHeader } from 'shared/ui/PageHeader';
 
@@ -15,6 +16,9 @@ import { describeIncludes, KIND_LABELS, templatePath, type TemplateKind, type Te
 interface Props {
   [key: string]: unknown;
   templates: TemplateSummary[];
+  /** The signed-in member's own company catalog; null when there is none to offer. */
+  companyPackages: TemplateSummary[] | null;
+  tab: 'public' | 'company';
   signedIn: boolean;
 }
 
@@ -33,7 +37,9 @@ function requirementLine(template: TemplateSummary): string {
 }
 
 const IndexPage = () => {
-  const { templates } = usePage<Props>().props;
+  const { templates: publicTemplates, companyPackages, tab: initialTab } = usePage<Props>().props;
+  const [tab, setTab] = useState<'public' | 'company'>(companyPackages ? initialTab : 'public');
+  const templates = tab === 'company' && companyPackages ? companyPackages : publicTemplates;
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState<string>('all');
   const [publisher, setPublisher] = useState<string | null>(null);
@@ -69,9 +75,26 @@ const IndexPage = () => {
             {templates.length} {templates.length === 1 ? 'template' : 'templates'}
           </Text>
         }
-        subtitle="Connectors, boards, workflows and whole projects, reviewed by the Flow maintainers. Secrets and connections stay yours — you add them after installing."
+        subtitle={
+          tab === 'company'
+            ? 'Packages your company published from its own projects. Only members of your company see them.'
+            : 'Connectors, boards, workflows and whole projects, reviewed by the Flow maintainers. Secrets and connections stay yours — you add them after installing.'
+        }
         mb={24}
       />
+
+      {companyPackages && (
+        <SegmentedControl
+          mb="md"
+          value={tab}
+          onChange={(value) => setTab(value === 'company' ? 'company' : 'public')}
+          aria-label="Catalog"
+          data={[
+            { value: 'public', label: 'Public catalog' },
+            { value: 'company', label: `Your company ${companyPackages.length}` },
+          ]}
+        />
+      )}
 
       <Group mb="lg" gap="md" wrap="wrap">
         <TextInput
@@ -105,10 +128,18 @@ const IndexPage = () => {
       {filtered.length === 0 ? (
         <EmptyState
           icon={<IconTemplate size={22} />}
-          title={templates.length === 0 ? 'No templates yet' : 'No templates match'}
+          title={
+            templates.length === 0
+              ? tab === 'company'
+                ? 'Nothing published yet'
+                : 'No templates yet'
+              : 'No templates match'
+          }
           description={
             templates.length === 0
-              ? 'The catalog fills from the public templates repository on the next sync.'
+              ? tab === 'company'
+                ? 'Publish reviewed connectors, blocks and workflows from a project’s Blocks or REST APIs tab.'
+                : 'The catalog fills from the public templates repository on the next sync.'
               : 'Try another word or kind.'
           }
         />
@@ -119,11 +150,25 @@ const IndexPage = () => {
               <Stack gap="xs" h="100%">
                 <Group gap="xs">
                   <KindBadge kind={template.kind} />
-                  <Anchor component={Link} href={templatePath(template)} fw={600} c="var(--app-text-primary)">
+                  <Anchor
+                    component={Link}
+                    href={template.path ?? templatePath(template)}
+                    fw={600}
+                    c="var(--app-text-primary)"
+                  >
                     {template.name}
                   </Anchor>
                 </Group>
-                <PublisherLabel publisher={template.publisher} />
+                {template.source === 'company' ? (
+                  <PublisherLabel publisher={template.publisher} trust="company" />
+                ) : (
+                  <PublisherLabel publisher={template.publisher} />
+                )}
+                {template.publishedBy && (
+                  <Text size="xs" c="var(--app-text-tertiary)">
+                    Published by {plainLine(template.publishedBy, 80)}
+                  </Text>
+                )}
                 {template.summary && (
                   <Text size="sm" c="var(--app-text-secondary)" lineClamp={3}>
                     {template.summary}

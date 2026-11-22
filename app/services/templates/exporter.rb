@@ -44,9 +44,12 @@ module Templates
     #   workflow, block or composite needs is added on its own.
     # @param public_catalog [Boolean] false for a package that stays in a company's private catalog, which may require
     #   other private packages
+    # @param version [Integer] the package version; a public export is always the first, and the repository's CI bumps it
     def initialize(project:, namespace:, slug:, name:, workflow_ids: nil, agent_ids: [], skill_ids: [], include_board: true,
-                   include_assets: false, summary: nil, api_connector_ids: [], module_definition_ids: [], public_catalog: true)
+                   include_assets: false, summary: nil, api_connector_ids: [], module_definition_ids: [], public_catalog: true,
+                   version: 1)
       @project = project
+      @version = version
       @namespace = namespace
       @slug = slug
       @name = name
@@ -86,7 +89,7 @@ module Templates
 
     def build_definition
       definition = { "format_version" => Package::FORMAT_VERSION, "namespace" => @namespace, "slug" => @slug,
-                     "version" => 1, "name" => @name }
+                     "version" => @version, "name" => @name }
       definition["summary"] = @summary if @summary.present?
       workflows = export_workflows
       @agent_ids.each { |id| agent_key(id, "agent #{id}") }
