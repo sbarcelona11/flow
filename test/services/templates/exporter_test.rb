@@ -148,7 +148,7 @@ class Templates::ExporterTest < ActiveSupport::TestCase
     end
   end
 
-  test "export refuses a workflow with a REST action" do
+  test "export carries a workflow's REST action with its connector" do
     operation = create(:api_operation, api_connector: create(:api_connector, scope: @source))
     with_feature(:workflow_action_steps, true, company: @company) do
       @source.workflows.sole.steps.create!(
@@ -156,13 +156,15 @@ class Templates::ExporterTest < ActiveSupport::TestCase
         kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "read" }
       )
 
-      error = assert_raises(Templates::Exporter::ExportError) { export }
+      result = export
 
-      assert_match(/Workflows with REST connector actions can't be exported yet\./, error.message)
+      assert_equal [ operation.api_connector.name ], result.package.api_connectors.pluck("name")
+      charge = result.package.definition["workflows"].sole["steps"].find { |step| step["name"] == "Charge" }
+      assert_equal [ "rest_operation", operation.name ], charge["kind_config"].values_at("target", "api_operation")
     end
   end
 
-  test "export refuses a workflow with a module block action" do
+  test "export refuses a workflow with a block this project does not have" do
     sentry = create(:mcp_server, :with_tool_schemas, scope: @source, snapshot_tools: [ { "name" => "search" } ])
     with_feature(:workflow_action_steps, true, company: @company) do
       action = @source.workflows.sole.steps.create!(
@@ -173,7 +175,7 @@ class Templates::ExporterTest < ActiveSupport::TestCase
 
       error = assert_raises(Templates::Exporter::ExportError) { export }
 
-      assert_match(/Workflows with module blocks can't be exported yet\./, error.message)
+      assert_match(/step Search: block acme\/lookup@1 is not in this project/, error.message)
     end
   end
 

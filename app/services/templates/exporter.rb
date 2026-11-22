@@ -8,7 +8,12 @@ module Templates
   # is worse than no package.
   #
   # What never leaves: secret values (only names), integration credentials,
-  # repository identities, webhook secrets, cards, comments, runs.
+  # repository identities, webhook secrets, cards, comments, runs, and the ids
+  # of every row (a package names rows by key, and an installed dependency by
+  # its package). The REST connectors, types, capabilities and blocks the
+  # exported workflows use are exported with them, renamed into this
+  # namespace; the ones an install of another package created are not
+  # exported but required.
   class Exporter
     ExportError = Class.new(StandardError) do
       attr_reader :errors
@@ -23,12 +28,24 @@ module Templates
 
     CONFIG_ITEM_REF = /config_item:([A-Z][A-Z0-9_]*)/
     STEP_SETTINGS = Installer::STEP_SETTINGS
+    BUILTIN_NAMESPACE = Packages::SectionCheck::RESERVED_NAMESPACE
+    ConnectorEntry = Struct.new(:record, :key, :used_operation_ids)
+    ModuleEntry = Struct.new(:definition, :ref)
+    ResourceNamer = Struct.new(:agent_key, :row_key, :operation) do
+      def agent(id) = agent_key.call(id)
+      def row(kind, id) = row_key.call(kind, id)
+      def rest_operation(id) = operation.call(id)
+    end
 
     # @param workflow_ids [Array<Integer>, nil] nil exports every workflow, [] none
     # @param agent_ids / skill_ids [Array<Integer>] exported even when no workflow uses them —
     #   how an agent or skill template is made
+    # @param api_connector_ids / module_definition_ids [Array<Integer>] exported even when no workflow uses them. Whatever a
+    #   workflow, block or composite needs is added on its own.
+    # @param public_catalog [Boolean] false for a package that stays in a company's private catalog, which may require
+    #   other private packages
     def initialize(project:, namespace:, slug:, name:, workflow_ids: nil, agent_ids: [], skill_ids: [], include_board: true,
-                   include_assets: false, summary: nil)
+                   include_assets: false, summary: nil, api_connector_ids: [], module_definition_ids: [], public_catalog: true)
       @project = project
       @namespace = namespace
       @slug = slug
@@ -37,6 +54,9 @@ module Templates
       @workflow_ids = workflow_ids
       @agent_ids = Array(agent_ids)
       @skill_ids = Array(skill_ids)
+      @api_connector_ids = Array(api_connector_ids)
+      @module_definition_ids = Array(module_definition_ids)
+      @public_catalog = public_catalog
       @include_board = include_board
       @include_assets = include_assets
       @errors = []
@@ -44,6 +64,11 @@ module Templates
       @files = {}
       @keys = Hash.new { |h, k| h[k] = {} } # section → record id → key
       @config_item_names_used = Set.new
+      @connector_secret_names = Set.new
+      @connectors = {}
+      @modules = {}
+      @ref_map = {}
+      @dependencies = {}
     end
 
     def call
@@ -51,7 +76,7 @@ module Templates
       raise ExportError, @errors if @errors.any?
 
       package = Package.new(definition: definition, files: @files)
-      Validator.validate!(package)
+      Validator.validate!(package, public_catalog: @public_catalog)
       Result.new(package: package, template_yaml: definition.to_yaml.delete_prefix("---\n"), notes: @notes)
     rescue Validator::InvalidPackage => e
       raise ExportError, e.errors
@@ -66,12 +91,17 @@ module Templates
       workflows = export_workflows
       @agent_ids.each { |id| agent_key(id, "agent #{id}") }
       @skill_ids.each { |id| skill_key(id, "skill #{id}") }
+      collect_requested_rest_and_modules
+      modules = export_modules
+      api_connectors = export_api_connectors
       definition["board"] = export_board if @include_board && @project.board
       definition["agents"] = @agents.values if @agents.any?
       definition["skills"] = @skills.values if @skills.any?
       definition["mcp_servers"] = @servers.values if @servers.any?
       definition["tools"] = @tools.values if @tools.any?
       definition["assets"] = @assets.values if @assets.any?
+      definition["api_connectors"] = api_connectors if api_connectors.any?
+      definition["modules"] = modules if modules.any?
       definition["workflows"] = workflows if workflows.any?
       triggers = export_triggers
       definition["triggers"] = triggers if triggers.any?
@@ -157,6 +187,7 @@ module Templates
         entry["kind"] = entry["kind"].to_s
         entry.delete("kind") if entry["kind"] == "agent"
         entry["kind_config"] = export_action_config(step.kind_config, step_keys, where) if step.action?
+        collect_composite_ref(step, where)
         entry.delete("kind_config") if entry["kind_config"].blank?
         entry["sub_steps"] = step.sub_steps.active.order(:position).map do |sub|
           { "name" => sub.name, "instructions" => sub.instructions, "required" => sub.required }.compact
@@ -165,17 +196,17 @@ module Templates
       end
     end
 
-    # An action names its server or Wrapper by package key, as a step's id lists
-    # do; the target is exported with the package or the export stops.
+    # An action names its server, Wrapper, REST connector or block by package key or ref, as a step's id lists do; the
+    # target is exported with the package (or required from the package that installed it) or the export stops.
     def export_action_config(config, step_keys, where)
-      exported = config.except("mcp_server_id", "tool_id")
+      exported = config.except("mcp_server_id", "tool_id", "api_operation_id")
       exported["arguments"] = export_arguments(config["arguments"], step_keys, where) if config["arguments"].present?
-      return unresolved("#{where}: Workflows with module blocks can't be exported yet.") if config["block"].present?
+      exported["block"] = collect_module("block", config["block"], where) || config["block"] if config["block"].present?
 
       case config["target"]
       when "mcp_tool" then exported.merge("mcp_server" => server_key(config["mcp_server_id"], where))
       when "wrapper" then exported.merge("tool" => tool_key(config["tool_id"], where))
-      when "rest_operation" then unresolved("#{where}: Workflows with REST connector actions can't be exported yet.")
+      when "rest_operation" then exported.merge(rest_target(config["api_operation_id"], where) || {})
       else exported
       end
     end
@@ -373,6 +404,228 @@ module Templates
       key_for("repositories", repository.id, repository.full_name.split("/").last)
     end
 
+    # ---- REST connectors and modules ---------------------------------------
+
+    def collect_requested_rest_and_modules
+      @api_connector_ids.each do |id|
+        connector = ApiConnector.for_project(@project).find_by(id: id)
+        connector ? register_connector(connector, "api connector #{connector.name}") : unresolved("api connector #{id} is not in this project")
+      end
+      @module_definition_ids.each do |id|
+        definition = ModuleDefinition.for_project(@project).find_by(id: id)
+        next unresolved("module definition #{id} is not in this project") unless definition
+
+        collect_module(definition.kind, "#{definition.namespace}/#{definition.slug}@#{definition.version}", "module definition #{id}")
+      end
+    end
+
+    # A step that came from a composite keeps its provenance; the composite travels too when it can, and is otherwise
+    # only a note, because the expanded steps are ordinary steps.
+    def collect_composite_ref(step, where)
+      ref = step.composite.to_h["ref"]
+      return unless ref.is_a?(String) && Modules::Manifest.split_ref(ref)
+
+      namespace, slug, version = Modules::Manifest.split_ref(ref)
+      definition = ModuleDefinition.for_project(@project).find_by(kind: "block", namespace: namespace, slug: slug, version: version)
+      if definition && exportable?(definition, "block #{ref}", where, record_error: false)
+        collect_module("block", ref, where)
+      else
+        @notes << "#{where} came from the block #{ref}, which is not available to export; the step is exported as an ordinary step."
+      end
+    end
+
+    # The block, type or capability a package ships (renamed into the export's namespace), or the ref unchanged for a built-in
+    # module and for one an install of another package created, which the package then requires instead.
+    def collect_module(kind, ref, where)
+      return @ref_map[[ kind, ref ]] if @ref_map.key?([ kind, ref ])
+
+      namespace, slug, version = Modules::Manifest.split_ref(ref)
+      return ref if namespace.nil? || namespace == BUILTIN_NAMESPACE
+
+      definition = ModuleDefinition.for_project(@project).find_by(kind: kind, namespace: namespace, slug: slug, version: version)
+      return unresolved("#{where}: #{kind} #{ref} is not in this project") unless definition
+      return unless exportable?(definition, "#{kind} #{ref}", where)
+
+      if definition.template_install
+        require_dependency(definition.template_install, "#{kind} #{ref}", where)
+        return @ref_map[[ kind, ref ]] = ref
+      end
+
+      renamed = "#{@namespace}/#{slug}@#{version}"
+      @notes << "#{kind.capitalize} #{ref} is exported as #{renamed}." if renamed != ref
+      @ref_map[[ kind, ref ]] = renamed
+      @modules[definition.id] = ModuleEntry.new(definition, renamed)
+      Packages::ModuleRefs.refs(definition.manifest).each { |ref_kind, named| collect_module(ref_kind, named, "#{kind} #{ref}") }
+      collect_connection(definition, "#{kind} #{ref}") if kind == "block"
+      renamed
+    end
+
+    def collect_connection(definition, where)
+      uses = definition.manifest["uses"].to_h
+      return if uses["connection"].blank?
+
+      case uses["transport"]
+      when "rest" then collect_block_operation(definition, uses, where)
+      when "mcp" then collect_block_server(definition, uses, where)
+      else unresolved("#{where}: it uses transport #{uses['transport'].inspect}, which a package can't carry")
+      end
+    end
+
+    def collect_block_operation(definition, uses, where)
+      connector = definition.bound_connection if definition.bound_connection_type == "ApiConnector"
+      connector ||= ApiConnector.for_project(@project).find_by(name: uses["connection"])
+      return unresolved("#{where}: its connector #{uses['connection']} is not in this project") unless connector && connector.scope == @project
+
+      operation = connector.api_operations.find_by(name: uses["operation"])
+      return unresolved("#{where}: connector #{connector.name} has no operation #{uses['operation']}") unless operation
+
+      register_operation(operation, where)
+    end
+
+    def collect_block_server(definition, uses, where)
+      server = definition.bound_connection if definition.bound_connection_type == "MCPServer"
+      server ||= MCPServer.for_project(@project).unarchived.find_by(name: uses["connection"])
+      return unresolved("#{where}: its MCP server #{uses['connection']} is not in this project") unless server
+
+      server_key(server.id, where)
+      entry = @servers[server.id]
+      named = entry && (entry.dig("custom", "name") || entry.dig("connector", "name") || entry["internal"])
+      unresolved("#{where}: MCP server #{server.name} is exported as #{named}, so the block's connection name would not match") if named && named != uses["connection"]
+    end
+
+    # The package key (or a dependency's key) and operation name an action step or composite node calls.
+    def rest_target(operation_id, where)
+      operation = ApiOperation.joins(:api_connector).merge(ApiConnector.for_project(@project)).find_by(id: operation_id)
+      return unresolved("#{where}: REST operation #{operation_id} is not in this project") unless operation
+
+      register_operation(operation, where)
+    end
+
+    # Adds the operation's connector to the export (or to the dependencies) and returns how a step names it.
+    def register_operation(operation, where)
+      connector = operation.api_connector
+      return unless exportable?(operation, "operation #{connector.name} #{operation.name}", where)
+
+      entry = register_connector(connector, where)
+      if connector.template_install
+        return unresolved("#{where}: connector #{connector.name} was installed without a package key") if connector.package_key.blank?
+
+        return { "api_connector" => connector.package_key, "api_operation" => operation.name, "package" => connector.template_install.identifier }
+      end
+      return unless entry
+
+      entry.used_operation_ids << operation.id
+      { "api_connector" => entry.key, "api_operation" => operation.name }
+    end
+
+    # The entry that exports the connector, or nil when an install of another package owns it (the package is required
+    # instead) or it cannot be exported.
+    def register_connector(connector, where)
+      return unless exportable?(connector, "connector #{connector.name}", where)
+      if connector.template_install
+        require_dependency(connector.template_install, "connector #{connector.name}", where)
+        return
+      end
+
+      @connectors[connector.id] ||= ConnectorEntry.new(connector, key_for("api_connectors", connector.id, connector.name), Set.new)
+    end
+
+    def exportable?(record, label, where, record_error: true)
+      reason = if record.rejected? then "was rejected"
+      elsif record.package_revoked? then "was revoked by its publisher"
+      elsif !record.reviewed? then "is waiting for review; approve it before exporting"
+      elsif !record.enabled? then "is disabled; enable it before exporting"
+      end
+      return true unless reason
+
+      unresolved("#{where}: #{label} #{reason}") if record_error
+      false
+    end
+
+    def require_dependency(install, label, where)
+      return @dependencies[install.id] = install unless install.uninstalled_at
+
+      unresolved("#{where}: #{label} came from #{install.identifier}, which was uninstalled")
+    end
+
+    def export_api_connectors
+      @connectors.values.sort_by(&:key).map { |entry| connector_definition(entry) }
+    end
+
+    def connector_definition(entry)
+      connector = entry.record
+      Packages::ConnectorRules.secret_names(connector.auth_type, connector.auth_config).each do |name|
+        @connector_secret_names << name
+      end
+      operations = connector.api_operations.order(:name).to_a
+      kept = operations.select { |operation| entry.used_operation_ids.include?(operation.id) || exportable?(operation, "", "", record_error: false) }
+      (operations - kept).each { |operation| @notes << "Operation #{connector.name} #{operation.name} is not available to export and was left out." }
+      definition = { "key" => entry.key, "name" => connector.name, "description" => connector.description.presence,
+                     "base_url" => connector.base_url, "auth_type" => connector.auth_type, "auth_config" => connector.auth_config.to_h,
+                     "default_headers" => connector.default_headers.to_h.presence,
+                     "operations" => kept.map { |operation| operation_definition(operation) } }.compact
+      found = Packages::CredentialScan.find(definition, "api connector #{connector.name}")
+      unresolved("#{found} looks like a credential; a package names secrets, it never carries them") if found
+      definition
+    end
+
+    def operation_definition(operation)
+      { "name" => operation.name, "http_method" => operation.http_method, "path" => operation.path,
+        "summary" => operation.summary.presence, "description" => operation.description.presence, "effect" => operation.effect,
+        "input_schema" => operation.input_schema, "cost_cents" => operation.cost_cents }.compact
+    end
+
+    # Each module is one file, so the package digest covers it byte for byte (C2).
+    def export_modules
+      @modules.values.group_by(&:ref).each do |ref, entries|
+        unresolved("#{entries.map { |entry| entry.definition.manifest.values_at('namespace', 'slug').join('/') }.join(' and ')} would both become #{ref}") if entries.size > 1
+      end
+      @modules.values.sort_by(&:ref).filter_map do |entry|
+        data = module_data(entry)
+        path = "modules/#{entry.definition.kind}/#{entry.definition.slug}@#{entry.definition.version}.json"
+        @files[path] = "#{JSON.pretty_generate(data)}\n"
+        { "kind" => entry.definition.kind, "ref" => entry.ref, "path" => path, "sha256" => sha(path) }
+      end
+    end
+
+    def module_data(entry)
+      where = "#{entry.definition.kind} #{entry.ref}"
+      data = entry.definition.manifest.deep_dup
+      data["graph"] = { "steps" => composite_steps(data.dig("graph", "steps"), where) } if data["executor"] == "composite"
+      data = Packages::ModuleRefs.rewrite(data) { |kind, ref| @ref_map[[ kind, ref ]] }
+      data.merge("namespace" => @namespace)
+    end
+
+    def composite_steps(steps, where)
+      Array(steps).map do |step|
+        step_where = "#{where} step #{step['key']}"
+        if step["repository_ids"].present?
+          unresolved("#{step_where}: repositories can't be named by a block in a package")
+          next step
+        end
+        namer = ResourceNamer.new(->(id) { agent_key(id, step_where) }, ->(kind, id) { composite_row_key(kind, id, step_where) },
+                                  ->(id) { rest_target(id, step_where) })
+        Modules::Composite::PackageKeys.to_keys([ step ], namer).first
+      end
+    end
+
+    def composite_row_key(kind, id, where)
+      case kind
+      when :tools then tool_key(id, where)
+      when :skills then skill_key(id, where)
+      when :mcp_servers then server_key(id, where)
+      when :assets then asset_key(id, where)
+      when :config_items then config_item_name(id, where)
+      end
+    end
+
+    def dependency_requirements
+      @dependencies.values.sort_by(&:id).map do |install|
+        { "ref" => "#{install.identifier}@#{install.version}", "digest" => install.package_digest,
+          "source" => ("company" if install.package_version&.company_id) }.compact
+      end
+    end
+
     # ---- board, triggers, config, requirements ----------------------------
 
     def export_board
@@ -442,14 +695,15 @@ module Templates
       items = ConfigItem.where(id: @config_item_ids.to_a).or(ConfigItem.for_project(@project).where(name: @config_item_names_used.to_a))
       items += Tool.where(id: @tools.keys).flat_map { |tool| ConfigItem.for_project(@project).where(name: Array(tool.required_config_items)).to_a }
       items = items.uniq(&:id).sort_by(&:name)
-      variables = items.select(&:variable?).map do |item|
+      variables = items.select { |item| item.variable? && @connector_secret_names.exclude?(item.name) }.map do |item|
         @notes << "Variable #{item.name} is exported with its value — turn it into an {{inputs.*}} placeholder if it is specific to this project."
         { "name" => item.name, "value" => item.value.to_s, "description" => item.description.presence }.compact
       end
-      secrets = items.select(&:secret?).map { |item| { "name" => item.name, "description" => item.description.presence }.compact }
+      secrets = items.select { |item| item.secret? || @connector_secret_names.include?(item.name) }.map { |item| { "name" => item.name, "description" => item.description.presence }.compact }
       # Referenced but not in the project yet — the state a template install leaves
       # until the user adds the value. Declared as a secret: the safe assumption.
-      referenced = @config_item_names_used.to_a + Tool.where(id: @tools.keys).flat_map { |tool| Array(tool.required_config_items) }
+      referenced = @config_item_names_used.to_a + @connector_secret_names.to_a +
+                   Tool.where(id: @tools.keys).flat_map { |tool| Array(tool.required_config_items) }
       (referenced.uniq - items.map(&:name)).sort.each do |name|
         @notes << "#{name} is referenced but has no value in this project; it is exported as a secret the installer asks for."
         secrets << { "name" => name }
@@ -468,7 +722,7 @@ module Templates
         { "key" => key, "purpose" => repository.purpose.presence }.compact
       end
       requires = { "integrations" => integrations.uniq.presence, "repositories" => repositories.presence,
-                   "secrets" => secrets.presence }.compact
+                   "secrets" => secrets.presence, "packages" => dependency_requirements.presence }.compact
       @notes << "Write README.md#{' and SETUP.md' if requires.any?} next to template.yaml — " \
                 "the catalog validator refuses the package without #{requires.any? ? 'them' : 'it'}."
       requires

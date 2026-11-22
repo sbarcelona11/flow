@@ -327,8 +327,9 @@ other body as text); a 4xx fails as `action_failed` with the status and the star
 the redacted answer; a 5xx is `unknown`. The 120 s read timeout is per read, so a
 response that keeps dripping is bounded by the start activity's 300 s
 `start_to_close`. The run page labels the call `<connector> · <METHOD> <path>`.
-Workflows with REST actions can't be exported as templates yet, and a template can't
-target one.
+Template export carries a workflow's REST actions: the action names its connector and operation by package key
+(`api_connector`, `api_operation`, and `package` when an installed package owns the connector), and the connector is
+exported with its operations. Installing such a package is P6 Task 4; a template can't target a REST operation until then.
 
 ##### REST connectors
 
@@ -359,7 +360,7 @@ MCP calls.
 
 A disabled, archived or other-project operation fails as `action_target_missing`; an
 operation whose effect was raised above the step's fails as `action_failed` at call
-time. Template export refuses REST actions, and duplicating a workflow into another
+time. Template export carries REST actions (see above), and duplicating a workflow into another
 project is refused.
 
 **Import** (`Rest::OpenapiImporter`, `Rest::CurlImporter`, behind the connector's **Import operations**
@@ -489,7 +490,11 @@ slug and version among unarchived rows; `digest` is the SHA-256 of the canonical
 Manifest parsing treats the text as untrusted (256 KB, depth and node caps, no YAML
 aliases, no `$ref` family, only linear-time patterns): see the manifest note in
 `docs/architecture/connector-transports.md`. Project members create, review, enable and archive module definitions in the **Blocks** tab
-and the web API described under "Authoring" below; a workflow with block steps can't be exported as a template.
+and the web API described under "Authoring" below; template export carries a workflow's block steps, and the blocks, types, capabilities and connectors they use, renamed into the
+export's namespace. Only enabled, reviewed, unrevoked rows are exported; rows an installed package created are required instead
+(`requires.packages`). A composite in a package names agents, tools, skills, MCP servers, assets, Config Items and REST operations
+by package key (`Modules::Composite::PackageKeys`), never by id; such a manifest is invalid in a project until an install maps the
+keys back to the rows it created.
 
 ##### Known limitations of upstream outputs
 
@@ -861,8 +866,8 @@ and the block's step key).
   later**. "Caps up to $X" on a group is the sum of its steps' caps, shown, not enforced: there is no group budget
   cap.
 - **Duplicating** a workflow within its project keeps provenance, into another project drops it. **Template export** drops
-  `composite`, and the template installer ignores it. A workflow with REST or block steps can't be exported as a
-  template at all until P6 (E19).
+  `composite`, and the template installer ignores it. A workflow with REST or block steps is exported with the
+  connectors and blocks it uses (P6 E19).
 
 ##### Builder and MCP tools
 

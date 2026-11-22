@@ -11,6 +11,10 @@ module PersonalTools
       description "Export a project, some of its workflows, or single agents and skills as a template package: " \
                   "template.yaml plus the files next to it. For an agent or skill template pass workflow_ids: [] " \
                   "and include_board: false with agent_ids / skill_ids. " \
+                  "REST connectors (with their operations), types, capabilities and blocks the exported workflows use " \
+                  "are exported with them, renamed into the namespace; add api_connector_ids / module_definition_ids to " \
+                  "export some on their own. Only reviewed, enabled ones can be exported, and the ones another package's " \
+                  "install created are required instead (requires.packages). " \
                   "Secrets are exported by name only; variables with their values. Anything " \
                   "that cannot be carried faithfully (a literal MCP header, an unpinned image) aborts the export " \
                   "with the reason. Publishing is a pull request to the #{Templates::RepositoryClient::REPOSITORY} " \
@@ -33,6 +37,10 @@ module PersonalTools
                            description: "Only these workflows. Omit to export every workflow; [] for none."
       param :agent_ids, type: :array, items: { type: "integer" }, description: "Agents to export on their own."
       param :skill_ids, type: :array, items: { type: "integer" }, description: "Skills to export on their own."
+      param :api_connector_ids, type: :array, items: { type: "integer" },
+                                description: "REST connectors to export on their own (the ones workflows and blocks use come along)."
+      param :module_definition_ids, type: :array, items: { type: "integer" },
+                                    description: "Types, capabilities and blocks (composites too) to export on their own."
       param :include_board, type: :boolean, description: "Export the board and its column triggers (default true)."
       param :include_assets, type: :boolean, description: "Export the project assets the workflows use (default false)."
     end
@@ -46,6 +54,7 @@ module PersonalTools
         summary: params[:summary],
         workflow_ids: params.key?(:workflow_ids) ? Array(params[:workflow_ids]) : nil,
         agent_ids: Array(params[:agent_ids]), skill_ids: Array(params[:skill_ids]),
+        api_connector_ids: Array(params[:api_connector_ids]), module_definition_ids: Array(params[:module_definition_ids]),
         include_board: params[:include_board] != false,
         include_assets: params[:include_assets] == true
       ).call
