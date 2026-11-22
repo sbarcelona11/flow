@@ -230,4 +230,10 @@ class ApiConnectorTest < ActiveSupport::TestCase
     record.assign_attributes(enabled: true, reviewed_at: Time.current)
     assert_not record.valid?
   end
+
+  include PackageProvenanceAssertions
+
+  def record_project = @project
+
+  def provenance_record(**attrs) = create(:api_connector, scope: @project, **attrs)
 end

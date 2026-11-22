@@ -11,6 +11,7 @@ module Authoring
     class ContentChanged < StandardError; end
     class WrongProject < StandardError; end
     class ConnectorNotReviewed < StandardError; end
+    class Revoked < StandardError; end
     class ImpersonationRefused < ArgumentError; end
 
     AUDIT_ACTIONS = { proposed: "authoring.proposed", approved: "authoring.approved", rejected: "authoring.rejected",
@@ -171,6 +172,8 @@ module Authoring
         transaction do
           records.each do |record|
             lock_and_check!(record, project)
+            raise Revoked, "#{describe(record)} was revoked by its publisher" if record.respond_to?(:package_revoked?) && record.package_revoked?
+
             expected = expected_digests.fetch(record) { raise ArgumentError, "no expected digest for #{describe(record)}" }
             raise ContentChanged, "#{describe(record)} changed after it was shown for review" unless digest_for(record) == expected
 

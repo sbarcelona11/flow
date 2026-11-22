@@ -3,6 +3,8 @@
 require "test_helper"
 
 class Templates::CatalogSyncTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+
   FIXTURE = Rails.root.join("test/fixtures/files/templates/dev-team-sdlc")
 
   setup do
@@ -81,5 +83,170 @@ class Templates::CatalogSyncTest < ActiveSupport::TestCase
     sync
 
     assert_equal "Ships a broken image.", CatalogTemplate.find_by_identifier("acme/dev-team-sdlc").revocation_reason
+  end
+
+  def release(version, name: nil)
+    dir = Dir.mktmpdir
+    FileUtils.cp_r("#{FIXTURE}/.", dir)
+    yaml = File.read("#{dir}/template.yaml").sub("version: 3", "version: #{version}")
+    yaml = yaml.sub("name: Dev team SDLC", "name: #{name}") if name
+    File.write("#{dir}/template.yaml", yaml)
+    @repo.remove_template("acme/dev-team-sdlc").add_template_dir(dir, slug: "dev-team-sdlc").commit!
+  ensure
+    FileUtils.rm_rf(dir)
+  end
+
+  def versions = PackageVersion.public_catalog.where(slug: "dev-team-sdlc").order(:version)
+
+  test "two syncs at versions 3 then 4 leave two version rows and the head moves" do
+    sync
+    release(4)
+
+    result = sync
+
+    assert_equal [ 3, 4 ], versions.map(&:version)
+    assert_equal 4, CatalogTemplate.find_by_identifier("acme/dev-team-sdlc").version
+    assert_equal 4, CatalogTemplate.find_by_identifier("acme/dev-team-sdlc").current_version.version
+    assert_equal 1, result.upserted
+    assert_equal @repo.head_sha, versions.last.commit_sha
+  end
+
+  test "a version already mirrored is not rewritten when the commit moves" do
+    sync
+    original = versions.sole.attributes.slice("commit_sha", "created_at")
+    @repo.commit!
+
+    sync
+
+    assert_equal original, versions.sole.attributes.slice("commit_sha", "created_at")
+  end
+
+  test "a re-sync of a version with different bytes is skipped and reported, and nothing changes" do
+    sync
+    before = [ versions.sole.attributes, CatalogTemplate.find_by_identifier("acme/dev-team-sdlc").attributes ]
+    release(3, name: "Dev team SDLC renamed")
+
+    result = sync
+
+    assert_equal 0, result.upserted
+    skipped = result.skipped.find { |entry| entry[:identifier] == "acme/dev-team-sdlc" }
+    assert_match(/version 3 changed without a version bump/, skipped[:reason])
+    assert_equal before, [ versions.sole.attributes, CatalogTemplate.find_by_identifier("acme/dev-team-sdlc").attributes ]
+  end
+
+  test "revoked.yaml with a version revokes only that version" do
+    sync
+    release(4)
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, version: 3, reason: Leaks a key. }")
+
+    sync
+
+    v3, v4 = versions.to_a
+    assert_equal [ "revoked", "Leaks a key." ], [ v3.revocation_kind, v3.revocation_reason ]
+    assert_not_predicate v4, :revoked?
+    assert_not_predicate CatalogTemplate.find_by_identifier("acme/dev-team-sdlc"), :revoked?
+  end
+
+  test "revoked.yaml for the head version hides the template and kind withdrawn only withdraws" do
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, version: 3, kind: withdrawn, reason: Superseded. }")
+
+    sync
+
+    assert_predicate CatalogTemplate.find_by_identifier("acme/dev-team-sdlc"), :revoked?
+    assert_equal [ "withdrawn", "Superseded." ], [ versions.sole.revocation_kind, versions.sole.revocation_reason ]
+  end
+
+  test "an entry without a version revokes every mirrored version, and kind defaults to revoked" do
+    sync
+    release(4)
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, reason: Compromised publisher. }")
+
+    sync
+
+    assert_equal [ "revoked", "revoked" ], versions.map(&:revocation_kind)
+  end
+
+  test "an unreadable version or an unknown kind fails closed to revoking" do
+    sync
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, version: three, kind: nuked, reason: Bad. }").commit!
+
+    sync
+
+    assert_equal "revoked", versions.sole.revocation_kind
+  end
+
+  test "a long reason is cut and a template name without a slash is ignored" do
+    @repo.put("revoked.yaml", "- { template: acme, reason: nope }\n- { template: acme/dev-team-sdlc, reason: #{'x' * 5000} }")
+
+    sync
+
+    assert_equal Templates::CatalogSync::MAX_REASON_LENGTH, versions.sole.revocation_reason.length
+  end
+
+  test "removing a template from the repository withdraws every version it had" do
+    sync
+    release(4)
+    sync
+    @repo.remove_template("acme/dev-team-sdlc").commit!
+
+    sync
+
+    assert_equal [ "withdrawn", "withdrawn" ], versions.map(&:revocation_kind)
+    assert_equal [ Templates::CatalogSync::REMOVED_REASON ] * 2, versions.map(&:revocation_reason)
+  end
+
+  test "removal does not soften an earlier revocation" do
+    sync
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, reason: Leaks. }").commit!
+    sync
+    @repo.remove_template("acme/dev-team-sdlc").commit!
+
+    sync
+
+    assert_equal [ "revoked", "Leaks." ], [ versions.sole.revocation_kind, versions.sole.revocation_reason ]
+  end
+
+  test "a withdrawn version that comes back is restored, a revoked one is not" do
+    sync
+    @repo.remove_template("acme/dev-team-sdlc").commit!
+    sync
+    assert_equal "withdrawn", versions.sole.revocation_kind
+    @repo.add_template_dir(FIXTURE).commit!
+
+    sync
+
+    assert_not_predicate versions.sole, :revoked?
+    assert_not_predicate CatalogTemplate.find_by_identifier("acme/dev-team-sdlc"), :revoked?
+
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, reason: Leaks. }").commit!
+    sync
+    @repo.put("revoked.yaml", "[]").commit!
+    sync
+
+    assert_equal "revoked", versions.sole.revocation_kind
+  end
+
+  test "versions newly revoked are handed to the revocation sweep, once" do
+    sync
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, reason: Leaks. }").commit!
+
+    assert_enqueued_with(job: Packages::RevocationSweepJob, args: [ [ versions.sole.id ] ]) { sync }
+
+    @repo.commit!
+    assert_no_enqueued_jobs(only: Packages::RevocationSweepJob) { sync }
+  end
+
+  test "a withdrawal is not swept" do
+    sync
+    @repo.remove_template("acme/dev-team-sdlc").commit!
+
+    assert_no_enqueued_jobs(only: Packages::RevocationSweepJob) { sync }
+  end
+
+  test "a first sync records the version with the commit it was mirrored at" do
+    sync
+
+    assert_equal [ 3, @repo.head_sha ], [ versions.sole.version, versions.sole.commit_sha ]
+    assert_equal Templates::Package.from_directory(FIXTURE).digest, versions.sole.package_digest
   end
 end

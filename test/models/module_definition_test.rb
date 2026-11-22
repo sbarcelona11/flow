@@ -247,4 +247,10 @@ class ModuleDefinitionTest < ActiveSupport::TestCase
     record.assign_attributes(enabled: true, reviewed_at: Time.current)
     assert_not record.valid?
   end
+
+  include PackageProvenanceAssertions
+
+  def record_project = @project
+
+  def provenance_record(**attrs) = create(:module_definition, scope: @project, **attrs)
 end

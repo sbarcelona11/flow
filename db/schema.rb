@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_22_152000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -128,12 +128,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
     t.datetime "reviewed_at"
     t.datetime "rejected_at"
     t.bigint "rejected_by_id"
+    t.bigint "template_install_id"
+    t.datetime "package_revoked_at"
+    t.string "package_key"
     t.index ["company_id"], name: "index_api_connectors_on_company_id"
     t.index ["created_by_id"], name: "index_api_connectors_on_created_by_id"
     t.index ["project_id", "name"], name: "index_api_connectors_on_project_and_name", unique: true, where: "(archived_at IS NULL)"
     t.index ["project_id"], name: "index_api_connectors_on_project_id"
+    t.index ["template_install_id"], name: "index_api_connectors_on_template_install_id"
+    t.check_constraint "NOT enabled OR package_revoked_at IS NULL", name: "api_connectors_package_revoked_disabled"
     t.check_constraint "NOT enabled OR reviewed_at IS NOT NULL", name: "api_connectors_enabled_requires_review"
-    t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying]::text[])", name: "api_connectors_origin"
+    t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying, 'package'::character varying]::text[])", name: "api_connectors_origin"
     t.check_constraint "rejected_at IS NULL OR NOT enabled AND reviewed_at IS NULL", name: "api_connectors_rejected_never_enabled"
     t.check_constraint "scope_type::text = 'Project'::text AND scope_id = project_id", name: "api_connectors_project_scope"
   end
@@ -158,11 +163,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
     t.datetime "reviewed_at"
     t.datetime "rejected_at"
     t.bigint "rejected_by_id"
+    t.bigint "template_install_id"
+    t.datetime "package_revoked_at"
     t.index ["api_connector_id", "name"], name: "index_api_operations_on_api_connector_id_and_name", unique: true
     t.index ["api_connector_id"], name: "index_api_operations_on_api_connector_id"
     t.index ["created_by_id"], name: "index_api_operations_on_created_by_id"
+    t.index ["template_install_id"], name: "index_api_operations_on_template_install_id"
+    t.check_constraint "NOT enabled OR package_revoked_at IS NULL", name: "api_operations_package_revoked_disabled"
     t.check_constraint "NOT enabled OR reviewed_at IS NOT NULL", name: "api_operations_enabled_requires_review"
-    t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying]::text[])", name: "api_operations_origin"
+    t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying, 'package'::character varying]::text[])", name: "api_operations_origin"
     t.check_constraint "rejected_at IS NULL OR NOT enabled AND reviewed_at IS NULL", name: "api_operations_rejected_never_enabled"
   end
 
@@ -1163,7 +1172,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
     t.index ["scope_id"], name: "index_mcp_servers_awaiting_review", where: "((reviewed_at IS NULL) AND (rejected_at IS NULL) AND (archived_at IS NULL))"
     t.index ["scope_type", "scope_id"], name: "index_mcp_servers_on_scope"
     t.check_constraint "NOT enabled OR reviewed_at IS NOT NULL", name: "mcp_servers_enabled_requires_review"
-    t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying]::text[])", name: "mcp_servers_origin"
+    t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying, 'package'::character varying]::text[])", name: "mcp_servers_origin"
     t.check_constraint "rejected_at IS NULL OR NOT enabled AND reviewed_at IS NULL", name: "mcp_servers_rejected_never_enabled"
   end
 
@@ -1193,15 +1202,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
     t.bigint "rejected_by_id"
     t.string "bound_connection_type"
     t.bigint "bound_connection_id"
+    t.bigint "template_install_id"
+    t.datetime "package_revoked_at"
+    t.string "source_digest"
     t.index ["bound_connection_type", "bound_connection_id"], name: "index_module_definitions_on_bound_connection"
     t.index ["company_id"], name: "index_module_definitions_on_company_id"
     t.index ["created_by_id"], name: "index_module_definitions_on_created_by_id"
     t.index ["project_id", "kind", "namespace", "slug", "version"], name: "index_module_definitions_on_project_and_reference", unique: true, where: "(archived_at IS NULL)"
     t.index ["project_id"], name: "index_module_definitions_on_project_id"
+    t.index ["template_install_id"], name: "index_module_definitions_on_template_install_id"
     t.check_constraint "(bound_connection_type IS NULL) = (bound_connection_id IS NULL) AND (bound_connection_type IS NULL OR (bound_connection_type::text = ANY (ARRAY['ApiConnector'::character varying, 'MCPServer'::character varying]::text[])))", name: "module_definitions_bound_connection"
+    t.check_constraint "NOT enabled OR package_revoked_at IS NULL", name: "module_definitions_package_revoked_disabled"
     t.check_constraint "NOT enabled OR reviewed_at IS NOT NULL", name: "module_definitions_enabled_requires_review"
     t.check_constraint "kind::text = ANY (ARRAY['type'::character varying, 'capability'::character varying, 'block'::character varying]::text[])", name: "module_definitions_kind"
-    t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying]::text[])", name: "module_definitions_origin"
+    t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying, 'package'::character varying]::text[])", name: "module_definitions_origin"
     t.check_constraint "rejected_at IS NULL OR NOT enabled AND reviewed_at IS NULL", name: "module_definitions_rejected_never_enabled"
     t.check_constraint "scope_type::text = 'Project'::text AND scope_id = project_id", name: "module_definitions_project_scope"
   end
@@ -1253,6 +1267,37 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
     t.index ["owner_type", "owner_id", "provider"], name: "idx_on_owner_type_owner_id_provider_1db0e9274f"
     t.index ["owner_type", "owner_id"], name: "index_oauth_credentials_on_owner"
     t.index ["status", "expires_at"], name: "index_oauth_credentials_on_status_and_expires_at"
+  end
+
+  create_table "package_versions", force: :cascade do |t|
+    t.bigint "company_id"
+    t.string "namespace", null: false
+    t.string "slug", null: false
+    t.integer "version", null: false
+    t.string "kind", null: false
+    t.string "name", null: false
+    t.text "summary"
+    t.jsonb "definition", default: {}, null: false
+    t.jsonb "files", default: {}, null: false
+    t.string "package_digest", null: false
+    t.string "commit_sha"
+    t.bigint "published_by_id"
+    t.bigint "source_project_id"
+    t.datetime "revoked_at"
+    t.string "revocation_kind"
+    t.text "revocation_reason"
+    t.bigint "revoked_by_id"
+    t.integer "install_count", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index "COALESCE(company_id, (0)::bigint), namespace, slug, version", name: "index_package_versions_on_catalog_and_version", unique: true
+    t.index ["company_id"], name: "index_package_versions_on_company_id"
+    t.index ["published_by_id"], name: "index_package_versions_on_published_by_id"
+    t.index ["revoked_by_id"], name: "index_package_versions_on_revoked_by_id"
+    t.index ["source_project_id"], name: "index_package_versions_on_source_project_id"
+    t.check_constraint "(company_id IS NULL) = (commit_sha IS NOT NULL)", name: "package_versions_source"
+    t.check_constraint "(revoked_at IS NULL) = (revocation_kind IS NULL)", name: "package_versions_revocation"
+    t.check_constraint "revocation_kind IS NULL OR (revocation_kind::text = ANY (ARRAY['withdrawn'::character varying, 'revoked'::character varying]::text[]))", name: "package_versions_revocation_kind"
   end
 
   create_table "project_collaborators", force: :cascade do |t|
@@ -1951,10 +1996,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
     t.string "slug", null: false
     t.datetime "updated_at", null: false
     t.integer "version", null: false
+    t.bigint "package_version_id"
+    t.bigint "required_by_id"
+    t.bigint "upgraded_from_id"
+    t.bigint "uninstalled_by_id"
+    t.datetime "uninstalled_at"
     t.index ["installed_by_id", "idempotency_key"], name: "index_template_installs_on_installed_by_id_and_idempotency_key", unique: true
     t.index ["installed_by_id"], name: "index_template_installs_on_installed_by_id"
     t.index ["namespace", "slug"], name: "index_template_installs_on_namespace_and_slug"
+    t.index ["package_version_id"], name: "index_template_installs_on_package_version_id"
     t.index ["project_id"], name: "index_template_installs_on_project_id"
+    t.index ["required_by_id"], name: "index_template_installs_on_required_by_id"
+    t.index ["uninstalled_by_id"], name: "index_template_installs_on_uninstalled_by_id"
+    t.index ["upgraded_from_id"], name: "index_template_installs_on_upgraded_from_id"
   end
 
   create_table "template_setup_items", force: :cascade do |t|
@@ -2563,8 +2617,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
   add_foreign_key "api_connectors", "companies", on_delete: :cascade
   add_foreign_key "api_connectors", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_api_connectors_project_company", on_delete: :cascade, deferrable: :immediate
   add_foreign_key "api_connectors", "projects", on_delete: :cascade
+  add_foreign_key "api_connectors", "template_installs", on_delete: :nullify
   add_foreign_key "api_connectors", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "api_operations", "api_connectors", on_delete: :cascade
+  add_foreign_key "api_operations", "template_installs", on_delete: :nullify
   add_foreign_key "api_operations", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "asset_versions", "assets", on_delete: :cascade
   add_foreign_key "asset_versions", "users", column: "uploaded_by_id", on_delete: :nullify
@@ -2673,11 +2729,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
   add_foreign_key "module_definitions", "companies", on_delete: :cascade
   add_foreign_key "module_definitions", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_module_definitions_project_company", on_delete: :cascade, deferrable: :immediate
   add_foreign_key "module_definitions", "projects", on_delete: :cascade
+  add_foreign_key "module_definitions", "template_installs", on_delete: :nullify
   add_foreign_key "module_definitions", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "oauth_clients", "mcp_servers", on_delete: :cascade
   add_foreign_key "oauth_credentials", "mcp_servers", on_delete: :cascade
   add_foreign_key "oauth_credentials", "oauth_clients"
   add_foreign_key "oauth_credentials", "users", column: "connected_by_id", on_delete: :nullify
+  add_foreign_key "package_versions", "companies", on_delete: :cascade
+  add_foreign_key "package_versions", "projects", column: "source_project_id", on_delete: :nullify
+  add_foreign_key "package_versions", "users", column: "published_by_id", on_delete: :nullify
+  add_foreign_key "package_versions", "users", column: "revoked_by_id", on_delete: :nullify
   add_foreign_key "project_collaborators", "projects", on_delete: :cascade
   add_foreign_key "project_collaborators", "users"
   add_foreign_key "project_favorites", "projects", on_delete: :cascade
@@ -2775,8 +2836,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_150000) do
   add_foreign_key "task_assets", "users", column: "shared_by_id", on_delete: :nullify
   add_foreign_key "task_comments", "board_tasks", on_delete: :cascade
   add_foreign_key "task_comments", "users", column: "author_id", on_delete: :nullify
+  add_foreign_key "template_installs", "package_versions", on_delete: :restrict
   add_foreign_key "template_installs", "projects", on_delete: :cascade
+  add_foreign_key "template_installs", "template_installs", column: "required_by_id", on_delete: :nullify
+  add_foreign_key "template_installs", "template_installs", column: "upgraded_from_id", on_delete: :nullify
   add_foreign_key "template_installs", "users", column: "installed_by_id", on_delete: :nullify
+  add_foreign_key "template_installs", "users", column: "uninstalled_by_id", on_delete: :nullify
   add_foreign_key "template_setup_items", "template_installs", on_delete: :cascade
   add_foreign_key "terminal_sessions", "agents", column: "configured_agent_id", on_delete: :nullify
   add_foreign_key "terminal_sessions", "companies"

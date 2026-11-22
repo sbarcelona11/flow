@@ -10,6 +10,7 @@ class ModuleDefinition < ApplicationRecord
   include TenantColumns
   include Archivable
   include Authored
+  include PackageProvenance
 
   before_validation :adopt_manifest
   before_save :adopt_manifest

@@ -8,7 +8,7 @@
 module Authored
   extend ActiveSupport::Concern
 
-  ORIGINS = %w[web builder mcp].freeze
+  ORIGINS = %w[web builder mcp package].freeze
 
   included do
     belongs_to :created_by, class_name: "User", optional: true

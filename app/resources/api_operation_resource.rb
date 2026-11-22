@@ -16,7 +16,7 @@ class ApiOperationResource < ApplicationResource
     DeepKeyCamelizer.verbatim(operation.input_schema)
   end
 
-  typelize %w[web builder mcp]
+  typelize %w[web builder mcp package]
   attribute :origin do |operation|
     operation.origin
   end

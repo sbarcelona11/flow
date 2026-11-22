@@ -5,7 +5,7 @@ class ModuleDefinitionResource < ApplicationResource
 
   typelize id: :number, key: :string, kind: "'type' | 'capability' | 'block'", namespace: :string, slug: :string, version: :number,
            label: :string, description: "string | null", enabled: :boolean, archived_at: "string | null",
-           origin: "'web' | 'builder' | 'mcp'", origin_session_id: "number | null", review_state: "'reviewed' | 'waiting' | 'rejected'",
+           origin: "'web' | 'builder' | 'mcp' | 'package'", origin_session_id: "number | null", review_state: "'reviewed' | 'waiting' | 'rejected'",
            reviewed_at: "string | null", review_digest: :string,
            created_by: "{ id: number; name: string | null } | null",
            status: "'valid' | 'invalid' | 'unresolved' | null", reason: "string | null",

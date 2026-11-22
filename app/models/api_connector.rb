@@ -17,6 +17,7 @@ class ApiConnector < ApplicationRecord
   include TenantColumns
   include Archivable
   include Authored
+  include PackageProvenance
 
   before_validation :strip_trailing_slash
 

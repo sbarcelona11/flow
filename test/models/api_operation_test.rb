@@ -162,4 +162,10 @@ class ApiOperationTest < ActiveSupport::TestCase
     record.assign_attributes(enabled: true, reviewed_at: Time.current)
     assert_not record.valid?
   end
+
+  include PackageProvenanceAssertions
+
+  def record_project = @project ||= create(:project, :standalone)
+
+  def provenance_record(**attrs) = create(:api_operation, api_connector: create(:api_connector, scope: record_project), **attrs)
 end

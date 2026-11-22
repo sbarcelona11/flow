@@ -12,7 +12,7 @@ class ModuleBlockResource < ApplicationResource
                    "apiOperationId: number | null } | null"
   attributes :key, :label, :executor, :config, :status, :reason, :unresolved, :effect
 
-  typelize origin: "'web' | 'builder' | 'mcp' | 'builtin' | null", review_state: "'reviewed' | 'waiting' | 'rejected' | null"
+  typelize origin: "'web' | 'builder' | 'mcp' | 'package' | 'builtin' | null", review_state: "'reviewed' | 'waiting' | 'rejected' | null"
   attribute(:origin) { |entry| entry.builtin ? "builtin" : definition_for(entry)&.origin }
   attribute(:review_state) { |entry| entry.builtin ? "reviewed" : definition_for(entry)&.review_state }
 

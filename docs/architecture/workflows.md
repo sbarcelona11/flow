@@ -720,7 +720,7 @@ form-encoded forms of every secret to the redactor on the run path (more redacti
 ##### The review gate
 
 An `ApiConnector`, an `ApiOperation` and a `ModuleDefinition` (the three **authored** models,
-`Authored` concern) carry an `origin` (`web`, `builder` or `mcp`), `created_by`, `origin_session_id`,
+`Authored` concern) carry an `origin` (`web`, `builder`, `mcp` or `package`), `created_by`, `origin_session_id`,
 `reviewed_by` / `reviewed_at` and `rejected_by` / `rejected_at`. The state is derived: **waiting** (no review),
 **reviewed** or **rejected**.
 
@@ -731,7 +731,9 @@ An `ApiConnector`, an `ApiOperation` and a `ModuleDefinition` (the three **autho
 - **Invariants in the database** (migrations 20261118180000, 20261118190000): `NOT enabled OR reviewed_at IS NOT NULL`, a
   rejected row is never enabled, and `origin` is one of the three values. `origin` has **no default** after
   20261118190000, so code that forgets it fails instead of creating a reviewed row. Existing rows kept the old `web` default and were
-  backfilled as reviewed at their creation time (with no reviewer). The run path (`Transports::Rest`, `Registry`, `Catalog`) requires `enabled`,
+  backfilled as reviewed at their creation time (with no reviewer). `package` (a row a package install created, P6) is a tool
+  origin: it is proposed, never stamped, and `approve!` refuses a row whose `package_revoked_at` is set (`Review::Revoked`);
+  the DB check `NOT enabled OR package_revoked_at IS NULL` keeps such a row disabled. The run path (`Transports::Rest`, `Registry`, `Catalog`) requires `enabled`,
   which therefore implies reviewed.
 - **`Authoring::Review`** is the only place that moves a record between states: `approve!`, `reject!`, `archive!`
   (and `propose!`, `stamp_web!`). Each locks the row, checks the project, refuses a rejected, already-reviewed or
@@ -906,7 +908,7 @@ An MCP server that the Aixle Builder or a personal token creates is **proposed, 
 audit row is written. `update_mcp_server` can only switch a server off; any content change (URL, command, args,
 headers, env, transport, auth type, connector) goes through `resubmit!` and puts an approved server back to waiting.
 
-- **Columns** (`mcp_servers`): `origin` (`web`, `builder` or `mcp`; no default, so every creation site must declare its
+- **Columns** (`mcp_servers`): `origin` (`web`, `builder`, `mcp` or `package`; no default, so every creation site must declare its
   door), `created_by_id`, `origin_session_id`, `reviewed_by_id`, `reviewed_at`, `rejected_by_id`, `rejected_at`. A
   database check refuses an enabled row without `reviewed_at`. The migration backfills existing rows as reviewed.
 - **Backstop.** `MCPServer#drop_stale_review` (a `before_save` on update) clears `reviewed_at`/`reviewed_by_id` and

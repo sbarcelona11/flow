@@ -35,7 +35,7 @@ class MCPServerResource < ApplicationResource
     server.masked_env
   end
 
-  typelize %w[web builder mcp]
+  typelize %w[web builder mcp package]
   attribute :origin do |server|
     server.origin
   end

@@ -20,7 +20,7 @@ class ApiConnectorResource < ApplicationResource
     DeepKeyCamelizer.verbatim(connector.default_headers)
   end
 
-  typelize %w[web builder mcp]
+  typelize %w[web builder mcp package]
   attribute :origin do |connector|
     connector.origin
   end

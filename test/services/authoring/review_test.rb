@@ -473,4 +473,38 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     server.update_columns(rejected_at: Time.current, enabled: false, reviewed_at: nil)
     assert_raises(Authoring::Review::Rejected) { live.restamp!(server, &save) }
   end
+
+  test "approve! refuses a row whose package was revoked, and the row stays disabled" do
+    connector = propose(:api_connector, :proposed, scope: @project)
+    connector.update_columns(package_revoked_at: Time.current)
+
+    assert_raises(Authoring::Review::Revoked) { approve(connector) }
+
+    assert_not_predicate connector.reload, :enabled?
+    assert_not_predicate connector, :reviewed?
+  end
+
+  test "approve! refuses a revoked operation and a revoked module" do
+    connector, operation = connector_with_operation
+    approve(connector)
+    operation.update_columns(package_revoked_at: Time.current)
+    definition = propose(:module_definition, :proposed, scope: @project)
+    definition.update_columns(package_revoked_at: Time.current)
+
+    assert_raises(Authoring::Review::Revoked) { approve(operation) }
+    assert_raises(Authoring::Review::Revoked) { approve(definition) }
+  end
+
+  test "a package-origin proposal waits for review like any tool proposal" do
+    connector = build(:api_connector, :proposed, scope: @project)
+
+    Authoring::Review.propose!(connector, user: @user, origin: "package")
+
+    assert_equal [ "package", false, "waiting" ], [ connector.origin, connector.enabled, connector.review_state ]
+    assert_difference -> { Audit.where(action: "authoring.proposed").count }, 0 do
+      assert_raises(ArgumentError) { Authoring::Review.propose!(build(:api_connector, scope: @project), user: @user, origin: "web") }
+    end
+    approve(connector)
+    assert_predicate connector.reload, :enabled?
+  end
 end

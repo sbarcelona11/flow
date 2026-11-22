@@ -27,6 +27,7 @@ export const proposedBy = (origin: string, sessionId: number | null, creator: st
   const who = creator ? ` (${plainLine(creator, 80)})` : '';
   if (origin === 'builder') return `Proposed by Aixle Builder${sessionId ? ` in session #${sessionId}` : ''}${who}`;
   if (origin === 'mcp') return `Proposed through a personal token${who}`;
+  if (origin === 'package') return `Installed from a package${who}`;
   return `Created on the web${who}`;
 };
 

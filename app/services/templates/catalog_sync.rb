@@ -19,6 +19,14 @@ module Templates
     REVOKED_FILE = "revoked.yaml"
     MAX_TEMPLATE_BYTES = 5.megabytes
     REMOVED_REASON = "Removed from the templates repository."
+    DEFAULT_REVOCATION_REASON = "Revoked by the maintainers."
+    MAX_REASON_LENGTH = 1000
+
+    # One `revoked.yaml` entry. `version` nil means every version. A `version` or `kind` that can't be read widens the entry
+    # (all versions, `revoked`) rather than letting a revocation fall through.
+    Revocation = Struct.new(:version, :kind, :reason) do
+      def applies_to?(number) = version.nil? || version == number
+    end
 
     Result = Struct.new(:commit_sha, :upserted, :skipped, :revoked, :unchanged, keyword_init: true) do
       def to_s = "commit=#{commit_sha} upserted=#{upserted} skipped=#{skipped.size} revoked=#{revoked} unchanged=#{unchanged}"
@@ -52,16 +60,21 @@ module Templates
       skipped = registry.errors.map { |error| { identifier: NamespaceRegistry::FILE, reason: error } }
       upserted = 0
       revoked = 0
+      newly_revoked = []
 
       CatalogTemplate.transaction do
         sync_namespaces(registry)
         packages.each do |identifier, files|
           package = build_package(identifier, files, registry, skipped) or next
+          next unless record_version(package, sha, revocations[identifier], skipped)
+
           upsert(package, sha, revocations[identifier])
           upserted += 1
         end
         revoked = revoke_missing(present: packages.keys, revocations: revocations)
+        newly_revoked = revoke_versions(present: packages.keys, revocations: revocations)
       end
+      Packages::RevocationSweepJob.perform_later(newly_revoked) if newly_revoked.any?
       Result.new(commit_sha: sha, upserted: upserted, skipped: skipped, revoked: revoked, unchanged: false)
     end
 
@@ -108,10 +121,31 @@ module Templates
       nil
     end
 
-    def upsert(package, sha, revocation_reason)
+    # A version number already mirrored with other bytes is refused whole: the head listing keeps what it had.
+    def record_version(package, sha, entries, skipped)
+      case PackageVersion.record_public!(package, sha)
+      when :changed
+        skip(skipped, package.identifier, "version #{package.version} changed without a version bump")
+        false
+      when :unchanged
+        row = PackageVersion.public_catalog.find_by!(namespace: package.namespace, slug: package.slug, version: package.version)
+        row.restore! unless applicable(entries, package.version)
+        true
+      else
+        true
+      end
+    end
+
+    def applicable(entries, version)
+      matching = Array(entries).select { |entry| entry.applies_to?(version) }
+      matching.find { |entry| entry.kind == "revoked" } || matching.first
+    end
+
+    def upsert(package, sha, entries)
+      entry = applicable(entries, package.version)
       row = CatalogTemplate.find_or_initialize_by(namespace: package.namespace, slug: package.slug)
       row.assign_package(package, commit_sha: sha, synced_at: @now)
-      row.assign_attributes(revoked_at: revocation_reason ? (row.revoked_at || @now) : nil, revocation_reason: revocation_reason)
+      row.assign_attributes(revoked_at: entry ? (row.revoked_at || @now) : nil, revocation_reason: entry&.reason)
       row.save!
     end
 
@@ -121,9 +155,28 @@ module Templates
       )
       count = scope.count
       scope.find_each do |row|
-        row.update!(revoked_at: @now, revocation_reason: revocations[row.identifier] || REMOVED_REASON)
+        row.update!(revoked_at: @now, revocation_reason: revocations[row.identifier]&.first&.reason || REMOVED_REASON)
       end
       count
+    end
+
+    # Applies each entry to the mirrored versions it names, then withdraws what the repository no longer has. Returns the
+    # ids of versions that just became `revoked`, which Packages::RevocationSweepJob acts on.
+    def revoke_versions(present:, revocations:)
+      newly_revoked = []
+      revocations.each do |identifier, entries|
+        namespace, slug = identifier.split("/", 2)
+        PackageVersion.public_catalog.where(namespace: namespace, slug: slug).find_each do |version|
+          entry = applicable(entries, version.version) or next
+          was_revoked = version.revocation_kind == "revoked"
+          version.revoke!(kind: entry.kind, reason: entry.reason, by: nil)
+          newly_revoked << version.id if entry.kind == "revoked" && !was_revoked
+        end
+      end
+      PackageVersion.public_catalog.installable.find_each do |version|
+        version.revoke!(kind: "withdrawn", reason: REMOVED_REASON, by: nil) unless present.include?(version.identifier)
+      end
+      newly_revoked
     end
 
     # revoked.yaml: a list of { template: namespace/slug, reason: }
@@ -134,11 +187,26 @@ module Templates
       Array(entries).each_with_object({}) do |entry, acc|
         next unless entry.is_a?(Hash) && entry["template"].to_s.include?("/")
 
-        acc[entry["template"].to_s] = entry["reason"].presence || "Revoked by the maintainers."
+        (acc[entry["template"].to_s] ||= []) << Revocation.new(parse_version(entry), parse_kind(entry), parse_reason(entry))
       end
     rescue Psych::Exception => e
       Rails.logger.error("[Templates::CatalogSync] #{REVOKED_FILE} is unreadable, revocations not applied: #{e.message}")
       {}
+    end
+
+    def parse_version(entry)
+      return nil unless entry.key?("version") && !entry["version"].nil?
+
+      number = Integer(entry["version"].to_s, exception: false)
+      number if number&.positive?
+    end
+
+    def parse_kind(entry)
+      PackageVersion::REVOCATION_KINDS.include?(entry["kind"]) ? entry["kind"] : "revoked"
+    end
+
+    def parse_reason(entry)
+      entry["reason"].to_s.strip.first(MAX_REASON_LENGTH).presence || DEFAULT_REVOCATION_REASON
     end
   end
 end
