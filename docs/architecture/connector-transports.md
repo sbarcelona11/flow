@@ -136,8 +136,8 @@ Not built, and not needed to add a transport:
 - **Blocks in `Actions::Catalog`.** Blocks are served by `GET /api/v1/projects/:project_id/blocks`, not as catalog targets.
 - **A `type_mismatch` fix suggestion.** The issue carries none.
 - **MCP servers that tools create wait for review** (P5b, shipped). `install_connector` and the tool `install_template` create a disabled, waiting server; the transport lists only enabled, reviewed, unarchived servers and `MCP::ToolCaller` refuses an unreviewed one. See `docs/architecture/workflows.md`, "MCP server review (P5b)". Still open: a connector update is not previewed or digest-checked before it is stamped as the person's approval (I2).
-- **Binding a block to its connector by id.** `uses.connection` is a name; binding by id is planned for P6.
-- **Template export of workflows with blocks or REST actions.** Refused today; planned for P6, together with composite blocks (the export drops `composite` and the installer ignores it).
+- **Binding a block to its connector by id.** Shipped in P6 (`module_definitions.bound_connection_*`); `uses.connection` is still a name in the manifest and in packages.
+- **Composite instances in templates.** A workflow with REST actions or blocks exports with its connectors and blocks (P6), but the export still drops a step's `composite` provenance and the installer ignores it; replacing a composite instance with a newer block version is deferred (see "Module packages and the company catalog" in `docs/architecture/workflows.md`).
 - **Block `default` / `const` prefill.** A new step from a block starts with empty arguments.
 - **`ActionCall#transport` on an unregistered stored target.** It raises instead of falling back to a label.
 - **Agent output validation against declared types.** The type of a block's out port is checked only by the builder's data-flow check.

@@ -191,7 +191,7 @@ method, a path such as `/items/{id}`, the inputs it takes and an effect: **read*
 higher for `GET`, **write** or higher for the other methods. Calls go only to the
 connector's host, don't follow redirects, and accept responses up to 10 MB. A
 disabled or archived connector or operation makes the action fail as missing.
-Workflows with REST actions can't be exported as templates yet.
+A workflow with REST actions exports as a template together with its connectors and operations (see [Templates](/docs/templates)).
 
 **Why an approval comes first.** A **send** or **irreversible** action must depend
 directly on an approval step that fails when it expires or is rejected. The builder
@@ -208,8 +208,7 @@ block can raise the effect of its tool, never lower it, so the approval rules ab
 apply unchanged. The output file is named after the block's result port, as `<port>.json`. A block that is invalid, or needs something your project doesn't have
 yet, is shown with the reason and can't be used. A block's settings are a guide, not a
 hard limit: a value that comes from a reference is only checked when the step runs,
-against the tool itself. Blocks are made in **Connectors → Blocks**, from a REST service or by saving steps on the canvas (see "Adding REST services and blocks"). Workflows that
-contain block steps can't be exported as templates yet.
+against the tool itself. Blocks are made in **Connectors → Blocks**, from a REST service or by saving steps on the canvas (see "Adding REST services and blocks").
 
 When a block's setting expects a kind of value (a type, such as money or a list of
 files) and you pass it the result of another block that produces a different kind,
@@ -319,7 +318,7 @@ and every check runs on **Save** as for any other step.
 - A group is a **copy**. A newer version of the block, or archiving it, never changes the steps already in your
   workflow; the group only tells you a newer version exists. Inputs can only be connected at insertion or from the
   group, not rebound later.
-- A workflow with blocks or REST actions can't be exported as a template yet.
+- A workflow with blocks or REST actions exports as a template with the connectors and blocks it uses, but a group's "inserted from" mark is not carried.
 
 ### What to check, and what isn't covered
 

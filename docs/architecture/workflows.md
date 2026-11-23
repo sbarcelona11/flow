@@ -497,6 +497,84 @@ export's namespace. Only enabled, reviewed, unrevoked rows are exported; rows an
 by package key (`Modules::Composite::PackageKeys`), never by id; such a manifest is invalid in a project until an install maps the
 keys back to the rows it created.
 
+##### Module packages and the company catalog
+
+REST connectors and blocks travel in the same template packages as everything else (P6; plan
+`docs/superpowers/plans/2026-11-23-automations-p6-module-catalog.md`). All of it sits behind `workflow_action_steps`:
+installing a package with `api_connectors` or `modules`, publishing to the company catalog and the **Your company** tab
+need the flag on the company.
+
+- **Format.** `template.yaml` gains `api_connectors[]` (key, name, `base_url`, `auth_type`, `auth_config`, operations with
+  method, path, effect and `input_schema`), `modules[]` (type, capability and block manifests as files under
+  `modules/<kind>/<slug>@<N>.json`, each with its `sha256`, so the package digest covers them byte for byte) and
+  `requires.packages[]` (`{ref, digest, source?}`, pinned: no ranges, no "latest"). A package with connectors and no
+  workflow is kind `api`; one with only modules is `module`. `format_version` stays 1. A package carries Config Item
+  **names** only, declared in `requires.secrets`, never a value. Every module's namespace must be the package's; `aixle`
+  is reserved for built-ins. A composite names agents, tools, REST operations and the rest by package key
+  (`Modules::Composite::PackageKeys`), never by id. `Templates::Validator` (with `Packages::SectionCheck` and
+  `Packages::ConnectorRules`) checks the base URL (https, a public name, no IP literal or userinfo), header names, paths,
+  the effect floor of each method, schemas (`SchemaHygiene`), the manifests and a credential scan of every string.
+  A workflow action step names its REST target as `{target: rest_operation, api_connector, api_operation, package?, block?}`.
+- **Versions.** `package_versions` keeps every version of a slug (the public mirror used to keep only the head). A row
+  is immutable except its revocation columns; `CatalogSync` appends a row per new version, and the same version with
+  other bytes is skipped and reported. The repository's CI (`Templates::RepositoryValidator`) checks that each
+  `requires.packages` entry exists in the tree at that version and digest; a pin older than the head is a warning.
+  `Packages::Resolver` resolves dependencies by exact version and digest (transitive, depth 5, 20 packages, no cycles,
+  one version per package). A public package can't depend on a private one.
+- **Private catalog.** **Publish to company catalog** (Blocks and REST APIs tabs, web session of a writer of the source
+  project) exports through `Templates::Exporter` and the Validator into a `package_versions` row owned by the company,
+  in the company's slug as its namespace. Only members of that company see it (**Your company**); every lookup is scoped
+  by company and answers 404 elsewhere. A published version never changes, and a higher number is required to change it.
+  A company package can't bring an MCP server other than an `internal` one. Sharing with named partner companies is not
+  built: cross-company distribution goes through the public templates repository.
+- **Export.** A workflow that uses REST actions or blocks exports with the connectors, operations, blocks and types it
+  uses, renamed into the export's namespace. Rows an installed package created become `requires.packages` entries
+  instead. Rows that are waiting, disabled, rejected or revoked are refused by name.
+- **Install and review.** The install page lists every host the package calls, which secret goes to which host
+  ("SECRET → host"), what each operation can do, the modules, the dependencies and the trust level (your company,
+  verified publisher, community). A secret is bound explicitly: type a value or pick an existing Config Item; a
+  same-named existing item is never adopted. Connectors, operations and modules are created `origin: package`, disabled
+  and waiting (`Authoring::Review.propose!`), tied to their `template_install`. **Install and enable** approves them in
+  the same request as the signed-in person, against the confirmed plan digest; **Install for review** leaves them waiting
+  for the install's checklist, which approves the whole install in one post. The MCP `install_template` tool never
+  approves. A saved step may target a row that is still waiting: `DataFlow::Check` reports `target_awaiting_review`, so
+  the run is refused at start, and the pipeline still requires `enabled`.
+- **Upgrades.** An install shows **Update available** when a higher, installable version of the same package from the
+  same source exists. `Packages::Upgrader` plans the change (connector diff, operations added, removed, renamed or
+  changed, secrets, new blocks, and the `Modules::PortDiff` of each block against its installed predecessor), calls out
+  what needs acknowledging (new host, changed auth, a secret that would go to a new host, a raised effect, a breaking
+  block) and applies exactly the plan digest the person confirmed. New block versions are installed next to the old ones;
+  steps stay on the old version until moved with `POST /api/v1/projects/:project_id/workflows/:id/step_upgrades`
+  (`Modules::StepUpgrade`, action steps only).
+- **Revocation and uninstall.** See "Packages: review, revocation and uninstall" under Authoring. A **withdrawn** version
+  (removed from the repository, or withdrawn by its private publisher) only stops new installs and upgrades to it; what
+  is installed keeps working. A **revoked** one also stops new runs and pending actions that use it, and switches its
+  rows off. **Uninstall** archives and disables an install's rows and is refused, with the list, while a step uses them.
+- **Example packages.** `test/fixtures/files/templates/` holds the four use cases as an `api` package per external
+  system (`projectx-api`, `slack-api`, `crm-api`, `company-data-api`, `invoicing-api`, `linkedin-api`) and a workflow
+  package per use case (`projectx-weekly-report`, `lead-search`, `monthly-invoicing`, `marketing-text-post`), all
+  against `https://api.example.com/...` in the `aixle-examples` namespace, with triggers installed inactive.
+  They are fixtures, not published: the real vendors (CRM, company data, invoicing, Slack or Teams) are the product
+  owner's choice. `Templates::ExamplePackagesTest` runs them through the repository CI, the installer, the review gate and
+  the action pipeline.
+- **What the four use cases do after P6.** ProjectX weekly report: end to end (once ProjectX has an API token and
+  route). Lead search: end to end, with the agent working on the whole list in one step; CRM writes are one call per
+  approved draft unless the CRM has a batch call. Invoicing: partly; a packaged script that an agent step runs computes
+  the lines, so an agent session is still in the loop, and the idempotency key goes in the body only if the API accepts
+  it there. Marketing: text only (brief, copy, approval, wait, LinkedIn text post).
+- **Deferred.**
+  - Upgrade UI in the builder: the `UpgradeStepsDialog`, the "vN available" notice on a step and on **Blocks**, and a
+    per-step port diff endpoint. Only the API moves steps today.
+  - Replacing a composite instance with a newer version (`Modules::StepUpgrade` refuses steps of a composite instance).
+  - Sharing a private package with named companies; a per-install base URL for self-hosted APIs; per-call header
+    arguments (for example an `Idempotency-Key` built from the run's context).
+  - Deterministic transform or code actions, so invoicing lines are computed with no agent (P8 and code modules);
+    a For each step over a list; capability provider mapping (blocks using a capability stay `unresolved`).
+  - Media capabilities, async actions, public asset URLs and Instagram or LinkedIn media publishing (P7); monetisation,
+    ranking and external publishers (P8).
+  - Immutable version directories in the templates repository (older versions are kept in each mirror only), automatic
+    upgrades, and MCP servers awaiting review for packages (P5).
+
 ##### Known limitations of upstream outputs
 
 - **An approval may run before the producer.** Governance requires an approval as a
@@ -767,8 +845,8 @@ An `ApiConnector`, an `ApiOperation` and a `ModuleDefinition` (the three **autho
     rows are archived and disabled.
   - Composite definitions outside the install whose graphs use its rows don't block an uninstall; their expanded steps
     fail closed on the archived rows.
-  - After an upgrade, steps stay on the old block versions until moved through the `step_upgrades` API; there is no
-    builder dialog yet, and composite instances can't be moved.
+  - After an upgrade, steps stay on the old block versions until moved through the `step_upgrades` API; the builder's
+    `UpgradeStepsDialog`, the "vN available" notices and composite instance replacement are deferred (see "Module packages").
   - MCP servers rely on the sweep (not on `RevocationCheck`) to be switched off after a revocation; an agent session
     already running keeps the tools it started with.
   - The credential scan of a published package matches known secret shapes only (no entropy check), and `SafeHttp`
@@ -1053,9 +1131,9 @@ headers, env, transport, auth type, connector) goes through `resubmit!` and puts
 
 *Product*
 
-- No group budget cap, no replacing a composite instance with a newer version (P6), no rebinding of instruction ports
+- No group budget cap, no replacing a composite instance with a newer version (deferred, see "Module packages"), no rebinding of instruction ports
   after insertion, no capability provider mapping, no OAuth2 for REST connectors, no test calls for non-`read`
-  operations (O3), no template export of workflows with REST or block steps (P6), no connector-only setup (an
+  operations (O3), no connector-only setup (an
   operation is required).
 - A manual browser and screen-reader pass for the wizard, the Blocks tab and Save as block has not been done.
 

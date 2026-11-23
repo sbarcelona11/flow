@@ -145,13 +145,13 @@ pieces are platform features and the scenarios themselves are not.
 
 | Need | Exists | Added |
 |---|---|---|
-| Package format | `template.yaml`, kinds project/workflow/board/agent/skill/connector | kinds `type`, `capability`, `block`; `connector` with `transport: rest` |
+| Package format | `template.yaml`, kinds project/workflow/board/agent/skill/connector | **As built (P6):** sections `api_connectors` and `modules` (type, capability, block and composite manifests as files), kinds `api` and `module`, `requires.packages` |
 | Publishers, review | namespaces with GitHub owners, repo CI, verified badge | manifest checks: egress, effects, valid schemas |
-| Integrity | mirror pinned by `commit_sha` + digest, `revoked_at` | a revocation stops new runs of the module |
-| Install | setup checklist (secret, oauth, trigger, …) | permissions screen: hosts, effects, secrets |
-| Dependencies | none; an install copies resources | block → connector → types, resolved by the installer |
-| Versions | no upgrade after install | pinned (D8) with upgrade notice and port diff |
-| Visibility | public | project → company (private) → public |
+| Integrity | mirror pinned by `commit_sha` + digest, `revoked_at` | **As built (P6):** every version is kept (`package_versions`); a revoked version stops new runs and switches its rows off, a withdrawn one only stops new installs |
+| Install | setup checklist (secret, oauth, trigger, …) | **As built (P6):** permissions screen (hosts, "SECRET → host", effects, trust), **Install and enable** or **Install for review**, approval as the signed-in person |
+| Dependencies | none; an install copies resources | **As built (P6):** `requires.packages` pinned by version and digest, resolved and reused by the installer |
+| Versions | no upgrade after install | **As built (P6):** pinned (D8); **Update available**, a port diff and an explicit move of steps (API only; the builder dialog is deferred) |
+| Visibility | public | **As built (P6):** project → company (private, **Your company**) → public; sharing with named companies is not built |
 
 ## 6. Open questions
 
@@ -172,8 +172,10 @@ connectors and OpenAPI / cURL import, which covers part of P5), P3 (budget caps 
 blocks, the Blocks tab, composite blocks and the Builder's REST and block tools; see
 [Authoring](../architecture/workflows.md#authoring-rest-wizard-blocks-composites-builder-tools)). P5 left one gap, which
 **P5b** (shipped) closed it: MCP servers that tools create (`create_mcp_server`, `install_connector`, `install_template`)
-are proposed and wait for review like connectors do. P6 inherits the bind-by-id of blocks to connectors as its remaining
-prerequisite.
+are proposed and wait for review like connectors do. P6 (the module catalog: packages with REST connectors and blocks,
+dependencies, the private company catalog, install review, upgrades with a port diff, revocation and uninstall, and the four use
+cases as example packages) is built; see [Module packages](../architecture/workflows.md#module-packages-and-the-company-catalog).
+Its leftovers are the builder's step-upgrade dialog and "vN available" notices, and composite instance replacement.
 
 | Phase | Scope | Done when |
 |---|---|---|

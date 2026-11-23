@@ -43,6 +43,49 @@ are not). Then:
   blocks) switched off until a project writer approves them from the checklist;
   **Install and enable** approves them now, as you, for exactly what is shown.
 
+### Packages with REST connectors and blocks
+
+A package can bring REST connectors and blocks (behind the `workflow_action_steps`
+company flag), and other packages it depends on. Before you install, the page shows:
+
+- **Every host** the package calls, and which secret goes to which host ("API_TOKEN
+  → api.example.com"). Bind each secret yourself: type a value or pick one of the
+  project's secrets. A secret that already exists under the same name is never used
+  unless you pick it.
+- **What each operation can do**: read, write, send or irreversible.
+- **The blocks and types** it adds, the packages it needs (installed first, or reused
+  when the project already has that exact version), and who published it: **Your
+  company**, a **verified publisher**, or **community** (reviewed by the maintainers,
+  not verified).
+
+Connectors, operations and blocks stay disabled until a project writer approves them:
+**Install and enable** does it now, as you; **Install for review** leaves them on the
+install's checklist, where one click approves the whole install. A workflow the package
+brings can be saved before that, but a run is refused until everything it uses is
+approved. The MCP `install_template` tool never approves anything.
+
+### Updates
+
+An installed package shows **Update available** when its publisher releases a newer
+version. The update page lists every connector, operation, secret and block that
+changes, and calls out a new host, a changed sign-in, a raised effect, a secret that
+would go to a new host (only sent there if you tick it) and a change that breaks a
+block's inputs or outputs. New block versions are added next to the old ones; your steps
+stay on the old version until you move them, which today is done through the API, not
+yet from the builder. An install whose package was revoked can't be updated: uninstall
+it and install a good version.
+
+### Withdrawn, revoked and uninstalled packages
+
+A publisher can **withdraw** a version (nobody can install or update to it; what is
+installed keeps working, with a notice on the install) or **revoke** it. A revoked
+version's connectors, operations and blocks are switched off, a run that uses them is
+refused with the publisher's reason before anything is sent, and an action that was
+still waiting fails without sending. You can't approve or re-enable them. To remove a
+package, press **Uninstall** on its checklist page: its connectors and blocks are
+archived and switched off, and the page lists the workflow steps that still use them
+if there are any. Secrets, agents and workflows it created stay in the project.
+
 Installing the same template twice with nothing changed reuses what is already
 there instead of duplicating it. A board template adds its missing columns to
 the project's existing board.
@@ -58,8 +101,9 @@ own:
 - **Repositories** — pick one of the project's repositories to attach.
 - **Sign-ins** — MCP servers that use OAuth need one sign-in from the project's
   MCP servers page.
-- **Approvals** — an MCP server installed for review waits here until a project
-  writer approves it on the MCP servers page.
+- **Approvals** — the connectors, operations and blocks of a package installed for
+  review are approved here, in one click; an MCP server is approved on the MCP
+  servers page.
 - **Triggers** — every trigger is installed **inactive**, so nothing fires
   before the setup is done. Press **Activate** when you are ready. A trigger that
   runs unattended (schedule, Slack, webhook) still needs auto-run enabled on
