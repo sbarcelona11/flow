@@ -80,4 +80,34 @@ class Api::V1::Projects::BlocksTest < ActionDispatch::IntegrationTest
     assert_nil json[:origin]
     assert_nil json[:reviewState]
   end
+
+  def diff(from, to)
+    with_feature(:workflow_action_steps, true, company: @company) { get diff_api_v1_project_blocks_path(@project), params: { from: from, to: to }, as: :json }
+  end
+
+  test "diff answers what changes between two versions of a block" do
+    define_block("lookup", config: { "type" => "object", "properties" => { "query" => { "type" => "string" } } })
+    create(:module_definition, scope: @project, kind: "block", namespace: "acme", slug: "lookup", version: 2, manifest: {
+             "kind" => "block", "namespace" => "acme", "slug" => "lookup", "version" => 2, "label" => "Lookup", "executor" => "action",
+             "uses" => { "transport" => "mcp", "connection" => "Billing", "operation" => "search" },
+             "ports" => { "in" => {}, "out" => { "matches" => "aixle/string@1" } }, "effect" => "write"
+           })
+
+    diff("acme/lookup@1", "acme/lookup@2")
+
+    assert_response :success
+    assert response.parsed_body["breaking"]
+    assert_includes response.parsed_body["changes"].map { |change| [ change["kind"], change["name"] ] },
+                    [ "out_removed", "hit_list" ]
+    assert_includes response.parsed_body["changes"].map { |change| [ change["kind"], change["name"] ] },
+                    [ "setting_removed", "query" ]
+  end
+
+  test "diff 404s for a block that is not in this project" do
+    define_block("lookup")
+
+    diff("acme/lookup@1", "acme/ghost@1")
+
+    assert_response :not_found
+  end
 end

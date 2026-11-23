@@ -21,6 +21,15 @@ module Api
           }
         end
 
+        # What changes for a step that moves from one version of a block to another (`Modules::PortDiff`).
+        def diff
+          registry = Modules::Registry.new(current_project)
+          manifests = [ params.require(:from), params.require(:to) ].map { |ref| registry.block(ref).manifest || raise(ActiveRecord::RecordNotFound) }
+          render json: Modules::PortDiff.between(*manifests)
+        rescue Modules::Registry::Unknown
+          raise ActiveRecord::RecordNotFound
+        end
+
         # A composite block as ordinary draft steps; nothing is saved. With `workflow_id`, the steps are also checked as a
         # Save would check them.
         def expand
