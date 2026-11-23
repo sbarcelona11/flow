@@ -121,6 +121,13 @@ class FullyWiredUserScenario
     connector = create(:api_connector, scope: @project, created_by: @user)
     create(:api_operation, api_connector: connector, created_by: @user)
     create(:module_definition, scope: @project, created_by: @user)
+    version = PackageVersion.create!(
+      company: @company, namespace: @company.slug, slug: "wired", version: 1, kind: "api", name: "Wired", definition: { "name" => "Wired" },
+      files: {}, package_digest: "a" * 64, published_by: @user, revoked_at: Time.current, revocation_kind: "revoked",
+      revocation_reason: "test", revoked_by: @user
+    )
+    TemplateInstall.create!(project: @project, namespace: @company.slug, slug: "wired", version: 1, commit_sha: "b" * 40, package_digest: "a" * 64,
+                            idempotency_key: "wired", package_version: version, uninstalled_at: Time.current, uninstalled_by: @user)
     flag = FeatureFlag.create!(key: "external_runners", enabled: true, updated_by: @user)
     flag.overrides.create!(company: @company, enabled: false, reason: "asked to wait", created_by: @user)
   end
