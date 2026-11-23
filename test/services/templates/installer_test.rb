@@ -353,6 +353,18 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     assert_match(/Broken image/, error.message)
   end
 
+  test "a template whose recorded version was revoked cannot be installed, whatever its head says" do
+    version = PackageVersion.record_public!(@template.to_package, @template.commit_sha) && @template.current_version
+    version.revoke!(kind: "revoked", reason: "Compromised publisher.", by: nil)
+
+    error = assert_raises(Templates::Planner::NotInstallable) { installer.plan }
+    assert_match(/Compromised publisher/, error.message)
+    assert_raises(Templates::Planner::NotInstallable) do
+      Templates::Installer.new(package_version: version, user: @user, target: { company: @company }, idempotency_key: "pv",
+                               reviewer: web_reviewer).plan
+    end
+  end
+
   test "a required input left blank stops the install, not the plan the install page shows" do
     definition = @template.definition.deep_dup
     definition["inputs"] << { "key" => "staging_url", "label" => "Staging URL", "type" => "string", "required" => true }

@@ -236,6 +236,46 @@ class Templates::CatalogSyncTest < ActiveSupport::TestCase
     assert_no_enqueued_jobs(only: Packages::RevocationSweepJob) { sync }
   end
 
+  def revoke_head!
+    sync
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, reason: Compromised publisher. }").commit!
+    sync
+  end
+
+  def head = CatalogTemplate.find_by_identifier("acme/dev-team-sdlc")
+
+  test "an unreadable revoked.yaml fails the sync and keeps every revocation" do
+    revoke_head!
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc\n  reason: [ broken").commit!
+
+    error = assert_raises(Templates::CatalogSync::UnreadableRevocations) { sync }
+
+    assert_match(/revoked.yaml/, error.message)
+    assert_equal [ "revoked", "Compromised publisher." ], [ versions.sole.revocation_kind, head.revocation_reason ]
+    assert_predicate head, :revoked?
+  end
+
+  test "a revoked.yaml that is not a list of entries fails the sync and keeps every revocation" do
+    revoke_head!
+
+    [ "acme/dev-team-sdlc: { reason: Leaks. }", "- acme/dev-team-sdlc", "just text" ].each do |shape|
+      @repo.put("revoked.yaml", shape).commit!
+      assert_raises(Templates::CatalogSync::UnreadableRevocations, shape) { sync }
+      assert_predicate head, :revoked?, shape
+    end
+    assert_equal "revoked", versions.sole.revocation_kind
+  end
+
+  test "a head whose version was revoked stays revoked when its line leaves revoked.yaml" do
+    revoke_head!
+    @repo.put("revoked.yaml", "[]").commit!
+
+    sync
+
+    assert_predicate head, :revoked?
+    assert_not_includes CatalogTemplate.listed, head
+  end
+
   test "a withdrawal is not swept" do
     sync
     @repo.remove_template("acme/dev-team-sdlc").commit!

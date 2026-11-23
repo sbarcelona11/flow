@@ -141,6 +141,9 @@ module Templates
 
     def check_installable!
       raise NotInstallable, "This template has been withdrawn: #{@source.revocation_reason}" if @source.revoked?
+      if @catalog_template && (version = @catalog_template.current_version)&.revocation_kind == "revoked"
+        raise NotInstallable, "This template has been withdrawn: #{version.revocation_reason}"
+      end
       raise NotInstallable, "This template needs a newer version of Flow" unless @source.installable?
       return unless @expected
 

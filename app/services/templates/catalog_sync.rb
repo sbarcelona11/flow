@@ -22,6 +22,9 @@ module Templates
     DEFAULT_REVOCATION_REASON = "Revoked by the maintainers."
     MAX_REASON_LENGTH = 1000
 
+    # Raised before anything is written: a revocation list that can't be read must not lift the revocations it held.
+    UnreadableRevocations = Class.new(StandardError)
+
     # One `revoked.yaml` entry. `version` nil means every version. A `version` or `kind` that can't be read widens the entry
     # (all versions, `revoked`) rather than letting a revocation fall through.
     Revocation = Struct.new(:version, :kind, :reason) do
@@ -141,11 +144,19 @@ module Templates
       matching.find { |entry| entry.kind == "revoked" } || matching.first
     end
 
+    # A head whose version is revoked stays revoked whatever revoked.yaml says now: a revocation is never lifted.
     def upsert(package, sha, entries)
       entry = applicable(entries, package.version)
       row = CatalogTemplate.find_or_initialize_by(namespace: package.namespace, slug: package.slug)
       row.assign_package(package, commit_sha: sha, synced_at: @now)
-      row.assign_attributes(revoked_at: entry ? (row.revoked_at || @now) : nil, revocation_reason: entry&.reason)
+      version = PackageVersion.public_catalog.find_by(namespace: package.namespace, slug: package.slug, version: package.version)
+      if entry
+        row.assign_attributes(revoked_at: row.revoked_at || @now, revocation_reason: entry.reason)
+      elsif version&.revocation_kind == "revoked"
+        row.assign_attributes(revoked_at: row.revoked_at || version.revoked_at, revocation_reason: version.revocation_reason)
+      else
+        row.assign_attributes(revoked_at: nil, revocation_reason: nil)
+      end
       row.save!
     end
 
@@ -179,19 +190,23 @@ module Templates
       newly_revoked
     end
 
-    # revoked.yaml: a list of { template: namespace/slug, reason: }
+    # revoked.yaml: a list of { template: namespace/slug, reason: }. Anything else stops the sync before it writes.
     def parse_revocations(yaml)
       return {} if yaml.blank?
 
       entries = YAML.safe_load(yaml.force_encoding(Encoding::UTF_8), permitted_classes: [], aliases: false)
-      Array(entries).each_with_object({}) do |entry, acc|
-        next unless entry.is_a?(Hash) && entry["template"].to_s.include?("/")
+      return {} if entries.nil?
+      unless entries.is_a?(Array) && entries.all?(Hash)
+        raise UnreadableRevocations, "#{REVOKED_FILE} is not a list of { template:, reason: } entries; nothing was synced"
+      end
+
+      entries.each_with_object({}) do |entry, acc|
+        next unless entry["template"].to_s.include?("/")
 
         (acc[entry["template"].to_s] ||= []) << Revocation.new(parse_version(entry), parse_kind(entry), parse_reason(entry))
       end
     rescue Psych::Exception => e
-      Rails.logger.error("[Templates::CatalogSync] #{REVOKED_FILE} is unreadable, revocations not applied: #{e.message}")
-      {}
+      raise UnreadableRevocations, "#{REVOKED_FILE} is unreadable (#{e.message}); nothing was synced"
     end
 
     def parse_version(entry)
