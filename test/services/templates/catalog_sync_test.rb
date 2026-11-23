@@ -226,14 +226,15 @@ class Templates::CatalogSyncTest < ActiveSupport::TestCase
     assert_equal "revoked", versions.sole.revocation_kind
   end
 
-  test "versions newly revoked are handed to the revocation sweep, once" do
+  test "revoked versions are handed to the revocation sweep on every sync, so a lost or failed sweep runs again" do
     sync
     @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, reason: Leaks. }").commit!
 
     assert_enqueued_with(job: Packages::RevocationSweepJob, args: [ [ versions.sole.id ] ]) { sync }
 
     @repo.commit!
-    assert_no_enqueued_jobs(only: Packages::RevocationSweepJob) { sync }
+    assert_enqueued_with(job: Packages::RevocationSweepJob, args: [ [ versions.sole.id ] ]) { sync }
+    assert_enqueued_with(job: Packages::RevocationSweepJob, args: [ [ versions.sole.id ] ]) { sync }
   end
 
   def revoke_head!

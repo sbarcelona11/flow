@@ -223,6 +223,22 @@ class WorkflowServiceTest < ActiveSupport::TestCase
                  run.errors.full_messages.to_sentence
   end
 
+  test "start refuses a run on a revoked version even before the sweep ran" do
+    enable_company_feature(:workflow_action_steps, @company)
+    resolve_hosts_publicly!
+    version = record_version(px(1))
+    install_px(version, project: @project, session: UserSession.start!(user: @user))
+    operation = ApiOperation.find_by!(name: "list_items")
+    @step2.update!(kind: "action", kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "read" })
+    version.revoke!(kind: "revoked", reason: "leaks data", by: @user)
+
+    run = WorkflowService.start(workflow: @workflow, project: @project, user: @user, source: :web)
+
+    assert_not run.persisted?
+    assert_equal %(This workflow can't run: "Step 2": its connector Px API was revoked by its publisher: leaks data),
+                 run.errors.full_messages.to_sentence
+  end
+
   test "a revocation check that crashes refuses the run" do
     Packages::RevocationCheck.stubs(:errors).raises(StandardError, "boom")
 

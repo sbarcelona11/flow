@@ -3,16 +3,20 @@
 module Packages
   # Disables what a revoked package version installed (C15): every connector, operation, module and MCP server of every
   # install of it that is not uninstalled, one transaction per install, with a `package.revoked` audit per install.
-  # Enqueued by Templates::CatalogSync and by a private revoke. Safe to run again: stamped rows are skipped, and an
-  # install is audited once.
+  # Enqueued by a private revoke, and for every revoked version by each hourly Templates::CatalogSync, so a lost or
+  # failed sweep runs again. Safe to run again: stamped rows are skipped, and an install is audited once. Runs do not
+  # wait for it: Packages::RevocationCheck reads the version's revocation itself.
   class RevocationSweepJob < ApplicationJob
     queue_as :default
 
     BATCH = 100
+    MAX_IDS = 1_000
     MODELS = [ ApiConnector, ApiOperation, ModuleDefinition, MCPServer ].freeze
 
+    retry_on StandardError, wait: :polynomially_longer, attempts: 5
+
     def perform(package_version_ids)
-      PackageVersion.where(id: Array(package_version_ids).first(1_000), revocation_kind: "revoked").find_each do |version|
+      PackageVersion.where(id: Array(package_version_ids).first(MAX_IDS), revocation_kind: "revoked").find_each do |version|
         installs_of(version).find_each(batch_size: BATCH) { |install| sweep(install, version) }
       end
     end

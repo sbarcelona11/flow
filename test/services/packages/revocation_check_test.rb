@@ -50,8 +50,11 @@ class Packages::RevocationCheckTest < ActiveSupport::TestCase
     @workflow.steps.create!(name: "Instance node", position: 2, kind: "action",
                             kind_config: { "target" => "rest_operation", "api_operation_id" => local.id, "effect" => "read" },
                             composite: { "ref" => "acme/list-items@1", "instance" => SecureRandom.uuid, "node" => "list" })
-    ModuleDefinition.find_by!(template_install: @install).update_columns(enabled: false, package_revoked_at: Time.current)
-    @v1.revoke!(kind: "revoked", reason: "bad block", by: @user)
+    blocks = create(:package_version, revoked_at: Time.current, revocation_kind: "revoked", revocation_reason: "bad block")
+    blocks_install = TemplateInstall.create!(project: @project, namespace: blocks.namespace, slug: blocks.slug, version: blocks.version,
+                                             package_digest: blocks.package_digest, package_version: blocks, installed_by: @user,
+                                             idempotency_key: "blocks")
+    ModuleDefinition.find_by!(template_install: @install).update_columns(template_install_id: blocks_install.id)
 
     errors = Packages::RevocationCheck.errors(@workflow, project: @project)
 
@@ -59,6 +62,19 @@ class Packages::RevocationCheckTest < ActiveSupport::TestCase
                    %("Instance node": its block acme/list-items@1 was revoked by its publisher: bad block) ], errors
     assert_equal "This action's block acme/list-items@1 was revoked by its publisher: bad block",
                  Packages::RevocationCheck.new(@project).refusal(@workflow.steps.first.kind_config)
+  end
+
+  test "a version is refused the moment it is revoked, before any sweep has stamped its rows" do
+    step = rest_step("Listed by block", block: "acme/list-items@1")
+    @v1.revoke!(kind: "revoked", reason: "leaks data", by: @user)
+
+    assert ApiConnector.find_by!(template_install: @install).enabled?, "nothing was swept yet"
+    assert_equal [ %("Listed by block": its connector Px API was revoked by its publisher: leaks data) ],
+                 Packages::RevocationCheck.errors(@workflow, project: @project)
+    assert_equal "This action's connector Px API was revoked by its publisher: leaks data",
+                 Packages::RevocationCheck.new(@project).refusal(step.kind_config)
+    assert_equal "This action's block acme/list-items@1 was revoked by its publisher: leaks data",
+                 Packages::RevocationCheck.new(@project).refusal(step.kind_config.except("api_operation_id", "target"))
   end
 
   test "a withdrawn version is not a revocation" do

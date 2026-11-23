@@ -51,6 +51,15 @@ class Packages::RevocationSweepJobTest < ActiveJob::TestCase
     assert_equal [ true, false ], [ other.reload.enabled, other.package_revoked? ]
   end
 
+  test "a sweep that fails part way is queued again" do
+    @v1.revoke!(kind: "revoked", reason: "leaks data", by: @user)
+    Audit.stubs(:create!).raises(ActiveRecord::StatementInvalid, "connection lost")
+
+    assert_enqueued_with(job: Packages::RevocationSweepJob, args: [ [ @v1.id ] ]) do
+      Packages::RevocationSweepJob.perform_now([ @v1.id ])
+    end
+  end
+
   test "a second sweep changes nothing and writes no second audit" do
     @v1.revoke!(kind: "revoked", reason: "leaks data", by: @user)
     Packages::RevocationSweepJob.perform_now([ @v1.id ])

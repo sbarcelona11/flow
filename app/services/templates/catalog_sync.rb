@@ -54,7 +54,10 @@ module Templates
 
     def call
       sha = @client.head_sha
-      return Result.new(commit_sha: sha, upserted: 0, skipped: [], revoked: 0, unchanged: true) if mirrored?(sha)
+      if mirrored?(sha)
+        sweep_revoked
+        return Result.new(commit_sha: sha, upserted: 0, skipped: [], revoked: 0, unchanged: true)
+      end
 
       tree = Tarball.extract(@client.tarball(sha))
       registry = NamespaceRegistry.parse(tree[NamespaceRegistry::FILE])
@@ -63,7 +66,6 @@ module Templates
       skipped = registry.errors.map { |error| { identifier: NamespaceRegistry::FILE, reason: error } }
       upserted = 0
       revoked = 0
-      newly_revoked = []
 
       CatalogTemplate.transaction do
         sync_namespaces(registry)
@@ -75,13 +77,21 @@ module Templates
           upserted += 1
         end
         revoked = revoke_missing(present: packages.keys, revocations: revocations)
-        newly_revoked = revoke_versions(present: packages.keys, revocations: revocations)
+        revoke_versions(present: packages.keys, revocations: revocations)
       end
-      Packages::RevocationSweepJob.perform_later(newly_revoked) if newly_revoked.any?
+      sweep_revoked
       Result.new(commit_sha: sha, upserted: upserted, skipped: skipped, revoked: revoked, unchanged: false)
     end
 
     private
+
+    # Every revoked version, public or private, on every hourly run: the sweep is idempotent, so one that was lost or
+    # failed runs again within the hour instead of never.
+    def sweep_revoked
+      PackageVersion.where(revocation_kind: "revoked").order(:id).pluck(:id).each_slice(Packages::RevocationSweepJob::MAX_IDS) do |ids|
+        Packages::RevocationSweepJob.perform_later(ids)
+      end
+    end
 
     def mirrored?(sha)
       CatalogTemplate.exists? && CatalogTemplate.listed.where.not(commit_sha: sha).none? &&
@@ -171,23 +181,18 @@ module Templates
       count
     end
 
-    # Applies each entry to the mirrored versions it names, then withdraws what the repository no longer has. Returns the
-    # ids of versions that just became `revoked`, which Packages::RevocationSweepJob acts on.
+    # Applies each entry to the mirrored versions it names, then withdraws what the repository no longer has.
     def revoke_versions(present:, revocations:)
-      newly_revoked = []
       revocations.each do |identifier, entries|
         namespace, slug = identifier.split("/", 2)
         PackageVersion.public_catalog.where(namespace: namespace, slug: slug).find_each do |version|
           entry = applicable(entries, version.version) or next
-          was_revoked = version.revocation_kind == "revoked"
           version.revoke!(kind: entry.kind, reason: entry.reason, by: nil)
-          newly_revoked << version.id if entry.kind == "revoked" && !was_revoked
         end
       end
       PackageVersion.public_catalog.installable.find_each do |version|
         version.revoke!(kind: "withdrawn", reason: REMOVED_REASON, by: nil) unless present.include?(version.identifier)
       end
-      newly_revoked
     end
 
     # revoked.yaml: a list of { template: namespace/slug, reason: }. Anything else stops the sync before it writes.

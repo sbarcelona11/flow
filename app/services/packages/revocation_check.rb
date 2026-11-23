@@ -2,8 +2,10 @@
 
 module Packages
   # Which action targets a revoked package version left behind (C15): an operation whose connector or own row carries
-  # `package_revoked_at`, and a block or composite whose module definition does. Run start, the save-time checks and the
-  # action pipeline ask it, so a step on revoked content is refused with the publisher's reason wherever it is met.
+  # `package_revoked_at` or comes from an install of a revoked version, and a block or composite whose module definition
+  # does. The version is read directly, so a run is refused the moment it is revoked, whether or not the sweep has run.
+  # Run start, the save-time checks and the action pipeline ask it, so a step on revoked content is refused with the
+  # publisher's reason wherever it is met.
   class RevocationCheck
     REASON_MAX = 200
     NO_REASON = "no reason was given"
@@ -25,6 +27,10 @@ module Packages
     end
 
     # The publisher's reason as one plain, bounded line.
+    def self.revoked?(record)
+      record.package_revoked? || record.template_install&.package_version&.revocation_kind == "revoked"
+    end
+
     def self.reason_of(record)
       text = record&.template_install&.package_version&.revocation_reason
       text.present? ? Authoring::ToolText.line(text, max: REASON_MAX) : NO_REASON
@@ -42,7 +48,7 @@ module Packages
     def reason(kind_config)
       config = kind_config.to_h.stringify_keys
       if (operation = revoked_operation(config))
-        revoked = operation.api_connector.package_revoked? ? operation.api_connector : operation
+        revoked = self.class.revoked?(operation.api_connector) ? operation.api_connector : operation
         noun = revoked.is_a?(ApiConnector) ? "connector #{line(revoked.name)}" : "operation #{line(operation.name)} on #{line(operation.api_connector.name)}"
         return "its #{noun} was revoked by its publisher: #{self.class.reason_of(revoked)}"
       end
@@ -84,19 +90,27 @@ module Packages
 
       found = ApiOperation.joins(:api_connector)
                           .where(id: ids, api_connectors: { scope_type: "Project", scope_id: @project.id })
-                          .where("api_operations.package_revoked_at IS NOT NULL OR api_connectors.package_revoked_at IS NOT NULL")
+                          .where("api_operations.package_revoked_at IS NOT NULL OR api_connectors.package_revoked_at IS NOT NULL " \
+                                 "OR api_operations.template_install_id IN (:revoked) OR api_connectors.template_install_id IN (:revoked)",
+                                 revoked: revoked_installs)
                           .includes(template_install: :package_version, api_connector: { template_install: :package_version })
                           .index_by(&:id)
       ids.each { |id| @operations[id] = found[id] }
+    end
+
+    def revoked_installs
+      TemplateInstall.where(project_id: @project.id).joins(:package_version)
+                     .where(package_versions: { revocation_kind: "revoked" }).select(:id)
     end
 
     def revoked_modules
       @modules ||= if @project.nil?
         {}
       else
-        ModuleDefinition.for_project(@project).where.not(package_revoked_at: nil)
-                        .includes(template_install: :package_version)
-                        .index_by { |definition| "#{definition.namespace}/#{definition.slug}@#{definition.version}" }
+        scope = ModuleDefinition.for_project(@project)
+        scope.where.not(package_revoked_at: nil).or(scope.where(template_install_id: revoked_installs))
+             .includes(template_install: :package_version)
+             .index_by { |definition| "#{definition.namespace}/#{definition.slug}@#{definition.version}" }
       end
     end
   end

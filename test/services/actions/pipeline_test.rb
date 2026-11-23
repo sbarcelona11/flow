@@ -466,6 +466,21 @@ module Actions
       assert_equal 0, ActionCall.count
     end
 
+    test "a pending action fails before sending as soon as its version is revoked, before the sweep runs" do
+      resolve_hosts_publicly!
+      stub = stub_request(:any, /api\.example\.com/)
+      operation = paid_operation(nil)
+      operation.api_connector.update_columns(template_install_id: revoked_install("leaks data").id)
+      run = step_run
+
+      result = start(run, rest_config(operation))
+
+      assert_equal({ "mode" => "done", "outcome" => "failed" }, result)
+      assert_failed(run, "action_target_missing", "This action's connector billing was revoked by its publisher: leaks data")
+      assert_not_requested stub
+      assert operation.api_connector.reload.enabled?, "the sweep has not run"
+    end
+
     test "an action through a revoked block fails even when its connector was not revoked, and so does a later retry" do
       resolve_hosts_publicly!
       stub = stub_request(:any, /api\.example\.com/)
