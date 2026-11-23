@@ -18,12 +18,16 @@ module PersonalTools
       param :template, type: :string, description: "Template identifier, namespace/slug (see search_template_catalog).",
                        required: true
       param :source, type: :string, enum: %w[public company],
-                     description: "Where to look. Omitted: the public catalog first, then your company's own."
+                     description: "Where to look. Omitted: whichever has it; a name in both is refused until you choose."
       param :version, type: :integer, description: "A company package's version. Omitted: the newest installable one."
     end
 
     def execute
       template = CatalogTemplate.find_by_identifier(params[:template]) unless params[:source] == "company"
+      if template && params[:source].blank? && company_versions.installable.exists?
+        return error("#{params[:template]} is in both the public catalog and your company's catalog; " \
+                     "say which one with source \"public\" or \"company\".")
+      end
       return success(Templates::Presenter.detail(template)) if template
 
       version = company_version unless params[:source] == "public"
@@ -35,11 +39,13 @@ module PersonalTools
     private
 
     # Inside the companies this token reaches only: another company's package is simply not found.
-    def company_version
+    def company_versions
       namespace, slug = params[:template].to_s.split("/", 2)
-      return if slug.blank?
+      slug.blank? ? PackageVersion.none : PackageVersion.where(company_id: catalog_company_ids, namespace: namespace, slug: slug)
+    end
 
-      scope = PackageVersion.where(company_id: catalog_company_ids, namespace: namespace, slug: slug).includes(:company, :published_by)
+    def company_version
+      scope = company_versions.includes(:company, :published_by)
       return scope.find_by(version: params[:version]) if params[:version].present?
 
       scope.installable.order(version: :desc).first

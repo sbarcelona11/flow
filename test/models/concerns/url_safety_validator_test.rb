@@ -106,6 +106,11 @@ class UrlSafetyValidatorTest < ActiveSupport::TestCase
     assert UrlSafetyValidator.private_or_loopback?("fe80::1")
   end
 
+  test "private_or_loopback? recognises the deprecated IPv6 site-local range" do
+    assert UrlSafetyValidator.private_or_loopback?("fec0::1")
+    assert UrlSafetyValidator.private_or_loopback?("feff:ffff::1")
+  end
+
   test "private_or_loopback? accepts a public IPv6" do
     refute UrlSafetyValidator.private_or_loopback?("2606:4700:4700::1111")
   end

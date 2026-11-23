@@ -59,6 +59,20 @@ class PersonalMCPCompanyPackagesTest < ActionDispatch::IntegrationTest
     assert_not_includes body.to_json, @secret.package_digest
   end
 
+  test "a public template with the same name as the company's package is ambiguous until the source is named" do
+    CatalogTemplate.new.assign_package(Templates::Package.new(definition: {
+      "format_version" => 1, "namespace" => @company.slug, "slug" => "billing", "version" => 7, "name" => "Shadow",
+      "agents" => [ { "key" => "a", "name" => "a", "title" => "A", "persona" => "p" } ]
+    }), commit_sha: SecureRandom.hex(20)).save!
+
+    body = call_tool("get_template", { template: "#{@company.slug}/billing" })
+    assert_match(/both the public catalog and your company's catalog.*source/, body.to_json)
+    assert_not_includes body.to_json, "Shadow"
+
+    assert_equal "company", payload(call_tool("get_template", { template: "#{@company.slug}/billing", source: "company" }))["trust"]
+    assert_equal "Shadow", payload(call_tool("get_template", { template: "#{@company.slug}/billing", source: "public" }))["name"]
+  end
+
   test "a company without the feature has no private catalog over MCP" do
     FeatureFlag.find_by!(key: "workflow_action_steps").overrides.where(company: @company).destroy_all
     Current.feature_snapshot = nil

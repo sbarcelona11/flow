@@ -315,8 +315,12 @@ module Authoring
       end
 
       # Not part of the digest: the reviewed manifest stays the same bytes, and the binding is what its name meant when approved.
+      # A package block was bound by id at install, to the connector the person saw; a name taken since must not move it.
       def bind_connection(record)
-        record.bind_connection if record.is_a?(ModuleDefinition)
+        return unless record.is_a?(ModuleDefinition)
+        return if record.template_install_id && record.bound_connection_id
+
+        record.bind_connection
       end
 
       def describe(record) = "#{record.class.name} #{record.id}"

@@ -38,7 +38,7 @@ class Web::Company::CompanyPackagesController < Web::Company::ApplicationControl
 
   def take_out(kind, reason)
     version = company_versions.find_by!(slug: params[:slug], version: params[:version])
-    raise Pundit::NotAuthorizedError unless policy_for_versions.manage?(version)
+    raise Pundit::NotAuthorizedError unless manageable?(version)
     return back_to(version, alert: "Say why you are revoking it. The reason is shown to everyone who installed it.") if reason.blank?
 
     version.revoke!(kind: kind, reason: reason, by: current_user)
@@ -68,12 +68,16 @@ class Web::Company::CompanyPackagesController < Web::Company::ApplicationControl
 
   def policy_for_versions = Web::Company::CompanyPackagesPolicy.new(policy_context, :company_packages)
 
+  # Withdrawing or revoking reaches every project that installed the version, so like publishing it needs the person's
+  # own session: an operator impersonating them is refused.
+  def manageable?(version) = current_user_session&.impersonator_id.blank? && policy_for_versions.manage?(version)
+
   def install_path(version)
     new_company_template_install_path(namespace: version.namespace, slug: version.slug, version: version.version, source: "company")
   end
 
   def version_props(version)
-    manageable = policy_for_versions.manage?(version)
+    manageable = manageable?(version)
     {
       version: version.version, ref: version.ref, digest: version.package_digest, kind: version.kind,
       published_at: version.created_at.iso8601, published_by: version.published_by&.name,

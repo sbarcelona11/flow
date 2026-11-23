@@ -54,13 +54,23 @@ module Packages
     def host_syntax_errors(host)
       return [] if host.blank?
       return [ "cannot point to internal services" ] if UrlSafetyValidator::BLOCKED_HOSTS.include?(host)
-      return [ "must be a DNS name, not an IP address" ] if UrlSafetyValidator.ip_or_nil(host) || host.start_with?("[")
+      return [ "must be a DNS name, not an IP address" ] if UrlSafetyValidator.ip_or_nil(host) || host.start_with?("[") || numeric_host?(host)
       return [ "cannot point to internal services" ] if host == "localhost" || LOCAL_SUFFIXES.any? { |suffix| host.end_with?(suffix) }
 
       labels = host.split(".", -1)
       valid = labels.size >= 2 && labels.all? { |label| label.match?(HOST_LABEL) } && labels.last.match?(/[a-z]/) &&
               !labels.last.match?(/\A\h+\z/) && host.length <= 253
       valid ? [] : [ "must be a public DNS name" ]
+    end
+
+    # The forms libc's resolver reads as an IPv4 address that IPAddr does not: hex, octal and short dotted ones
+    # ("0xa9.0xfe.0xa9.0xfe", "169.254.43518"). Read without any lookup.
+    def numeric_host?(host)
+      return true if host.split(".").all? { |label| label.match?(/\A(?:0x\h*|\d+)\z/i) }
+
+      Addrinfo.getaddrinfo(host, nil, nil, nil, nil, Socket::AI_NUMERICHOST).any?
+    rescue SocketError
+      false
     end
 
     # `strict` is for packages: a key the connector's auth type does not read

@@ -191,4 +191,11 @@ class Packages::PublisherTest < ActiveSupport::TestCase
     assert_match(/a company package can't bring an MCP server/, message)
     assert_empty PackageVersion.for_company(@company)
   end
+
+  test "a company whose slug is a public publisher's namespace can't publish under it" do
+    CatalogNamespace.create!(name: @company.slug, display_name: "Someone else", verified: true, owners: [], synced_at: Time.current)
+
+    assert_match(/is also a public publisher's namespace/, refusal)
+    assert_empty PackageVersion.for_company(@company)
+  end
 end

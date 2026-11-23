@@ -114,6 +114,17 @@ class PackageVersionTest < ActiveSupport::TestCase
     assert_equal [ "revoked", "leaks" ], [ version.reload.revocation_kind, version.revocation_reason ]
   end
 
+  test "a second withdrawal keeps the first reason and who withdrew it" do
+    version = create(:package_version)
+    first = create(:user)
+    version.revoke!(kind: "withdrawn", reason: "superseded", by: first)
+
+    again = PackageVersion.find(version.id).revoke!(kind: "withdrawn", reason: "again", by: create(:user))
+
+    assert_not again.saved_changes?, "a repeat writes nothing, so it is not audited twice"
+    assert_equal [ "superseded", first.id ], [ version.reload.revocation_reason, version.revoked_by_id ]
+  end
+
   test "trust is company for a private version, verified for a verified namespace and community otherwise" do
     verified = CatalogNamespace.new(name: "acme", verified: true)
     unverified = CatalogNamespace.new(name: "acme", verified: false)

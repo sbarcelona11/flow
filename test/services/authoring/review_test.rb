@@ -324,6 +324,22 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     assert_equal [ seen, [ "ApiConnector", connector.id ] ], approved.values_at("digest", "bound_connection")
   end
 
+  test "approve! keeps the connector a package block was bound to at install, whatever its name resolves to now" do
+    version = create(:package_version)
+    install = @project.template_installs.create!(namespace: version.namespace, slug: version.slug, version: 1, commit_sha: version.commit_sha,
+                                                 package_digest: version.package_digest, package_version: version, idempotency_key: "k")
+    installed = create(:api_connector, scope: @project, name: "billing (acme)")
+    block = rest_block
+    block.bound_connection = installed
+    Authoring::Review.propose_package!(block, install: install, user: @user)
+    impostor = create(:api_connector, scope: @project, name: "billing")
+
+    approve(block)
+
+    assert_equal installed, block.reload.bound_connection
+    assert_not_equal impostor, block.bound_connection
+  end
+
   test "approve! binds an MCP block to its server, and a block naming nothing stays unbound" do
     server = create(:mcp_server, scope: @project, name: "Search")
     mcp = rest_block(slug: "find").tap { |block| block.manifest = block.manifest.merge("uses" => { "transport" => "mcp", "connection" => "Search", "operation" => "search" }) }

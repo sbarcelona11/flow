@@ -78,11 +78,12 @@ class PackageVersion < ApplicationRecord
     publisher&.verified ? "verified" : "community"
   end
 
-  # A withdrawal can harden into a revocation, never the other way round, and the first time stays the revoked time.
+  # A withdrawal can harden into a revocation, never the other way round, and the first time stays the revoked time. A
+  # repeat keeps the first reason and who gave it.
   def revoke!(kind:, reason:, by:)
     raise ArgumentError, "kind must be one of #{REVOCATION_KINDS.join(', ')}" unless REVOCATION_KINDS.include?(kind)
     raise ArgumentError, "a reason is required" if reason.to_s.strip.empty?
-    return self if revocation_kind == "revoked"
+    return self if revocation_kind == "revoked" || revocation_kind == kind
 
     update!(revoked_at: revoked_at || Time.current, revocation_kind: kind, revocation_reason: reason, revoked_by: by)
     self

@@ -21,6 +21,14 @@ class Packages::ConnectorRulesTest < ActiveSupport::TestCase
     end
   end
 
+  test "a host libc would read as an IPv4 address in hex, octal or decimal labels is refused without resolving it" do
+    [ "https://0xa9.0xfe.0xa9.0xfe", "https://169.254.169.0xfe", "https://0251.0376.0251.0376", "https://169.254.43518",
+      "https://0XA9.0xFE.0xa9.0xfe", "https://0xa9fea9fe" ].each do |url|
+      assert_includes Rules.base_url_errors(url), "must be a DNS name, not an IP address", url
+    end
+    assert_empty Rules.base_url_errors("https://0xdeadbeef.example.com")
+  end
+
   test "the DNS mode adds the resolver's verdict to the static rules" do
     UrlSafetyValidator.stubs(:errors_for).with("https://api.example.com", require_https: true).returns([ "cannot point to private or internal network addresses" ])
 

@@ -39,6 +39,10 @@ module Packages
       number = version_number!
 
       company = @project.company
+      if CatalogNamespace.exists?(name: company.slug) || PackageVersion.public_catalog.exists?(namespace: company.slug)
+        refuse!("#{company.slug} is also a public publisher's namespace, so a package of yours would read as theirs. " \
+                "Ask an administrator to change the company's slug before publishing.")
+      end
       PackageVersion.transaction do
         company.lock!
         newest = PackageVersion.for_company(company).where(slug: @slug).maximum(:version)

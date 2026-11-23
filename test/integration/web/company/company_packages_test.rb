@@ -247,4 +247,16 @@ class Web::Company::CompanyPackagesTest < ActionDispatch::IntegrationTest
     get new_company_template_install_path(namespace: @company.slug, slug: "billing", version: 1, source: "company", project_id: @project.id)
     assert_inertia_props { |props| JSON.parse(props.to_json)["error"].to_s.include?("withdrawn: Bad") }
   end
+
+  test "an impersonated session can't withdraw or revoke a version" do
+    row = published
+    sign_in_as(@user)
+    UserSession.where(user: @user).update_all(impersonator_id: create(:user, :super_admin).id)
+
+    post withdraw_version_company_company_package_path("billing", 1), params: { reason: "Superseded" }
+    post revoke_version_company_company_package_path("billing", 1), params: { reason: "Bad" }
+
+    assert_nil row.reload.revoked_at
+    assert_no_enqueued_jobs only: Packages::RevocationSweepJob
+  end
 end
