@@ -1,0 +1,37 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "create-text-post",
+  "version": 1,
+  "label": "Publish a LinkedIn text post",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "post": "aixle/record@1"
+    }
+  },
+  "effect": "send",
+  "config": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "LinkedIn",
+    "operation": "create_text_post"
+  }
+}

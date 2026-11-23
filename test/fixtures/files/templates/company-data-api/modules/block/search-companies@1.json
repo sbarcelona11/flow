@@ -1,0 +1,43 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "search-companies",
+  "version": 1,
+  "label": "Search companies",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "companies": "list<aixle-examples/company@1>"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "object",
+        "properties": {
+          "industry": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Company data",
+    "operation": "search_companies"
+  }
+}

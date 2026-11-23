@@ -1,0 +1,54 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "create-invoice",
+  "version": 1,
+  "label": "Create an invoice",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "invoice": "aixle/record@1"
+    }
+  },
+  "effect": "irreversible",
+  "config": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "customer": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "description": {
+                  "type": "string"
+                },
+                "hours": {
+                  "type": "number"
+                },
+                "amount_cents": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Invoicing",
+    "operation": "create_invoice"
+  }
+}

@@ -1,0 +1,53 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "company-data-api"
+version: 1
+name: "Company data API"
+summary: "Search companies by industry, country and size."
+categories:
+  - "integrations"
+authors:
+  - github: "aixle-examples"
+requires:
+  secrets:
+    - name: "COMPANY_DATA_KEY"
+      description: "Company data API key."
+      prompt_at_install: true
+api_connectors:
+  - key: "company_data"
+    name: "Company data"
+    description: "A company data provider."
+    base_url: "https://api.example.com/company-data/v1"
+    auth_type: "bearer"
+    auth_config:
+      config_item_name: "COMPANY_DATA_KEY"
+    operations:
+      - name: "search_companies"
+        http_method: "GET"
+        path: "/companies"
+        summary: "Search companies."
+        effect: "read"
+        input_schema:
+          type: "object"
+          properties:
+            query:
+              type: "object"
+              properties:
+                industry:
+                  type: "string"
+                country:
+                  type: "string"
+                size:
+                  type: "string"
+                limit:
+                  type: "integer"
+        cost_cents: 5
+modules:
+  - kind: "type"
+    ref: "aixle-examples/company@1"
+    path: "modules/type/company@1.json"
+    sha256: "aae40d4200fdab4e7b922aaa24a7d1076d50b2637f15b497a477681842c372f0"
+  - kind: "block"
+    ref: "aixle-examples/search-companies@1"
+    path: "modules/block/search-companies@1.json"
+    sha256: "e06447e93825cb24ec3f6535720109dcc4791e05910a0af166398dc462a87371"

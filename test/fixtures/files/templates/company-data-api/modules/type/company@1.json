@@ -1,0 +1,28 @@
+{
+  "kind": "type",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "company",
+  "version": 1,
+  "label": "Company",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "domain": {
+        "type": "string"
+      },
+      "country": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

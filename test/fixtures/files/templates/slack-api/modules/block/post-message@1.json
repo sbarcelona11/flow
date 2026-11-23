@@ -1,0 +1,37 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "post-message",
+  "version": 1,
+  "label": "Post a Slack message",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "message": "aixle/record@1"
+    }
+  },
+  "effect": "send",
+  "config": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Slack",
+    "operation": "chat_post_message"
+  }
+}

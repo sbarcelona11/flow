@@ -1,0 +1,55 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "invoicing-api"
+version: 1
+name: "Invoicing API"
+summary: "Create an invoice in an invoicing system."
+categories:
+  - "integrations"
+authors:
+  - github: "aixle-examples"
+requires:
+  secrets:
+    - name: "INVOICING_TOKEN"
+      description: "Invoicing API token."
+      prompt_at_install: true
+api_connectors:
+  - key: "invoicing"
+    name: "Invoicing"
+    description: "An invoicing system. An invoice can't be taken back once it is created."
+    base_url: "https://api.example.com/invoicing/v1"
+    auth_type: "bearer"
+    auth_config:
+      config_item_name: "INVOICING_TOKEN"
+    operations:
+      - name: "create_invoice"
+        http_method: "POST"
+        path: "/invoices"
+        summary: "Create an invoice."
+        effect: "irreversible"
+        input_schema:
+          type: "object"
+          properties:
+            body:
+              type: "object"
+              properties:
+                customer:
+                  type: "string"
+                idempotency_key:
+                  type: "string"
+                lines:
+                  type: "array"
+                  items:
+                    type: "object"
+                    properties:
+                      description:
+                        type: "string"
+                      hours:
+                        type: "number"
+                      amount_cents:
+                        type: "integer"
+modules:
+  - kind: "block"
+    ref: "aixle-examples/create-invoice@1"
+    path: "modules/block/create-invoice@1.json"
+    sha256: "2681bb506386e1703978083d386931097d252d323bb0e4fde74e0b1882b05d90"

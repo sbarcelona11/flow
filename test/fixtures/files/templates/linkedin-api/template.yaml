@@ -1,0 +1,44 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "linkedin-api"
+version: 1
+name: "LinkedIn API"
+summary: "Publish a text post to a LinkedIn page."
+categories:
+  - "integrations"
+authors:
+  - github: "aixle-examples"
+requires:
+  secrets:
+    - name: "LINKEDIN_TOKEN"
+      description: "LinkedIn token with Community Management access."
+      prompt_at_install: true
+api_connectors:
+  - key: "linkedin"
+    name: "LinkedIn"
+    description: "The LinkedIn posts API."
+    base_url: "https://api.example.com/linkedin/v2"
+    auth_type: "bearer"
+    auth_config:
+      config_item_name: "LINKEDIN_TOKEN"
+    operations:
+      - name: "create_text_post"
+        http_method: "POST"
+        path: "/posts"
+        summary: "Publish a text post."
+        effect: "send"
+        input_schema:
+          type: "object"
+          properties:
+            body:
+              type: "object"
+              properties:
+                author:
+                  type: "string"
+                text:
+                  type: "string"
+modules:
+  - kind: "block"
+    ref: "aixle-examples/create-text-post@1"
+    path: "modules/block/create-text-post@1.json"
+    sha256: "f4f6d7ac9cab731b0addb777843b3e848216fc2d406dc72cb08ab30cbb9c1c45"

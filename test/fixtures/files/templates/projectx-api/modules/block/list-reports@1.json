@@ -1,0 +1,37 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "list-reports",
+  "version": 1,
+  "label": "List ProjectX reports",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "reports": "list<aixle-examples/projectx-report@1>"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "ProjectX",
+    "operation": "list_reports"
+  }
+}

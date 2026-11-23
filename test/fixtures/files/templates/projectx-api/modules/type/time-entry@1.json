@@ -1,0 +1,28 @@
+{
+  "kind": "type",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "time-entry",
+  "version": 1,
+  "label": "Time entry",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "hours": {
+        "type": "number"
+      },
+      "rate_cents": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

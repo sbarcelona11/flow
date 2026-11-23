@@ -1,0 +1,44 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "slack-api"
+version: 1
+name: "Slack API"
+summary: "Post a message to a Slack channel."
+categories:
+  - "integrations"
+authors:
+  - github: "aixle-examples"
+requires:
+  secrets:
+    - name: "SLACK_BOT_TOKEN"
+      description: "Slack bot token with chat:write."
+      prompt_at_install: true
+api_connectors:
+  - key: "slack"
+    name: "Slack"
+    description: "The Slack Web API."
+    base_url: "https://api.example.com/slack/api"
+    auth_type: "bearer"
+    auth_config:
+      config_item_name: "SLACK_BOT_TOKEN"
+    operations:
+      - name: "chat_post_message"
+        http_method: "POST"
+        path: "/chat.postMessage"
+        summary: "Post a message to a channel."
+        effect: "send"
+        input_schema:
+          type: "object"
+          properties:
+            body:
+              type: "object"
+              properties:
+                channel:
+                  type: "string"
+                text:
+                  type: "string"
+modules:
+  - kind: "block"
+    ref: "aixle-examples/post-message@1"
+    path: "modules/block/post-message@1.json"
+    sha256: "3eee08fa6d04a8f129936435e5b8d59a7271cfbe40b859edf949cdb3c3218419"

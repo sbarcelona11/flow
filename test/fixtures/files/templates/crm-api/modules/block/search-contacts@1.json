@@ -1,0 +1,37 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "search-contacts",
+  "version": 1,
+  "label": "Search CRM contacts",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "contacts": "list<aixle-examples/crm-contact@1>"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "CRM",
+    "operation": "search_contacts"
+  }
+}

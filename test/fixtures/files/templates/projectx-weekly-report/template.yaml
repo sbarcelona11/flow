@@ -1,0 +1,79 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "projectx-weekly-report"
+version: 1
+name: "ProjectX weekly report"
+summary: "Every Monday: fetch the ProjectX reports, summarise them, ask for approval and post to Slack."
+categories:
+  - "workflows"
+authors:
+  - github: "aixle-examples"
+requires:
+  packages:
+    - ref: "aixle-examples/projectx-api@1"
+      digest: "085ca3570b2ce1ea3a4e1c238c2029cf5b779ebb5bd8937573b35b71c95bdab9"
+    - ref: "aixle-examples/slack-api@1"
+      digest: "fcf5f1450579ed4d8d3da93c6f172d58d8c0b0a25fedae276c73569bbffcf3fb"
+agents:
+  - key: "reporter"
+    name: "reporter"
+    title: "Reporter"
+    persona: "Writes short, factual status summaries."
+workflows:
+  - key: "weekly_report"
+    name: "ProjectX weekly report"
+    description: "Reports from ProjectX, summarised, approved and posted to Slack."
+    steps:
+      - key: "fetch"
+        name: "Fetch reports"
+        kind: "action"
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/projectx-api"
+          api_connector: "projectx"
+          api_operation: "list_reports"
+          block: "aixle-examples/list-reports@1"
+          effect: "read"
+          output_name: "reports.json"
+          arguments:
+            query:
+              limit: 50
+      - key: "summarise"
+        name: "Summarise"
+        agent: "reporter"
+        instructions: "Summarise {{output:fetch:reports.json}} for the team in five bullet points."
+        depends_on:
+          - "fetch"
+        output_asset_specs:
+          - name: "summary.md"
+      - key: "approve"
+        name: "Approve the post"
+        kind: "approval"
+        depends_on:
+          - "summarise"
+        kind_config:
+          timeout_seconds: 86400
+          on_timeout: "fail"
+      - key: "post"
+        name: "Post to Slack"
+        kind: "action"
+        depends_on:
+          - "approve"
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/slack-api"
+          api_connector: "slack"
+          api_operation: "chat_post_message"
+          block: "aixle-examples/post-message@1"
+          effect: "send"
+          output_name: "message.json"
+          arguments:
+            body:
+              channel: "#weekly-report"
+              text: "{{output:summarise:summary.md}}"
+triggers:
+  - kind: "schedule"
+    workflow: "weekly_report"
+    cron: "0 8 * * 1"
+    timezone: "UTC"
+    trigger_mode: "auto"

@@ -1,0 +1,95 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "monthly-invoicing"
+version: 1
+name: "Monthly invoicing"
+summary: "Fetch last month's ProjectX hours, compute invoice lines with a packaged script, flag anomalies, ask for approval and create the invoice."
+categories:
+  - "workflows"
+authors:
+  - github: "aixle-examples"
+requires:
+  packages:
+    - ref: "aixle-examples/projectx-api@1"
+      digest: "085ca3570b2ce1ea3a4e1c238c2029cf5b779ebb5bd8937573b35b71c95bdab9"
+    - ref: "aixle-examples/invoicing-api@1"
+      digest: "456814ceaac7fb05ce2187381205930d856323644a3e2894d2cec11642c0bfc9"
+agents:
+  - key: "biller"
+    name: "biller"
+    title: "Billing assistant"
+    persona: "Computes invoice lines exactly as the skill says and flags anything unusual."
+skills:
+  - key: "invoice_lines"
+    path: "skills/invoice-lines/SKILL.md"
+workflows:
+  - key: "monthly_invoicing"
+    name: "Monthly invoicing"
+    description: "ProjectX hours to one approved invoice."
+    base:
+      skills:
+        - "invoice_lines"
+    steps:
+      - key: "hours"
+        name: "Fetch time entries"
+        kind: "action"
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/projectx-api"
+          api_connector: "projectx"
+          api_operation: "list_time_entries"
+          block: "aixle-examples/list-time-entries@1"
+          effect: "read"
+          output_name: "entries.json"
+          arguments:
+            query:
+              from: "2026-01-01"
+              to: "2026-01-31"
+      - key: "lines"
+        name: "Compute the invoice lines"
+        agent: "biller"
+        instructions: "Run the invoice_lines script on {{output:hours:entries.json}} and write its output to lines.json."
+        depends_on:
+          - "hours"
+        output_asset_specs:
+          - name: "lines.json"
+      - key: "anomalies"
+        name: "Flag anomalies"
+        agent: "biller"
+        instructions: "Read {{output:lines:lines.json}} and write anything unusual (no hours, a rate far from the others) to anomalies.md."
+        depends_on:
+          - "lines"
+        output_asset_specs:
+          - name: "anomalies.md"
+      - key: "approve"
+        name: "Approve the invoice"
+        kind: "approval"
+        depends_on:
+          - "anomalies"
+        kind_config:
+          timeout_seconds: 86400
+          on_timeout: "fail"
+      - key: "invoice"
+        name: "Create the invoice"
+        kind: "action"
+        depends_on:
+          - "approve"
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/invoicing-api"
+          api_connector: "invoicing"
+          api_operation: "create_invoice"
+          block: "aixle-examples/create-invoice@1"
+          effect: "irreversible"
+          output_name: "invoice.json"
+          arguments:
+            body:
+              customer: "ACME"
+              idempotency_key: "monthly-2026-01"
+              lines: "{{output:lines:lines.json}}"
+triggers:
+  - kind: "schedule"
+    workflow: "monthly_invoicing"
+    cron: "0 7 1 * *"
+    timezone: "UTC"
+    trigger_mode: "auto"

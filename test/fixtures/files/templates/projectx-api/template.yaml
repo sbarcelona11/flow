@@ -1,0 +1,73 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "projectx-api"
+version: 1
+name: "ProjectX API"
+summary: "Reports and time entries from the ProjectX project tool."
+categories:
+  - "integrations"
+authors:
+  - github: "aixle-examples"
+requires:
+  secrets:
+    - name: "PROJECTX_TOKEN"
+      description: "ProjectX API token."
+      prompt_at_install: true
+api_connectors:
+  - key: "projectx"
+    name: "ProjectX"
+    description: "The ProjectX project and time tracking API."
+    base_url: "https://api.example.com/projectx/v1"
+    auth_type: "bearer"
+    auth_config:
+      config_item_name: "PROJECTX_TOKEN"
+    operations:
+      - name: "list_reports"
+        http_method: "GET"
+        path: "/reports"
+        summary: "List reports."
+        effect: "read"
+        input_schema:
+          type: "object"
+          properties:
+            query:
+              type: "object"
+              properties:
+                since:
+                  type: "string"
+                limit:
+                  type: "integer"
+      - name: "list_time_entries"
+        http_method: "GET"
+        path: "/time-entries"
+        summary: "List time entries with their rates."
+        effect: "read"
+        input_schema:
+          type: "object"
+          properties:
+            query:
+              type: "object"
+              properties:
+                from:
+                  type: "string"
+                to:
+                  type: "string"
+                project:
+                  type: "string"
+modules:
+  - kind: "type"
+    ref: "aixle-examples/projectx-report@1"
+    path: "modules/type/projectx-report@1.json"
+    sha256: "86ad33ba56e16a931bf13da5c00b2391e55d0011dc731648481489771e0ff358"
+  - kind: "type"
+    ref: "aixle-examples/time-entry@1"
+    path: "modules/type/time-entry@1.json"
+    sha256: "d9dc4e1410e4bf46ecd698ff18a2ab44e02354a7d747a6c6d3730ad7abae6391"
+  - kind: "block"
+    ref: "aixle-examples/list-reports@1"
+    path: "modules/block/list-reports@1.json"
+    sha256: "57ce1317937beb52d2ce1b8cf3af0c3399ad4ad6b1be840e1a99edeb7eb7bb80"
+  - kind: "block"
+    ref: "aixle-examples/list-time-entries@1"
+    path: "modules/block/list-time-entries@1.json"
+    sha256: "22b46916a374afd5c246761d0abcb78ae097fd7eb7dc9f8706734b157569d1eb"

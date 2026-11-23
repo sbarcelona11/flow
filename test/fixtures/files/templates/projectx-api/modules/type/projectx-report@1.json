@@ -1,0 +1,25 @@
+{
+  "kind": "type",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "projectx-report",
+  "version": 1,
+  "label": "ProjectX report",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

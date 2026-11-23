@@ -1,0 +1,111 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "lead-search"
+version: 1
+name: "Lead search"
+summary: "Find companies that match an ICP, score them, drop the ones already in the CRM, draft outreach and create the approved contact."
+categories:
+  - "workflows"
+authors:
+  - github: "aixle-examples"
+requires:
+  packages:
+    - ref: "aixle-examples/company-data-api@1"
+      digest: "8bd1c80eae6e7b310440d49c9e14f81c6382599d43a54d862168573066cc4029"
+    - ref: "aixle-examples/crm-api@1"
+      digest: "9636d0c9b02003928239e44ee7fa04a00c4e01dba913e57712037605dbe10ec4"
+agents:
+  - key: "scorer"
+    name: "scorer"
+    title: "Lead scorer"
+    persona: "Scores companies against an ideal customer profile."
+  - key: "drafter"
+    name: "drafter"
+    title: "Outreach writer"
+    persona: "Writes short, specific first messages."
+workflows:
+  - key: "lead_search"
+    name: "Lead search"
+    description: "From an ICP to an approved CRM contact."
+    steps:
+      - key: "companies"
+        name: "Find companies"
+        kind: "action"
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/company-data-api"
+          api_connector: "company_data"
+          api_operation: "search_companies"
+          block: "aixle-examples/search-companies@1"
+          effect: "read"
+          output_name: "companies.json"
+          arguments:
+            query:
+              industry: "software"
+              country: "DE"
+              size: "50-200"
+              limit: 20
+      - key: "score"
+        name: "Score the companies"
+        agent: "scorer"
+        instructions: "Score each company in {{output:companies:companies.json}} from 1 to 5 against the ICP and keep the best one."
+        depends_on:
+          - "companies"
+        output_asset_specs:
+          - name: "best.json"
+      - key: "known"
+        name: "Look the best company up in the CRM"
+        kind: "action"
+        depends_on:
+          - "score"
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/crm-api"
+          api_connector: "crm"
+          api_operation: "search_contacts"
+          block: "aixle-examples/search-contacts@1"
+          effect: "read"
+          output_name: "contacts.json"
+          arguments:
+            query:
+              domain: "example.com"
+      - key: "draft"
+        name: "Draft the outreach"
+        agent: "drafter"
+        instructions: "If {{output:known:contacts.json}} already lists the company in {{output:score:best.json}}, write NONE in contact.md. Otherwise draft a first message there, and the contact's name and email in name.txt and email.txt."
+        depends_on:
+          - "known"
+        output_asset_specs:
+          - name: "contact.md"
+      - key: "approve"
+        name: "Approve the contact"
+        kind: "approval"
+        depends_on:
+          - "draft"
+        kind_config:
+          timeout_seconds: 86400
+          on_timeout: "fail"
+      - key: "create"
+        name: "Create the CRM contact"
+        kind: "action"
+        depends_on:
+          - "approve"
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/crm-api"
+          api_connector: "crm"
+          api_operation: "create_contact"
+          block: "aixle-examples/create-contact@1"
+          effect: "write"
+          output_name: "contact.json"
+          arguments:
+            body:
+              name: "{{output:draft:contact.md}}"
+              email: "lead@example.com"
+              note: "{{output:draft:contact.md}}"
+triggers:
+  - kind: "schedule"
+    workflow: "lead_search"
+    cron: "0 9 * * 2"
+    timezone: "UTC"
+    trigger_mode: "auto"

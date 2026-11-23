@@ -1,0 +1,25 @@
+{
+  "kind": "type",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "crm-contact",
+  "version": 1,
+  "label": "CRM contact",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "email": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

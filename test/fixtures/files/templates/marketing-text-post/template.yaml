@@ -1,0 +1,70 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "marketing-text-post"
+version: 1
+name: "Marketing text post"
+summary: "From a brief to an approved LinkedIn text post, published after a wait."
+categories:
+  - "workflows"
+authors:
+  - github: "aixle-examples"
+requires:
+  packages:
+    - ref: "aixle-examples/linkedin-api@1"
+      digest: "797e26c2c835acbc86bc42b5218739bdd5b3c00ddd5d01398338b11d5fbdf86f"
+agents:
+  - key: "copywriter"
+    name: "copywriter"
+    title: "Copywriter"
+    persona: "Writes plain, specific marketing copy."
+workflows:
+  - key: "text_post"
+    name: "Marketing text post"
+    description: "Brief, copy, approval, wait, LinkedIn text post."
+    steps:
+      - key: "copy"
+        name: "Write the copy"
+        agent: "copywriter"
+        instructions: "Write a LinkedIn post of at most 120 words from the brief the person gave when starting this run."
+        depends_on: []
+        output_asset_specs:
+          - name: "post.md"
+      - key: "approve"
+        name: "Approve the post"
+        kind: "approval"
+        depends_on:
+          - "copy"
+        kind_config:
+          timeout_seconds: 86400
+          on_timeout: "fail"
+      - key: "wait"
+        name: "Wait until the publishing time"
+        kind: "wait"
+        depends_on:
+          - "approve"
+        kind_config:
+          delay_seconds: 3600
+      - key: "publish"
+        name: "Publish on LinkedIn"
+        kind: "action"
+        depends_on:
+          - "approve"
+          - "wait"
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/linkedin-api"
+          api_connector: "linkedin"
+          api_operation: "create_text_post"
+          block: "aixle-examples/create-text-post@1"
+          effect: "send"
+          output_name: "post.json"
+          arguments:
+            body:
+              author: "urn:li:organization:0"
+              text: "{{output:copy:post.md}}"
+triggers:
+  - kind: "schedule"
+    workflow: "text_post"
+    cron: "0 10 * * 3"
+    timezone: "UTC"
+    trigger_mode: "manual"

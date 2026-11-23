@@ -1,0 +1,69 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "crm-api"
+version: 1
+name: "CRM API"
+summary: "Search and create contacts in a CRM."
+categories:
+  - "integrations"
+authors:
+  - github: "aixle-examples"
+requires:
+  secrets:
+    - name: "CRM_TOKEN"
+      description: "CRM API token."
+      prompt_at_install: true
+api_connectors:
+  - key: "crm"
+    name: "CRM"
+    description: "A CRM with contacts."
+    base_url: "https://api.example.com/crm/v2"
+    auth_type: "bearer"
+    auth_config:
+      config_item_name: "CRM_TOKEN"
+    operations:
+      - name: "search_contacts"
+        http_method: "GET"
+        path: "/contacts"
+        summary: "Search contacts by email or domain."
+        effect: "read"
+        input_schema:
+          type: "object"
+          properties:
+            query:
+              type: "object"
+              properties:
+                email:
+                  type: "string"
+                domain:
+                  type: "string"
+      - name: "create_contact"
+        http_method: "POST"
+        path: "/contacts"
+        summary: "Create a contact."
+        effect: "write"
+        input_schema:
+          type: "object"
+          properties:
+            body:
+              type: "object"
+              properties:
+                name:
+                  type: "string"
+                email:
+                  type: "string"
+                note:
+                  type: "string"
+modules:
+  - kind: "type"
+    ref: "aixle-examples/crm-contact@1"
+    path: "modules/type/crm-contact@1.json"
+    sha256: "63656b668ac9cdb2703ccdab6463efded4cd47b89cf776a7b0b29398ef208229"
+  - kind: "block"
+    ref: "aixle-examples/search-contacts@1"
+    path: "modules/block/search-contacts@1.json"
+    sha256: "1746e685819cfa7c5e0ca525fa9ee509ce89bcc2161149c759c01a0e17061b61"
+  - kind: "block"
+    ref: "aixle-examples/create-contact@1"
+    path: "modules/block/create-contact@1.json"
+    sha256: "933a9486bef9e7297f1df3fd4031c21632507a0a589532e869ac1db7754ab57c"

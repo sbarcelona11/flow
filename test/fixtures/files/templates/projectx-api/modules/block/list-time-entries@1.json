@@ -1,0 +1,40 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "list-time-entries",
+  "version": 1,
+  "label": "List ProjectX time entries",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "entries": "list<aixle-examples/time-entry@1>"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "ProjectX",
+    "operation": "list_time_entries"
+  }
+}
