@@ -1,15 +1,15 @@
 # frozen_string_literal: true
 
 module Packages
-  # Disables what a revoked package version installed (C15): every connector, operation and module of every install of
-  # it that is not uninstalled, one transaction per install, with a `package.revoked` audit per install. Enqueued by
-  # Templates::CatalogSync and by a private revoke. Safe to run again: stamped rows are skipped, and an install is
-  # audited once.
+  # Disables what a revoked package version installed (C15): every connector, operation, module and MCP server of every
+  # install of it that is not uninstalled, one transaction per install, with a `package.revoked` audit per install.
+  # Enqueued by Templates::CatalogSync and by a private revoke. Safe to run again: stamped rows are skipped, and an
+  # install is audited once.
   class RevocationSweepJob < ApplicationJob
     queue_as :default
 
     BATCH = 100
-    MODELS = [ ApiConnector, ApiOperation, ModuleDefinition ].freeze
+    MODELS = [ ApiConnector, ApiOperation, ModuleDefinition, MCPServer ].freeze
 
     def perform(package_version_ids)
       PackageVersion.where(id: Array(package_version_ids).first(1_000), revocation_kind: "revoked").find_each do |version|

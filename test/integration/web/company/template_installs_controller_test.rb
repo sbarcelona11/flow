@@ -33,7 +33,7 @@ class Web::Company::TemplateInstallsControllerTest < ActionDispatch::Integration
     end
   end
 
-  test "installing creates the project and goes to its setup checklist" do
+  test "Install and enable creates the project, approves its servers as the person, and goes to its setup checklist" do
     sign_in_as(@user)
     plan = Templates::Installer.new(catalog_template: @template, user: @user, target: { company: @company },
                                     idempotency_key: "x").plan
@@ -41,7 +41,7 @@ class Web::Company::TemplateInstallsControllerTest < ActionDispatch::Integration
     assert_difference -> { @company.projects.count }, 1 do
       post company_template_installs_path, params: {
         namespace: "acme", slug: "dev-team-sdlc", version: 3, idempotency_key: "page-1", digest: plan.digest,
-        inputs: { review_language: "German" }, secrets: { SENTRY_TOKEN: "tok-1" }
+        inputs: { review_language: "German" }, secrets: { SENTRY_TOKEN: "tok-1" }, enable_now: true
       }
     end
 
@@ -52,6 +52,46 @@ class Web::Company::TemplateInstallsControllerTest < ActionDispatch::Integration
       assert_equal [ "web", @user.id, true ], [ server.origin, server.reviewed_by_id, server.enabled ]
     end
     assert_equal 2, project.mcp_servers.count
+  end
+
+  test "Install for review leaves every MCP server the template brings waiting for review" do
+    sign_in_as(@user)
+    plan = Templates::Installer.new(catalog_template: @template, user: @user, target: { company: @company },
+                                    idempotency_key: "x").plan
+
+    post company_template_installs_path, params: {
+      namespace: "acme", slug: "dev-team-sdlc", version: 3, idempotency_key: "page-2", digest: plan.digest,
+      inputs: { review_language: "German" }
+    }
+
+    project = @company.projects.order(:id).last
+    assert_equal 2, project.mcp_servers.count
+    project.mcp_servers.each do |server|
+      assert_equal [ "package", false, nil ], [ server.origin, server.enabled, server.reviewed_at ]
+    end
+    assert_not_requested :any, /.*/
+  end
+
+  test "Install and enable without the confirmed digest installs nothing" do
+    sign_in_as(@user)
+
+    assert_no_difference -> { Project.count } do
+      post company_template_installs_path, params: { namespace: "acme", slug: "dev-team-sdlc", version: 3, idempotency_key: "p",
+                                                     inputs: { review_language: "German" }, enable_now: true }
+    end
+    assert_response :conflict
+  end
+
+  test "the install page shows where each MCP server points and which Config Item goes there" do
+    sign_in_as(@user)
+
+    get new_company_template_install_path(namespace: "acme", slug: "dev-team-sdlc", version: 3)
+
+    assert_inertia_props do |props|
+      sentry = props[:plan][:servers].find { |server| server["name"] == "Sentry" }
+      sentry == { "key" => "sentry", "name" => "Sentry", "transport" => "http", "destination" => "https://mcp.sentry.dev",
+                  "configItems" => [ { "name" => "SENTRY_ORG", "goesTo" => "https://mcp.sentry.dev" } ] }
+    end
   end
 
   test "a required setting with no default still gets the plan, and installing without it sends the user back" do

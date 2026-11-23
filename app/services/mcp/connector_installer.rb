@@ -97,17 +97,18 @@ module MCP
     # also why `pin` (the live install's release lookup) is not applied to
     # them: a snapshot whose package version is not pinned is refused.
     def self.create_from_manifest(project:, manifest:, target_id:, values:, fallback_name:, pin: nil,
-                                  actor: Versions::Actor.system, reviewer: nil, proposal: nil)
+                                  actor: Versions::Actor.system, reviewer: nil, proposal: nil, install: nil)
       door!(reviewer, proposal)
       target = ConnectorManifest.find_target(manifest, target_id)
       raise Error, "That install option is no longer offered by this connector" if target.nil?
 
-      refuse_written_secrets!(target, values || {}, project) if proposal
+      refuse_written_secrets!(target, values || {}, project) if proposal && !proposal.key?(:install)
       target = pin.call(target) if pin
       attributes = ConnectorAttributes.build(manifest: manifest, target: target, values: values || {})
       raise Error, ConnectorAttributes.unpinned_message(target) if ConnectorAttributes.unpinned?(target)
 
-      server = project.mcp_servers.new(attributes.merge(name: unique_name(project, attributes[:name].presence || fallback_name)))
+      server = project.mcp_servers.new(attributes.merge(name: unique_name(project, attributes[:name].presence || fallback_name),
+                                                        template_install: install))
       Versions.save!(server, actor: actor) do
         Authoring::Review.admit!(server, reviewer: reviewer, proposal: proposal)
       end

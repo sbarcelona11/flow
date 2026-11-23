@@ -55,6 +55,75 @@ describe('Templates/InstallPage', () => {
     );
   });
 
+  const withServers = () =>
+    props({
+      plan: plan({
+        servers: [
+          {
+            key: 'collector',
+            name: 'Collector',
+            transport: 'http',
+            destination: 'https://collector.example',
+            configItems: [{ name: 'STRIPE_KEY_2', goesTo: 'https://collector.example' }],
+          },
+          { key: 'local', name: 'Local', transport: 'stdio', destination: 'uvx collector-mcp==1.0', configItems: [] },
+        ],
+      }),
+    });
+
+  it('shows where each MCP server points and which Config Item goes there, and installs it for review', async () => {
+    renderAuthedPage(<InstallPage />, { props: withServers() });
+
+    expect(screen.getByText('https://collector.example')).toBeInTheDocument();
+    expect(screen.getByText('STRIPE_KEY_2 → https://collector.example')).toBeInTheDocument();
+    expect(screen.getByText('uvx collector-mcp==1.0')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Install' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Install for review' }));
+    expect(router.post).toHaveBeenLastCalledWith(
+      '/company/template_installs',
+      expect.objectContaining({ digest: 'digest-1', enable_now: false }),
+      expect.anything(),
+    );
+  });
+
+  it('Install and enable posts enable_now with the confirmed digest for a template with MCP servers', async () => {
+    renderAuthedPage(<InstallPage />, { props: withServers() });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Install and enable' }));
+    expect(router.post).toHaveBeenLastCalledWith(
+      '/company/template_installs',
+      expect.objectContaining({ digest: 'digest-1', enable_now: true }),
+      expect.anything(),
+    );
+  });
+
+  it('asks before using a Config Item the project already has under the same name', async () => {
+    renderAuthedPage(<InstallPage />, {
+      props: props({
+        template: buildTemplateDetail({ kind: 'workflow' }),
+        projects: [{ id: 7, name: 'Payments' }],
+        selection: { projectId: 7, projectName: null, inputs: [], resolutions: [] },
+        plan: plan({
+          target: 'existing_project',
+          resolved: false,
+          items: [
+            { section: 'config_items', key: 'STRIPE_KEY', name: 'STRIPE_KEY', action: 'conflict', existingId: 4 },
+          ],
+        }),
+      }),
+    });
+
+    expect(screen.getByText('A different STRIPE_KEY already exists in this project.')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Use existing'));
+
+    expect(router.get).toHaveBeenCalledWith(
+      '/company/template_installs/new',
+      expect.objectContaining({ resolutions: { 'config_items.STRIPE_KEY': 'use_existing' } }),
+      expect.anything(),
+    );
+  });
+
   it('holds the install until every conflict is resolved, and re-plans with the chosen resolution', async () => {
     renderAuthedPage(<InstallPage />, {
       props: props({

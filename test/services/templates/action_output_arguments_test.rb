@@ -29,9 +29,13 @@ class Templates::ActionOutputArgumentsTest < ActiveSupport::TestCase
 
   def install(definition, target: { project: @project })
     with_feature(:workflow_action_steps, true, company: @company) do
-      Templates::Installer.new(catalog_template: catalog_template(Templates::Package.new(definition: definition)),
-                               user: @user, target: target, idempotency_key: SecureRandom.hex(4),
-                               reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))).apply
+      template = catalog_template(Templates::Package.new(definition: definition))
+      build = lambda do |digest|
+        Templates::Installer.new(catalog_template: template, user: @user, target: target, idempotency_key: SecureRandom.hex(4),
+                                 reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user)),
+                                 enable_servers: true, confirmed_digest: digest)
+      end
+      build.call(build.call(nil).plan.digest).apply
     end
   end
 

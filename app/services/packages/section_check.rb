@@ -26,6 +26,7 @@ module Packages
       check_connectors
       check_modules
       check_credentials
+      check_company_servers unless @public_catalog
       @errors
     end
 
@@ -55,6 +56,17 @@ module Packages
       ].filter_map do |count, limit, label, offset|
         max = LIMITS.fetch(limit) + offset.to_i
         "a package can have at most #{max} #{label} (this one has #{count})" if count > max
+      end
+    end
+
+    # A company package is published by any project writer and installed by members of other projects, with no
+    # maintainer in between. An MCP server it brought would send that project's Config Items wherever its publisher
+    # chose, so only the platform's own servers may come with one.
+    def check_company_servers
+      @package.section("mcp_servers").each do |entry|
+        next if entry["internal"]
+
+        @errors << "mcp_servers.#{entry['key']}: a company package can't bring an MCP server; only built-in ones (internal) are allowed"
       end
     end
 

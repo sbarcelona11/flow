@@ -37,7 +37,7 @@ module Templates
     Plan = Struct.new(:catalog_template, :package, :target_kind, :company, :project, :project_name, :inputs,
                       :items, :board_action, :column_map, :warnings, :checklist, :platform_tools,
                       :internal_servers, :root_version, :packages, :reused, :permissions, :secret_bindings, :name_map,
-                      :errors, keyword_init: true) do
+                      :errors, :servers, keyword_init: true) do
       def conflicts = items.select { |item| item.action == "conflict" }
       def resolved? = conflicts.empty? && errors.empty?
       def item(section, key, package: nil) = items.find { |i| i.section == section && i.key == key && i.package == package }
@@ -124,7 +124,7 @@ module Templates
         company: company, project: project, project_name: new_project_name(company),
         inputs: resolve_inputs!(package), items: [], warnings: [], checklist: [], column_map: {},
         platform_tools: resolve_platform_tools!(package), internal_servers: resolve_internal_servers!(package),
-        packages: [], reused: {}, secret_bindings: {}, name_map: {}, errors: []
+        packages: [], reused: {}, secret_bindings: {}, name_map: {}, errors: [], servers: []
       )
       plan_packages(plan)
       plan_resources(plan)
@@ -234,10 +234,74 @@ module Templates
       plan.package.config_item_names.each do |name|
         next if plan.secret_bindings.key?(name)
 
-        existing = plan.project && ConfigItem.for_project(plan.project).find_by(name: name)
-        plan.items << Item.new(section: "config_items", key: name, name: name,
-                               action: existing ? "reuse" : "create", existing_id: existing&.id)
+        plan.items << plan_config_item(plan, name)
       end
+      plan.servers = plan.package.section("mcp_servers").reject { |entry| entry["internal"] }.map { |entry| server_view(plan, entry) }
+    end
+
+    # A server header, a tool or a step that names a Config Item reads whatever the project holds under that name, so a
+    # same-named item is never adopted silently (C10): the person picks it ("use_existing") or a fresh name ("copy"). A
+    # variable already holding the very value the package sets is the same item.
+    def plan_config_item(plan, name)
+      base = { section: "config_items", key: name, name: name }
+      existing = plan.project && ConfigItem.for_project(plan.project).find_by(name: name)
+      return Item.new(**base, action: "create") unless existing
+
+      variable = plan.package.variables.find { |entry| entry["name"] == name }
+      if variable && existing.item_type.to_s == "variable" && existing.value.to_s == substitute(plan, variable["value"]).to_s
+        return Item.new(**base, action: "reuse", existing_id: existing.id)
+      end
+
+      case @resolutions["config_items.#{name}"]
+      when "use_existing" then Item.new(**base, action: "reuse", existing_id: existing.id)
+      when "copy" then Item.new(**base, action: "copy", existing_id: existing.id, install_name: free_config_item_name(plan, name))
+      else Item.new(**base, action: "conflict", existing_id: existing.id)
+      end
+    end
+
+    def free_config_item_name(plan, name)
+      taken = ConfigItem.for_project(plan.project).pluck(:name).to_set
+      plan.items.each { |item| taken << item.install_name if item.section == "config_items" && item.install_name }
+      plan.secret_bindings.each_value { |binding| taken << binding.install_name }
+      free_item_name(name, taken)
+    end
+
+    # Where a server sends what it sends, as the person approves it: the origin it calls, or the command line it
+    # launches, and each Config Item (by the name it is installed under) that goes there.
+    def server_view(plan, entry)
+      attributes = server_attributes(plan, entry)
+      destination = if attributes[:transport].to_s == "stdio"
+        [ attributes[:command], *Array(attributes[:args]) ].compact.map(&:to_s).join(" ")
+      else
+        MCPServer.origin_of(attributes[:url])
+      end
+      names = [ attributes[:url], *Array(attributes[:args]), *attributes[:headers].to_h.values, *attributes[:env].to_h.values ]
+              .flat_map { |text| text.to_s.scan(MCPServer::CONFIG_ITEM_REFERENCE).flatten }.uniq
+      { key: entry["key"], name: resource_name(plan.package, "mcp_servers", entry), transport: attributes[:transport].to_s,
+        destination: destination,
+        config_items: names.map { |name| { name: config_item_install_name(plan, name), goes_to: destination } } }
+    end
+
+    def server_attributes(plan, entry)
+      if (custom = entry["custom"])
+        return { transport: custom["transport"], url: substitute(plan, custom["url"]), command: custom["command"],
+                 args: Array(custom["args"]).map { |arg| substitute(plan, arg) },
+                 headers: custom["headers"].to_h.transform_values { |v| substitute(plan, v) },
+                 env: custom["env"].to_h.transform_values { |v| substitute(plan, v) } }
+      end
+
+      connector = entry["connector"]
+      manifest = connector_manifest(plan.package, entry)
+      target = MCP::ConnectorManifest.find_target(manifest, connector["target"]) or return { transport: "", url: nil }
+      MCP::ConnectorAttributes.build(manifest: manifest, target: target,
+                                     values: connector["values"].to_h.transform_values { |v| substitute(plan, v) })
+    rescue MCP::ConnectorAttributes::UnsupportedTargetError
+      { transport: "", url: nil }
+    end
+
+    def config_item_install_name(plan, name)
+      item = plan.item("config_items", name)
+      item&.action == "copy" ? item.install_name : name
     end
 
     def plan_item(plan, section, entry)
@@ -348,7 +412,10 @@ module Templates
         next if plan.secret_bindings.key?(secret["name"])
         next if plan.item("config_items", secret["name"])&.action == "reuse" || @provided_secrets.include?(secret["name"])
 
-        plan.checklist << { kind: "secret", ref: "secret:#{secret['name']}", detail: secret.slice("name", "description") }
+        name = config_item_install_name(plan, secret["name"])
+        detail = secret.slice("name", "description").merge("name" => name)
+        detail["package_name"] = secret["name"] if name != secret["name"]
+        plan.checklist << { kind: "secret", ref: "secret:#{name}", detail: detail }
       end
       plan.secret_bindings.each_value do |binding|
         next unless binding.kind == "unbound"

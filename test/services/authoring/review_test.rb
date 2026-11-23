@@ -520,6 +520,17 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     assert_raises(Authoring::Review::WrongProject) do
       Authoring::Review.propose_package!(build(:api_connector, scope: @project), install: elsewhere, user: @user)
     end
-    assert_raises(ArgumentError) { Authoring::Review.propose_package!(build(:mcp_server, scope: @project), install: elsewhere, user: @user) }
+    assert_raises(Authoring::Review::WrongProject) do
+      Authoring::Review.propose_package!(build(:mcp_server, scope: @project), install: elsewhere, user: @user)
+    end
+    assert_raises(ArgumentError) { Authoring::Review.propose_package!(build(:agent, scope: @project), install: elsewhere, user: @user) }
+  end
+
+  test "an MCP server a template install brings waits for review, tied to the install, even without a recorded version" do
+    legacy = @project.template_installs.create!(namespace: "acme", slug: "x", version: 1, commit_sha: "abc", package_digest: "d", idempotency_key: "k")
+
+    server = Authoring::Review.propose_package!(build(:mcp_server, scope: @project), install: legacy, user: @user)
+
+    assert_equal [ "package", false, false, legacy.id ], [ server.origin, server.enabled, server.reviewed?, server.template_install_id ]
   end
 end

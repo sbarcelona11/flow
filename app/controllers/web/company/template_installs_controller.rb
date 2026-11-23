@@ -4,9 +4,10 @@
 # inputs, resolve conflicts, then install. `new` renders the plan; `create`
 # re-plans and installs only if the plan is still the one the user confirmed.
 #
-# A package's connectors, operations and blocks arrive waiting for review. "Install and enable" (`enable_now`) approves
-# exactly the rows this install created, in the install's own transaction, as the person whose live session confirmed the
-# plan digest; that digest covers the permissions summary, the connector names and every secret binding (C10, C11).
+# A package's connectors, operations, blocks and MCP servers arrive waiting for review. "Install and enable" (`enable_now`)
+# approves exactly the rows this install created, in the install's own transaction, as the person whose live session
+# confirmed the plan digest; that digest covers the permissions summary, the connector names and every secret binding
+# (C10, C11).
 class Web::Company::TemplateInstallsController < Web::Company::ApplicationController
   skip_before_action :require_auth
   prepend_before_action :require_auth_remembering_template
@@ -35,7 +36,7 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
     enable_now = ActiveModel::Type::Boolean.new.cast(params[:enable_now]) == true
     installer = build_installer(template, idempotency_key: params.require(:idempotency_key),
                                           secrets: params[:secrets], confirmed_digest: params[:digest], reviewer: reviewer,
-                                          secret_bindings: secret_bindings_param(planning: false))
+                                          secret_bindings: secret_bindings_param(planning: false), enable_servers: enable_now)
     if enable_now && params[:digest].blank?
       return render_plan_changed(template, "Review what this package may do, then press Install and enable again.")
     end
@@ -74,10 +75,10 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
   end
 
   def installed_notice(template, result, enable_now)
-    return "#{template.name} is installed. Finish the setup below." unless Array(result.created_records).any?
+    return "#{template.name} is installed. Finish the setup below." unless Array(result.created_records).any? || Array(result.server_ids).any?
     return "#{template.name} is installed and enabled. Finish the setup below." if enable_now
 
-    "#{template.name} is installed. Its connectors and blocks wait for your review below."
+    "#{template.name} is installed. What it brings waits for your review below."
   end
 
   # 409 with the plan as it is now, so the person reviews it again; nothing was written.
@@ -128,12 +129,12 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
     CatalogTemplate.find_by!(namespace: params[:namespace], slug: params[:slug])
   end
 
-  def build_installer(template, idempotency_key:, secrets: nil, confirmed_digest: nil, reviewer: nil, secret_bindings: {})
+  def build_installer(template, idempotency_key:, secrets: nil, confirmed_digest: nil, reviewer: nil, secret_bindings: {}, enable_servers: false)
     Templates::Installer.new(
       **template_source(template), user: current_user, target: target(template), idempotency_key: idempotency_key,
       inputs: hash_param(:inputs), secrets: hash_param(:secrets, secrets), resolutions: hash_param(:resolutions),
       expected: { version: params[:version].presence }.compact, confirmed_digest: confirmed_digest.presence,
-      actor: version_actor, reviewer: reviewer, secret_bindings: secret_bindings
+      actor: version_actor, reviewer: reviewer, secret_bindings: secret_bindings, enable_servers: enable_servers
     )
   end
 

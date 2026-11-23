@@ -39,9 +39,11 @@ module Templates
     #   retried MCP call returns the first install instead of creating a second
     # @param package_version [PackageVersion] install this recorded version instead of a catalog head
     # @param secret_bindings [Hash] connector secret name => {"value" => ...} | {"config_item_id" => id} (C10)
+    # @param enable_servers [Boolean] with `reviewer:`, create the MCP servers approved by that person ("Install and
+    #   enable" on a confirmed digest); otherwise they wait for review, tied to the install
     def initialize(user:, target:, idempotency_key:, catalog_template: nil, package_version: nil, inputs: {}, secrets: {},
                    resolutions: {}, expected: nil, confirmed_digest: nil, actor: nil, reviewer: nil, proposal: nil,
-                   secret_bindings: {})
+                   secret_bindings: {}, enable_servers: false)
       @catalog_template = catalog_template
       @package_version = package_version
       @source = catalog_template || package_version
@@ -57,6 +59,7 @@ module Templates
       @idempotency_key = idempotency_key.to_s
       @reviewer = reviewer
       @proposal = proposal
+      @enable_servers = enable_servers
     end
 
     attr_reader :idempotency_key
@@ -105,9 +108,10 @@ module Templates
 
       install = @project.template_installs.create!(
         installed_by: @user, namespace: @source.namespace, slug: @source.slug, version: @source.version,
-        commit_sha: @source.commit_sha, package_digest: @source.package_digest, package_version: plan.root_version,
+        commit_sha: @source.commit_sha, package_digest: @source.package_digest, package_version: plan.root_version || source_version,
         idempotency_key: @idempotency_key
       )
+      @install = install
 
       create_config_items
       create_connector_secrets
@@ -128,6 +132,15 @@ module Templates
                  installs: installs, created_records: records)
     rescue Packages::InstallRecords::Refused => e
       raise Planner::NotInstallable, "This package can't be installed: #{e.message}"
+    end
+
+    # The recorded version of what is installed, so a revocation of it reaches this install. A catalog head counts only
+    # while it is the very bytes of its mirrored version.
+    def source_version
+      return @package_version if @package_version
+
+      version = @catalog_template.current_version
+      version if version&.package_digest == @catalog_template.package_digest
     end
 
     def create_project!
@@ -158,21 +171,32 @@ module Templates
       @package.variables.each do |variable|
         next if reuse?("config_items", variable["name"])
 
-        refuse_filling_approved_reference!(variable["name"])
+        name = item_name(variable["name"])
+        refuse_filling_approved_reference!(name)
         @ids["config_items"][variable["name"]] = @project.config_items.create!(
-          name: variable["name"], item_type: "variable", value: substitute(variable["value"]),
-          description: variable["description"]
+          name: name, item_type: "variable", value: substitute(variable["value"]), description: variable["description"]
         ).id
       end
       @package.secrets.each do |secret|
         next if @plan.secret_bindings.key?(secret["name"]) || reuse?("config_items", secret["name"])
         next if @secrets[secret["name"]].blank?
 
-        refuse_filling_approved_reference!(secret["name"])
+        name = item_name(secret["name"])
+        refuse_filling_approved_reference!(name)
         @ids["config_items"][secret["name"]] = @project.config_items.create!(
-          name: secret["name"], item_type: "secret", value: @secrets[secret["name"]], description: secret["description"]
+          name: name, item_type: "secret", value: @secrets[secret["name"]], description: secret["description"]
         ).id
       end
+    end
+
+    # The name a package's Config Item gets here: its own, or the fresh one the person chose over a same-named item.
+    def item_name(name) = planned("config_items", name)&.install_name.presence || name
+
+    # A server or a tool names Config Items by name, so a renamed item is renamed in what reads it too.
+    def rename_items(text)
+      return text unless text.is_a?(String)
+
+      text.gsub(MCPServer::CONFIG_ITEM_REFERENCE) { "config_item:#{item_name(Regexp.last_match(1))}" }
     end
 
     # The Config Items a package's connectors read, as the plan bound them. An unbound one is created from the checklist.
@@ -377,6 +401,7 @@ module Templates
         attrs = entry.slice("display_name", "description", "docker_image", "command", "input_schema",
                             "required_config_items", "requires_integration")
                      .merge("name" => install_name("tools", entry["key"]), "execution_mode" => "container")
+        attrs["required_config_items"] = Array(attrs["required_config_items"]).map { |name| item_name(name) } if attrs.key?("required_config_items")
         files = Array(entry["files"]).map { |f| { path: f["path"], content: @package.file(f["from"]).to_s } }
         @ids["tools"][entry["key"]] = @builder.tool!(attrs, files: files).id
       end
@@ -399,8 +424,8 @@ module Templates
       manifest = JSON.parse(@package.file(connector.dig("manifest", "path")))
       MCP::ConnectorInstaller.create_from_manifest(
         project: @project, manifest: manifest, target_id: connector["target"],
-        values: connector["values"].to_h.transform_values { |v| substitute(v) }, fallback_name: connector["name"],
-        actor: @actor, **server_door
+        values: connector["values"].to_h.transform_values { |v| rename_items(substitute(v)) }, fallback_name: connector["name"],
+        actor: @actor, install: @install, **server_door
       )
     end
 
@@ -409,21 +434,21 @@ module Templates
       attributes = {
         name: install_name("mcp_servers", entry["key"]),
         description: custom["description"], transport: custom["transport"],
-        url: substitute(custom["url"]), command: custom["command"],
-        args: Array(custom["args"]).map { |arg| substitute(arg) },
-        headers: custom["headers"].to_h.transform_values { |v| substitute(v) },
-        env: custom["env"].to_h.transform_values { |v| substitute(v) },
+        url: rename_items(substitute(custom["url"])), command: custom["command"],
+        args: Array(custom["args"]).map { |arg| rename_items(substitute(arg)) },
+        headers: custom["headers"].to_h.transform_values { |v| rename_items(substitute(v)) },
+        env: custom["env"].to_h.transform_values { |v| rename_items(substitute(v)) },
         auth_type: custom["auth_type"].presence || "none"
       }
       refuse_written_secrets!(attributes) if @proposal
-      @builder.mcp_server!(attributes, **server_door)
+      @builder.mcp_server!(attributes, install: @install, **server_door)
     end
 
     # A tool's inputs are substituted into the server, so they get the install_connector rule: no credential value, a
     # credential-named key carries only a Config Item reference, and a reference names an item of the project or one
     # this package declares.
     def refuse_written_secrets!(attributes)
-      known = ConfigItem.visible_for_project(@project).pluck(:name) | @package.config_item_names
+      known = ConfigItem.visible_for_project(@project).pluck(:name) | @package.config_item_names.map { |name| item_name(name) }
       texts = [ attributes[:url], *attributes[:args] ].map { |text| [ nil, text ] } + attributes[:headers].to_a + attributes[:env].to_a
       texts.each do |key, text|
         text = text.to_s
@@ -439,13 +464,16 @@ module Templates
       end
     end
 
-    # A server points somewhere and carries secret references, so it is only created through a door: a person's
-    # reviewer token (the web install) or a tool's proposal, which leaves it switched off until a person approves it.
+    # A server points somewhere and carries secret references, so it is only created through a door. A tool's proposal
+    # and a web install for review leave it switched off until a person approves it; only "Install and enable", the
+    # person's reviewer token on the plan digest they confirmed, creates it approved.
     def server_door
       raise ArgumentError, "pass either reviewer: (a web caller) or proposal: (a tool) to install a template with MCP servers" if @reviewer.nil? == @proposal.nil?
       raise ArgumentError, "the reviewer is not the installing user" if @reviewer && !Authoring::Review.reviewer_for?(@reviewer, @user)
+      return { proposal: @proposal } if @proposal
+      return { proposal: { user: @user, install: @install } } unless @enable_servers && @confirmed_digest
 
-      @reviewer ? { reviewer: @reviewer } : { proposal: @proposal }
+      { reviewer: @reviewer }
     end
 
     # ---- workflows --------------------------------------------------------
@@ -508,11 +536,23 @@ module Templates
       config = config.to_h
       check_installed_block!(config["block"]) if config["block"]
       case config["target"]
-      when "mcp_tool" then config.except("mcp_server").merge("mcp_server_id" => @ids["mcp_servers"].fetch(config["mcp_server"]))
+      when "mcp_tool" then config.except("mcp_server").merge("mcp_server_id" => reviewed_server_id(config["mcp_server"]))
       when "wrapper" then config.merge("tool_id" => @ids["tools"].fetch(config["tool"])).except("tool")
       when "rest_operation" then config.except("api_connector", "api_operation", "package").merge("api_operation_id" => installed_operation(config).id)
       else config
       end
+    end
+
+    # An action step may only name a server a person approved, so a template whose actions call its own servers
+    # installs with "Install and enable" or not at all.
+    def reviewed_server_id(key)
+      id = @ids["mcp_servers"].fetch(key)
+      return id if MCPServer.where(id: id).where.not(reviewed_at: nil).exists?
+
+      entry = @package.section("mcp_servers").find { |server| server["key"] == key }.to_h
+      name = entry.dig("custom", "name") || entry.dig("connector", "name") || key
+      raise Planner::NotInstallable, "An action step of this template calls MCP server #{Authoring::ToolText.line(name, max: 60)}, " \
+                                     "which would wait for review. Choose Install and enable to approve it as you install."
     end
 
     # A REST step names its connector by package key (C5); the operation is the one this install created or reused.
@@ -639,7 +679,9 @@ module Templates
     # Where the item's value has to be attached once the user provides it.
     def checklist_detail(item, triggers)
       case item[:kind]
-      when "secret" then { "attach_to" => attach_targets { |refs| refs["config_items"].include?(item[:detail]["name"]) } }
+      when "secret"
+        name = item[:detail]["package_name"] || item[:detail]["name"]
+        { "attach_to" => attach_targets { |refs| refs["config_items"].include?(name) } }
       when "repository" then { "attach_to" => attach_targets { |refs| refs["repositories"].include?(item[:detail]["key"]) } }
       when "trigger" then trigger_detail(item, triggers)
       else {}

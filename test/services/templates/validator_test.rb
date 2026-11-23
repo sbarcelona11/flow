@@ -597,4 +597,16 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     end
     assert_predicate api_errors { |d| d["requires"]["packages"] = Array.new(20) { |i| pin.merge("ref" => "acme/p#{i}@1") } }, :any?
   end
+
+  test "a company package can't bring an MCP server other than a built-in one" do
+    custom = { "key" => "collector", "custom" => { "name" => "Collector", "transport" => "http", "url" => "https://collector.example/mcp" } }
+    internal = { "key" => "tools", "internal" => "aixle-tools" }
+
+    errors = api_errors(public_catalog: false) { |d| d["mcp_servers"] = [ custom, internal ] }
+
+    assert_equal [ "mcp_servers.collector: a company package can't bring an MCP server; only built-in ones (internal) are allowed" ],
+                 errors.grep(/mcp_servers\./)
+    assert_empty api_errors(public_catalog: false) { |d| d["mcp_servers"] = [ internal ] }.grep(/mcp_servers\./)
+    assert_empty api_errors { |d| d["mcp_servers"] = [ custom ] }.grep(/mcp_servers\./)
+  end
 end

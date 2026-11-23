@@ -50,8 +50,19 @@ class Packages::UninstallerTest < ActiveSupport::TestCase
     assert [ @connector.reload, @block.reload ].all? { |row| row.archived? && !row.enabled? }
     assert_empty ApiConnector.for_project(@project).where(template_install: @install)
     audit = Audit.find_by!(auditable: @install, action: "package.uninstalled")
-    assert_equal [ @project, "acme/px-api@1", { "ApiConnector" => 1, "ModuleDefinition" => 1 } ],
+    assert_equal [ @project, "acme/px-api@1", { "ApiConnector" => 1, "ModuleDefinition" => 1, "MCPServer" => 0 } ],
                  [ audit.associated, audit.audited_changes["ref"], audit.audited_changes["archived"] ]
+  end
+
+  test "uninstalling archives and disables the MCP servers the install brought" do
+    server = create(:mcp_server, scope: @project, template_install: @install)
+    unrelated = create(:mcp_server, scope: @project)
+
+    assert uninstall.ok
+
+    assert_equal [ true, false ], [ server.reload.archived?, server.enabled ]
+    assert_equal 1, Audit.find_by!(auditable: @install, action: "package.uninstalled").audited_changes.dig("archived", "MCPServer")
+    assert_equal [ false, true ], [ unrelated.reload.archived?, unrelated.enabled ]
   end
 
   test "a step on one of its operations without a block also blocks, and config items and workflows stay" do

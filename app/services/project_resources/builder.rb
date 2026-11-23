@@ -43,8 +43,9 @@ module ProjectResources
       tool
     end
 
-    def mcp_server!(attributes, reviewer: nil, proposal: nil)
-      server = MCPServer.new(attributes.to_h.symbolize_keys.slice(*MCP_SERVER_ATTRIBUTES).merge(scope: @project))
+    # @param install [TemplateInstall] the install the server comes from, which revokes and removes it
+    def mcp_server!(attributes, reviewer: nil, proposal: nil, install: nil)
+      server = MCPServer.new(attributes.to_h.symbolize_keys.slice(*MCP_SERVER_ATTRIBUTES).merge(scope: @project, template_install: install))
       Versions.save!(server, actor: @actor) { Authoring::Review.admit!(server, reviewer: reviewer, proposal: proposal) }
       server
     end

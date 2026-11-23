@@ -119,7 +119,7 @@ module Templates
         items: plan.items.map(&:to_h), conflicts: plan.conflicts.map(&:to_h),
         board_action: plan.board_action, warnings: plan.warnings, errors: plan.errors,
         checklist: plan.checklist.map { |item| item.slice(:kind, :ref, :detail) },
-        permissions: plan.permissions&.to_h, dependencies: dependencies(plan)
+        permissions: plan.permissions&.to_h, dependencies: dependencies(plan), servers: plan.servers
       }
     end
 

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_22_153000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_22_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -1163,6 +1163,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_153000) do
     t.datetime "reviewed_at"
     t.datetime "rejected_at"
     t.bigint "rejected_by_id"
+    t.bigint "template_install_id"
+    t.datetime "package_revoked_at"
     t.index ["company_id"], name: "index_mcp_servers_on_company_id"
     t.index ["connector_name"], name: "index_mcp_servers_on_connector_name"
     t.index ["created_by_id"], name: "index_mcp_servers_on_created_by_id"
@@ -1171,6 +1173,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_153000) do
     t.index ["project_id"], name: "index_mcp_servers_on_project_id"
     t.index ["scope_id"], name: "index_mcp_servers_awaiting_review", where: "((reviewed_at IS NULL) AND (rejected_at IS NULL) AND (archived_at IS NULL))"
     t.index ["scope_type", "scope_id"], name: "index_mcp_servers_on_scope"
+    t.index ["template_install_id"], name: "index_mcp_servers_on_template_install_id"
+    t.check_constraint "NOT enabled OR package_revoked_at IS NULL", name: "mcp_servers_package_revoked_disabled"
     t.check_constraint "NOT enabled OR reviewed_at IS NOT NULL", name: "mcp_servers_enabled_requires_review"
     t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying, 'package'::character varying]::text[])", name: "mcp_servers_origin"
     t.check_constraint "rejected_at IS NULL OR NOT enabled AND reviewed_at IS NULL", name: "mcp_servers_rejected_never_enabled"
@@ -2726,6 +2730,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_153000) do
   add_foreign_key "mcp_servers", "companies", on_delete: :cascade, validate: false
   add_foreign_key "mcp_servers", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_mcp_servers_project_company", on_delete: :cascade, validate: false
   add_foreign_key "mcp_servers", "projects", on_delete: :cascade, validate: false
+  add_foreign_key "mcp_servers", "template_installs", on_delete: :nullify
   add_foreign_key "mcp_servers", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "module_definitions", "companies", on_delete: :cascade
   add_foreign_key "module_definitions", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_module_definitions_project_company", on_delete: :cascade, deferrable: :immediate

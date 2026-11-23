@@ -118,11 +118,14 @@ module Authoring
       end
 
       # The one door shape for services that create a record: `reviewer:` (the token a web controller mints) stamps it
-      # approved by that person and saves it; `proposal: {user:, origin:, session:}` (a tool) saves it waiting for review.
+      # approved by that person and saves it; `proposal: {user:, origin:, session:}` (a tool) saves it waiting for review,
+      # and `proposal: {user:, install:}` (a template install left for review) saves it waiting, tied to that install.
       def admit!(record, reviewer: nil, proposal: nil)
         raise ArgumentError, "pass either reviewer: (a web caller) or proposal: (a tool), not both and not neither" if reviewer.nil? == proposal.nil?
 
-        if proposal
+        if proposal&.key?(:install)
+          propose_package!(record, install: proposal[:install], user: proposal[:user])
+        elsif proposal
           propose!(record, user: proposal[:user], origin: proposal[:origin], session: proposal[:session])
         else
           raise ArgumentError, "reviewer: must be the token a web controller mints" unless reviewer?(reviewer)
@@ -142,10 +145,11 @@ module Authoring
         proposal!(record, user: user, origin: origin, session: session)
       end
 
-      # A connector, operation or module an install created from a recorded package version. It waits for review like any
-      # proposal, and points at the install, so its source and its revocation can always be traced.
+      # A connector, operation, module or MCP server an install created from a package. It waits for review like any
+      # proposal, and points at the install, so its source and its revocation can always be traced. An MCP server may
+      # come from a template mirrored before versions were recorded; its install is still what revokes and removes it.
       def propose_package!(record, install:, user:)
-        unless install.is_a?(TemplateInstall) && install.persisted? && install.package_version_id.present?
+        unless install.is_a?(TemplateInstall) && install.persisted? && (install.package_version_id.present? || record.is_a?(MCPServer))
           raise ArgumentError, "a package row needs the install of a recorded package version"
         end
         raise ArgumentError, "#{record.class.name} does not come from packages" unless record.is_a?(PackageProvenance)
@@ -153,8 +157,8 @@ module Authoring
         record.template_install = install
         raise WrongProject, "#{record.class.name} belongs to another project than its install" unless project_of(record) == install.project
 
-        proposal!(record, user: user, origin: PACKAGE_ORIGIN, session: nil, "template_install_id" => install.id,
-                                                                            "package_version_id" => install.package_version_id)
+        proposal!(record, user: user, origin: PACKAGE_ORIGIN, session: nil, **{ "template_install_id" => install.id,
+                                                                               "package_version_id" => install.package_version_id }.compact)
       end
 
       # A tool changed a row a person had approved: it goes back to waiting, disabled, whoever approved it before. The

@@ -14,9 +14,12 @@ class Templates::ExporterTest < ActiveSupport::TestCase
 
   def install(package, key: SecureRandom.hex(4), **options)
     template = CatalogTemplate.new.assign_package(package, commit_sha: SecureRandom.hex(20)).tap(&:save!)
-    Templates::Installer.new(catalog_template: template, user: @user, target: { company: @company },
-                             idempotency_key: key,
-                             reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user)), **options).apply
+    build = lambda do |digest|
+      Templates::Installer.new(catalog_template: template, user: @user, target: { company: @company }, idempotency_key: key,
+                               reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user)),
+                               enable_servers: true, confirmed_digest: digest, **options)
+    end
+    build.call(build.call(nil).plan.digest).apply
   end
 
   def export(project = @source, **options)

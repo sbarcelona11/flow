@@ -2,7 +2,8 @@
 
 module Packages
   # Removes a package install from its project (C16): archives the connectors it created (their operations become
-  # unreachable) and its module definitions, and marks the install, together with the installs it replaced by upgrading.
+  # unreachable), its module definitions and its MCP servers, and marks the install, together with the installs it
+  # replaced by upgrading.
   # Refused, with the list, while a saved step or a running one still uses any of it, while a block outside it calls
   # one of its connectors, or while another install depends on it. Config items, agents, workflows and other copies stay;
   # no history is deleted.
@@ -127,7 +128,9 @@ module Packages
     def archive!
       now = Time.current
       { "ApiConnector" => ApiConnector.where(id: connectors.map(&:id)).update_all(archived_at: now, enabled: false, updated_at: now),
-        "ModuleDefinition" => ModuleDefinition.where(id: definitions.map(&:id)).update_all(archived_at: now, enabled: false, updated_at: now) }
+        "ModuleDefinition" => ModuleDefinition.where(id: definitions.map(&:id)).update_all(archived_at: now, enabled: false, updated_at: now),
+        "MCPServer" => MCPServer.for_project(@project).where(template_install_id: install_ids, archived_at: nil)
+                                .update_all(archived_at: now, enabled: false, updated_at: now) }
     end
 
     def audit!(archived)

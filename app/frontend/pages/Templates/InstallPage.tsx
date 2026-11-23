@@ -51,6 +51,14 @@ interface PlanItem {
   package?: string;
 }
 
+interface PlanServer {
+  key: string;
+  name: string;
+  transport: string;
+  destination: string;
+  configItems: { name: string; goesTo: string }[];
+}
+
 interface Plan {
   target: 'new_project' | 'existing_project';
   projectName: string;
@@ -63,6 +71,7 @@ interface Plan {
   checklist: { kind: string; ref: string }[];
   permissions?: PackagePermissions | null;
   dependencies?: PackageDependency[];
+  servers?: PlanServer[];
 }
 
 interface Props {
@@ -142,6 +151,8 @@ const InstallPage = () => {
   const { template, idempotencyKey, companyName, projects, selection, plan, error } = usePage<Props>().props;
   const configItems = usePage<Props>().props.configItems ?? [];
   const permissions = plan?.permissions ?? null;
+  const servers = plan?.servers ?? [];
+  const reviewable = permissions !== null || servers.length > 0;
 
   const [inputs, setInputs] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(template.inputs.map((i) => [i.key, i.default === undefined ? '' : String(i.default)])),
@@ -221,13 +232,14 @@ const InstallPage = () => {
         resolutions,
         digest: plan.digest,
         idempotency_key: idempotencyKey,
-        ...(permissions ? { secret_bindings: postedBindings(), enable_now: enableNow } : {}),
+        ...(reviewable ? { enable_now: enableNow } : {}),
+        ...(permissions ? { secret_bindings: postedBindings() } : {}),
       },
       { onFinish: () => setSubmitting(false) },
     );
   };
 
-  const shown = plan?.items.filter((item) => item.section !== 'config_items') ?? [];
+  const shown = plan?.items.filter((item) => item.section !== 'config_items' || item.action !== 'create') ?? [];
   const missingRequired = template.inputs.some((input) => input.required && !(inputs[input.key] ?? '').trim());
   const missingSecretValue = Object.entries(choices).some(
     ([name, choice]) => choice === 'value' && !(secretValues[name] ?? '').trim(),
@@ -350,6 +362,34 @@ const InstallPage = () => {
           </Card>
         )}
 
+        {plan && servers.length > 0 && (
+          <Card withBorder padding="lg" radius="md">
+            <Stack gap="sm">
+              <Title order={2} size="h4">
+                MCP servers it adds
+              </Title>
+              <Text size="sm" c="var(--app-text-secondary)">
+                Each server is called, or launched, with the Config Items listed under it.
+              </Text>
+              {servers.map((server) => (
+                <Stack key={server.key} gap={2}>
+                  <Text size="sm" fw={600}>
+                    {plainLine(server.name, 120)}
+                  </Text>
+                  <Text size="sm" ff="monospace">
+                    {plainLine(server.destination, 300)}
+                  </Text>
+                  {server.configItems.map((item) => (
+                    <Text key={item.name} size="xs" ff="monospace" c="var(--app-text-secondary)">
+                      {`${plainLine(item.name, 120)} → ${plainLine(item.goesTo, 300)}`}
+                    </Text>
+                  ))}
+                </Stack>
+              ))}
+            </Stack>
+          </Card>
+        )}
+
         {plan && (
           <Card withBorder padding="lg" radius="md">
             <Stack gap="sm">
@@ -442,19 +482,19 @@ const InstallPage = () => {
                   the setup checklist. Every trigger starts inactive until you activate it there.
                 </Text>
               )}
-              {permissions && (
+              {reviewable && (
                 <Text size="sm" c="var(--app-text-secondary)">
-                  Its connectors, operations and blocks stay disabled until a project writer approves them. Install and
-                  enable approves them now, as you, for exactly what is listed above.
+                  Its connectors, operations, blocks and MCP servers stay disabled until a project writer approves them.
+                  Install and enable approves them now, as you, for exactly what is listed above.
                 </Text>
               )}
-              {permissions && blocked && (
+              {reviewable && blocked && (
                 <Text size="sm" c="var(--app-warning-fg)">
                   {blocked}
                 </Text>
               )}
               <Group justify="flex-end">
-                {permissions ? (
+                {reviewable ? (
                   <>
                     <Button variant="default" onClick={() => install(false)} loading={submitting} disabled={!!blocked}>
                       Install for review

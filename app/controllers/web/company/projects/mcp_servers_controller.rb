@@ -8,7 +8,8 @@ class Web::Company::Projects::MCPServersController < Web::Company::Projects::App
 
   class BadRequest < StandardError; end
 
-  rescue_from BadRequest, Authoring::Review::AlreadyReviewed, Authoring::Review::Rejected, Authoring::Review::Archived do |error|
+  rescue_from BadRequest, Authoring::Review::AlreadyReviewed, Authoring::Review::Rejected, Authoring::Review::Archived,
+              Authoring::Review::Revoked do |error|
     render json: { error: error.message }, status: :unprocessable_content
   end
   rescue_from Authoring::Review::ContentChanged do |error|

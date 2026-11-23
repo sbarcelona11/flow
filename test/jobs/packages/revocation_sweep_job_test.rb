@@ -33,10 +33,22 @@ class Packages::RevocationSweepJobTest < ActiveJob::TestCase
       assert_equal 4, rows(install).size
       assert rows(install).all? { |row| !row.enabled? && row.package_revoked_at.present? }
       audit = Audit.find_by!(auditable: install, action: "package.revoked")
-      assert_equal [ install.project, "acme/px-api@1", "leaks data", { "ApiConnector" => 1, "ApiOperation" => 2, "ModuleDefinition" => 1 } ],
+      assert_equal [ install.project, "acme/px-api@1", "leaks data", { "ApiConnector" => 1, "ApiOperation" => 2, "ModuleDefinition" => 1, "MCPServer" => 0 } ],
                    [ audit.associated, audit.audited_changes["ref"], audit.audited_changes["reason"], audit.audited_changes["disabled"] ]
     end
     assert rows(@v2_install).all? { |row| row.enabled? && row.package_revoked_at.nil? }
+  end
+
+  test "revoking a version also disables the MCP servers its installs brought" do
+    server = create(:mcp_server, scope: @first, template_install: @installs.first)
+    other = create(:mcp_server, scope: @third, template_install: @v2_install)
+    @v1.revoke!(kind: "revoked", reason: "leaks data", by: @user)
+
+    Packages::RevocationSweepJob.perform_now([ @v1.id ])
+
+    assert_equal [ false, true ], [ server.reload.enabled, server.package_revoked? ]
+    assert_equal 1, Audit.find_by!(auditable: @installs.first, action: "package.revoked").audited_changes.dig("disabled", "MCPServer")
+    assert_equal [ true, false ], [ other.reload.enabled, other.package_revoked? ]
   end
 
   test "a second sweep changes nothing and writes no second audit" do

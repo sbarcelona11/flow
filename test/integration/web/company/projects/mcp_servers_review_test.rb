@@ -184,6 +184,17 @@ class Web::Company::Projects::MCPServersReviewTest < ActionDispatch::Integration
     assert_match(/already reviewed/, json["error"])
   end
 
+  test "a server whose package was revoked cannot be approved" do
+    @server.update_columns(package_revoked_at: Time.current)
+
+    approve(expected_digest: digest)
+
+    assert_response :unprocessable_content
+    assert_match(/revoked/, json["error"])
+    assert_not @server.reload.reviewed?
+    assert_not @server.enabled?
+  end
+
   test "a rejected server cannot be approved afterwards" do
     reject
     approve(expected_digest: digest)

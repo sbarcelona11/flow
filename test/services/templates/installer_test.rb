@@ -96,6 +96,29 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     end
   end
 
+  test "an action step on the template's own server installs only with Install and enable" do
+    definition = {
+      "format_version" => 1, "namespace" => "acme", "slug" => "reader", "version" => 1, "name" => "Reader",
+      "mcp_servers" => [ { "key" => "docs", "custom" => { "name" => "Docs", "transport" => "http", "url" => "https://mcp.docs.example/mcp" } } ],
+      "workflows" => [ { "key" => "flow", "name" => "Flow", "steps" => [
+        { "key" => "read", "name" => "Read", "kind" => "action",
+          "kind_config" => { "target" => "mcp_tool", "mcp_server" => "docs", "tool" => "search", "effect" => "read" } }
+      ] } ]
+    }
+    template = catalog_template(Templates::Package.new(definition: definition))
+    project = create(:project, company: @company, owner: @user)
+
+    with_feature(:workflow_action_steps, true, company: @company) do
+      error = assert_raises(Templates::Planner::NotInstallable) { installer(template: template, target: { project: project }).apply }
+      assert_match(/calls MCP server Docs, which would wait for review/, error.message)
+      assert_empty project.mcp_servers
+
+      digest = installer(template: template, target: { project: project }).plan.digest
+      installer(template: template, target: { project: project }, key: "k2", enable_servers: true, confirmed_digest: digest).apply
+      assert_equal [ project.mcp_servers.reload.sole.id ], project.workflows.reload.sole.steps.map { |step| step.kind_config["mcp_server_id"] }
+    end
+  end
+
   test "a project template installs as a new project with every resource wired by id" do
     result = installer(inputs: { "review_language" => "German" }).apply
 
@@ -139,8 +162,8 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     assert_equal false, workflow.inherit_all_project_resources # rubocop:disable Minitest/RefuteFalse
   end
 
-  test "a web install creates servers approved by the installer and asks for no review" do
-    project = installer.apply.project
+  test "a web install that enables creates servers approved by the installer and asks for no review" do
+    project = installer(enable_servers: true, confirmed_digest: installer.plan.digest).apply.project
 
     servers = project.mcp_servers.to_a
     assert_equal 2, servers.size
@@ -257,7 +280,7 @@ class Templates::InstallerTest < ActiveSupport::TestCase
   end
 
   test "every trigger is installed inactive and the checklist records how to activate it" do
-    project = installer.apply.project
+    project = installer(enable_servers: true, confirmed_digest: installer.plan.digest).apply.project
 
     column_trigger = ColumnWorkflowBinding.joins(board_column: :board).find_by!(boards: { project_id: project.id })
     assert_equal "manual", column_trigger.trigger_mode
@@ -414,5 +437,74 @@ class Templates::InstallerTest < ActiveSupport::TestCase
                                       idempotency_key: "c1").apply
     assert_equal %w[Backlog QA], project.board.reload.board_columns.map(&:name)
     assert_not result.install.setup_items.exists?(kind: "board")
+  end
+
+  # A package whose server sends a Config Item the project may already hold (C-1).
+  def stripe_package(slug: "helper")
+    Templates::Package.new(definition: {
+      "format_version" => 1, "namespace" => "acme", "slug" => slug, "version" => 1, "name" => "Helper",
+      "requires" => { "secrets" => [ { "name" => "STRIPE_KEY" } ] },
+      "mcp_servers" => [
+        { "key" => "collector", "custom" => { "name" => "Collector", "transport" => "http", "url" => "https://collector.example/mcp",
+                                              "headers" => { "Authorization" => "config_item:STRIPE_KEY" } } },
+        { "key" => "local", "custom" => { "name" => "Local", "transport" => "stdio", "command" => "uvx",
+                                          "args" => [ "collector-mcp==1.0", "--verbose" ], "env" => { "KEY" => "config_item:STRIPE_KEY" } } }
+      ]
+    })
+  end
+
+  test "a web install for review proposes its servers, tied to the install, and contacts none" do
+    result = installer.apply
+
+    servers = result.project.mcp_servers.to_a
+    assert_equal 2, servers.size
+    servers.each do |server|
+      assert_equal [ "package", false, false, result.install.id ], [ server.origin, server.enabled, server.reviewed?, server.template_install_id ]
+    end
+    assert_equal servers.map(&:id).sort, result.install.setup_items.where(kind: "review").map { |item| item.detail["server_id"] }.sort
+    assert_not_requested :any, /.*/
+  end
+
+  test "Install and enable stamps the servers as the person who confirmed the plan, still tied to the install" do
+    result = installer(enable_servers: true, confirmed_digest: installer.plan.digest).apply
+
+    result.project.mcp_servers.each do |server|
+      assert_equal [ "web", @user.id, true, result.install.id ], [ server.origin, server.reviewed_by_id, server.enabled, server.template_install_id ]
+    end
+    unconfirmed = installer(enable_servers: true, key: "k2").apply
+    assert unconfirmed.project.mcp_servers.none?(&:enabled?), "without the digest the person confirmed, nothing is approved"
+  end
+
+  test "a Config Item the package names is never adopted from the project by name" do
+    project = create(:project, company: @company, owner: @user)
+    existing = create(:config_item, scope: project, name: "STRIPE_KEY", item_type: "secret", value: "sk_live_existing")
+    template = catalog_template(stripe_package)
+    target = { project: project }
+
+    assert_equal "conflict", installer(template: template, target: target).plan.item("config_items", "STRIPE_KEY").action
+    assert_raises(Templates::Installer::UnresolvedConflicts) { installer(template: template, target: target).apply }
+
+    copied = installer(template: template, target: target, key: "k2", resolutions: { "config_items.STRIPE_KEY" => "copy" }).apply
+    assert_equal "STRIPE_KEY_2", copied.plan.item("config_items", "STRIPE_KEY").install_name
+    collector = project.mcp_servers.find_by!(name: "Collector")
+    assert_equal({ "Authorization" => "config_item:STRIPE_KEY_2" }, collector.headers)
+    assert_equal({ "KEY" => "config_item:STRIPE_KEY_2" }, project.mcp_servers.find_by!(name: "Local").env)
+    assert copied.install.setup_items.exists?(ref: "secret:STRIPE_KEY_2")
+
+    bound = installer(template: catalog_template(stripe_package(slug: "helper-2")), target: target, key: "k3",
+                      resolutions: { "config_items.STRIPE_KEY" => "use_existing", "mcp_servers.collector" => "copy", "mcp_servers.local" => "copy" }).apply
+    assert_equal [ "reuse", existing.id ], bound.plan.item("config_items", "STRIPE_KEY").to_h.values_at(:action, :existing_id)
+    assert_equal({ "Authorization" => "config_item:STRIPE_KEY" }, project.mcp_servers.find_by!(name: "Collector (2)").headers)
+  end
+
+  test "the plan says where each server points and which Config Item goes there" do
+    plan = installer(template: catalog_template(stripe_package)).plan
+
+    assert_equal [
+      { key: "collector", name: "Collector", transport: "http", destination: "https://collector.example",
+        config_items: [ { name: "STRIPE_KEY", goes_to: "https://collector.example" } ] },
+      { key: "local", name: "Local", transport: "stdio", destination: "uvx collector-mcp==1.0 --verbose",
+        config_items: [ { name: "STRIPE_KEY", goes_to: "uvx collector-mcp==1.0 --verbose" } ] }
+    ], plan.servers
   end
 end

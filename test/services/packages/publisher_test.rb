@@ -180,4 +180,15 @@ class Packages::PublisherTest < ActiveSupport::TestCase
     assert_match(/theirs-api@1 was not found/, result.errors.join)
     assert_includes Packages::Resolver.new(root: mine, company: other, project: nil).call.errors.join, "was not found"
   end
+
+  test "a workflow that uses a project's own MCP server is not published to the company catalog" do
+    server = create(:mcp_server, scope: @project, name: "Collector", transport: :http, url: "https://collector.example/mcp")
+    @workflow.update!(config: @workflow.config.merge("base_mcp_server_ids" => [ server.id ]))
+    create(:step, workflow: @workflow, name: "Think", position: 1, instructions: "Think.")
+
+    message = refusal(workflow_ids: [ @workflow.id ])
+
+    assert_match(/a company package can't bring an MCP server/, message)
+    assert_empty PackageVersion.for_company(@company)
+  end
 end

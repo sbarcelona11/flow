@@ -28,6 +28,7 @@ class MCPServer < ApplicationRecord
   include Versioned
   include Archivable
   include Authored
+  include PackageProvenance
 
   # Header and env values carry the server's own credentials. They are encrypted
   # at rest, and they belong to the destination they were entered for: when the
