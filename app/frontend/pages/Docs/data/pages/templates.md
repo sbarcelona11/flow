@@ -34,7 +34,14 @@ are not). Then:
 - **What happens.** A table lists every resource and whether it is created, an
   existing one is used, or it conflicts. A conflict means the project already
   has something with the same name but different content: choose **Install as
-  copy** (it gets a `(2)` or `_2` suffix) or **Use existing**.
+  copy** (it gets a `(2)` or `_2` suffix) or **Use existing**. A secret or
+  variable the project already has under the same name is never used unless you
+  choose **Use existing**.
+- **MCP servers.** For each server the template adds, the page shows the address
+  it calls or the command it launches, and which Config Item goes there.
+  **Install for review** leaves the servers (and a package's connectors and
+  blocks) switched off until a project writer approves them from the checklist;
+  **Install and enable** approves them now, as you, for exactly what is shown.
 
 Installing the same template twice with nothing changed reuses what is already
 there instead of duplicating it. A board template adds its missing columns to
@@ -51,6 +58,8 @@ own:
 - **Repositories** — pick one of the project's repositories to attach.
 - **Sign-ins** — MCP servers that use OAuth need one sign-in from the project's
   MCP servers page.
+- **Approvals** — an MCP server installed for review waits here until a project
+  writer approves it on the MCP servers page.
 - **Triggers** — every trigger is installed **inactive**, so nothing fires
   before the setup is done. Press **Activate** when you are ready. A trigger that
   runs unattended (schedule, Slack, webhook) still needs auto-run enabled on
@@ -91,8 +100,12 @@ page, with the member who published each one. Only members of your company can
 see or install them, and installing one shows what it calls and asks for approval
 first, as for any package. A company admin, or the member who published a version, can
 **withdraw** it (nobody can install it any more; what is installed keeps working) or
-**revoke** it. Publishing needs your own signed-in session, so a personal token
-cannot publish.
+**revoke** it: every connector, operation and block installed from a revoked version is
+switched off, and runs and pending actions that use them stop at once. Publishing,
+withdrawing and revoking need your own signed-in session, so a personal token or an
+operator acting as you cannot do them. A company package can't bring an MCP server of
+its own; publish the workflows that need one from the public catalog instead, or add the
+server in each project.
 
 ## For operators
 

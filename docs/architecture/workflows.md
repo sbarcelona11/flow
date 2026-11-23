@@ -329,7 +329,8 @@ response that keeps dripping is bounded by the start activity's 300 s
 `start_to_close`. The run page labels the call `<connector> · <METHOD> <path>`.
 Template export carries a workflow's REST actions: the action names its connector and operation by package key
 (`api_connector`, `api_operation`, and `package` when an installed package owns the connector), and the connector is
-exported with its operations. Installing such a package is P6 Task 4; a template can't target a REST operation until then.
+exported with its operations. Installing it proposes the connector and its operations waiting for review (see
+"Packages: review, revocation and uninstall" under Authoring).
 
 ##### REST connectors
 
@@ -740,6 +741,38 @@ An `ApiConnector`, an `ApiOperation` and a `ModuleDefinition` (the three **autho
   origin: it is proposed, never stamped, and `approve!` refuses a row whose `package_revoked_at` is set (`Review::Revoked`);
   the DB check `NOT enabled OR package_revoked_at IS NULL` keeps such a row disabled. The run path (`Transports::Rest`, `Registry`, `Catalog`) requires `enabled`,
   which therefore implies reviewed.
+- **Packages: review, revocation and uninstall** (P6). Every row a template install creates points at its
+  `template_install` (connectors, operations, modules and, since the P6 fix wave, MCP servers). The web page's
+  **Install for review** proposes them all, MCP servers included (`Review.admit!` with `proposal: { user:, install: }`);
+  only **Install and enable** (`enable_now`, a live non-impersonated session, the confirmed plan digest) stamps the MCP
+  servers and approves the package rows. The plan shows each server's origin or launch line and each `config_item:`
+  reference as "ITEM → destination"; a Config Item the package names that the project already holds is a conflict
+  (copy under a fresh name, rewritten in server headers/env and tool `required_config_items`, or an explicit
+  **Use existing**), never adopted silently. An action step on a template's own MCP server installs only with
+  **Install and enable**. A company (private) package may bring only `internal` MCP servers (`SectionCheck`), because
+  nobody reviews it before members of other projects install it. Revocation: `Packages::RevocationCheck` reads
+  `package_versions.revocation_kind` through the row's install, so runs, the action pipeline and save-time checks
+  refuse revoked content the moment a version is revoked; `Packages::RevocationSweepJob` then disables the rows and
+  stamps `package_revoked_at` (MCP servers included), retries on failure, and is handed every revoked version on each
+  hourly catalog sync. `revoked.yaml` that is unreadable or not a list of entries aborts the sync before it writes,
+  and a head whose version is revoked stays revoked. `Packages::Uninstaller` archives and disables the install's
+  connectors, modules and MCP servers.
+- **Accepted limitations of packages** (P6 review, accepted and documented):
+  - **Install and enable** enables a connector whose secret was left for later; no secret moves, the fresh item
+    (`NAME_2`) → host is shown and covered by the digest, and calls go out unauthenticated to the reviewed host until a
+    person fills the item.
+  - Revoking an older version does not reach rows an upgrade carried forward to a newer, unrevoked version (they are
+    byte-identical to it). Revoke every version that carries the bad content.
+  - A step saved concurrently with an uninstall can slip past the blocker check; it fails closed at run time, since the
+    rows are archived and disabled.
+  - Composite definitions outside the install whose graphs use its rows don't block an uninstall; their expanded steps
+    fail closed on the archived rows.
+  - After an upgrade, steps stay on the old block versions until moved through the `step_upgrades` API; there is no
+    builder dialog yet, and composite instances can't be moved.
+  - MCP servers rely on the sweep (not on `RevocationCheck`) to be switched off after a revocation; an agent session
+    already running keeps the tools it started with.
+  - The credential scan of a published package matches known secret shapes only (no entropy check), and `SafeHttp`
+    honours an environment proxy if one is ever configured.
 - **`Authoring::Review`** is the only place that moves a record between states: `approve!`, `reject!`, `archive!`
   (and `propose!`, `stamp_web!`). Each locks the row, checks the project, refuses a rejected, already-reviewed or
   archived record, and writes an `Audit` row in the same transaction. `approve!` takes **`expected_digests`**: the
