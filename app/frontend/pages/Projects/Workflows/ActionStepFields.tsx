@@ -20,8 +20,9 @@ import {
 } from './actionArguments';
 import { ACTION_OUTPUT_DEFAULT, actionOutputSpecs } from './builderDraft';
 import classes from './BuilderPage.module.css';
+import { UpgradeStepsDialog, type StepUpgradeResult } from './UpgradeStepsDialog';
 import type { ActionTargets } from './useActionTargets';
-import type { Blocks } from './useBlocks';
+import { type Blocks, newerVersion, versionOf } from './useBlocks';
 
 const INPUT_STYLES = {
   input: {
@@ -189,6 +190,16 @@ const withoutBlock = (config: KindConfig): KindConfig => {
   return rest;
 };
 
+/** What the upgrade dialog needs of the workflow around the step: its saved version and the steps it may move. */
+export interface StepUpgradeContext {
+  workflowId: number;
+  baseVersion: number;
+  steps: Step[];
+  /** Unsaved edits: the move saves the stored workflow, so it waits for a Save. */
+  dirty: boolean;
+  onMoved: (result: StepUpgradeResult) => void;
+}
+
 interface ActionStepFieldsProps {
   step: Pick<Step, 'id' | 'kindConfig'>;
   targets: ActionTargets;
@@ -198,6 +209,7 @@ interface ActionStepFieldsProps {
   hasApproval: boolean;
   onFieldChange: (field: string, value: unknown) => void;
   onAddApproval: () => void;
+  stepUpgrade?: StepUpgradeContext;
 }
 
 export function ActionStepFields({
@@ -209,10 +221,14 @@ export function ActionStepFields({
   hasApproval,
   onFieldChange,
   onAddApproval,
+  stepUpgrade,
 }: ActionStepFieldsProps) {
+  const [upgrading, setUpgrading] = useState(false);
   const config = step.kindConfig;
   const blockRef = config.block ?? null;
   const block = blockRef ? (blocks.blocks.find((b) => b.key === blockRef) ?? null) : null;
+  const newer =
+    blockRef && stepUpgrade && !readOnly && projectId != null ? newerVersion(blocks.blocks, blockRef) : null;
   const chosen = configTargetValue(config);
   const selected = targets.targets.find((target) => targetValue(target) === chosen) ?? null;
   const effect = (config.effect ?? 'write') as ActionEffect;
@@ -255,6 +271,27 @@ export function ActionStepFields({
   return (
     <>
       {blockRef && <BlockSummary reference={blockRef} block={block} />}
+      {newer && stepUpgrade && projectId != null && (
+        <div style={{ marginBottom: 12 }}>
+          <div className={classes.consequence}>{`v${versionOf(newer.key)} available`}</div>
+          <Button size="xs" variant="light" disabled={stepUpgrade.dirty} onClick={() => setUpgrading(true)}>
+            Upgrade
+          </Button>
+          {stepUpgrade.dirty && <div className={classes.consequence}>Save your changes before upgrading.</div>}
+          {upgrading && (
+            <UpgradeStepsDialog
+              projectId={projectId}
+              workflowId={stepUpgrade.workflowId}
+              baseVersion={stepUpgrade.baseVersion}
+              steps={stepUpgrade.steps}
+              blocks={blocks.blocks}
+              initialStepId={step.id}
+              onMoved={stepUpgrade.onMoved}
+              onClose={() => setUpgrading(false)}
+            />
+          )}
+        </div>
+      )}
       {blockRef && !readOnly && (
         <div style={{ marginBottom: 12 }}>
           {blocks.status === 'ready' && (!block || block.status !== 'valid') && (

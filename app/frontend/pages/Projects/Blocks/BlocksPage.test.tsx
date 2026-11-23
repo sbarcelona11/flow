@@ -325,4 +325,26 @@ describe('Projects/Blocks/BlocksPage', () => {
       expect(await within(dialog).findByText('slug is not valid')).toBeInTheDocument();
     });
   });
+
+  describe('newer versions', () => {
+    const at = (id: number, version: number, overrides = {}) =>
+      buildModuleDefinition({ id, version, key: `local/create-invoice@${version}`, ...overrides });
+
+    it('says which newer version of a block is available, from the newest usable one', () => {
+      render({
+        definitions: [
+          at(1, 1),
+          at(2, 2),
+          at(3, 3),
+          at(4, 4, { enabled: false }),
+          at(5, 5, { status: 'invalid' }),
+          at(6, 1, { slug: 'other', key: 'local/other@1' }),
+        ],
+      });
+
+      expect(screen.getAllByText('v3 available')).toHaveLength(2);
+      expect(screen.queryByText('v4 available')).not.toBeInTheDocument();
+      expect(screen.queryByText('v5 available')).not.toBeInTheDocument();
+    });
+  });
 });

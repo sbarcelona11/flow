@@ -61,6 +61,23 @@ const groupOf = (definition: ModuleDefinition): Group => {
   return definition.enabled ? 'enabled' : 'disabled';
 };
 
+/** The newest version of the same block that steps can use: enabled, not archived and valid. */
+const newestUsable = (definition: ModuleDefinition, all: ModuleDefinition[]) =>
+  all
+    .filter(
+      (other) =>
+        other.namespace === definition.namespace &&
+        other.slug === definition.slug &&
+        other.enabled &&
+        !other.archivedAt &&
+        other.status === 'valid' &&
+        other.version > definition.version,
+    )
+    .reduce<number | null>(
+      (newest, other) => (newest === null || other.version > newest ? other.version : newest),
+      null,
+    );
+
 const refresh = () => router.reload({ only: ['definitions', 'truncated'] });
 
 const BlocksPage = () => {
@@ -181,6 +198,11 @@ const BlocksPage = () => {
                                   definition.createdBy?.name ?? null,
                                 )}
                               </Text>
+                              {key !== 'archived' && newestUsable(definition, blocks) !== null && (
+                                <Text fz={12} c="var(--app-text-tertiary)">
+                                  {`v${newestUsable(definition, blocks)} available`}
+                                </Text>
+                              )}
                               {key === 'invalid' && definition.reason && (
                                 <Text fz={12} c="red">
                                   {plainLine(definition.reason, 300)}

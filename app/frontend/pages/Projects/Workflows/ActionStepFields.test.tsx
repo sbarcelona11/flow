@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ActionTarget, ModuleBlock } from '@/types/generated';
+import { answerFetch } from 'test/fetchStub';
 import { renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
 import { ActionStepFields } from './ActionStepFields';
@@ -49,7 +50,13 @@ const config = {
   block: 'local/list-invoices@1',
 };
 
-function renderFields({ readOnly = false, blocks = [block()], kindConfig = config } = {}) {
+function renderFields({
+  readOnly = false,
+  blocks = [block()],
+  kindConfig = config,
+  dirty = false,
+  upgradable = true,
+} = {}) {
   const onFieldChange = vi.fn();
   renderPage(
     <ActionStepFields
@@ -61,6 +68,17 @@ function renderFields({ readOnly = false, blocks = [block()], kindConfig = confi
       hasApproval={false}
       onFieldChange={onFieldChange}
       onAddApproval={vi.fn()}
+      stepUpgrade={
+        upgradable
+          ? {
+              workflowId: 3,
+              baseVersion: 2,
+              steps: [{ id: 1, kind: 'action', name: 'List', kindConfig } as never],
+              dirty,
+              onMoved: vi.fn(),
+            }
+          : undefined
+      }
     />,
   );
   return { onFieldChange };
@@ -118,5 +136,37 @@ describe('Projects/Workflows/ActionStepFields: Detach from block', () => {
   it('is hidden when the step is read-only', () => {
     renderFields({ readOnly: true });
     expect(screen.queryByRole('button', { name: 'Detach from block' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Projects/Workflows/ActionStepFields: newer block version', () => {
+  const withTarget = { target: { type: 'rest_operation', apiOperationId: 11 } as ModuleBlock['target'] };
+  const blocks = [block(withTarget), block({ key: 'local/list-invoices@3', ...withTarget })];
+
+  it('says which version is available and opens the upgrade dialog', async () => {
+    answerFetch({ 'GET /api/v1/projects/7/blocks/diff': { breaking: false, changes: [] } });
+    renderFields({ blocks });
+
+    expect(screen.getByText('v3 available')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Upgrade' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Upgrade steps to a newer block version' })).toBeInTheDocument();
+  });
+
+  it('asks for a save first while the workflow has unsaved edits', () => {
+    renderFields({ blocks, dirty: true });
+
+    expect(screen.getByRole('button', { name: 'Upgrade' })).toBeDisabled();
+    expect(screen.getByText('Save your changes before upgrading.')).toBeInTheDocument();
+  });
+
+  it('says nothing when the step already uses the newest version', () => {
+    renderFields({ blocks: [block(withTarget)] });
+    expect(screen.queryByText(/available/)).not.toBeInTheDocument();
+  });
+
+  it('offers no upgrade to a read-only builder', () => {
+    renderFields({ blocks, readOnly: true });
+    expect(screen.queryByRole('button', { name: 'Upgrade' })).not.toBeInTheDocument();
   });
 });

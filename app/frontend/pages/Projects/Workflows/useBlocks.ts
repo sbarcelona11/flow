@@ -39,3 +39,25 @@ export const isActionBlock = (block: ModuleBlock) =>
 /** A block that inserts as a group of steps: a valid composite. */
 export const isCompositeBlock = (block: ModuleBlock) =>
   block.executor === 'composite' && block.status === 'valid' && block.composite !== null;
+
+const REF = /^(.+)@(\d+)$/;
+
+/** The version number a block key ends in, or null for a key that is not `namespace/slug@version`. */
+export const versionOf = (key: string): number | null => {
+  const match = REF.exec(key);
+  return match ? Number(match[2]) : null;
+};
+
+/** The newest usable action block of the same namespace/slug as `key`, when it is newer than `key`. */
+export function newerVersion(blocks: ModuleBlock[], key: string): ModuleBlock | null {
+  const current = versionOf(key);
+  if (current === null) return null;
+  const name = REF.exec(key)![1];
+  let newest: ModuleBlock | null = null;
+  for (const block of blocks) {
+    const version = versionOf(block.key);
+    if (version === null || REF.exec(block.key)![1] !== name || !isActionBlock(block)) continue;
+    if (version > current && version > (newest ? versionOf(newest.key)! : 0)) newest = block;
+  }
+  return newest;
+}

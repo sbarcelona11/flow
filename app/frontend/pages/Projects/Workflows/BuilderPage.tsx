@@ -59,6 +59,7 @@ import { SessionTreeNav } from './SessionTreeNav';
 import type { Selection } from './SessionTreeNav';
 import { StepEditorArea } from './StepEditorArea';
 import { TriggersTab } from './TriggersTab';
+import type { StepUpgradeResult } from './UpgradeStepsDialog';
 import { useActionTargets } from './useActionTargets';
 import { isCompositeBlock, useBlocks } from './useBlocks';
 import { useCompositeInsertion } from './useCompositeInsertion';
@@ -480,6 +481,28 @@ const BuilderPage = () => {
   }, [projectId, workflow, sortedSteps, replaceIssues]);
   useUnsavedChanges({ dirty, saving, onSave: save });
 
+  // A moved step is already saved as a new version on the server; the builder takes that answer as it takes a Save.
+  const stepUpgrade = useMemo(
+    () => ({
+      workflowId: workflow.id,
+      baseVersion: workflow.currentVersionNumber,
+      steps,
+      dirty,
+      onMoved: (result: StepUpgradeResult) => {
+        setSelection((current) => remapSelection(current, sortedSteps, result.steps));
+        setWorkflow(result.workflow);
+        setSteps(result.steps);
+        setSavedSnapshot(snapshotOf(result.workflow, result.steps));
+        if (result.issues) {
+          const moved = [...result.steps].sort((a, b) => a.position - b.position);
+          replaceIssues(result.issues, dataFlowKey(result.workflow, moved));
+        }
+        notifications.show({ color: 'green', message: `Saved as version ${result.currentVersionNumber}` });
+      },
+    }),
+    [workflow, steps, dirty, sortedSteps, replaceIssues],
+  );
+
   // Derive selected session and step from selection state
   const selectedSession = useMemo(
     () => (selection ? (steps.find((s) => s.id === selection.sessionId) ?? null) : null),
@@ -820,6 +843,7 @@ const BuilderPage = () => {
                     actionTargets={actionTargets}
                     blocks={blocks}
                     projectId={projectId}
+                    stepUpgrade={stepUpgrade}
                     onStepFieldChange={updateStepField}
                     onKindChange={changeStepKind}
                     onAssetSpecsChange={handleAssetSpecsChange}

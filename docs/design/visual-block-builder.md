@@ -150,7 +150,7 @@ pieces are platform features and the scenarios themselves are not.
 | Integrity | mirror pinned by `commit_sha` + digest, `revoked_at` | **As built (P6):** every version is kept (`package_versions`); a revoked version stops new runs and switches its rows off, a withdrawn one only stops new installs |
 | Install | setup checklist (secret, oauth, trigger, …) | **As built (P6):** permissions screen (hosts, "SECRET → host", effects, trust), **Install and enable** or **Install for review**, approval as the signed-in person |
 | Dependencies | none; an install copies resources | **As built (P6):** `requires.packages` pinned by version and digest, resolved and reused by the installer |
-| Versions | no upgrade after install | **As built (P6):** pinned (D8); **Update available**, a port diff and an explicit move of steps (API only; the builder dialog is deferred) |
+| Versions | no upgrade after install | **As built (P6):** pinned (D8); **Update available**, a port diff and an explicit move of steps (the builder's **Upgrade** dialog, over the `step_upgrades` API) |
 | Visibility | public | **As built (P6):** project → company (private, **Your company**) → public; sharing with named companies is not built |
 
 ## 6. Open questions
@@ -175,7 +175,7 @@ blocks, the Blocks tab, composite blocks and the Builder's REST and block tools;
 are proposed and wait for review like connectors do. P6 (the module catalog: packages with REST connectors and blocks,
 dependencies, the private company catalog, install review, upgrades with a port diff, revocation and uninstall, and the four use
 cases as example packages) is built; see [Module packages](../architecture/workflows.md#module-packages-and-the-company-catalog).
-Its leftovers are the builder's step-upgrade dialog and "vN available" notices, and composite instance replacement.
+Its one leftover is composite instance replacement.
 
 | Phase | Scope | Done when |
 |---|---|---|

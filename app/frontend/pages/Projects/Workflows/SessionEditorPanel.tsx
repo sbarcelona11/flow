@@ -24,7 +24,7 @@ import { type ToolGroup } from 'shared/lib/toolPicker';
 import { AGENT_SELECT_OPTIONS } from 'shared/ui/agentRuntimes';
 import { InfoHint } from 'shared/ui/InfoHint';
 
-import { ActionStepFields } from './ActionStepFields';
+import { ActionStepFields, type StepUpgradeContext } from './ActionStepFields';
 import { BudgetCapField } from './BudgetCapField';
 import { CONTROL_STEP_MAX_SECONDS, isControlKind, runsSession, type StepKind } from './builderDraft';
 import classes from './BuilderPage.module.css';
@@ -413,6 +413,7 @@ interface SessionEditorPanelProps {
   blocks: Blocks;
   projectId: number | null;
   onAddApprovalBefore: () => void;
+  stepUpgrade?: StepUpgradeContext;
 }
 
 export function SessionEditorPanel({
@@ -443,6 +444,7 @@ export function SessionEditorPanel({
   blocks,
   projectId,
   onAddApprovalBefore,
+  stepUpgrade,
 }: SessionEditorPanelProps) {
   const issuesFor = (field: WorkflowIssue['field']) => issues.filter((issue) => issue.field === field);
   const issueFix = readOnly ? () => null : fixLabel;
@@ -881,6 +883,7 @@ export function SessionEditorPanel({
             hasApproval={hasApproval}
             onFieldChange={onFieldChange}
             onAddApproval={onAddApprovalBefore}
+            stepUpgrade={stepUpgrade}
           />
           {budgetField}
         </div>

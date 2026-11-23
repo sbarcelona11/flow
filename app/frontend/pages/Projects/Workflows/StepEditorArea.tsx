@@ -34,6 +34,7 @@ interface Props extends Pick<
   | 'actionTargets'
   | 'blocks'
   | 'projectId'
+  | 'stepUpgrade'
   | 'onInsertReference'
 > {
   stepCount: number;

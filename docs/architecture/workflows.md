@@ -545,7 +545,11 @@ need the flag on the company.
   what needs acknowledging (new host, changed auth, a secret that would go to a new host, a raised effect, a breaking
   block) and applies exactly the plan digest the person confirmed. New block versions are installed next to the old ones;
   steps stay on the old version until moved with `POST /api/v1/projects/:project_id/workflows/:id/step_upgrades`
-  (`Modules::StepUpgrade`, action steps only).
+  (`Modules::StepUpgrade`, action steps only). The builder shows "vN available" on a step whose block has a newer usable
+  version (and on **Blocks** per installed block); **Upgrade** opens `UpgradeStepsDialog`, which lists the workflow's steps
+  on an older version with the `PortDiff` of each (`GET /api/v1/projects/:project_id/blocks/diff?from=&to=`, a project
+  read), and moves the chosen ones through `step_upgrades`, so the move is checked and reviewed like any save. It waits
+  for a Save when the builder has unsaved edits.
 - **Revocation and uninstall.** See "Packages: review, revocation and uninstall" under Authoring. A **withdrawn** version
   (removed from the repository, or withdrawn by its private publisher) only stops new installs and upgrades to it; what
   is installed keeps working. A **revoked** one also stops new runs and pending actions that use it, and switches its
@@ -563,8 +567,6 @@ need the flag on the company.
   the lines, so an agent session is still in the loop, and the idempotency key goes in the body only if the API accepts
   it there. Marketing: text only (brief, copy, approval, wait, LinkedIn text post).
 - **Deferred.**
-  - Upgrade UI in the builder: the `UpgradeStepsDialog`, the "vN available" notice on a step and on **Blocks**, and a
-    per-step port diff endpoint. Only the API moves steps today.
   - Replacing a composite instance with a newer version (`Modules::StepUpgrade` refuses steps of a composite instance).
   - Sharing a private package with named companies; a per-install base URL for self-hosted APIs; per-call header
     arguments (for example an `Idempotency-Key` built from the run's context).
@@ -845,8 +847,8 @@ An `ApiConnector`, an `ApiOperation` and a `ModuleDefinition` (the three **autho
     rows are archived and disabled.
   - Composite definitions outside the install whose graphs use its rows don't block an uninstall; their expanded steps
     fail closed on the archived rows.
-  - After an upgrade, steps stay on the old block versions until moved through the `step_upgrades` API; the builder's
-    `UpgradeStepsDialog`, the "vN available" notices and composite instance replacement are deferred (see "Module packages").
+  - After an upgrade, steps stay on the old block versions until a person moves them (`UpgradeStepsDialog` or the
+    `step_upgrades` API); composite instance replacement is deferred (see "Module packages").
   - MCP servers rely on the sweep (not on `RevocationCheck`) to be switched off after a revocation; an agent session
     already running keeps the tools it started with.
   - The credential scan of a published package matches known secret shapes only (no entropy check), and `SafeHttp`

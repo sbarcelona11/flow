@@ -320,6 +320,14 @@ and every check runs on **Save** as for any other step.
   group, not rebound later.
 - A workflow with blocks or REST actions exports as a template with the connectors and blocks it uses, but a group's "inserted from" mark is not carried.
 
+### Moving steps to a newer block version
+
+When a newer version of a block is installed, an action step that uses an older one shows **v3 available** (the Blocks
+tab shows it too). Choose **Upgrade** to see, for each step on the older version, what changes (inputs, outputs and
+settings added or removed, a raised effect, a different operation) and tick the steps to move. Nothing moves on its
+own; a step that no longer fits the new version is refused with the reason, and a step that now sends something still
+needs its approval step. Save your edits first. Steps that belong to a block group can't be moved yet.
+
 ### What to check, and what isn't covered
 
 - Secrets are sent only to the host you saw in the review. A saved credential typed into an argument is warned
