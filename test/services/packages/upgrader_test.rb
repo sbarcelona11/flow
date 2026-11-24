@@ -212,6 +212,22 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_match(/operation list_items/, plan.callouts.sole[:message])
   end
 
+  test "a held or rejected higher version is neither offered nor accepted as a target" do
+    held = record_version(px(2))
+    rejected = record_version(px(3))
+    held.update_columns(review_state: "held")
+    rejected.update_columns(review_state: "rejected")
+
+    assert_nil Packages::Upgrader.available(@install)
+    assert_not Packages::Upgrader.candidates(@install).exists?(id: [ held.id, rejected.id ])
+    [ held, rejected ].each do |target|
+      assert_includes upgrader(target).plan.blockers, "#{target.ref} is not a newer version of #{@install.identifier}"
+    end
+
+    held.update_columns(review_state: "approved")
+    assert_equal held, Packages::Upgrader.available(@install)
+  end
+
   test "a revoked target is refused, and one revoked between plan and apply refuses the apply" do
     v2 = record_version(px(2))
     plan = upgrader(v2).plan

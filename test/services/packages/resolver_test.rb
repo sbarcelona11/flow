@@ -126,6 +126,15 @@ class Packages::ResolverTest < ActiveSupport::TestCase
     end
   end
 
+  test "a held or rejected public root is not found" do
+    %w[held rejected].each do |state|
+      root = record_version(api_package("root-#{state}"))
+      root.update_columns(review_state: state)
+
+      assert_equal [ "acme/root-#{state}@1 was not found" ], resolve(root).errors
+    end
+  end
+
   test "a company package resolves only for its own company, and another gets not found" do
     other = create(:company)
     api = api_package("billing", namespace: @company.slug)

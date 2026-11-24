@@ -192,4 +192,18 @@ class PackageVersionTest < ActiveSupport::TestCase
 
     assert_raises(ActiveRecord::ReadOnlyRecord) { version.update!(definition: { "x" => 1 }) }
   end
+
+  test "a held or rejected version is not installable now" do
+    definition = { "format_version" => Templates::Package::FORMAT_VERSION }
+
+    assert_predicate build(:package_version, definition: definition), :installable_now?
+    assert_not build(:package_version, definition: definition, review_state: "held").installable_now?
+    assert_not build(:package_version, definition: definition, review_state: "rejected").installable_now?
+  end
+
+  test "record_public! can insert a version held for review" do
+    assert_equal :inserted, PackageVersion.record_public!(package, "abc123", review_state: "held")
+
+    assert_equal "held", PackageVersion.sole.review_state
+  end
 end

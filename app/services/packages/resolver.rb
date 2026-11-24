@@ -41,7 +41,7 @@ module Packages
 
     private
 
-    def visible?(version) = version.company_id.nil? || version.company_id == @company&.id
+    def visible?(version) = version.company_id.nil? ? version.approved? : version.company_id == @company&.id
 
     def visit(version, trail, depth)
       package = verified_package(version) or return

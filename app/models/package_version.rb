@@ -32,8 +32,6 @@ class PackageVersion < ApplicationRecord
   scope :rejected, -> { where(review_state: "rejected") }
   scope :installable, -> { where(revoked_at: nil, review_state: "approved") }
 
-  # Adds a version to the public history. :inserted for a new (namespace, slug, version), :unchanged for the same bytes,
-  # :changed when the version number is mirrored already with another digest, in which case nothing is written.
   # The newest installable version of each package, in the given companies' private catalogs.
   def self.newest_installable(company_ids)
     newest = where(company_id: company_ids).installable.order(:company_id, :slug, version: :desc)
@@ -41,6 +39,8 @@ class PackageVersion < ApplicationRecord
     where(id: newest)
   end
 
+  # Adds a version to the public history. :inserted for a new (namespace, slug, version), :unchanged for the same bytes,
+  # :changed when the version number is mirrored already with another digest, in which case nothing is written.
   def self.record_public!(package, commit_sha, review_state: "approved")
     existing = public_catalog.find_by(namespace: package.namespace, slug: package.slug, version: package.version)
     return (existing.package_digest == package.digest ? :unchanged : :changed) if existing
@@ -98,7 +98,6 @@ class PackageVersion < ApplicationRecord
     self
   end
 
-  # Lifts a withdrawal (the package is back in the repository). A revocation is never lifted.
   def approve!(by:)
     review!("approved", by: by, note: nil)
   end
@@ -109,6 +108,7 @@ class PackageVersion < ApplicationRecord
     review!("rejected", by: by, note: note)
   end
 
+  # Lifts a withdrawal (the package is back in the repository). A revocation is never lifted.
   def restore!
     return self unless revocation_kind == "withdrawn"
 

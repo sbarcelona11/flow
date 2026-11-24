@@ -55,7 +55,7 @@ module Packages
     def self.candidates(install)
       return PackageVersion.none unless install.package_version
 
-      PackageVersion.visible_to(install.project.company)
+      PackageVersion.visible_to(install.project.company).approved
                     .where(namespace: install.namespace, slug: install.slug, company_id: install.package_version.company_id)
     end
 
