@@ -9,7 +9,18 @@
 module Activities
   module Templates
     class SyncCatalogActivity < ::Activities::Base
+      # The activity's start_to_close is 300 s; a source is not started after this many seconds, so a few slow sources
+      # cannot starve the rest and the activity still returns before Temporal times it out.
+      SOURCE_TIME_BUDGET = 240
+
+      def initialize(time_budget: SOURCE_TIME_BUDGET, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
+        super()
+        @time_budget = time_budget
+        @clock = clock
+      end
+
       def run(_input = nil)
+        started = @clock.call
         result = ::Templates::CatalogSync.call
 
         log(:info, "templates catalog sync #{result}")
@@ -20,11 +31,18 @@ module Activities
           skipped: result.skipped.pluck(:identifier),
           revoked: result.revoked,
           unchanged: result.unchanged,
-          sources: CatalogSource.active.order(:id).map { |source| sync_source(source) }
+          sources: sources_by_staleness.map { |source| @clock.call - started >= @time_budget ? not_attempted(source) : sync_source(source) }
         }
       end
 
       private
+
+      def sources_by_staleness = CatalogSource.active.order(Arel.sql("last_synced_at ASC NULLS FIRST"), :id)
+
+      def not_attempted(source)
+        log(:warn, "templates catalog source #{source.namespace} not attempted: time budget")
+        { namespace: source.namespace, commit_sha: nil, upserted: 0, skipped: [], revoked: 0, unchanged: false, error: "not attempted: time budget" }
+      end
 
       def sync_source(source)
         result = begin
@@ -32,7 +50,7 @@ module Activities
         rescue StandardError => e
           fail_source(source, e)
         end
-        result.skipped.each { |skip| log(:warn, "templates catalog skipped #{source.namespace}/#{skip[:identifier]}: #{skip[:reason]}") }
+        result.skipped.each { |skip| log(:warn, "templates catalog skipped #{skip[:identifier]}: #{skip[:reason]}") }
         log(:info, "templates catalog source #{source.namespace} #{result}")
         {
           namespace: source.namespace,

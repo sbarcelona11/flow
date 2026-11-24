@@ -17,6 +17,7 @@ module Templates
     CODELOAD_BASE = "https://codeload.github.com"
     TIMEOUT = 15
     MAX_TARBALL_BYTES = 20.megabytes
+    DOWNLOAD_DEADLINE = 60
 
     BRANCH_FORMAT = %r{\A[A-Za-z0-9][A-Za-z0-9._/-]{0,254}\z}
 
@@ -43,16 +44,21 @@ module Templates
     end
 
     def tarball(sha)
-      response = get(URI("#{CODELOAD_BASE}/#{@repository}/tar.gz/#{sha}"), accept: "application/x-gzip")
-      body = response.body.to_s
-      raise Error, "tarball is larger than #{MAX_TARBALL_BYTES} bytes" if body.bytesize > MAX_TARBALL_BYTES
-
+      body = +"".b
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + DOWNLOAD_DEADLINE
+      get(URI("#{CODELOAD_BASE}/#{@repository}/tar.gz/#{sha}"), accept: "application/x-gzip") do |chunk|
+        body << chunk
+        raise Error, "tarball download took longer than #{DOWNLOAD_DEADLINE} seconds" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        raise Error, "tarball is larger than #{MAX_TARBALL_BYTES} bytes" if body.bytesize > MAX_TARBALL_BYTES
+      end
       body
     end
 
     private
 
-    def get(uri, accept:)
+    # With a block, the body is handed over chunk by chunk and never held here, so a caller can stop a download that
+    # grows past its limit; without one the whole body is returned.
+    def get(uri, accept:, &on_chunk)
       http = Net::HTTP.new(uri.host, uri.port)
       http.use_ssl = true
       http.open_timeout = TIMEOUT
@@ -66,12 +72,18 @@ module Templates
       token = Settings.github.read_token.presence
       request["Authorization"] = "Bearer #{token}" if token && uri.host == URI(API_BASE).host
 
-      response = http.request(request)
-      raise Error, "GET #{uri} returned #{response.code}" unless response.is_a?(Net::HTTPSuccess)
+      return http.request(request).tap { |response| ensure_success!(uri, response) } unless on_chunk
 
-      response
+      http.request(request) do |response|
+        ensure_success!(uri, response)
+        response.read_body(&on_chunk)
+      end
     rescue SocketError, SystemCallError, Net::OpenTimeout, Net::ReadTimeout, OpenSSL::SSL::SSLError => e
       raise Error, "GET #{uri} failed: #{e.message}"
+    end
+
+    def ensure_success!(uri, response)
+      raise Error, "GET #{uri} returned #{response.code}" unless response.is_a?(Net::HTTPSuccess)
     end
   end
 end

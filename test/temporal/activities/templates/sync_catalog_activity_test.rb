@@ -62,6 +62,35 @@ module Activities
         assert CatalogTemplate.exists?(namespace: "beta", slug: "invoices")
       end
 
+      test "sources are synced oldest first, never-synced ones before all" do
+        recent = CatalogSource.create!(namespace: "alpha", repository: "alpha-corp/pack", review_required: false, last_synced_at: 1.minute.ago)
+        stale = CatalogSource.create!(namespace: "beta", repository: "beta-corp/pack", review_required: false, last_synced_at: 1.day.ago)
+        fresh = CatalogSource.create!(namespace: "gamma", repository: "gamma-corp/pack", review_required: false)
+        serve(builtin_repo)
+        [ [ "alpha", recent ], [ "beta", stale ], [ "gamma", fresh ] ].each { |namespace, source| serve(partner_repo(namespace, "billing"), source) }
+
+        result = run_activity(SyncCatalogActivity)
+
+        assert_equal %w[gamma beta alpha], result[:sources].pluck(:namespace)
+      end
+
+      test "no new source is started once the time budget is spent, and the rest are reported as not attempted" do
+        first = CatalogSource.create!(namespace: "alpha", repository: "alpha-corp/pack", review_required: false)
+        second = CatalogSource.create!(namespace: "beta", repository: "beta-corp/pack", review_required: false, last_error: "old failure")
+        serve(builtin_repo)
+        serve(partner_repo("alpha", "billing"), first)
+        now = -6
+        clock = -> { now += 6 }
+
+        result = run_activity(SyncCatalogActivity.new(time_budget: 10, clock: clock))
+
+        synced, skipped = result[:sources]
+        assert_nil synced[:error]
+        assert_equal [ "beta", "not attempted: time budget" ], [ skipped[:namespace], skipped[:error] ]
+        assert_equal "old failure", second.reload.last_error
+        assert_nil second.last_synced_at
+      end
+
       test "a source that fails unexpectedly is recorded and leaves the others synced" do
         broken = CatalogSource.create!(namespace: "alpha", repository: "alpha-corp/pack", review_required: false)
         fine = CatalogSource.create!(namespace: "beta", repository: "beta-corp/pack", review_required: false)

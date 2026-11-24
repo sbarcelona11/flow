@@ -35,6 +35,20 @@ class Templates::RepositoryClientTest < ActiveSupport::TestCase
     assert_equal archive, Templates::RepositoryClient.new.tarball(SHA)
   end
 
+  test "a tarball over the size limit is refused while it is read" do
+    stub_request(:get, TARBALL_URL).to_return(status: 200, body: "x" * (Templates::RepositoryClient::MAX_TARBALL_BYTES + 1))
+
+    error = assert_raises(Templates::RepositoryClient::Error) { Templates::RepositoryClient.new.tarball(SHA) }
+    assert_match(/larger than/, error.message)
+  end
+
+  test "a failed tarball request still reports the status" do
+    stub_request(:get, TARBALL_URL).to_return(status: 404, body: "gone")
+
+    error = assert_raises(Templates::RepositoryClient::Error) { Templates::RepositoryClient.new.tarball(SHA) }
+    assert_match(/404/, error.message)
+  end
+
   test "the public-read token goes to api.github.com only, never to codeload" do
     Settings.github.stubs(:read_token).returns("public-read")
     stub_request(:get, COMMITS_URL).with(headers: { "Authorization" => "Bearer public-read" }).to_return(body: SHA)
