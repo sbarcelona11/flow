@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { estimateLabel } from './actionCost';
+import { estimateLabel, unitCostLine } from './actionCost';
 
 describe('estimateLabel', () => {
   it('formats per call and per unit', () => {
@@ -17,5 +17,14 @@ describe('estimateLabel', () => {
   it('says nothing when no cost is declared', () => {
     expect(estimateLabel({ costCents: null, unitCostCents: null, quantityPath: null })).toBeNull();
     expect(estimateLabel({ costCents: 0, unitCostCents: null, quantityPath: null })).toBeNull();
+  });
+});
+
+describe('unitCostLine', () => {
+  it('names the price and the argument that counts the units', () => {
+    expect(unitCostLine({ unitCostCents: 10, quantityPath: 'body.duration_seconds' })).toBe(
+      '$0.10 per body.duration_seconds (estimated before it is sent)',
+    );
+    expect(unitCostLine({ unitCostCents: null, quantityPath: null })).toBeNull();
   });
 });

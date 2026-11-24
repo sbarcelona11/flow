@@ -5,8 +5,8 @@ class ApiOperationResource < ApplicationResource
 
   attributes :id, :name, :path, :summary, :description, :effect, :enabled
 
-  typelize cost_cents: "number | null"
-  attributes :cost_cents
+  typelize cost_cents: "number | null", unit_cost_cents: "number | null", quantity_path: "string | null"
+  attributes :cost_cents, :unit_cost_cents, :quantity_path
 
   typelize http_method: "'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'"
   attributes :http_method

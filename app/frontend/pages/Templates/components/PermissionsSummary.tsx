@@ -1,6 +1,7 @@
 import { Alert, Badge, Group, PasswordInput, SegmentedControl, Select, Stack, Text, Title } from '@mantine/core';
 import { IconAlertTriangle } from '@tabler/icons-react';
 
+import { unitCostLine } from 'shared/lib/actionCost';
 import { type ActionEffect, EFFECT_LABELS } from 'shared/lib/actionEffects';
 import { formatCostCents } from 'shared/lib/formatUsage';
 import { plainLine } from 'shared/resources/connectors/reviewText';
@@ -169,11 +170,18 @@ export function PermissionsSummary(props: Props) {
                 {NEEDS_APPROVAL.includes(effect) ? ' — needs an approval step before it runs' : ''}
               </Text>
               {operations.map((operation) => (
-                <Text key={`${operation.package}|${operation.connector}|${operation.label}`} size="sm" ff="monospace">
-                  {`${plainLine(operation.label)} · ${plainLine(operation.connector, 80)}${
-                    operation.costCents ? ` · ${formatCostCents(operation.costCents)} per call` : ''
-                  }`}
-                </Text>
+                <div key={`${operation.package}|${operation.connector}|${operation.label}`}>
+                  <Text size="sm" ff="monospace">
+                    {`${plainLine(operation.label)} · ${plainLine(operation.connector, 80)}${
+                      operation.costCents ? ` · ${formatCostCents(operation.costCents)} per call` : ''
+                    }`}
+                  </Text>
+                  {unitCostLine(operation) && (
+                    <Text size="xs" c="dimmed">
+                      {plainLine(unitCostLine(operation) ?? '', 160)}
+                    </Text>
+                  )}
+                </div>
               ))}
             </Stack>
           ))}

@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 module Budgets
-  # What one call is expected to cost, before it is sent. A quantity that can't be read never lowers the estimate
-  # below the operation's flat cost; a quantity too large to price is clamped to the cap, not dropped.
+  # What one call is expected to cost, before it is sent. A declared unit price is an explicit price: a quantity that
+  # can't be read is estimated at one unit (or the flat cost, when higher), never at nothing, because the provider may
+  # apply its own default quantity and bill it. A quantity too large to price is clamped to the cap, not dropped.
   module Estimate
     NUMERIC_STRING = /\A\d+(\.\d+)?\z/
 
@@ -18,7 +19,9 @@ module Budgets
       return operation.cost_cents unless unit && path.present?
 
       quantity = quantity_at(arguments, path)
-      quantity ? unit * quantity : operation.cost_cents
+      return unit * quantity if quantity
+
+      [ operation.cost_cents, unit ].compact.max
     end
 
     # The rounded-up quantity, or nil when the value is not a finite number of at least zero.

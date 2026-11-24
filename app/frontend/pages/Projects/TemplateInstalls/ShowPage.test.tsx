@@ -114,6 +114,8 @@ describe('Projects/TemplateInstalls/ShowPage', () => {
         label: 'POST /clients/{client_id}/invoices',
         effect: 'write',
         costCents: 2,
+        unitCostCents: 10,
+        quantityPath: 'body.duration_seconds',
       },
       {
         type: 'ModuleDefinition',
@@ -144,6 +146,7 @@ describe('Projects/TemplateInstalls/ShowPage', () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/From package acme\/acme-api@1/)).toBeInTheDocument();
     expect(screen.getByText('ACME_TOKEN → api.example.com')).toBeInTheDocument();
+    expect(screen.getByText('$0.10 per body.duration_seconds (estimated before it is sent)')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Review in Connectors → REST APIs' })).toHaveAttribute(
       'href',
       '/company/projects/5/api_connectors',

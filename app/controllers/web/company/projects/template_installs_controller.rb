@@ -110,7 +110,8 @@ class Web::Company::Projects::TemplateInstallsController < Web::Company::Project
                 secret_bindings: Rest::SecretBindings.for(auth_config: record.auth_config, base_url: record.base_url))
     when ApiOperation
       row.merge(name: record.name, connector: record.api_connector.name, label: "#{record.http_method} #{record.path}",
-                effect: record.effect, cost_cents: record.cost_cents)
+                effect: record.effect, cost_cents: record.cost_cents,
+                unit_cost_cents: record.unit_cost_cents, quantity_path: record.quantity_path)
     else
       row.merge(name: record.manifest["label"].presence || record.slug, ref: "#{record.namespace}/#{record.slug}@#{record.version}",
                 kind: record.kind, effect: record.manifest["effect"])

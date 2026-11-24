@@ -654,7 +654,9 @@ together. An uncapped run takes no lock.
 `cost_cents`; a block can only raise the operation's estimate. An operation with `unit_cost_cents` and
 `quantity_path` costs `unit_cost_cents * ceil(quantity)`, where the quantity is the value at that dot path in the
 resolved arguments (a number of at least 0 or a numeric string; a huge one clamps to `Budgets::MAX_CENTS`). A
-quantity that is missing or unreadable falls back to `cost_cents`, so it never lowers the estimate below it. The
+quantity that is missing or unreadable is estimated at the floor `[cost_cents, unit_cost_cents].compact.max` (one unit
+at least): a declared unit price is an explicit price, and the provider may apply its own default quantity. A readable
+quantity of 0 is a free call. The
 provider's own figure (`async.result.cost_path`) is only recorded as `action_calls.reported_cost_cents`; the
 ledger keeps counting the estimate. The block cost is looked up only when a cap
 exists (`Modules::Registry#block_cost_cents`), so an uncapped run records the operation's estimate only.

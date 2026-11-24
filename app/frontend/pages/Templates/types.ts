@@ -86,7 +86,15 @@ export interface PackagePermissions {
     connector: string;
     binding: { kind: 'value' | 'config_item' | 'unbound'; installName: string; configItemId?: number } | null;
   }[];
-  operations: { connector: string; label: string; effect: string; costCents: number | null; package: string }[];
+  operations: {
+    connector: string;
+    label: string;
+    effect: string;
+    costCents: number | null;
+    unitCostCents?: number | null;
+    quantityPath?: string | null;
+    package: string;
+  }[];
   modules: PackageModule[];
   packages: PackageRow[];
   trust: TemplateTrust | null;

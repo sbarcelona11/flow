@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { ApiConnector, ApiOperation, ModuleDefinition } from '@/types/generated';
 
+import { unitCostLine } from 'shared/lib/actionCost';
 import { ApiError, apiRequest } from 'shared/lib/apiFetch';
 import { formatCostCents } from 'shared/lib/formatUsage';
 import {
@@ -275,6 +276,11 @@ export function ConnectorReviewDrawer({
                         ? 'No cost recorded.'
                         : `Counted as ${formatCostCents(operation.costCents)} per call.`}
                     </Text>
+                    {unitCostLine(operation) && (
+                      <Text fz={12} c="dimmed">
+                        {unitCostLine(operation)}
+                      </Text>
+                    )}
                     {schemaSummary(operation.inputSchema).length > 0 && (
                       <Text fz={12} ff="monospace" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
                         {`Takes: ${schemaSummary(operation.inputSchema).join('; ')}`}

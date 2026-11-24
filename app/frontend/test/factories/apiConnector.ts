@@ -29,6 +29,8 @@ export const buildApiOperation = (overrides: Partial<ApiOperation> = {}): ApiOpe
   minimumEffect: 'read',
   enabled: true,
   costCents: null,
+  unitCostCents: null,
+  quantityPath: null,
   inputSchema: {},
   async: null,
   asyncConfig: null,

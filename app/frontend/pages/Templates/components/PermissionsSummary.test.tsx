@@ -51,6 +51,29 @@ describe('PermissionsSummary', () => {
     expect(screen.getByText('Verified publisher')).toBeInTheDocument();
   });
 
+  it('shows the per-unit price of an operation next to its flat cost', () => {
+    const base = buildPackagePermissions();
+    renderSummary({
+      permissions: {
+        ...base,
+        operations: [
+          {
+            connector: 'Videos',
+            label: 'POST /videos',
+            effect: 'write',
+            costCents: null,
+            unitCostCents: 10,
+            quantityPath: 'body.duration_seconds',
+            package: 'acme/videos@1',
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByText('POST /videos · Videos')).toBeInTheDocument();
+    expect(screen.getByText('$0.10 per body.duration_seconds (estimated before it is sent)')).toBeInTheDocument();
+  });
+
   it('shows the Config Item a secret is bound to, and package text cannot pose as a secret line', () => {
     const permissions = buildPackagePermissions({
       hosts: [

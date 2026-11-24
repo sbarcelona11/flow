@@ -124,12 +124,18 @@ module Actions
 
     # The provider's own figure is only recorded: Budgets::Ledger keeps counting the estimate.
     def done(status)
-      @job.action_call&.update!(reported_cost_cents: status.reported_cost_cents) if status.reported_cost_cents
+      record_reported_cost(status.reported_cost_cents)
       return @job.complete!(result: status.result) unless status.file
 
       claimed = open_rows.where(provider_done_at: nil).update_all(provider_done_at: @now, fetch_enqueued_at: @now, last_polled_at: @now)
       FetchResultJob.perform_later(@job.id) if claimed == 1
       @job.reload
+    end
+
+    def record_reported_cost(cents)
+      return unless cents && @job.action_call_id
+
+      ActionCall.where(id: @job.action_call_id, outcome: nil).update_all(reported_cost_cents: cents)
     end
 
     # Stale means the job that was enqueued is gone (a lost enqueue or a worker that died), not that it is slow: a live

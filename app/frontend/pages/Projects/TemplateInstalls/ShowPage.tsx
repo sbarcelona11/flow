@@ -20,6 +20,7 @@ import remarkGfm from 'remark-gfm';
 
 import { AuthLayout } from 'layouts/AuthLayout';
 
+import { unitCostLine } from 'shared/lib/actionCost';
 import { formatCostCents } from 'shared/lib/formatUsage';
 import { EffectLine, SecretLines } from 'shared/resources/connectors/reviewParts';
 import { plainLine } from 'shared/resources/connectors/reviewText';
@@ -53,6 +54,8 @@ interface ReviewRow {
   label?: string;
   effect?: string | null;
   costCents?: number | null;
+  unitCostCents?: number | null;
+  quantityPath?: string | null;
   ref?: string;
   kind?: string;
 }
@@ -95,6 +98,11 @@ function ReviewRowLine({ row }: { row: ReviewRow }) {
             row.costCents ? ` · ${formatCostCents(row.costCents)} per call` : ''
           }`}
         </Text>
+        {unitCostLine(row) && (
+          <Text size="xs" c="dimmed">
+            {plainLine(unitCostLine(row) ?? '', 160)}
+          </Text>
+        )}
         <EffectLine effect={row.effect ?? undefined} />
       </Stack>
     );

@@ -207,6 +207,30 @@ describe('Projects/ApiConnectors/ConnectorReviewDrawer', () => {
     expect(drawer.querySelector('a')).toBeNull();
   });
 
+  it('shows what an operation priced per unit is estimated at, next to its flat cost', async () => {
+    answerFetch({
+      [REVIEW]: reviewPayload({
+        operations: [
+          buildApiOperation({
+            id: 11,
+            name: 'generate_video',
+            costCents: null,
+            unitCostCents: 10,
+            quantityPath: 'body.duration_seconds',
+            reviewState: 'waiting',
+            reviewDigest: 'op-11',
+          }),
+        ],
+      }),
+    });
+    render();
+    const drawer = await open();
+
+    expect(
+      within(drawer).getByText('$0.10 per body.duration_seconds (estimated before it is sent)'),
+    ).toBeInTheDocument();
+  });
+
   it('shows the full address, where the secret goes, default headers, and each operation in full outside Advanced', async () => {
     const detailed = {
       ...connector,

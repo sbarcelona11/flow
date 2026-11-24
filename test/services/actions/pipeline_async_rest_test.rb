@@ -296,6 +296,20 @@ module Actions
       assert_equal 200, Budgets::Ledger.run_spent_cents(@run.id)
     end
 
+    test "an omitted quantity on a unit-priced operation with no flat cost is estimated at one unit and refused under a smaller cap" do
+      @operation.update!(cost_cents: nil, unit_cost_cents: 10, quantity_path: "body.duration_seconds")
+      @run.update_columns(budget_cents: 5)
+
+      %w[omitted 1e3 8\ ].each do |quantity|
+        arguments = quantity == "omitted" ? {} : { "body" => { "duration_seconds" => quantity } }
+        step_run = create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow))
+        start_async(step_run, arguments: arguments)
+
+        assert_equal [ "failed", "budget_exceeded" ], [ step_run.reload.state, step_run.error_category ], quantity
+      end
+      assert_not_requested :post, "https://api.example.com/v1/images"
+    end
+
     test "arguments that cannot be resolved are refused before the budget is read" do
       @run.update_columns(budget_cents: 10)
 

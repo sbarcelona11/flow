@@ -43,6 +43,26 @@ module Actions
       assert_not_requested :get, STATUS_URL
     end
 
+    test "the provider's reported cost is not written over a call that is already closed" do
+      @operation.update!(async_config: ASYNC.merge("result" => { "result_path" => "output", "cost_path" => "cost" }))
+      call = ActionCall.sole
+      call.finish!(outcome: "unknown", error: "closed")
+      answer(status: "succeeded", output: "ok", cost: 9)
+
+      poll
+
+      assert_nil call.reload.reported_cost_cents
+    end
+
+    test "the provider's reported cost is recorded on a call that is still open" do
+      @operation.update!(async_config: ASYNC.merge("result" => { "result_path" => "output", "cost_path" => "cost" }))
+      answer(status: "succeeded", output: "ok", cost: 9)
+
+      poll
+
+      assert_equal 9, ActionCall.sole.reported_cost_cents
+    end
+
     test "a poll inside the provider's hint does not ask again, and one after it does" do
       answer(status: "running")
 
