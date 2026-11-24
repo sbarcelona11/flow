@@ -972,6 +972,35 @@ An `ApiConnector`, an `ApiOperation` and a `ModuleDefinition` (the three **autho
   hourly catalog sync. `revoked.yaml` that is unreadable or not a list of entries aborts the sync before it writes,
   and a head whose version is revoked stays revoked. `Packages::Uninstaller` archives and disables the install's
   connectors, modules and MCP servers.
+- **Partner sources** (P8). A partner publishes from its own GitHub repository without a pull request to the
+  templates repository. `catalog_sources` holds one row per repository: `namespace` (unique; the only namespace it may
+  write), `repository` (`owner/name`), `branch`, `status` (`active` / `suspended`), `review_required` (default true),
+  `last_commit_sha`, `last_synced_at`, `last_error`, `suspended_at` and `suspension_reason`. Hosts stay fixed
+  (`api.github.com`, `codeload.github.com`). The built-in templates repository is not a row.
+  - **Namespace ownership.** A namespace belongs to the built-in registry or to exactly one source. A source cannot be
+    created for a namespace with public versions or a `CatalogNamespace`; the built-in sync skips and reports a
+    namespace a source owns and never deletes its `CatalogNamespace` rows. A source's `CatalogNamespace` (display name,
+    URL, owners, `verified`) comes from the source row, set by an administrator; a `namespaces.yaml` in the partner
+    repository is ignored.
+  - **Sync.** `CatalogSync` runs once per active source inside the hourly activity, with its own error handling: a
+    failure (network, tarball, `revoked.yaml`, more than 200 packages) is recorded in `last_error` with nothing swept, and
+    the other sources still sync. An unchanged `last_commit_sha` is a no-op. A package outside the source's namespace,
+    over 5 MB, or failing `Templates::Validator` is skipped and reported. Dependencies must be in the source's own
+    namespace or an approved public version (version and digest); otherwise the package waits and is skipped.
+  - **Review state and head rule.** `package_versions.review_state` is `held`, `approved` or `rejected`
+    (`reviewed_by`, `reviewed_at`, `review_note`). With `review_required` a new version is stored `held`; `installable`,
+    `CatalogTemplate`, the resolver and the upgrader read approved versions only. `CatalogTemplate` always points at the
+    highest approved version: a held version leaves it untouched and approving moves it, never backwards. A new package
+    has no head row until its first approval. The same `(namespace, slug, version)` with other bytes is refused whole.
+  - **Suspension.** An administrator suspends a source with a reason: every version of its namespace (held and rejected
+    included) is revoked through `PackageVersion#revoke!`, so installed copies go through the existing sweep, and the
+    sync skips the source. Reactivating does not lift a revocation.
+  - **Admin screens.** `/admin/catalog_sources` creates, edits, suspends and reactivates sources and shows status, last
+    sync, last error and held counts; `/admin/held_versions` lists held versions and shows a version page (permissions,
+    files, diff against the previous approved version) where it is approved or rejected. Both are audited.
+  - **Partner CI.** `bin/rails templates:validate ROOT=path NAMESPACE=acme` runs `Templates::RepositoryValidator` in
+    single-namespace mode (no `namespaces.yaml`, every package under `templates/<namespace>/`, no author ownership checks,
+    the sync's size and package caps). The partner guide is `docs/reference/partner-packages.md`.
 - **Accepted limitations of packages** (P6 review, accepted and documented):
   - **Install and enable** enables a connector whose secret was left for later; no secret moves, the fresh item
     (`NAME_2`) → host is shown and covered by the digest, and calls go out unauthenticated to the reviewed host until a

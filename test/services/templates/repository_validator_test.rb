@@ -163,4 +163,72 @@ class Templates::RepositoryValidatorTest < ActiveSupport::TestCase
 
     assert(validate["acme/acme-report"].any? { |e| e.include?("a public package can't depend on a company's private one") || e.include?("comes from a company catalog") })
   end
+
+  def partner_checkout(root = @root, namespace: "acme", slug: "dev-team-sdlc")
+    target = root.join("templates", namespace, slug)
+    FileUtils.mkdir_p(target.dirname)
+    FileUtils.cp_r(FIXTURE, target)
+    target
+  end
+
+  def partner_validate(**options) = Templates::RepositoryValidator.call(root: @root, namespace: "acme", **options)
+
+  test "a partner checkout needs no namespaces.yaml" do
+    partner_checkout
+
+    assert_empty partner_validate
+  end
+
+  test "a partner checkout reports a namespaces.yaml as ignored, not as an error" do
+    partner_checkout
+    @root.join("namespaces.yaml").write("- { name: other, verified: true, owners: [mallory] }\n")
+    validator = Templates::RepositoryValidator.new(root: @root, namespace: "acme")
+
+    assert_empty validator.call
+    assert(validator.warnings["namespaces.yaml"].any? { |note| note.include?("ignored") })
+  end
+
+  test "a partner checkout refuses a package under another namespace" do
+    partner_checkout
+    partner_checkout(namespace: "other")
+
+    assert_includes partner_validate["other/dev-team-sdlc"], "namespace other is not this repository's namespace acme"
+  end
+
+  test "a partner checkout skips author ownership checks" do
+    partner_checkout
+
+    assert_empty partner_validate(author: "mallory")
+  end
+
+  test "a partner checkout still refuses a changed template at the same version" do
+    partner_checkout(@base)
+    partner_checkout.join("README.md").write("# Changed\n")
+
+    assert_match(/version is still 3/, partner_validate(base_root: @base)["acme/dev-team-sdlc"].join)
+  end
+
+  test "a partner package larger than the sync accepts is an error" do
+    partner_checkout.join("big.bin").binwrite("0" * (Templates::CatalogSync::MAX_TEMPLATE_BYTES + 1))
+
+    assert_includes partner_validate["acme/dev-team-sdlc"], "larger than #{Templates::CatalogSync::MAX_TEMPLATE_BYTES} bytes"
+  end
+
+  test "a partner repository over the package cap is an error" do
+    cap = Templates::CatalogSync::MAX_SOURCE_PACKAGES
+    (cap + 1).times { |n| FileUtils.mkdir_p(@root.join("templates/acme/p#{n}")) }
+
+    assert_includes partner_validate["templates"],
+                    "the repository holds #{cap + 1} packages; a source may hold at most #{cap}"
+  end
+
+  test "a partner dependency on another namespace is a warning, decided by the sync" do
+    checkout_package("acme-report", "acme-report")
+    report = @root.join("templates/acme/acme-report/template.yaml")
+    report.write(report.read.sub('ref: "acme/acme-api@1"', 'ref: "other/acme-api@1"'))
+    validator = Templates::RepositoryValidator.new(root: @root, namespace: "acme")
+
+    assert(validator.call["acme/acme-report"].none? { |e| e.include?("is not in this repository") })
+    assert(validator.warnings["acme/acme-report"].any? { |note| note.include?("other/acme-api@1") })
+  end
 end

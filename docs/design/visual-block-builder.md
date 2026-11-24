@@ -187,7 +187,7 @@ Its one leftover is composite instance replacement.
 | P4 | React Flow canvas behind `automations_canvas`: read-only, then editing with a palette (step kinds first, registry after P2c), typed ports, generated forms, stored positions | any workflow can be built, edited and run from the canvas |
 | P5 | Agent-assisted authoring, composite blocks (OpenAPI / cURL import already shipped in P2b) | a non-developer adds an integration and a reusable block without editing YAML |
 | P6 | Module catalog: new kinds in the templates repository, dependencies, private company catalog, permissions screen, pinned versions with upgrade diff | a module from one company installs in another with its dependencies |
-| P8 | Open marketplace: external publishers, code modules in containers, ranking, monetisation | — |
+| P8 | Open marketplace: external publishers, code modules in containers, ranking, monetisation | Partner catalog built: a partner's own GitHub repository as a catalog source, admin review of each new version before listing, suspension. Code modules in containers, ranking and monetisation remain open (`docs/superpowers/specs/2026-11-24-automations-p8-partner-catalog-design.md`) |
 
 **Outside the core — module packs.** Integrations for specific domains (media generation
 capabilities and providers, social publishing, CRMs, invoicing systems, …) are built as

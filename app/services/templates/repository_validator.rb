@@ -27,10 +27,11 @@ module Templates
     # @return [Hash{String => Array<String>}]
     attr_reader :warnings
 
-    def initialize(root:, base_root: nil, author: nil, author_is_maintainer: false)
+    def initialize(root:, namespace: nil, base_root: nil, author: nil, author_is_maintainer: false)
       @warnings = Hash.new { |h, k| h[k] = [] }
       @tree = {}
       @root = Pathname(root)
+      @namespace = namespace.presence
       @base_root = base_root && Pathname(base_root)
       @author = author.presence
       @author_is_maintainer = author_is_maintainer
@@ -39,6 +40,8 @@ module Templates
     # @return [Hash{String => Array<String>}] "namespace/slug" (or namespaces.yaml) → errors
     def call
       errors = Hash.new { |h, k| h[k] = [] }
+      return partner_call(errors) if @namespace
+
       registry = NamespaceRegistry.parse(read(@root, REGISTRY_KEY))
       base_registry = @base_root && NamespaceRegistry.parse(read(@base_root, REGISTRY_KEY))
       errors[REGISTRY_KEY].concat(registry.errors)
@@ -54,6 +57,20 @@ module Templates
     end
 
     private
+
+    def partner_call(errors)
+      @warnings[REGISTRY_KEY] << "#{REGISTRY_KEY} is ignored by Flow; the namespace is set by an administrator" if @root.join(REGISTRY_KEY).file?
+      dirs = template_dirs(@root)
+      if dirs.size > CatalogSync::MAX_SOURCE_PACKAGES
+        errors[CatalogSync::TEMPLATES_DIR] << "the repository holds #{dirs.size} packages; a source may hold at most #{CatalogSync::MAX_SOURCE_PACKAGES}"
+      end
+      errors[CatalogSync::TEMPLATES_DIR].concat(stray_files(@root))
+      dirs.each do |dir|
+        identifier = identifier_for(dir)
+        errors[identifier].concat(check(dir, identifier, nil))
+      end
+      errors.reject { |_, problems| problems.empty? }
+    end
 
     def read(root, file)
       path = root.join(file)
@@ -87,7 +104,12 @@ module Templates
       namespace = identifier.split("/").first
       package = Package.from_directory(dir)
       errors = Validator.new(package).errors
-      errors << "namespace #{namespace} is not registered in #{REGISTRY_KEY}" unless registry[namespace]
+      if @namespace
+        errors << "namespace #{namespace} is not this repository's namespace #{@namespace}" unless namespace == @namespace
+        errors << "larger than #{CatalogSync::MAX_TEMPLATE_BYTES} bytes" if payload_bytes(dir) > CatalogSync::MAX_TEMPLATE_BYTES
+      elsif !registry[namespace]
+        errors << "namespace #{namespace} is not registered in #{REGISTRY_KEY}"
+      end
       errors << "directory does not match namespace/slug #{package.identifier.inspect}" if package.identifier != identifier
       errors << "#{Package::SETUP_FILE} is required when the template has requirements" if needs_setup?(package)
       errors << "#{Package::README_FILE} is missing" if package.readme.blank?
@@ -105,6 +127,11 @@ module Templates
       package.dependencies.filter_map do |dependency|
         namespace, slug, version = Modules::Manifest.split_ref(dependency[:ref])
         next if namespace.nil?
+
+        if @namespace && namespace != @namespace
+          @warnings[identifier] << "depends on #{dependency[:ref]}; Flow checks at sync that it is an approved public version with this digest"
+          next
+        end
 
         head = tree_package("#{namespace}/#{slug}")
         next "requires.packages: #{dependency[:ref]} is not in this repository" if head.nil?
@@ -127,6 +154,11 @@ module Templates
       rescue Psych::Exception
         @tree[identifier] = nil
       end
+    end
+
+    def payload_bytes(dir)
+      dir.glob("**/*", File::FNM_DOTMATCH).select(&:file?)
+         .reject { |file| file.dirname == dir && file.basename.to_s == Package::DEFINITION_FILE }.sum(&:size)
     end
 
     def needs_setup?(package)

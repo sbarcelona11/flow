@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
 namespace :templates do
-  desc "Validate a templates repository checkout: ROOT=path [BASE=path] [AUTHOR=login] [AUTHOR_IS_MAINTAINER=true]"
+  desc "Validate a templates repository checkout: ROOT=path [NAMESPACE=acme for a partner repository] [BASE=path] [AUTHOR=login] [AUTHOR_IS_MAINTAINER=true]"
   task validate: :environment do
     root = ENV.fetch("ROOT") { abort "ROOT=path/to/flow-templates is required" }
     validator = Templates::RepositoryValidator.new(
-      root: root, base_root: ENV["BASE"].presence, author: ENV["AUTHOR"].presence,
+      root: root, namespace: ENV["NAMESPACE"].presence, base_root: ENV["BASE"].presence, author: ENV["AUTHOR"].presence,
       author_is_maintainer: ENV["AUTHOR_IS_MAINTAINER"] == "true"
     )
     errors = validator.call
