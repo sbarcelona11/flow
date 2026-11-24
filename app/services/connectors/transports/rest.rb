@@ -77,7 +77,38 @@ module Connectors
         ::Rest::AsyncResponse.job_status(result, operation.async_config)
       end
 
+      # One status read, then the inline result or the file. A download that fails is a known failure: the provider did
+      # its work, so the call is not unknown.
+      def finish(port_handle)
+        project = Project.find_by(id: port_handle["project_id"])
+        operation = project && status_operation(project, port_handle)
+        return Result.new(error: "The REST operation was removed") unless operation
+        return Result.new(error: "#{operation.api_connector.name} is no longer asynchronous") unless usable_status?(operation, port_handle["handle"])
+
+        reply = ::Rest::StatusCaller.call(api_operation: operation, handle: port_handle["handle"], project: project)
+        job = ::Rest::AsyncResponse.job_status(reply, operation.async_config)
+        label = operation.api_connector.name
+        return Result.new(error: "#{label} is no longer finished") unless job.state == "done"
+
+        result_section = ::Packages::AsyncRules.section(operation.async_config, "result")
+        return Result.new(ok: true, structured: json_value(job.result), status: reply.status) if result_section["result_path"]
+
+        fetch_file(operation, reply, result_section, label)
+      end
+
       private
+
+      def fetch_file(operation, reply, result_section, label)
+        url = ::Rest::AsyncResponse.dig(reply.structured, result_section["result_url_path"].to_s)
+        download = ::Rest::MediaDownloader.call(url: url.is_a?(String) ? url : nil, connector: operation.api_connector,
+                                                async_config: operation.async_config)
+        unless download.ok
+          return Result.new(error: "#{label} finished, but its file could not be fetched: #{download.error}", status: reply.status)
+        end
+
+        file = Connectors::FileResult.new(io: download.file, content_type: download.content_type, bytes: download.bytes)
+        Result.new(ok: true, file: file, status: reply.status)
+      end
 
       def port_result(result)
         Result.new(**result.to_h.except(:headers).merge(structured: json_value(result.structured)))

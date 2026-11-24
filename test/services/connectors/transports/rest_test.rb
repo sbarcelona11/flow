@@ -234,4 +234,74 @@ class Connectors::Transports::RestTest < ActiveSupport::TestCase
     assert_predicate call_async, :unknown?
     assert_requested :post, "https://api.example.com/v1/images", times: 1
   end
+
+  FILE_ASYNC = {
+    "handle" => { "body_path" => "id" },
+    "status" => { "path" => "/jobs/{handle}", "state_path" => "status", "done_values" => [ "succeeded" ],
+                  "failed_values" => [ "failed" ] },
+    "result" => { "result_url_path" => "output.url", "content_types" => [ "image/png" ] },
+    "result_hosts" => [ "files.acme-cdn.com" ],
+    "deadline_seconds" => 600
+  }.freeze
+  PNG_BYTES = Base64.decode64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==").freeze
+
+  def stub_status(body)
+    stub_request(:get, "https://api.example.com/v1/jobs/job-1")
+      .to_return(status: 200, body: body.to_json, headers: { "Content-Type" => "application/json" })
+  end
+
+  test "finish of an inline result returns its JSON" do
+    stub_status(status: "succeeded", output: { "text" => "hi" })
+
+    result = @transport.finish(port_handle("job-1"))
+
+    assert result.ok?
+    assert_equal({ "text" => "hi" }, result.structured)
+  end
+
+  test "finish of a file returns a FileResult" do
+    async_operation(FILE_ASYNC)
+    stub_status(status: "succeeded", output: { url: "https://files.acme-cdn.com/a.png?sig=1" })
+    stub_request(:get, "https://files.acme-cdn.com/a.png?sig=1").to_return(body: PNG_BYTES, headers: { "Content-Type" => "image/png" })
+
+    result = @transport.finish(port_handle("job-1"))
+
+    assert result.ok?
+    assert_equal [ "image/png", PNG_BYTES.bytesize, PNG_BYTES ], [ result.file.content_type, result.file.bytes, result.file.io.read ]
+    assert_not_requested :get, "https://files.acme-cdn.com/a.png?sig=1", headers: { "Authorization" => /.+/ }
+  end
+
+  test "finish when the file cannot be fetched is a known failure naming the reason" do
+    async_operation(FILE_ASYNC)
+    stub_status(status: "succeeded", output: { url: "https://files.acme-cdn.com/a.png?sig=1" })
+    stub_request(:get, "https://files.acme-cdn.com/a.png?sig=1").to_return(status: 302, headers: { "Location" => "https://x.example/b" })
+
+    result = @transport.finish(port_handle("job-1"))
+
+    assert_not_predicate result, :ok?
+    assert_not_predicate result, :unknown?
+    assert_match(/\APayments finished, but its file could not be fetched: .*redirect/, result.error)
+    assert_not_includes result.error, "sig=1"
+  end
+
+  test "finish without a result URL is a known failure" do
+    async_operation(FILE_ASYNC)
+    stub_status(status: "succeeded", output: {})
+
+    result = @transport.finish(port_handle("job-1"))
+
+    assert_not_predicate result, :ok?
+    assert_not_predicate result, :unknown?
+    assert_match(/file could not be fetched/, result.error)
+  end
+
+  test "finish when the status is still running is a known failure, not unknown" do
+    stub_status(status: "running")
+
+    result = @transport.finish(port_handle("job-1"))
+
+    assert_not_predicate result, :ok?
+    assert_not_predicate result, :unknown?
+    assert_equal "Payments is no longer finished", result.error
+  end
 end
