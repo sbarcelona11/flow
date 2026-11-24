@@ -163,8 +163,8 @@ class PackageVersionTest < ActiveSupport::TestCase
     version.approve!(by: reviewer)
 
     assert_equal "approved", version.reload.review_state
-    assert_equal reviewer, version.reviewed_by
-    assert_not_nil version.reviewed_at
+    assert_equal reviewer, version.decided_by
+    assert_not_nil version.decided_at
   end
 
   test "reject! needs a note and records the reviewer" do
@@ -174,7 +174,7 @@ class PackageVersionTest < ActiveSupport::TestCase
     assert_raises(ArgumentError) { version.reject!(by: reviewer, note: " ") }
     version.reject!(by: reviewer, note: "not ours")
 
-    assert_equal [ "rejected", "not ours", reviewer ], [ version.reload.review_state, version.review_note, version.reviewed_by ]
+    assert_equal [ "rejected", "not ours", reviewer ], [ version.reload.review_state, version.review_note, version.decided_by ]
   end
 
   test "a review only moves a held version" do

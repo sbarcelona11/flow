@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_24_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_24_194000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -1386,13 +1386,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_190000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "review_state", default: "approved", null: false
-    t.bigint "reviewed_by_id"
-    t.datetime "reviewed_at"
+    t.bigint "decided_by_id"
+    t.datetime "decided_at"
     t.text "review_note"
     t.index "COALESCE(company_id, (0)::bigint), namespace, slug, version", name: "index_package_versions_on_catalog_and_version", unique: true
     t.index ["company_id"], name: "index_package_versions_on_company_id"
+    t.index ["decided_by_id"], name: "index_package_versions_on_decided_by_id"
     t.index ["published_by_id"], name: "index_package_versions_on_published_by_id"
-    t.index ["reviewed_by_id"], name: "index_package_versions_on_reviewed_by_id"
     t.index ["revoked_by_id"], name: "index_package_versions_on_revoked_by_id"
     t.index ["source_project_id"], name: "index_package_versions_on_source_project_id"
     t.check_constraint "(company_id IS NULL) = (commit_sha IS NOT NULL)", name: "package_versions_source"
@@ -2861,7 +2861,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_190000) do
   add_foreign_key "package_versions", "companies", on_delete: :cascade
   add_foreign_key "package_versions", "projects", column: "source_project_id", on_delete: :nullify
   add_foreign_key "package_versions", "users", column: "published_by_id", on_delete: :nullify
-  add_foreign_key "package_versions", "users", column: "reviewed_by_id", on_delete: :nullify
+  add_foreign_key "package_versions", "users", column: "decided_by_id", on_delete: :nullify
   add_foreign_key "package_versions", "users", column: "revoked_by_id", on_delete: :nullify
   add_foreign_key "project_collaborators", "projects", on_delete: :cascade
   add_foreign_key "project_collaborators", "users"

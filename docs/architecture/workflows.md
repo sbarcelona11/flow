@@ -988,7 +988,7 @@ An `ApiConnector`, an `ApiOperation` and a `ModuleDefinition` (the three **autho
     over 5 MB, failing `Templates::Validator`, or shipping a container tool or an MCP server that launches a command (`Templates::DeclarativeCheck`) is skipped; the last run's skips (identifier and reason, at most 50) are stored on the source in `last_skipped` and shown to administrators on the sources page (partners do not see them), and a package waiting on a dependency is also summarised in `last_error`. A source's `CatalogNamespace` row is refreshed on every run, including one at an unchanged commit, and when an administrator saves the source. The tarball is streamed with a 20 MB cap, and the activity runs sources least recently synced first and starts no new one after 240 s. Dependencies must be in the source's own
     namespace or an approved public version (version and digest); otherwise the package waits and is skipped.
   - **Review state and head rule.** `package_versions.review_state` is `held`, `approved` or `rejected`
-    (`reviewed_by`, `reviewed_at`, `review_note`). With `review_required` a new version is stored `held`; `installable`,
+    (`decided_by`, `decided_at`, `review_note`). With `review_required` a new version is stored `held`; `installable`,
     `CatalogTemplate`, the resolver and the upgrader read approved versions only. `CatalogTemplate` always points at the
     highest approved version: a held version leaves it untouched and approving moves it, never backwards. A new package
     has no head row until its first approval. The same `(namespace, slug, version)` with other bytes is refused whole.

@@ -7,13 +7,13 @@ class PackageVersion < ApplicationRecord
   REVOCATION_KINDS = %w[withdrawn revoked].freeze
   REVIEW_STATES = %w[held approved rejected].freeze
   MUTABLE_COLUMNS = %w[revoked_at revocation_kind revocation_reason revoked_by_id updated_at install_count
-                       review_state reviewed_by_id reviewed_at review_note].freeze
+                       review_state decided_by_id decided_at review_note].freeze
 
   belongs_to :company, optional: true
   belongs_to :published_by, class_name: "User", optional: true
   belongs_to :source_project, class_name: "Project", optional: true
   belongs_to :revoked_by, class_name: "User", optional: true
-  belongs_to :reviewed_by, class_name: "User", optional: true
+  belongs_to :decided_by, class_name: "User", optional: true
 
   validates :namespace, :slug, :name, :package_digest, presence: true
   validates :version, numericality: { only_integer: true, greater_than: 0 }
@@ -122,7 +122,7 @@ class PackageVersion < ApplicationRecord
   def review!(state, by:, note:)
     raise ArgumentError, "only a held version can be reviewed" unless review_state == "held"
 
-    update!(review_state: state, reviewed_by: by, reviewed_at: Time.current, review_note: note)
+    update!(review_state: state, decided_by: by, decided_at: Time.current, review_note: note)
     self
   end
 

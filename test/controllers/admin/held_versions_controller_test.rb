@@ -144,7 +144,7 @@ module Admin
 
       assert_redirected_to admin_held_versions_path
       assert_equal "approved", held.reload.review_state
-      assert_equal @admin, held.reviewed_by
+      assert_equal @admin, held.decided_by
       assert CatalogTemplate.exists?(namespace: held.namespace, slug: held.slug)
     end
 

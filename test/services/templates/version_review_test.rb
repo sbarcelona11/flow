@@ -22,7 +22,7 @@ class Templates::VersionReviewTest < ActiveSupport::TestCase
 
     Templates::VersionReview.approve!(version, by: @admin)
 
-    assert_equal [ "approved", @admin ], [ version.reload.review_state, version.reviewed_by ]
+    assert_equal [ "approved", @admin ], [ version.reload.review_state, version.decided_by ]
     assert_equal [ 1, "a" * 40, version.package_digest ], [ head.version, head.commit_sha, head.package_digest ]
     assert_not_nil head.synced_at
     assert_includes CatalogTemplate.listed, head
