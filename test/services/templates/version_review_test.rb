@@ -91,4 +91,54 @@ class Templates::VersionReviewTest < ActiveSupport::TestCase
     assert_equal [ "partner/billing" ], CatalogTemplate.listed.map(&:identifier)
     assert PackageVersion.installable.exists?(namespace: "partner", slug: "billing", version: 1)
   end
+
+  test "an older version approved through a stale object leaves the newer head" do
+    first = held(1)
+    second = held(2, sha: "b" * 40)
+    stale = PackageVersion.find(first.id)
+    Templates::VersionReview.approve!(second, by: @admin)
+
+    Templates::VersionReview.approve!(stale, by: @admin)
+
+    assert_equal [ 2, "b" * 40 ], [ head.version, head.commit_sha ]
+  end
+
+  test "an approval cannot overwrite a review decided meanwhile through a stale object" do
+    version = held(1)
+    stale = PackageVersion.find(version.id)
+    Templates::VersionReview.reject!(version, by: @admin, note: "unsafe")
+
+    assert_raises(ArgumentError) { Templates::VersionReview.approve!(stale, by: @admin) }
+    assert_raises(ArgumentError) { Templates::VersionReview.reject!(PackageVersion.find(version.id), by: @admin, note: "again") }
+    assert_equal "rejected", version.reload.review_state
+    assert_nil head
+  end
+
+  test "a held version withdrawn with its package removed from the repository cannot be approved" do
+    version = held(1)
+    version.revoke!(kind: "withdrawn", reason: "Removed from the templates repository.", by: nil)
+
+    assert_raises(ArgumentError) { Templates::VersionReview.approve!(version.reload, by: @admin) }
+    assert_nil head
+  end
+
+  test "a newer approved version promotes over a revoked head and clears its revocation, as the sync does" do
+    Templates::VersionReview.approve!(held(1), by: @admin)
+    head.update!(revoked_at: Time.current, revocation_reason: "Removed from the templates repository.")
+
+    Templates::VersionReview.approve!(held(2, sha: "b" * 40), by: @admin)
+
+    assert_equal [ 2, nil, nil ], [ head.version, head.revoked_at, head.revocation_reason ]
+  end
+
+  test "an older approval leaves a revoked head untouched" do
+    first = held(1)
+    second = held(2, sha: "b" * 40)
+    Templates::VersionReview.approve!(second, by: @admin)
+    head.update!(revoked_at: Time.current, revocation_reason: "pulled")
+
+    Templates::VersionReview.approve!(first, by: @admin)
+
+    assert_equal [ 2, "pulled" ], [ head.version, head.revocation_reason ]
+  end
 end

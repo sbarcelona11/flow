@@ -38,7 +38,7 @@ class CatalogSources::SuspensionTest < ActiveSupport::TestCase
     assert_not_includes CatalogTemplate.listed, head
   end
 
-  test "the sweep is enqueued for the revoked ids in slices after the transaction commits" do
+  test "the sweep is enqueued for the revoked ids in slices of MAX_IDS" do
     rows = [ version(1, "held"), version(2, "approved") ]
     stub_const_max_ids(1) { suspend! }
 
