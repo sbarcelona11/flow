@@ -17,7 +17,7 @@ module Rest
     class DeadlineExceeded < Exception; end # rubocop:disable Lint/InheritException
 
     Result = Struct.new(:ok, :structured, :text, :error, :unknown, :status, :config_item_names, :redactor,
-                        keyword_init: true) do
+                        :headers, keyword_init: true) do
       def ok? = ok == true
       def unknown? = unknown == true
     end
@@ -26,7 +26,13 @@ module Rest
 
     # deadline: total seconds for the whole exchange. Net::HTTP's read_timeout bounds each socket read only, so a
     # server that drips a byte at a time would otherwise hold the caller until MAX_BYTES; runs keep no deadline.
-    def initialize(operation:, arguments:, project:, read_timeout: READ_TIMEOUT, deadline: nil)
+    # extra_headers: sent after the connector's default headers (never a credential or transport header).
+    # capture_headers: response header names kept, downcased, in Result#headers.
+    def initialize(operation:, arguments:, project:, read_timeout: READ_TIMEOUT, deadline: nil, extra_headers: {},
+                   capture_headers: [])
+      @extra_headers = extra_headers
+      @capture_headers = Array(capture_headers).map { |name| name.to_s.downcase }
+      @captured = {}
       @read_timeout = read_timeout
       @deadline = deadline
       @operation = operation
@@ -52,7 +58,8 @@ module Rest
       url_errors = UrlSafetyValidator.errors_for(@connector.base_url, require_https: true)
       return failure("#{@connector.name} base URL #{url_errors.join(', ')}") if url_errors.any?
 
-      request = RequestBuilder.build(operation: @operation, arguments: @arguments, connector: @connector, project: @project)
+      request = RequestBuilder.build(operation: @operation, arguments: @arguments, connector: @connector, project: @project,
+                                       extra_headers: @extra_headers)
       @config_item_names = request.config_item_names
       request.secrets.each { |secret| @redactor.add(secret) }
       @redactor.add(request.uri.to_s) if @connector.auth_type == "api_key_query"
@@ -98,6 +105,7 @@ module Rest
         connection.request(net) do |response|
           @status = response.code.to_i
           content_type = response["Content-Type"]
+          @capture_headers.each { |name| @captured[name] = response[name] if response[name] }
           response.read_body do |chunk|
             body << chunk
             raise TooLarge if body.bytesize > MAX_BYTES
@@ -150,8 +158,11 @@ module Rest
       structured = json?(content_type) ? parse(body) : nil
       text = structured.nil? ? @redactor.redact_text(body) : nil
       Result.new(ok: true, structured: @redactor.redact(structured), text: text, error: nil, unknown: false, status: status,
-                 config_item_names: @config_item_names, redactor: @redactor.method(:redact_text))
+                 config_item_names: @config_item_names, redactor: @redactor.method(:redact_text),
+                 headers: captured_headers)
     end
+
+    def captured_headers = @captured.transform_values { |value| @redactor.redact_text(value.to_s) }
 
     def json?(content_type)
       content_type.to_s.split(";").first.to_s.strip.match?(%r{\Aapplication/(?:[\w.-]+\+)?json\z}i)
@@ -188,7 +199,8 @@ module Rest
 
     def failure(message, unknown: false, status: nil)
       Result.new(ok: false, structured: nil, text: nil, error: @redactor.redact_text(message.to_s), unknown: unknown,
-                 status: status, config_item_names: @config_item_names, redactor: @redactor.method(:redact_text))
+                 status: status, config_item_names: @config_item_names, redactor: @redactor.method(:redact_text),
+                 headers: {})
     end
   end
 end

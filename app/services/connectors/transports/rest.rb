@@ -51,12 +51,71 @@ module Connectors
         api_operation ? label(api_operation, nil) : "the REST operation"
       end
 
+      def async_for?(api_operation) = api_operation.async?
+
+      def uses_action_jobs? = true
+
+      def job_deadline_seconds(api_operation)
+        api_operation.async? ? ::Packages::AsyncRules.deadline_seconds(api_operation.async_config) : nil
+      end
+
       def call(connection:, operation:, arguments:, context:)
+        return submit(connection, arguments, context) if connection.async?
+
         result = ::Rest::OperationCaller.call(operation: connection, arguments: arguments, project: context.project)
-        Result.new(**result.to_h.merge(structured: json_value(result.structured)))
+        port_result(result)
+      end
+
+      # Enabled is not required: a call already sent completes, whatever happened to the row since.
+      def status(port_handle)
+        project = Project.find_by(id: port_handle["project_id"])
+        operation = project && status_operation(project, port_handle)
+        return Connectors::JobStatus.new(state: "failed", error: "The REST operation was removed") unless operation
+        return Connectors::JobStatus.new(state: "failed", error: "#{operation.api_connector.name} is no longer asynchronous") unless usable_status?(operation, port_handle["handle"])
+
+        result = ::Rest::StatusCaller.call(api_operation: operation, handle: port_handle["handle"], project: project)
+        ::Rest::AsyncResponse.job_status(result, operation.async_config)
       end
 
       private
+
+      def port_result(result)
+        Result.new(**result.to_h.except(:headers).merge(structured: json_value(result.structured)))
+      end
+
+      def submit(api_operation, arguments, context)
+        config = api_operation.async_config.to_h.stringify_keys
+        name = config["idempotency_header"]
+        extra = name && context.idempotency_key ? { name => context.idempotency_key } : {}
+        capture = config.dig("handle", "header")
+        return incomplete(api_operation) unless job_deadline_seconds(api_operation)
+
+        result = ::Rest::OperationCaller.call(operation: api_operation, arguments: arguments, project: context.project,
+                                              extra_headers: extra, capture_headers: Array(capture))
+        return port_result(result) unless result.ok?
+
+        handle = ::Rest::AsyncResponse.handle(result, config, api_operation.api_connector)
+        return Result.new(ok: true, structured: { "handle" => handle }, status: result.status,
+                          config_item_names: result.config_item_names) if handle
+
+        Result.new(unknown: true, status: result.status, config_item_names: result.config_item_names,
+                   error: "#{api_operation.api_connector.name} accepted the request but returned no job handle Aixle Flow can use")
+      end
+
+      def incomplete(api_operation)
+        Result.new(error: "#{api_operation.api_connector.name} has incomplete asynchronous settings: no deadline")
+      end
+
+      def usable_status?(operation, handle)
+        operation.async? && ::Rest::AsyncResponse.handle_format?(handle) &&
+          ::Packages::AsyncRules.section(operation.async_config, "status")["path"].present?
+      end
+
+      def status_operation(project, port_handle)
+        project_operations(project).where(api_connectors: { archived_at: nil })
+                                                                    .includes(:api_connector)
+                                                                    .find_by(id: port_handle.dig("kind_config", "api_operation_id"))
+      end
 
       def json_value(structured)
         case structured

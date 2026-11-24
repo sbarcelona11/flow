@@ -21,12 +21,13 @@ module Rest
 
     def self.build(...) = new(...).build
 
-    def initialize(operation:, arguments:, connector:, project:)
+    def initialize(operation:, arguments:, connector:, project:, extra_headers: {})
       @operation = operation
       @arguments = arguments.is_a?(Hash) ? arguments.deep_stringify_keys : {}
       @connector = connector
       @resolver = ConfigItems::ReferenceResolver.new(project: project)
       @headers = { "Accept" => "application/json" }.merge(connector.default_headers.to_h)
+      merge_extra_headers(extra_headers)
       @query = []
       @secrets = []
       @config_item_names = []
@@ -45,6 +46,23 @@ module Rest
     end
 
     private
+
+    def merge_extra_headers(extra)
+      extra.to_h.each do |name, value|
+        name = name.to_s
+        unless name.match?(ApiConnector::HEADER_NAME) && !refused_header?(name)
+          raise Invalid, "#{name} can't be set as a request header"
+        end
+
+        @headers.delete_if { |key, _| key.casecmp?(name) }
+        @headers[name] = value.to_s
+      end
+    end
+
+    def refused_header?(name)
+      name.match?(ApiConnector::TRANSPORT_HEADER) || name.match?(ApiConnector::FRAMING_HEADER) ||
+        (name.match?(ApiConnector::CREDENTIAL_HEADER) && !name.match?(Packages::AsyncRules::IDEMPOTENCY_NAME))
+    end
 
     def group(name)
       value = @arguments[name]

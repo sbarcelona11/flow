@@ -21,6 +21,9 @@ module Connectors
   # must already be free of the secret: the pipeline also applies `redactor` before storing, but the contract does not
   # rely on it.
   #
+  # A transport with `uses_action_jobs?` also supplies `stub_status(outcome)` (:running, :done, :failed, :transient,
+  # :client_error, :secret_echo) and `contract_port_handle`.
+  #
   # An async transport is judged at start: success is a handle in `structured`; the failure outcomes describe the start.
   module TransportContract
     include SecretLeakAssertions
@@ -42,12 +45,64 @@ module Connectors
         end
 
         test "contract: an async start returns a handle and records nothing itself" do
-          skip "n/a for sync: only an async transport returns a handle" unless transport.async?
+          skip "n/a for sync: only an async transport returns a handle" unless transport.async_for?(connection)
 
           result = assert_no_difference(-> { contract_governance_footprint }) { invoke(:success) }
 
           assert_kind_of Hash, result.structured
           assert_predicate result.structured, :any?
+        end
+
+        test "contract: a submit success yields a handle and no job, call or step run is written" do
+          skip "n/a: the transport keeps no action jobs" unless transport.uses_action_jobs? && transport.async_for?(connection)
+
+          result = assert_no_difference(-> { contract_governance_footprint }) { invoke(:success) }
+
+          assert_kind_of String, result.structured["handle"]
+          assert_predicate result.structured["handle"], :present?
+        end
+
+        test "contract: status reports running, done and failed" do
+          skip "n/a: the transport keeps no action jobs" unless transport.uses_action_jobs? && transport.async_for?(connection)
+
+          stub_status(:running)
+          assert_equal "running", transport.status(contract_port_handle).state
+          stub_status(:done)
+          assert_equal "done", transport.status(contract_port_handle).state
+          stub_status(:failed)
+          failed = transport.status(contract_port_handle)
+          assert_equal "failed", failed.state
+          assert_predicate failed.error, :present?
+        end
+
+        test "contract: a transient status answer is transient, a client error is not" do
+          skip "n/a: the transport keeps no action jobs" unless transport.uses_action_jobs? && transport.async_for?(connection)
+
+          stub_status(:transient)
+          transient = transport.status(contract_port_handle)
+          assert_equal [ "running", true ], [ transient.state, transient.transient ]
+          stub_status(:client_error)
+          assert_equal "failed", transport.status(contract_port_handle).state
+        end
+
+        test "contract: the secret never appears in a status error or result" do
+          skip "n/a: the transport keeps no action jobs" unless transport.uses_action_jobs? && transport.async_for?(connection)
+
+          stub_status(:secret_echo)
+          status = transport.status(contract_port_handle)
+
+          assert_no_secret status.error.to_s, secret
+          strings_in(status.result).each { |field| assert_no_secret field, secret }
+        end
+
+        test "contract: a status poll goes to the connection's own host only" do
+          skip "n/a: the transport keeps no action jobs" unless transport.uses_action_jobs? && transport.async_for?(connection)
+
+          stub_status(:done)
+          transport.status(contract_port_handle)
+
+          assert_requested :get, %r{\Ahttps://api\.example\.com/}
+          assert_not_requested(:any, /files\./)
         end
 
         test "contract: a definite rejection is a known failure" do
@@ -73,7 +128,7 @@ module Connectors
         end
 
         test "contract: an oversize answer is a failure and its body is not carried" do
-          skip "n/a for async: output arrives when the run finishes, not at start" if transport.async?
+          skip "n/a for async: output arrives when the run finishes, not at start" if transport.async_for?(connection)
 
           result = invoke(:oversize)
 
@@ -138,7 +193,7 @@ module Connectors
       end
     end
 
-    def contract_governance_footprint = ToolResult.count + StepRun.count
+    def contract_governance_footprint = ToolResult.count + StepRun.count + ActionJob.count + ActionCall.count
 
     def invoke(outcome)
       stub_backend(outcome)
