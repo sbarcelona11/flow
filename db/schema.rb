@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_23_104000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_24_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -2609,6 +2609,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_104000) do
     t.bigint "runner_id"
     t.bigint "team_id"
     t.integer "budget_cents"
+    t.boolean "impersonated", default: false, null: false
     t.index ["board_task_id"], name: "index_workflow_runs_on_board_task_id"
     t.index ["failed_agent_credential_id"], name: "index_workflow_runs_on_failed_agent_credential_id"
     t.index ["project_id"], name: "index_workflow_runs_on_project_id"

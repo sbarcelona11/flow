@@ -303,4 +303,26 @@ class Templates::ExporterModulesTest < ActiveSupport::TestCase
     assert_equal %w[acme/plain@1], result.package.modules.pluck("ref")
     assert_equal "aixle/string@1", module_json(result, "modules/block/plain@1.json").dig("ports", "in", "subject")
   end
+
+  test "a composite whose step links a project file is refused, and one that links a step's output exports" do
+    asset = create(:asset, scope: @project, created_by: create(:user))
+    graph = lambda do |token|
+      [ { "key" => "fetch", "kind" => "action", "name" => "Fetch",
+          "kind_config" => { "target" => "rest_operation", "api_operation_id" => @operation.id, "effect" => "read", "output_name" => "invoice.json" } },
+        { "key" => "post", "kind" => "action", "name" => "Post", "depends_on" => [ "fetch" ],
+          "kind_config" => { "target" => "rest_operation", "api_operation_id" => @operation.id, "effect" => "read",
+                             "arguments" => { "u" => { "$link" => token } } } } ]
+    end
+    manifest = lambda do |slug, token|
+      { "kind" => "block", "namespace" => "local", "slug" => slug, "version" => 1, "label" => slug, "executor" => "composite",
+        "ports" => { "in" => {}, "out" => {} }, "graph" => { "steps" => graph.call(token) } }
+    end
+    refused = stamp_composite(manifest.call("link-asset", "{{asset:#{asset.id}}}"))
+    allowed = stamp_composite(manifest.call("link-output", "{{output:fetch:invoice.json}}"))
+
+    assert_match(/link a step's output instead/, refusal(module_definition_ids: [ refused.id ]))
+
+    result = export(module_definition_ids: [ allowed.id ])
+    assert_equal "{{output:fetch:invoice.json}}", module_json(result, "modules/block/link-output@1.json").dig("graph", "steps", 1, "kind_config", "arguments", "u", "$link")
+  end
 end

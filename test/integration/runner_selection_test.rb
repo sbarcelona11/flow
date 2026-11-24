@@ -77,6 +77,16 @@ class RunnerSelectionTest < ActionDispatch::IntegrationTest
     assert_equal @runner.id, task.workflow_runs.sole.runner_id
   end
 
+  test "the task trigger API marks a run started from an impersonated session, so it can never mint file links" do
+    task = bound_task
+    UserSession.where(user: @user).update_all(impersonator_id: create(:user, :admin, company: @company).id)
+
+    post trigger_workflow_api_v1_project_task_path(@project, task), as: :json
+
+    assert_response :success
+    assert task.workflow_runs.sole.impersonated?
+  end
+
   test "trigger_workflow refuses a pick without the flag and takes it with the flag" do
     tool = ->(args) { PersonalTools::TriggerWorkflow.new(params: args, user: @user).execute }
     args = { project_id: @project.id, workflow_id: @workflow.id, mode: "non_interactive", runner_id: @runner.id }

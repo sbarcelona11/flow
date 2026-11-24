@@ -290,4 +290,25 @@ class Templates::PackageInstallerTest < ActiveSupport::TestCase
                  installed.manifest.dig("graph", "steps", 0, "kind_config"))
     assert_equal version.to_package.sha256("modules/block/fetch-items@1.json"), installed.source_digest
   end
+
+  test "a packaged composite that links a project file is refused, and one that links an output installs" do
+    composite = lambda do |slug, token|
+      config = { "target" => "rest_operation", "api_connector" => "billing", "api_operation" => "list_items", "effect" => "read" }
+      { "kind" => "block", "format_version" => 1, "namespace" => "acme", "slug" => slug, "version" => 1, "label" => slug,
+        "executor" => "composite", "ports" => { "in" => {}, "out" => {} },
+        "graph" => { "steps" => [ { "key" => "fetch", "kind" => "action", "name" => "Fetch", "kind_config" => config.merge("output_name" => "items.json") },
+                                  { "key" => "post", "kind" => "action", "name" => "Post", "depends_on" => [ "fetch" ],
+                                    "kind_config" => config.merge("arguments" => { "u" => { "$link" => token } }) } ] } }
+    end
+
+    refused = record_version(api_package("billing", modules: { "modules/block/bad@1.json" => composite.call("bad", "{{asset:logo}}") }))
+    assert_no_difference("ModuleDefinition.count") do
+      assert_raises(Templates::Planner::NotInstallable) { installer(refused).apply }
+    end
+
+    allowed = record_version(api_package("billing", version: 2, modules: { "modules/block/good@1.json" => composite.call("good", "{{output:fetch:items.json}}") }))
+    installer(allowed, key: "k-good").apply
+    assert_equal "{{output:fetch:items.json}}",
+                 ModuleDefinition.for_project(@project).find_by!(slug: "good").manifest.dig("graph", "steps", 1, "kind_config", "arguments", "u", "$link")
+  end
 end

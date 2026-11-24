@@ -155,6 +155,46 @@ module Actions
       assert_not_includes stored_everywhere, token_of(sent_urls.first)
     end
 
+    test "another argument that looks like a link path does not turn a successful call into an unknown one" do
+      stub_request(:post, POSTS).to_return(status: 200, headers: JSON_TYPE, body: { id: "p1" }.to_json)
+
+      Pipeline.start(step_run: @step_run, depends_on_step_ids: [],
+                     kind_config: config({ "body" => { "u" => link, "path" => "/l/abcdefghijklmnopqrstu", "site" => "https://t.co/l/abcdefghijklmnopqrstuv" } }))
+
+      assert_equal "completed", @step_run.reload.state
+    end
+
+    test "a run started by an impersonated session never mints: it fails before anything is sent" do
+      stub_request(:post, POSTS)
+      @run.update_columns(impersonated: true)
+
+      start
+
+      assert_refused(@step_run)
+      assert_match(/impersonated session/, @step_run.error_message)
+    end
+
+    test "the mint itself refuses an impersonated run, whatever path reached it" do
+      _, pending = FileLinks.prepare({ "u" => link }, workflow_run: @run, project: @project)
+      @run.update_columns(impersonated: true)
+
+      assert_raises(FileLinks::MintFailed) { FileLinks.mint!({ "u" => "x" }, pending, step_run: @step_run) }
+      assert_equal 0, AssetLink.count
+    end
+
+    test "a run enqueued during an impersonated session is marked, whichever path enqueued it, and a normal one is not" do
+      admin = create(:user, :admin, company: @company)
+      create(:step, workflow: @workflow, position: 1, allow_non_interactive: true)
+      create(:agent_credential, user: @user, company: @company)
+      enqueue = -> { WorkflowService.enqueue(workflow: @workflow, project: @project, user: @user, source: :api, mode: :non_interactive) }
+
+      assert_not enqueue.call.impersonated?
+      Current.user_session = UserSession.start!(user: @user, impersonator: admin)
+      assert enqueue.call.impersonated?
+    ensure
+      Current.reset
+    end
+
     test "a malformed lifetime fails the step as failed, not unknown, and sends nothing" do
       stub_request(:post, POSTS)
 

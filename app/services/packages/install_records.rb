@@ -183,6 +183,9 @@ module Packages
     def dependency_identifiers = @package.dependencies.map { |dependency| dependency[:ref].to_s.split("@").first }
 
     def composite_steps(steps)
+      if (message = Actions::FileLinks.graph_errors(steps).first)
+        raise Refused, message
+      end
       operations = {}
       @own[:operations].each { |(key, name), operation| operations[[ key, name, nil ]] = operation.id }
       dependency_identifiers.each do |identifier|

@@ -186,6 +186,7 @@ module Packages
     # name an entry of this package (or, for a REST operation, a dependency's connector).
     def check_composite_keys(manifest, label)
       steps = manifest.data.dig("graph", "steps") || []
+      Actions::FileLinks.graph_errors(steps).each { |message| @errors << "#{label}: #{message}" }
       named = Modules::Composite::References.new(nil, steps).lists.reject { |_, ids| ids.empty? }.keys
       named += steps.flat_map { |step| step["kind_config"].to_h.keys & ID_FIELDS }.map { |field| field.delete_suffix("_id") }
       if named.any?

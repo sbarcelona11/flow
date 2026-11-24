@@ -286,4 +286,15 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_equal [ "confirm", "api.example.com:8443" ], plan.secrets.sole.values_at(:status, :host_to)
     assert_includes plan.callouts.map { |callout| callout[:kind] }, "host_changed"
   end
+
+  test "an upgraded version whose composite links a project file is a blocker" do
+    composite = { "kind" => "block", "format_version" => 1, "namespace" => "acme", "slug" => "post", "version" => 1, "label" => "Post",
+                  "executor" => "composite", "ports" => { "in" => {}, "out" => {} },
+                  "graph" => { "steps" => [ { "key" => "post", "kind" => "action", "name" => "Post",
+                                              "kind_config" => { "target" => "rest_operation", "api_connector" => "px", "api_operation" => "list_items",
+                                                                 "effect" => "read", "arguments" => { "u" => { "$link" => "{{asset:logo}}" } } } } ] } }
+    v2 = record_version(px(2, blocks: [ list_block(2), composite ]))
+
+    assert(upgrader(v2).plan.blockers.any? { |blocker| blocker.include?("link a step's output instead") })
+  end
 end

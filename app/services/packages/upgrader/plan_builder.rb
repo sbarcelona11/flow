@@ -403,6 +403,7 @@ module Packages
 
       # A composite that names agents, tools or other rows needs the install that brings them; an upgrade brings none.
       def composite_keys(entry, manifest)
+        Actions::FileLinks.graph_errors(manifest.graph["steps"]).each { |message| @blockers << "#{entry['ref']}: #{message}" }
         Modules::Composite::PackageKeys.to_ids(manifest.graph["steps"], api_operations: operation_addresses)
       rescue Modules::Composite::PackageKeys::Unmapped
         @blockers << "#{entry['ref']} names agents, tools or other project rows, which an upgrade does not install"

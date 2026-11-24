@@ -608,6 +608,7 @@ module Templates
           unresolved("#{step_where}: repositories can't be named by a block in a package")
           next step
         end
+        Actions::FileLinks.package_errors(step.to_h.dig("kind_config", "arguments")).each { |message| unresolved("#{step_where}: #{message}") }
         namer = ResourceNamer.new(->(id) { agent_key(id, step_where) }, ->(kind, id) { composite_row_key(kind, id, step_where) },
                                   ->(id) { rest_target(id, step_where) })
         Modules::Composite::PackageKeys.to_keys([ step ], namer).first

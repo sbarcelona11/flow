@@ -14,6 +14,9 @@ module Actions
 
     class MintFailed < StandardError; end
     class Invalid < StandardError; end
+    class Refused < StandardError; end
+
+    IMPERSONATED = "A file link can't be created in a run that an impersonated session started: the link would be made in the person's name."
 
     module_function
 
@@ -42,6 +45,8 @@ module Actions
 
     # Resolves what each link points at without minting anything, so a step that is refused or queued creates no token.
     def prepare(arguments, workflow_run:, project:)
+      raise Refused, IMPERSONATED if workflow_run.impersonated? && links(arguments).any?
+
       pending = []
       prepared = replace_links(arguments) do |link|
         raise Invalid, link_errors(link).first if link_errors(link).any?
@@ -54,14 +59,23 @@ module Actions
       [ prepared, pending ]
     end
 
-    def mint!(arguments, pending, step_run:)
+    # `tokens` receives each minted token, for the caller to scrub from whatever a provider echoes back.
+    def mint!(arguments, pending, step_run:, tokens: [])
       return arguments if pending.empty?
+      raise MintFailed, IMPERSONATED if step_run.workflow_run.impersonated?
 
-      urls = pending.to_h { |entry| [ entry.placeholder, mint_url(entry, step_run) ] }
+      urls = pending.to_h { |entry| [ entry.placeholder, mint_url(entry, step_run).tap { |url| tokens << url.split("/l/").last } ] }
       OutputInputs.map_strings(arguments) { |text| urls.fetch(text, text) }
+    rescue MintFailed
+      raise
     rescue StandardError => e
       revoke(step_run)
       raise MintFailed, "A file link could not be created (#{e.class.name.demodulize})."
+    end
+
+    # The same rule over a composite block's graph steps.
+    def graph_errors(steps)
+      Array(steps).flat_map { |step| package_errors(step.to_h.dig("kind_config", "arguments")) }.uniq
     end
 
     # For checks that must not see a URL: every link stands in as a text value.

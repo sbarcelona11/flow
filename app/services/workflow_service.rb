@@ -66,6 +66,7 @@ class WorkflowService
         retried_from_run: retried_from,
         idempotency_key: idempotency_key.presence,
         board_task_id: task&.id,
+        impersonated: Current.user_session&.impersonator_id.present?,
         mode: mode,
         step_overrides: overrides,
         input_asset_ids: input_asset_ids,

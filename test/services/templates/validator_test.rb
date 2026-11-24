@@ -637,4 +637,19 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     assert_empty api_errors(public_catalog: false) { |d| d["mcp_servers"] = [ internal ] }.grep(/mcp_servers\./)
     assert_empty api_errors { |d| d["mcp_servers"] = [ custom ] }.grep(/mcp_servers\./)
   end
+
+  test "a composite graph can link only a step's output, whether the file is named by id or by key" do
+    action = lambda do |token|
+      { "key" => "post", "kind" => "action", "name" => "Post",
+        "kind_config" => { "target" => "rest_operation", "api_connector" => "acme", "api_operation" => "list_clients", "effect" => "read",
+                           "arguments" => { "u" => { "$link" => token } } } }
+    end
+
+    [ "{{asset:12}}", "{{asset:logo}}" ].each do |token|
+      errors = composite_errors([ action.call(token) ])
+
+      assert(errors.any? { |e| e.include?("link a step's output instead") }, token)
+    end
+    assert_not(composite_errors([ action.call("{{output:fetch:a.json}}") ]).any? { |e| e.include?("link a step's output instead") })
+  end
 end

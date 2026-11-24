@@ -107,7 +107,17 @@ module Modules
         step["instructions"] = yield(step["instructions"]) if step["instructions"]
         step["sub_steps"]&.each { |sub| sub["instructions"] = yield(sub["instructions"]) if sub["instructions"] }
         arguments = step.dig("kind_config", "arguments")
-        step["kind_config"]["arguments"] = Composite.map_strings(arguments, &block) if arguments
+        step["kind_config"]["arguments"] = map_arguments(arguments, &block) if arguments
+      end
+
+      # A file link's reference is never a row of the package: a key must not turn into the id of a file of whoever installs it.
+      def map_arguments(value, &block)
+        case value
+        when String then yield value
+        when Hash then Actions::FileLinks.link?(value) ? value : value.transform_values { |item| map_arguments(item, &block) }
+        when Array then value.map { |item| map_arguments(item, &block) }
+        else value
+        end
       end
     end
   end

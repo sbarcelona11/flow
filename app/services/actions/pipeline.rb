@@ -332,6 +332,8 @@ module Actions
       invalid_arguments("The run's context has no value for #{e.key}.")
     rescue Arguments::Unavailable => e
       invalid_arguments(unavailable_message(e))
+    rescue FileLinks::Refused => e
+      invalid_arguments(e.message)
     rescue FileLinks::Invalid => e
       invalid_arguments("A file link is invalid: #{e.message}.")
     end
@@ -392,9 +394,8 @@ module Actions
       # A read action may be started again, and then sends again: the earlier call's links are revoked first. Two starts of
       # the same read step run that overlap can revoke the link of one in flight; accepted for read actions.
       FileLinks.revoke(@step_run)
-      minted = FileLinks.mint!(attempt.arguments, attempt.links, step_run: @step_run)
-      @minted_tokens = JSON.generate(minted).scan(AssetLink::TOLERANT_PATTERN).map { |url| url[-AssetLink::TOKEN_LENGTH..] }
-      attempt.with(arguments: minted)
+      @minted_tokens = []
+      attempt.with(arguments: FileLinks.mint!(attempt.arguments, attempt.links, step_run: @step_run, tokens: @minted_tokens))
     end
 
     def transport_call(attempt)
@@ -468,7 +469,7 @@ module Actions
     def scrubbed(result)
       redact = lambda do |text|
         text = AssetLink.redact(result.redactor ? result.redactor.call(text) : text)
-        Array(@minted_tokens).reduce(text) { |scrubbed, token| scrubbed.gsub(token, AssetLink::REDACTED) }
+        Array(@minted_tokens).grep(String).reject(&:empty?).reduce(text) { |scrubbed, token| scrubbed.gsub(token, AssetLink::REDACTED) }
       end
       result.dup.tap do |copy|
         copy.error = redact.call(result.error.to_s) unless result.error.nil?
