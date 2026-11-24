@@ -43,6 +43,34 @@ class ApiOperationTest < ActiveSupport::TestCase
     assert build(:api_operation, :with_path_param).valid?
   end
 
+  ASYNC = { "handle" => { "body_path" => "id" },
+            "status" => { "path" => "/jobs/{handle}", "state_path" => "status", "done_values" => [ "succeeded" ], "failed_values" => [ "failed" ] },
+            "result" => { "result_url_path" => "output.url", "content_types" => [ "image/png" ] },
+            "result_hosts" => [ "files.acme-cdn.com" ], "deadline_seconds" => 900 }.freeze
+
+  test "an operation with an invalid async section is invalid, with the rule's message" do
+    operation = build_operation(http_method: "POST", effect: "write", async_config: ASYNC.merge("result_hosts" => [ "10.0.0.1" ]))
+
+    assert_not operation.valid?
+    assert_includes operation.errors[:async_config].join, "must be a DNS name, not an IP address"
+  end
+
+  test "a valid async section makes the operation asynchronous and exposes its result hosts" do
+    operation = build_operation(http_method: "POST", effect: "write", async_config: ASYNC.merge("result_hosts" => [ "Files.Acme-CDN.com" ]))
+
+    assert operation.valid?, operation.errors.full_messages.to_sentence
+    assert_predicate operation, :async?
+    assert_equal [ "files.acme-cdn.com" ], operation.result_hosts
+  end
+
+  test "an operation without an async section is unchanged" do
+    operation = build_operation
+
+    assert operation.valid?
+    assert_not operation.async?
+    assert_empty operation.result_hosts
+  end
+
   test "names are unique per connector" do
     first = create(:api_operation, name: "list_things")
 

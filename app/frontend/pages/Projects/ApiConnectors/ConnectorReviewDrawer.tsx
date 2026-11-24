@@ -235,6 +235,11 @@ export function ConnectorReviewDrawer({
                       </Text>
                     )}
                     <EffectLine effect={operation.effect} />
+                    {operation.async?.resultHosts.map((host) => (
+                      <Text key={host} fz={12}>
+                        {`Fetches results from ${plainLine(host, 200)}`}
+                      </Text>
+                    ))}
                     <Text fz={12} c="dimmed">
                       {operation.costCents == null
                         ? 'No cost recorded.'

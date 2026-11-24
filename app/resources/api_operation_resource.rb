@@ -16,6 +16,16 @@ class ApiOperationResource < ApplicationResource
     DeepKeyCamelizer.verbatim(operation.input_schema)
   end
 
+  typelize "{ deadlineSeconds: number; resultHosts: string[]; resultKind: 'inline' | 'file'; contentTypes: string[] } | null"
+  attribute :async do |operation|
+    next unless operation.async?
+
+    config = operation.async_config
+    { deadline_seconds: Packages::AsyncRules.deadline_seconds(config), result_hosts: operation.result_hosts,
+      result_kind: config.dig("result", "result_url_path") ? "file" : "inline",
+      content_types: Array(config.dig("result", "content_types")) }
+  end
+
   typelize %w[web builder mcp package]
   attribute :origin do |operation|
     operation.origin

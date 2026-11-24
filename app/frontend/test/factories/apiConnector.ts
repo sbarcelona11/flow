@@ -30,6 +30,7 @@ export const buildApiOperation = (overrides: Partial<ApiOperation> = {}): ApiOpe
   enabled: true,
   costCents: null,
   inputSchema: {},
+  async: null,
   origin: 'web',
   reviewState: 'reviewed',
   reviewDigest: 'digest-operation-11',

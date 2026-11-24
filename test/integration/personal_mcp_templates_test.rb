@@ -116,9 +116,9 @@ class PersonalMCPTemplatesTest < ActionDispatch::IntegrationTest
     project = install_package_catalog
 
     plan = payload(call_tool("install_template", { template: "acme/acme-api", project_id: project.id, idempotency_key: "d", dry_run: true }))["plan"]
-    assert_equal [ "api.example.com" ], plan["permissions"]["hosts"].pluck("host")
+    assert_equal [ "api.example.com", "files.acme-cdn.com" ], plan["permissions"]["hosts"].pluck("host")
     assert_equal [ [ "ACME_TOKEN", "api.example.com" ] ], plan["permissions"]["secrets"].map { |secret| secret.values_at("name", "host") }
-    assert_equal %w[write read], plan["permissions"]["operations"].pluck("effect")
+    assert_equal %w[write write read], plan["permissions"]["operations"].pluck("effect")
     assert_equal [], plan["dependencies"]
     assert_match(/\A\h{64}\z/, plan["digest"])
 
@@ -138,7 +138,8 @@ class PersonalMCPTemplatesTest < ActionDispatch::IntegrationTest
     assert_equal [ "community", [] ], detail.values_at("trust", "dependencies")
     assert_equal [ { "name" => "Acme", "host" => "api.example.com", "auth_type" => "bearer",
                      "operations" => [ { "label" => "GET /v1/clients", "effect" => "read", "cost_cents" => nil },
-                                       { "label" => "POST /v1/clients/{client_id}/invoices", "effect" => "write", "cost_cents" => 2 } ] } ],
+                                       { "label" => "POST /v1/clients/{client_id}/invoices", "effect" => "write", "cost_cents" => 2 },
+                                       { "label" => "POST /v1/renders", "effect" => "write", "cost_cents" => nil } ] } ],
                  detail["contents"]["api_connectors"]
     assert_equal [ %w[acme/client@1 type], %w[acme/list-clients@1 block] ], detail["contents"]["modules"].map { |row| row.values_at("ref", "kind") }
     assert_equal({ "api_connectors" => 1, "modules" => 2 }, detail["includes"].slice("api_connectors", "modules"))

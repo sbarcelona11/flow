@@ -51,11 +51,12 @@ class Web::Company::TemplateInstallPackagesTest < ActionDispatch::IntegrationTes
     assert_inertia_props do |shipped|
       props = plain(shipped)
       permissions = props[:plan][:permissions]
-      permissions[:hosts] == [ { host: "api.example.com", connector: "Acme", authType: "bearer", newToProject: true } ] &&
+      permissions[:hosts] == [ { host: "api.example.com", connector: "Acme", authType: "bearer", resultHost: false, newToProject: true },
+                               { host: "files.acme-cdn.com", connector: "Acme", resultHost: true, newToProject: true } ] &&
         permissions[:secrets] == [ { name: "ACME_TOKEN", host: "api.example.com", connector: "Acme",
                                      binding: { kind: "config_item", installName: "BILLING_KEY", configItemId: secret.id } } ] &&
         permissions[:operations].pluck(:label, :effect, :costCents) == [ [ "POST /v1/clients/{client_id}/invoices", "write", 2 ],
-                                                                          [ "GET /v1/clients", "read", nil ] ] &&
+                                                                          [ "POST /v1/renders", "write", nil ], [ "GET /v1/clients", "read", nil ] ] &&
         permissions[:modules].pluck(:ref) == %w[acme/client@1 acme/list-clients@1] &&
         permissions[:trust] == "community" && props[:plan][:dependencies] == [] &&
         props[:configItems] == [ { id: secret.id, name: "BILLING_KEY" } ] &&
@@ -72,9 +73,9 @@ class Web::Company::TemplateInstallPackagesTest < ActionDispatch::IntegrationTes
     install_row = @project.template_installs.sole
     assert_redirected_to company_project_template_install_path(@project, install_row)
     rows = package_rows
-    assert_equal 5, rows.size
+    assert_equal 6, rows.size
     assert_equal [ [ true, @user.id ] ], rows.map { |row| [ row.enabled, row.reviewed_by_id ] }.uniq
-    assert_equal 5, Audit.where(action: "authoring.approved", user: @user).count
+    assert_equal 6, Audit.where(action: "authoring.approved", user: @user).count
     assert_equal "tok-123", @project.config_items.find_by!(name: "ACME_TOKEN").decrypted_value
     assert_equal({ "config_item_name" => "ACME_TOKEN" }, ApiConnector.for_project(@project).sole.auth_config)
   end
@@ -92,7 +93,7 @@ class Web::Company::TemplateInstallPackagesTest < ActionDispatch::IntegrationTes
     get company_project_template_install_path(@project, install_row)
     assert_inertia_props do |shipped|
       props = plain(shipped)
-      props[:waitingForReview] == { connectors: 1, operations: 2, modules: 2 } && props[:reviewPaths][:connectors].present?
+      props[:waitingForReview] == { connectors: 1, operations: 3, modules: 2 } && props[:reviewPaths][:connectors].present?
     end
   end
 
@@ -112,13 +113,13 @@ class Web::Company::TemplateInstallPackagesTest < ActionDispatch::IntegrationTes
     install_row = @project.template_installs.sole
 
     rows = review_rows(install_row)
-    assert_equal %w[ApiConnector ApiOperation ApiOperation ModuleDefinition ModuleDefinition], rows.pluck(:type)
+    assert_equal %w[ApiConnector ApiOperation ApiOperation ApiOperation ModuleDefinition ModuleDefinition], rows.pluck(:type)
     assert_equal [ "ACME_TOKEN → api.example.com" ], rows.first[:secretBindings]
     approve_all(install_row, rows)
 
     assert_redirected_to company_project_template_install_path(@project, install_row)
     assert_equal [ [ true, @user.id ] ], package_rows.map { |row| [ row.enabled, row.reviewed_by_id ] }.uniq
-    assert_equal 5, Audit.where(action: "authoring.approved").count
+    assert_equal 6, Audit.where(action: "authoring.approved").count
   end
 
   test "approving an install's rows refuses a digest of something else and approves nothing" do

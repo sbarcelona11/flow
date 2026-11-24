@@ -38,6 +38,12 @@ const reviewPayload = (overrides = {}) => ({
       reviewState: 'waiting',
       reviewDigest: 'op-11',
       inputSchema: { type: 'object' },
+      async: {
+        deadlineSeconds: 900,
+        resultHosts: ['files.acme-cdn.com'],
+        resultKind: 'file',
+        contentTypes: ['image/png'],
+      },
     }),
     buildApiOperation({ id: 12, name: 'list_invoices', reviewState: 'waiting', reviewDigest: 'op-12' }),
   ],
@@ -85,6 +91,15 @@ describe('Projects/ApiConnectors/ConnectorReviewDrawer', () => {
     expect(within(drawer).getByText('Bill it (local/bill-it@1): waiting for review')).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: 'Advanced' })).toHaveAttribute('aria-expanded', 'false');
     expect(within(drawer).queryByText(/"inputSchema"/)).not.toBeInTheDocument();
+  });
+
+  it('lists the host a proposed operation fetches its results from', async () => {
+    answerFetch({ [REVIEW]: reviewPayload() });
+    render();
+
+    const drawer = await open();
+
+    expect(within(drawer).getByText('Fetches results from files.acme-cdn.com')).toBeInTheDocument();
   });
 
   it('says which package a connector came from and who stands behind it', async () => {

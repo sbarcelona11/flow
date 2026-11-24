@@ -32,7 +32,7 @@ module Packages
 
     PLAN_CHANGED = "What this upgrade would do changed since you reviewed it. Look at it again before applying it."
     RECORD_ORDER = Templates::Installer::RECORD_ORDER
-    OPERATION_FIELDS = %w[http_method path summary description effect input_schema cost_cents].freeze
+    OPERATION_FIELDS = %w[http_method path summary description effect input_schema cost_cents async_config].freeze
     CONNECTOR_FIELDS = %w[base_url auth_type default_headers description].freeze
     SECRET_KEYS = Rest::SecretBindings::CONFIG_ITEM_KEYS
 

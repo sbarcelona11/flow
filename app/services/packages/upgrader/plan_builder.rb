@@ -233,7 +233,22 @@ module Packages
       def operation_fields(operation) = OPERATION_FIELDS.to_h { |field| [ field, operation.public_send(field) ] }
 
       def shipped_fields(entry)
-        OPERATION_FIELDS.to_h { |field| [ field, field == "input_schema" ? entry[field] || {} : entry[field] ] }
+        OPERATION_FIELDS.to_h do |field|
+          value = field == "async_config" ? entry["async"] : entry[field]
+          [ field, field == "input_schema" ? value || {} : value ]
+        end
+      end
+
+      # The package says `async`; the row keeps it as `async_config`.
+      def result_hosts_of(async) = AsyncRules.result_hosts(async)
+
+      def fetch_host_changes(label, shipped_async, installed_async, changes)
+        (result_hosts_of(shipped_async) - result_hosts_of(installed_async)).each do |host|
+          changes << "Fetches results from #{line(host)}"
+          next if @known_hosts.include?(host)
+
+          callout("new_host", "#{label} fetches results from #{line(host)}, which this project has not called before")
+        end
       end
 
       def operation_label(operation) = "#{operation.http_method} #{operation.path}"
@@ -276,6 +291,10 @@ module Packages
         effect_change(installed, operation, target["effect"], changes)
         changes << "Its inputs change" if operation.input_schema.to_h != target["input_schema"].to_h
         changes << "Its cost changes" if operation.cost_cents != target["cost_cents"]
+        if operation.async_config != target["async_config"]
+          changes << "Its asynchronous settings change"
+          fetch_host_changes("#{line(installed.name)} / #{line(shipped['name'])}", target["async_config"], operation.async_config, changes)
+        end
         changes << "Its summary or description changes" if [ operation.summary.to_s, operation.description.to_s ] != [ target["summary"].to_s, target["description"].to_s ]
         renamed_blocks(installed, renamed_from, shipped["name"]) if renamed_from
         { name: shipped["name"], action: changes.empty? ? "keep" : "change", operation_id: operation.id, renamed_from: renamed_from,
@@ -327,8 +346,10 @@ module Packages
         if Actions::Effect.needs_approval?(shipped["effect"])
           callout("effect_raised", "#{line(connector_name)} gains #{line(shipped['name'])}, which can #{shipped['effect']}")
         end
+        changes = [ "Added" ]
+        fetch_host_changes("#{line(connector_name)} / #{line(shipped['name'])}", shipped["async"], nil, changes)
         { name: shipped["name"], action: "add", label: "#{shipped['http_method']} #{shipped['path']}", effect_to: shipped["effect"],
-          fields: shipped_fields(shipped).merge("name" => shipped["name"]), changes: [ "Added" ] }
+          fields: shipped_fields(shipped).merge("name" => shipped["name"]), changes: changes }
       end
 
       # ---- modules -------------------------------------------------------------

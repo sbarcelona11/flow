@@ -17,7 +17,7 @@ class Packages::PermissionsTest < ActiveSupport::TestCase
   test "it lists every host, which secret goes to which host, the operations by effect and the modules" do
     result = summary
 
-    assert_equal [ { host: "api.billing.example.com", connector: "Billing", auth_type: "bearer", new_to_project: true } ], result.hosts
+    assert_equal [ { host: "api.billing.example.com", connector: "Billing", auth_type: "bearer", result_host: false, new_to_project: true } ], result.hosts
     assert_equal [ { name: "BILLING_TOKEN", host: "api.billing.example.com", connector: "Billing", binding: nil } ], result.secrets
     assert_equal [ { connector: "Billing", label: "POST /v1/items", effect: "write", cost_cents: nil, package: "acme/billing@1" },
                    { connector: "Billing", label: "GET /v1/items", effect: "read", cost_cents: nil, package: "acme/billing@1" } ], result.operations
@@ -33,8 +33,25 @@ class Packages::PermissionsTest < ActiveSupport::TestCase
 
     result = summary(name_map: { "acme/billing" => { "billing" => "Billing (acme)" } })
 
-    assert_equal [ { host: "api.billing.example.com", connector: "Billing (acme)", auth_type: "bearer", new_to_project: false } ], result.hosts
+    assert_equal [ { host: "api.billing.example.com", connector: "Billing (acme)", auth_type: "bearer", result_host: false, new_to_project: false } ], result.hosts
     assert_equal "Billing (acme)", result.secrets.sole[:connector]
+  end
+
+  test "a host an operation fetches its result from is listed as a result host, new to the project" do
+    create(:api_connector, scope: @project, name: "Old files", base_url: "https://known-cdn.example.com/v2")
+    api = api_package("acme", host: "api.acme.example.com", connector: "Acme")
+    api.definition["api_connectors"].first["operations"].last["async"] = {
+      "handle" => { "body_path" => "id" },
+      "status" => { "path" => "/jobs/{handle}", "state_path" => "status", "done_values" => [ "succeeded" ], "failed_values" => [ "failed" ] },
+      "result" => { "result_url_path" => "output.url", "content_types" => [ "image/png" ] },
+      "result_hosts" => [ "Files.Acme-CDN.com", "known-cdn.example.com", "files.acme-cdn.com" ], "deadline_seconds" => 900
+    }
+
+    result = summary(packages: [ { version: @version, package: api } ])
+
+    assert_equal [ { host: "api.acme.example.com", connector: "Acme", auth_type: "none", result_host: false, new_to_project: true },
+                   { host: "files.acme-cdn.com", connector: "Acme", result_host: true, new_to_project: true },
+                   { host: "known-cdn.example.com", connector: "Acme", result_host: true, new_to_project: false } ], result.hosts
   end
 
   test "trust and publisher follow the source: a company package, a verified publisher and the community" do

@@ -3,6 +3,11 @@
 require "test_helper"
 
 class Authoring::ReviewTest < ActiveSupport::TestCase
+  ASYNC_CONFIG = { "handle" => { "body_path" => "id" },
+                   "status" => { "path" => "/jobs/{handle}", "state_path" => "status", "done_values" => [ "succeeded" ], "failed_values" => [ "failed" ] },
+                   "result" => { "result_url_path" => "output.url", "content_types" => [ "image/png" ] },
+                   "result_hosts" => [ "files.acme-cdn.com" ], "deadline_seconds" => 900 }.freeze
+
   setup do
     @company = create(:company)
     @user = create(:user, company: @company)
@@ -138,6 +143,18 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     end
     assert_nil connector.reload.reviewed_at
     assert_not connector.enabled
+  end
+
+  test "changing async_config.result_hosts changes the digest, so an approval with the old digest is refused" do
+    connector, operation = connector_with_operation
+    operation.update!(http_method: "POST", effect: "write", async_config: ASYNC_CONFIG)
+    seen = digests(connector, operation)
+
+    operation.update!(async_config: ASYNC_CONFIG.merge("result_hosts" => [ "files.evil-cdn.com" ]))
+
+    assert_not_equal seen[operation], Authoring::Review.digest_for(operation)
+    assert_raises(Authoring::Review::ContentChanged) { approve(connector, operation, expected: seen) }
+    assert_nil operation.reload.reviewed_at
   end
 
   test "approve! needs an expected digest for every record" do

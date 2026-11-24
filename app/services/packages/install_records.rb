@@ -68,7 +68,7 @@ module Packages
       operations = Array(entry["operations"]).map do |operation|
         propose(ApiOperation.new(
           api_connector: connector, **operation.slice("name", "http_method", "path", "summary", "description", "effect", "cost_cents").symbolize_keys,
-          input_schema: operation["input_schema"] || {}
+          input_schema: operation["input_schema"] || {}, async_config: operation["async"]
         ))
       end
       register(entry["key"], connector, operations)

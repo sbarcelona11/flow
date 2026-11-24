@@ -488,7 +488,50 @@
                 "description": { "type": "string", "maxLength": 5000 },
                 "effect": { "enum": [ "read", "write", "send", "irreversible" ] },
                 "input_schema": { "type": "object" },
-                "cost_cents": { "type": "integer", "minimum": 0, "maximum": 1000000 }
+                "cost_cents": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+                "async": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "handle": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "body_path": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,7}$" },
+                        "header": { "type": "string", "pattern": "^[A-Za-z0-9-]+$", "maxLength": 128 }
+                      }
+                    },
+                    "status": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "path": { "type": "string", "maxLength": 512 },
+                        "state_path": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,7}$" },
+                        "done_values": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+                        "failed_values": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+                        "error_path": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,7}$" }
+                      },
+                      "required": [ "path", "state_path", "done_values", "failed_values" ]
+                    },
+                    "result": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "result_path": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,7}$" },
+                        "result_url_path": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,7}$" },
+                        "content_types": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 3, "maxLength": 255 } },
+                        "max_bytes": { "type": "integer", "minimum": 1, "maximum": 524288000 },
+                        "cost_path": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,7}$" },
+                        "cost_multiplier": { "type": "integer", "minimum": 1, "maximum": 10000 }
+                      }
+                    },
+                    "result_hosts": { "type": "array", "maxItems": 10, "items": { "type": "string", "minLength": 1, "maxLength": 253 } },
+                    "idempotency_header": { "type": "string", "pattern": "^[A-Za-z0-9-]+$", "maxLength": 128 },
+                    "poll_hint_seconds": { "type": "integer", "minimum": 1, "maximum": 3600 },
+                    "deadline_seconds": { "type": "integer", "minimum": 60, "maximum": 86400 }
+                  },
+                  "required": [ "handle", "status", "result", "deadline_seconds" ]
+                }
               },
               "required": [ "name", "http_method", "path", "effect", "input_schema" ]
             }

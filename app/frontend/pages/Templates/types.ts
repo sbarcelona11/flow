@@ -79,7 +79,7 @@ export interface PackageModule {
 
 /** What installing a package would allow, as the server computed it; its digest is part of the plan digest. */
 export interface PackagePermissions {
-  hosts: { host: string; connector: string; authType: string; newToProject: boolean }[];
+  hosts: { host: string; connector: string; authType?: string; resultHost: boolean; newToProject: boolean }[];
   secrets: {
     name: string;
     host: string;

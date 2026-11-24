@@ -30,12 +30,15 @@ module Packages
         package.api_connectors.each do |connector|
           name = names.fetch(connector["key"], connector["name"])
           host = host_of(connector["base_url"])
-          hosts << { host: host, connector: name, auth_type: connector["auth_type"], new_to_project: known.exclude?(host) }
+          hosts << { host: host, connector: name, auth_type: connector["auth_type"], result_host: false, new_to_project: known.exclude?(host) }
           ConnectorRules.secret_names(connector["auth_type"], connector["auth_config"]).each do |secret|
             secrets << { name: secret, host: host, connector: name, binding: bindings[secret] }
           end
           base_path = path_of(connector["base_url"])
           Array(connector["operations"]).each do |operation|
+            AsyncRules.result_hosts(operation["async"]).each do |result_host|
+              hosts << { host: result_host, connector: name, result_host: true, new_to_project: known.exclude?(result_host) }
+            end
             operations << { connector: name, label: "#{operation['http_method']} #{base_path}#{operation['path']}",
                             effect: operation["effect"], cost_cents: operation["cost_cents"], package: "#{package.identifier}@#{package.version}" }
           end

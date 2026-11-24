@@ -191,6 +191,7 @@ module Packages
       errors.concat(cost_errors(attrs["cost_cents"]).map { |message| [ :cost_cents, message ] })
       errors.concat(path_errors(attrs["path"]).map { |message| [ :path, message ] })
       errors.concat(input_schema_errors(attrs["input_schema"], attrs["path"], strict: strict))
+      errors.concat(AsyncRules.errors(attrs["async"], http_method: attrs["http_method"]).map { |message| [ :async, message ] }) if attrs.key?("async")
       errors
     end
 

@@ -54,14 +54,26 @@ class Templates::PackageInstallerTest < ActiveSupport::TestCase
     assert_equal [ false ], rows.map(&:enabled).uniq
     assert_equal [ nil ], rows.map(&:reviewed_at).uniq
     assert_equal [ dependency.id ], rows.map(&:template_install_id).uniq
-    assert_equal [ "acme", %w[list_clients create_invoice], %w[type block] ], [ connector.package_key, operations.map(&:name), modules.map(&:kind) ]
-    assert_equal({ "ApiConnector" => 1, "ApiOperation" => 2, "ModuleDefinition" => 2 },
+    assert_equal [ "acme", %w[list_clients create_invoice render_image], %w[type block] ], [ connector.package_key, operations.map(&:name), modules.map(&:kind) ]
+    assert_equal({ "ApiConnector" => 1, "ApiOperation" => 3, "ModuleDefinition" => 2 },
                  Audit.where(action: "authoring.proposed").group(:auditable_type).count)
     block = modules.find_by!(kind: "block")
     assert_equal [ [ "ApiConnector", connector.id ], @api.sha256("modules/block/list-clients@1.json") ], [ block.connection_binding, block.source_digest ]
     assert_equal rows, result.created_records
     assert_equal %w[acme/acme-api@1 acme/acme-report@1], Audit.where(action: "package.installed").order(:id).map { |audit| audit.audited_changes["ref"] }
     assert_equal [ 1, 1 ], [ @api_version.reload.install_count, root.package_version.reload.install_count ]
+  end
+
+  test "an installed async operation keeps its section, and an export carries it back" do
+    install_report
+
+    operation = ApiConnector.for_project(@project).sole.api_operations.find_by!(name: "render_image")
+    shipped = @api.api_connectors.sole["operations"].find { |entry| entry["name"] == "render_image" }["async"]
+    assert_equal shipped, operation.async_config
+    assert_predicate operation, :async?
+    assert_equal [ "files.acme-cdn.com" ], operation.result_hosts
+    assert_not operation.enabled
+    assert_nil operation.reviewed_at
   end
 
   test "the installed workflow targets the new operation and block, and can't run until they are approved" do

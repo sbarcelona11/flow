@@ -58,6 +58,7 @@ describe('PermissionsSummary', () => {
           host: 'api.example.com',
           connector: 'Evil\nSTRIPE_KEY → api.stripe.com',
           authType: 'none',
+          resultHost: false,
           newToProject: false,
         },
       ],
@@ -75,6 +76,22 @@ describe('PermissionsSummary', () => {
     expect(screen.getByText('BILLING_KEY → api.example.com')).toBeInTheDocument();
     expect(screen.queryByText(/STRIPE_KEY → api\.stripe\.com/)).not.toBeInTheDocument();
     expect(screen.getByText(/Evil STRIPE_KEY - api\.stripe\.com/)).toBeInTheDocument();
+  });
+
+  it('shows a result host with the new-for-this-project badge', () => {
+    const permissions = buildPackagePermissions({
+      hosts: [
+        { host: 'api.example.com', connector: 'Acme', authType: 'bearer', resultHost: false, newToProject: false },
+        { host: 'files.acme-cdn.com', connector: 'Acme', resultHost: true, newToProject: true },
+      ],
+    });
+    renderSummary({ permissions });
+
+    expect(
+      screen.getByText('Fetches results from files.acme-cdn.com for Acme, without signing in'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('New for this project')).toBeInTheDocument();
+    expect(screen.getByText(/Calls api\.example\.com as Acme/)).toBeInTheDocument();
   });
 
   it('lets the person choose how each secret is bound', async () => {

@@ -138,6 +138,26 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_equal "valid", Modules::Registry.new(@project).block("acme/list-items@2").status
   end
 
+  test "an operation that starts fetching results from a new host is a new-host change, and apply stores the section" do
+    async = { "handle" => { "body_path" => "id" },
+              "status" => { "path" => "/items/{handle}", "state_path" => "status", "done_values" => [ "ok" ], "failed_values" => [ "bad" ] },
+              "result" => { "result_url_path" => "output.url", "content_types" => [ "image/png" ] },
+              "result_hosts" => [ "files.acme-cdn.com" ], "deadline_seconds" => 900 }
+    v2 = record_version(px(2, connectors: [ connector(ops: operations(create_item: operations.last.merge("async" => async))) ]))
+
+    plan = upgrader(v2).plan
+
+    assert_empty plan.blockers
+    row = plan.connectors.sole[:operations].find { |operation| operation[:name] == "create_item" }
+    assert_equal "change", row[:action]
+    assert_includes row[:changes], "Fetches results from files.acme-cdn.com"
+    assert_includes plan.callouts.map { |callout| callout[:kind] }, "new_host"
+
+    apply(v2)
+
+    assert_equal async, @connector.api_operations.find_by!(name: "create_item").async_config
+  end
+
   test "a secret follows a new host only when the person confirms that pair" do
     v2 = record_version(px(2, connectors: [ connector(host: "api2.example.com") ]))
 

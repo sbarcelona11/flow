@@ -52,6 +52,24 @@ api_connectors:
               type: object
               properties:
                 amount_cents: { type: integer }
+      - name: render_image
+        http_method: POST
+        path: /renders
+        summary: Render an image and fetch it when it is ready.
+        effect: write
+        input_schema:
+          type: object
+          properties:
+            body:
+              type: object
+              properties:
+                prompt: { type: string }
+        async:
+          handle: { body_path: id }
+          status: { path: "/renders/{handle}", state_path: status, done_values: [succeeded], failed_values: [failed] }
+          result: { result_url_path: output.url, content_types: ["image/png"] }
+          result_hosts: ["files.acme-cdn.com"]
+          deadline_seconds: 900
 
 modules:
   - { kind: type, ref: "acme/client@1", path: "modules/type/client@1.json", sha256: c5bb73cc01b65765e841a52293ba3a50390e3627100bd48a354687b6a83343f2 }

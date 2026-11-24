@@ -47,7 +47,7 @@ export const buildTemplateDetail = (overrides: Partial<TemplateDetail> = {}): Te
 });
 
 export const buildPackagePermissions = (overrides: Partial<PackagePermissions> = {}): PackagePermissions => ({
-  hosts: [{ host: 'api.example.com', connector: 'Acme', authType: 'bearer', newToProject: true }],
+  hosts: [{ host: 'api.example.com', connector: 'Acme', authType: 'bearer', resultHost: false, newToProject: true }],
   secrets: [
     {
       name: 'ACME_TOKEN',

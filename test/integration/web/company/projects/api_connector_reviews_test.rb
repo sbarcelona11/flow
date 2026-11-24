@@ -44,11 +44,12 @@ class Web::Company::Projects::ApiConnectorReviewsTest < ActionDispatch::Integrat
 
   test "the review payload carries every column the digest covers, or names it as hidden on purpose" do
     hidden = { "ApiConnector" => %w[scope_type scope_id], "ApiOperation" => %w[api_connector_id] }
+    shown_as = { "async_config" => "async" }
     enabled { get review_company_project_api_connector_path(@project, @connector), as: :json }
 
     { "ApiConnector" => json["connector"], "ApiOperation" => json["operations"].first }.each do |type, shown|
       Authoring::Review::CONTENT_COLUMNS.fetch(type).each do |column|
-        assert shown.key?(column.camelize(:lower)) || hidden.fetch(type).include?(column),
+        assert shown.key?(shown_as.fetch(column, column).camelize(:lower)) || hidden.fetch(type).include?(column),
                "#{type}##{column} is covered by the digest but neither shown to the reviewer nor listed as hidden on purpose"
       end
     end

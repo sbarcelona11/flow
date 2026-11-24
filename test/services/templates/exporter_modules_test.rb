@@ -60,6 +60,18 @@ class Templates::ExporterModulesTest < ActiveSupport::TestCase
     assert_equal "acme", module_json(result, "modules/type/client@1.json")["namespace"]
   end
 
+  test "an async operation's section exports as it was installed" do
+    shipped = Templates::Package.from_directory(Rails.root.join("test/fixtures/files/templates/acme-api"))
+                                .api_connectors.sole["operations"].find { |entry| entry["name"] == "render_image" }["async"]
+    create(:api_operation, api_connector: @connector, name: "render_image", http_method: "POST", effect: "write", path: "/renders", async_config: shipped)
+
+    result = export(api_connector_ids: [ @connector.id ])
+
+    exported = result.package.api_connectors.sole["operations"].find { |entry| entry["name"] == "render_image" }
+    assert_equal shipped, exported["async"]
+    assert_nil result.package.api_connectors.sole["operations"].find { |entry| entry["name"] == "list_clients" }["async"]
+  end
+
   test "no value, id or token leaves with the package" do
     @connector.update_columns(default_headers: { "X-Client" => "aixle" })
 

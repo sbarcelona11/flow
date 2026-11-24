@@ -23,6 +23,7 @@ class ApiOperation < ApplicationRecord
   validate :cost_cents_is_readable
   validate :path_template
   validate :input_schema_shape
+  validate :async_section
 
   scope :enabled, -> { where(enabled: true) }
 
@@ -40,6 +41,10 @@ class ApiOperation < ApplicationRecord
   def minimum_effect
     self.class.minimum_effect_for(http_method)
   end
+
+  def async? = async_config.present?
+
+  def result_hosts = Packages::AsyncRules.result_hosts(async_config)
 
   def placeholders
     path.to_s.scan(PLACEHOLDER).flatten
@@ -62,6 +67,12 @@ class ApiOperation < ApplicationRecord
 
   def path_template
     self.class.path_errors(path).each { |message| errors.add(:path, message) }
+  end
+
+  def async_section
+    return if async_config.nil?
+
+    Packages::AsyncRules.errors(async_config, http_method: http_method).each { |message| errors.add(:async_config, message) }
   end
 
   def input_schema_shape

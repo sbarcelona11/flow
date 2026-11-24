@@ -135,9 +135,11 @@ export function PermissionsSummary(props: Props) {
         <Heading>Hosts it calls</Heading>
         {permissions.hosts.length === 0 && <Text size="sm">None.</Text>}
         {permissions.hosts.map((host) => (
-          <Group key={`${host.connector}|${host.host}`} gap="xs">
+          <Group key={`${host.connector}|${host.host}|${host.resultHost}`} gap="xs">
             <Text size="sm">
-              {`Calls ${plainLine(host.host)} as ${plainLine(host.connector, 80)}, signing in with ${AUTH_LABELS[host.authType] ?? plainLine(host.authType, 40)}`}
+              {host.resultHost
+                ? `Fetches results from ${plainLine(host.host)} for ${plainLine(host.connector, 80)}, without signing in`
+                : `Calls ${plainLine(host.host)} as ${plainLine(host.connector, 80)}, signing in with ${AUTH_LABELS[host.authType ?? ''] ?? plainLine(host.authType ?? '', 40)}`}
             </Text>
             {host.newToProject && (
               <Badge size="sm" variant="light" color="yellow" tt="none">

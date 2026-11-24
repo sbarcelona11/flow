@@ -411,6 +411,26 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     assert(api_errors { |d| d["api_connectors"][0]["operations"][0]["input_schema"] = schema }.any? { |e| e.include?("must not carry credentials") })
   end
 
+  ASYNC_SECTION = { "handle" => { "body_path" => "id" },
+                    "status" => { "path" => "/jobs/{handle}", "state_path" => "status", "done_values" => [ "succeeded" ], "failed_values" => [ "failed" ] },
+                    "result" => { "result_url_path" => "output.url", "content_types" => [ "image/png" ] },
+                    "result_hosts" => [ "files.acme-cdn.com" ], "deadline_seconds" => 900 }.freeze
+
+  test "an async section is checked by the operation rules, and a credential inside it is caught" do
+    assert_empty api_errors { |d| d["api_connectors"][0]["operations"][1]["async"] = ASYNC_SECTION }
+
+    hosts = api_errors { |d| d["api_connectors"][0]["operations"][1]["async"] = ASYNC_SECTION.merge("result_hosts" => [ "127.0.0.1" ]) }
+    assert(hosts.any? { |e| e.include?("api connector acme operation create_invoice async") && e.include?("IP address") }, hosts.inspect)
+
+    unknown = api_errors { |d| d["api_connectors"][0]["operations"][1]["async"] = ASYNC_SECTION.merge("surprise" => 1) }
+    assert_predicate unknown, :any?
+
+    leaked = api_errors do |d|
+      d["api_connectors"][0]["operations"][1]["async"] = ASYNC_SECTION.deep_merge("status" => { "path" => "/jobs/{handle}?key=sk_live_abcdefghijklmnop" })
+    end
+    assert(leaked.any? { |e| e.include?("must not carry credentials") }, leaked.inspect)
+  end
+
   test "an auth_config item missing from requires.secrets, or an extra key in auth_config, is refused" do
     assert_includes api_errors { |d| d["requires"]["secrets"] = [] }, "api connector acme: secret ACME_TOKEN is used but not declared in requires.secrets"
     assert(api_errors { |d| d["api_connectors"][0]["auth_config"]["token"] = "x" }.any? { |e| e.include?("token is not used by bearer auth") })
