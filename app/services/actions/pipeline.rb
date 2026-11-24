@@ -49,12 +49,13 @@ module Actions
       kind, id = decode_handle(handle["tool_result_id"])
       return { "state" => ToolResult.find(id).state } if kind == :tool_result
 
-      { "state" => JobPoll.new(ActionJob.find(id)).call }
+      job = ActionJob.find_by(id: id)
+      { "state" => job ? JobPoll.new(job).call : "failed" }
     end
 
     def finish(handle, stopped)
       kind, id = decode_handle(handle["tool_result_id"])
-      return finish_job(ActionJob.find_by!(id: id, step_run: @step_run), stopped) if kind == :action_job
+      return finish_job(ActionJob.find_by(id: id, step_run: @step_run), stopped) if kind == :action_job
 
       tool_result = attempt_record(id)
       action_call = last_call
@@ -69,6 +70,11 @@ module Actions
     def decode_handle(value) = value.nil? ? [ :tool_result, nil ] : JobHandle.decode(value)
 
     def finish_job(job, stopped)
+      unless job
+        @step_run.with_lock { outcome.fail!(@step_run, :action_failed, "The action's job no longer exists.") }
+        return { "outcome" => @step_run.state.to_s }
+      end
+
       { "outcome" => JobFinish.new(step_run: @step_run, job: job, config: @config, stopped: stopped).call["outcome"] }
     end
 

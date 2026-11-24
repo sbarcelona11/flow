@@ -16,10 +16,10 @@ module Actions
       return stopped_result if @stopped || StepRunOutcome.terminal?(@step_run)
 
       # The workflow only gets here with the job open when its own deadline passed.
-      @job.time_out!(JobPoll.timed_out_message(@job, label)) if @job.open?
+      @job.time_out!(give_up_message) if @job.open?
       case @job.state
       when "completed" then complete
-      when "timed_out" then close("failed", :action_timed_out, @job.error)
+      when "timed_out" then close(@job.provider_done_at ? "succeeded" : "failed", :action_timed_out, @job.error)
       else fail_with_reason
       end
     rescue ActiveRecord::RecordNotFound
@@ -36,6 +36,12 @@ module Actions
       action_call&.target_label || "The provider"
     rescue StandardError
       "The provider"
+    end
+
+    def give_up_message
+      return JobPoll.timed_out_message(@job, label) unless @job.provider_done_at
+
+      "#{label} finished, but its result could not be fetched in time. Check #{label} for the result."
     end
 
     def complete
@@ -70,10 +76,13 @@ module Actions
     # The step ended while the job ran: its result no longer becomes the step's, but the job and the call are closed so
     # neither reads as still running. A job that was already submitted may have charged, so it closes as unknown.
     def stopped_result
-      @step_run.with_lock do
-        state = StepRunOutcome.terminal?(@step_run) ? @step_run.state.to_s : @stopped.to_s
+      state = StepRunOutcome.terminal?(@step_run) ? @step_run.state.to_s : @stopped.to_s
+      # The job closes before the step run is locked, so a fetch finishing at the same moment never waits on this lock.
+      if @job.open?
         @job.fail!("The step ended as #{state} while #{label} ran. #{StepRunOutcome.unknown_advice(label)}",
-                   unknown: @job.submitted_at.present?) if @job.open?
+                   unknown: @job.submitted_at.present?)
+      end
+      @step_run.with_lock do
         close_stopped_call(state) if action_call && action_call.outcome.nil?
         { "outcome" => state }
       end

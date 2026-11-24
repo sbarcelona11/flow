@@ -43,8 +43,10 @@ module Actions
       "The provider"
     end
 
+    # A file the provider already finished is never timed out: the provider did the work, and the deadline only judges a
+    # job that was not seen done in time.
     def settled
-      time_out if @job.open? && @now >= @job.deadline_at
+      time_out if @job.open? && @job.provider_done_at.nil? && @now >= @job.deadline_at
       @job.open? ? "processing" : @job.state
     end
 

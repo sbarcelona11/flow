@@ -118,5 +118,14 @@ module Actions
       assert_equal "timed_out", poll
       assert_not_requested :get, STATUS_URL
     end
+
+    test "a done file seen after the deadline is still fetched, not timed out" do
+      travel 901.seconds
+      answer(status: "succeeded", output: { url: "https://files.acme-cdn.com/a.png" })
+
+      assert_enqueued_jobs(1, only: FetchResultJob) { assert_equal "processing", poll }
+      assert_equal "processing", @job.reload.state
+      assert_not_nil @job.provider_done_at
+    end
   end
 end

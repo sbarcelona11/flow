@@ -239,5 +239,40 @@ module Actions
       assert_equal({ "state" => "processing" }, Pipeline.status(handle: { "tool_result_id" => started["tool_result_id"] }))
       assert_equal 0, ActionJob.count
     end
+
+    test "a job whose file was never fetched is closed at finish as a call that succeeded, with fetch wording" do
+      handle = start_async["tool_result_id"]
+      ActionJob.sole.update!(provider_done_at: Time.current, fetch_enqueued_at: Time.current)
+
+      result = finish(handle)
+
+      assert_equal [ "failed", "action_timed_out" ], [ result["outcome"], @step_run.reload.error_category ]
+      assert_match(/finished, but its result could not be fetched in time/, @step_run.error_message)
+      assert_no_match(/may still finish and charge/, @step_run.error_message)
+      assert_equal "succeeded", ActionCall.sole.outcome
+    end
+
+    test "a job that is gone answers failed to a poll and fails the step at finish instead of raising" do
+      handle = start_async["tool_result_id"]
+      missing = "action_job:#{ActionJob.sole.id + 1000}"
+
+      assert_equal "failed", poll(missing)
+      assert_equal({ "outcome" => "failed" }, finish(missing))
+      assert_equal "failed", @step_run.reload.state
+      assert handle
+    end
+
+    test "a secret the provider echoes in an inline result never reaches the step output" do
+      @operation.update!(async_config: ASYNC.merge("result" => { "result_path" => "output" }))
+      handle = start_async["tool_result_id"]
+      stub_request(:get, STATUS_URL).to_return(status: 200, headers: { "Content-Type" => "application/json" },
+                                               body: { status: "succeeded", output: { "text" => "key #{SECRET}" } }.to_json)
+
+      assert_equal "completed", poll(handle)
+      finish(handle)
+
+      content = @run.workflow_run_assets.sole.file.read
+      assert_not_includes content, SECRET
+    end
   end
 end
