@@ -57,6 +57,11 @@ company flag), and other packages it depends on. Before you install, the page sh
   when the project already has that exact version), and who published it: **Your
   company**, a **verified publisher**, or **community** (reviewed by the maintainers,
   not verified).
+- **Where results come from and what a call costs.** For an operation that waits for the
+  provider (an image or a video render), the page adds "Fetches results from *host*, without
+  signing in": the result file is fetched from that host with no secret. An operation priced per
+  unit shows its price, for example "$0.10 per duration_seconds (estimated before it is sent)".
+  See "Slow operations, rate limits and file links" in [Workflows](/docs/workflows).
 
 Connectors, operations and blocks stay disabled until a project writer approves them:
 **Install and enable** does it now, as you; **Install for review** leaves them on the

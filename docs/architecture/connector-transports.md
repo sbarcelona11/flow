@@ -30,7 +30,10 @@ and is found through `Connectors::Registry`. The pipeline's governance does not 
 
 Defaults exist for `find_operation`, `awaiting_operations?`, `action_blocker`,
 `operation_noun`, `recorded_name`, `config_label`, `missing_config_item_names` and `async?`
-(false). `status` and `finish` are only for async transports.
+(false). `status` and `finish` are only for async transports. `async_for?(connection)` says whether one connection's
+calls finish later (REST decides per operation), `uses_action_jobs?` moves the async state into an `ActionJob`
+(`status` then returns a `Connectors::JobStatus`, `finish` a `Connectors::Result`), and `job_deadline_seconds`,
+`rate_limit` and `poll_hint_seconds` default to `nil`.
 
 `Connectors::Result` carries `ok`, `structured`, `text`, `error`, `unknown`, `status`,
 `config_item_names` and `redactor`. `unknown: true` means the request may have been sent
@@ -49,7 +52,7 @@ Constraints for every new transport:
 - **Bound the response.** REST caps at 10 MB streamed; the MCP gem caps at 4 MB. A new transport caps its own, and the body of an oversize answer is not carried in the result.
 - **Never follow redirects with credentials.**
 - **Return fields free of secrets, and a redactor.** `Result#redactor` must scrub every secret the call used. The pipeline applies it to `error`, `text` and every string (and key) of `structured` before storing the output or writing `ActionCall#error`, and the contract asserts that a secret echoed back appears nowhere in the Result's own fields, so a transport redacts its own strings and the redactor is the second line.
-- **Async transports** (`async? == true`) need a `Tool` connection and every required hook, including `status` and `finish`; otherwise the pipeline refuses before the attempt mark. The Wrapper transport still carries Wrapper wording in the pipeline ("the Wrapper"); a second async transport will need that moved behind the port.
+- **Async transports** (`async? == true`) need a `Tool` connection and every required hook, including `status` and `finish`; otherwise the pipeline refuses before the attempt mark. The Wrapper transport still carries Wrapper wording in the pipeline ("the Wrapper"); a second async transport will need that moved behind the port. REST is the async transport that uses `ActionJob`; see "Asynchronous REST operations" in `workflows.md`.
 
 ## Generate the skeleton
 

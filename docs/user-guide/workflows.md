@@ -343,6 +343,56 @@ needs its approval step. Save your edits first. Steps that belong to a block gro
   Anyone with write access to the project can approve, including the person whose assistant proposed it.
 - Changing the address or the secret of an approved connector by hand does not ask you to confirm again.
 
+## Slow operations, rate limits and file links
+
+Some REST operations are slow: they start a job at the provider (an image or a video
+render) and finish minutes later. A package can declare such an operation, and you use it
+like any other action step. This is part of the same `workflow_action_steps` feature, and
+only packages declare it for now; the REST wizard, the Aixle Builder and the OpenAPI import
+do not.
+
+**What the step does.** The action sends the request once, then the step shows
+"Waiting for *the provider* to finish", how many times it was checked, and the time it gives
+up. Flow checks right away, then every 30 seconds, then less often (up to every 15 minutes).
+When the provider says it is done, Flow downloads the result file and saves it as the step's
+output file, so the next steps can use a generated image or video; the step then completes.
+A downloaded file must come from the provider's own host or from a host the package lists, and
+is limited to the file types the package declares and to its size limit (100 MB unless the
+package says otherwise, never more than 500 MB).
+
+**Before you install.** The permissions screen of a package lists every host it calls, and
+for an asynchronous operation it adds "Fetches results from *host*, without signing in": the
+result file is fetched without your secret. Operations with a unit price show it, for example
+"$0.10 per duration_seconds (estimated before it is sent)". The same lines are in the review
+drawer of **Connectors → REST APIs**.
+
+**The cost estimate.** An operation can have a price per unit (per second of video, for
+example) instead of one price per call. In the builder, the action's tool shows its estimate
+(for example "$0.10 x duration_seconds"). When the call is sent, Flow multiplies the price by
+the quantity in the call's arguments, rounded up; if it can't read the quantity, it assumes
+one unit. A budget cap (see "Budget caps") is checked against this estimate before anything is
+sent, so a call that would not fit is refused. The provider's own figure is recorded for
+reference but does not change what the cap counts.
+
+**Rate limits.** A connector can limit how many requests it sends per period and how many
+jobs run at once. A step over the limit is not sent and not failed: it shows "Waiting for a free
+slot at *the provider*, so it has not been sent yet" and the time it gives up, and Flow sends it
+when a slot is free. If the deadline passes first, the step fails and nothing was sent.
+
+**When it takes too long.** An operation has a deadline. A step that is not finished by then
+fails as "Did not finish in time". The provider is not told to stop, so it may still finish and
+charge for it: check the provider before you retry. A step that ends or is skipped while the
+provider works is recorded as outcome unknown for the same reason.
+
+**Giving an action a file as a link.** Some services need a link to a file rather than the
+file itself (a social post that publishes an image). In an action's arguments, choose **Use a
+file link** on a text argument, then an earlier step's output file or one of the project's
+files, a lifetime of 1 hour, 1 day or 7 days, and a purpose. Flow creates the link only when
+the call is sent, after any approval, and revokes it if the provider refuses the call. The
+link is never stored in the run's history, outputs or errors. It can't be created in a run that
+started from an impersonated session, and a package can only link to a step's output, not to a
+project file.
+
 ## Budget caps
 
 A cap limits what a step, or a whole run, may spend. Leave it empty for no cap.
@@ -357,7 +407,7 @@ one that is already running.
 **What counts.** A step's cap covers everything the step spent in this run, including earlier
 retries. The run cap covers every step. Spend is what the agent sessions used plus the declared
 cost of each action call that was attempted (set on the REST operation as "Cost per call", or on
-the block). Flow does not measure what an action really cost.
+the block, or a price per unit times the quantity in the call). Flow does not measure what an action really cost.
 
 **What happens at the cap.** When spend reaches the cap, the step ends as "budget exceeded" with
 what it spent, and nothing more starts for it: no new session, no retry and no paid action call.

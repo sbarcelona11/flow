@@ -364,6 +364,9 @@ operation whose effect was raised above the step's fails as `action_failed` at c
 time. Template export carries REST actions (see above), and duplicating a workflow into another
 project is refused.
 
+An operation can also be asynchronous, carry a unit price and sit on a rate-limited connector (see "Asynchronous
+REST operations" below); only packages declare those.
+
 **Import** (`Rest::OpenapiImporter`, `Rest::CurlImporter`, behind the connector's **Import operations**
 dialog). OpenAPI 3.0 and 3.1, JSON or YAML: at most 2 MB, parsed with `Psych.safe_load`
 (no aliases; `Date` and `Time` allowed), local `$ref` only (`#/…`) under a resolution
@@ -412,7 +415,8 @@ subclass declares `transport :key, target: "<key>_operation", position: N` and
 are `Connectors::Transports::MCP`, `Wrapper` and `Rest`. A step's stored
 `kind_config["target"]` (`mcp_tool`, `wrapper`, `rest_operation`) is the transport's
 target string, resolved with `Registry.for_target`; the pipeline's checks don't depend
-on which transport it is (apart from the Wrapper's output-token and async handling), but
+on which transport it is (apart from the Wrapper's output-token and async handling and the
+`ActionJob` path of an asynchronous or rate-limited call), but
 several models and the builder still hold a literal per built-in transport. The port is: `connections`, `connection_for` / `connection_of`,
 `operations` (`Connectors::Operation`: key, name, `input_schema`, `output_schema`,
 `base_effect`, `drifted`), `call(connection:, operation:, arguments:, context:)`,
@@ -425,13 +429,130 @@ transport receives is a frozen value of ids (project, user, step run id, run id 
 an async transport, the `ToolResult` id the pipeline created), not the step run record,
 so a transport cannot write step runs or action calls.
 
-Only the Wrapper transport is asynchronous (`async?`): the pipeline creates the
+Two transports can finish later. The Wrapper is asynchronous (`async?`): the pipeline creates the
 `ToolResult` (it owns the attempt record) and passes its id through the context, the
-transport starts the container, and `status` / `finish` poll and close it. An async
+transport starts the container, and `status` / `finish` poll and close it. A Wrapper
 transport whose connection isn't a `Tool`, or that lacks a required hook, is refused
-before the attempt mark instead of looping on retries. A new transport is one class, its contract
+before the attempt mark instead of looping on retries. REST is asynchronous per
+operation (`async_for?`) and keeps its state in an `ActionJob` (`uses_action_jobs?`); it
+also reports `rate_limit`, `job_deadline_seconds` and `poll_hint_seconds` (see
+"Asynchronous REST operations"). A new transport is one class, its contract
 test and the literal edits listed in `docs/architecture/connector-transports.md`
 ("Literal touchpoints"); removing them is deferred.
+
+##### Asynchronous REST operations
+
+An `ApiOperation` can declare an `async` section (`api_operations.async_config`, jsonb) for an API that answers a
+submit with a job handle and finishes later. The section is validated by `Packages::AsyncRules`, which the model and
+`Packages::SectionCheck` (a package's untrusted hashes) both call:
+
+- `handle`: where the handle is in the submit answer, either `body_path` (a dot path) or `header` (a response header; a
+  URL value is reduced to its last path segment and accepted only on the connector's host). The handle must be a plain
+  token (`[A-Za-z0-9._~-]`, at most 200), because it is put in a URL path; anything else is "accepted but no usable
+  handle", which is an unknown outcome and is never submitted again.
+- `status`: `path` (a GET path that uses `{handle}` and no other placeholder), `state_path`, `done_values`,
+  `failed_values` (1 to 20 strings each, disjoint) and an optional `error_path` for the failure message.
+- `result`: exactly one of `result_path` (the value is saved inline as the step's output) or `result_url_path` (a URL
+  of a file to download, which needs `content_types`). Optional `max_bytes` (default 100 MB, at most 500 MB),
+  `cost_path` and `cost_multiplier` (the provider's reported units, see "Cost estimates").
+- `result_hosts`: up to 10 public DNS names the result file may be fetched from, besides the connector's own host.
+- `deadline_seconds` (required, 60 to 86,400), an optional `poll_hint_seconds` (1 to 3,600) and an optional
+  `idempotency_header` (sent as `aixle-step-run-<step run id>`, so a retried submit is the same request to the provider).
+
+`async`, `unit_cost_cents`, `quantity_path` and `rate_limit` are written by packages and the model; the REST wizard,
+the Builder tools and the OpenAPI import do not declare them. `async_config`, `unit_cost_cents` and `quantity_path`
+are part of the operation's review content (`digest_for`), `rate_limit` is not: a rate limit can only slow calls down.
+
+**The job.** The pipeline stays the one place that checks, marks and records the attempt. For an operation where
+`Rest#async_for?` is true the call is the submit: it sends the request once, reads the handle and the pipeline creates
+an `ActionJob` (`action_jobs`: the step run, `handle`, `state` of `queued`, `processing`, `completed`, `failed` or
+`timed_out`, `deadline_at`, `polls`, `consecutive_poll_errors`, `last_polled_at`, `provider_done_at`, the result, the
+error and `outcome_unknown`, plus the step's `kind_config` and the rate limit key). The job's `deadline_at` is the
+operation's `deadline_seconds` after the submit. The transport port is `uses_action_jobs?` (true for REST):
+`status(handle)` returns a `Connectors::JobStatus` and `finish(handle)` a `Connectors::Result`; the Wrapper keeps
+its `ToolResult` and string status. Status reads go through `Rest::StatusCaller`, an unsaved `GET` through
+`Rest::OperationCaller`, so the connector's authentication, host and base-path checks, `SafeHttp`, the no-redirect rule
+and the 10 MB cap apply unchanged, with a 20 s deadline.
+
+**How the unchanged workflow polls it.** No workflow code changed. `await_action` in `WorkflowExecutionWorkflowV2`
+calls the status activity at once, then waits 30 s, 60 s, and so on, doubling to 900 s, until the state is no longer
+`processing` or its deadline passes. The deadline the workflow waits for is the job's own
+(`ActionJob#workflow_deadline_seconds`) plus `WORKFLOW_MARGIN_SECONDS` (2,400 s: a poll noticing the deadline up to
+900 s late, twice, plus the 600 s download). `Actions::JobPoll` is the status activity's work:
+
+- It never raises for what the provider answers (a raising status activity is retried and then fails the run) and
+  reports only `processing` or a closed state. A `queued` job and a job whose file is still being fetched both report
+  `processing`.
+- With `poll_hint_seconds`, a poll that comes sooner than the hint after the last read answers `processing` without
+  calling the provider.
+- A status that cannot be read (no connection, 408, 425, 429, 5xx, an unreadable body or no state) is transient: it is
+  counted in `consecutive_poll_errors` and the job fails after 5 in a row (`ActionJob::POLL_ERROR_LIMIT`); any readable
+  answer resets the count. Other 4xx answers fail the job at once.
+- A state in `failed_values` fails the job with the provider's message (from `error_path`, redacted, 500 characters).
+  A state in `done_values` records the provider's reported cost, then completes the job (inline result) or claims it
+  for the download.
+- A job past `deadline_at` that was not seen done is closed as `timed_out`.
+
+**The download.** The status activity has a 60 s timeout fixed in workflow code, so it cannot hold a file of up to
+500 MB. When the provider reports done with a `result_url_path`, `JobPoll` sets `provider_done_at` and enqueues
+`Actions::FetchResultJob` (Solid Queue, so the queue must be running wherever actions run). The job calls
+`Rest#finish`, which reads the status once more and runs `Rest::MediaDownloader`, then writes the file as the step's
+run asset (`Actions::MediaAsset`) and closes the job under its row lock. The status poll keeps answering `processing`
+until then, and re-enqueues the fetch if its claim went stale (more than 2 x 600 s old). `MediaDownloader` treats the
+URL as untrusted: https on port 443 only, no credentials in the URL, the host must be the connector's or an exact
+`result_hosts` entry, `UrlSafetyValidator` and `SafeHttp` apply, the connector's credentials are not sent, redirects
+are not followed, the `Content-Type` must be one of `content_types`, the bytes are capped while streaming, the sniffed
+type of the content must match too, and the whole download has a 600 s deadline. Errors name the host and path, never
+the query, which may sign the URL. `JobFinish` (the finish activity) only reads the closed job and completes the step
+with its asset.
+
+**Outcomes.** A failed download, with the provider's work done, closes the call as succeeded and the step as
+`action_failed` (the provider did the work). A lost submit answer, or a step that ends (skip, cancel) while a job runs,
+closes the job as `unknown`: it may have reached the provider and charged. **A timeout is a clean failure**:
+the step fails as `action_timed_out` ("Did not finish in time") with "may still finish and charge for it; check the
+provider before retrying". Nothing is cancelled at the provider (there is no cancel call), so the provider can still
+finish and bill after Flow gave up. A job the provider was already seen to finish is never timed out for being slow;
+if its file could not be fetched before the workflow's own deadline the step fails the same way, and its call counts
+as made. A step that retries starts a new job; only one job per step run is open.
+
+**Rate limits.** `api_connectors.rate_limit` is `{requests, per_seconds, concurrency?}` (requests 1 to 10,000, window 1 to
+86,400 s, concurrency 1 to 100). `Actions::RateLimiter` takes a slot per send in the database, so every worker shares
+it: a fixed window of `per_seconds` counted by one upsert row in `rate_limit_windows` (older windows are pruned), and,
+with `concurrency`, a count of the connector's `processing` jobs under a per-key advisory lock. A job past its own
+deadline stops counting, so a job nobody closed frees its slot then. The key is per connector
+(`api_connector:<id>`), and synchronous operations of a rate-limited connector are limited too. A send that finds no
+slot is not sent and not recorded: the pipeline saves a `queued` job (waiting up to the operation's deadline, or 1 hour
+for a synchronous operation) and the status poll sends it once a slot is free (`Pipeline.submit_queued`, which takes the
+slot, marks the attempt and records the call like a first send). A queued job that reaches its deadline fails with
+"the action was never sent", and a step that ends while queued is cancelled unsent: neither is an unknown outcome.
+
+**Cost estimates.** The estimate rules are in "Budget caps" ("Action estimates"): `unit_cost_cents` times the
+quantity found at `quantity_path` in the resolved arguments (rounded up), a one-unit floor when the quantity can't be
+read, and a free call for a quantity of 0. It is computed before the call and checked against a step or run cap in the
+same place as a flat `cost_cents`. The provider's own figure (`result.cost_path` times `cost_multiplier`, clamped to
+`Budgets::MAX_CENTS`) is only recorded in `action_calls.reported_cost_cents`; `Budgets::Ledger` still counts the
+estimate, so the ledger is unchanged. The builder shows the estimate on the action's tool, and the install and review
+screens show the unit price and, for an asynchronous operation, the hosts it fetches results from ("Fetches results from
+<host>, without signing in"). Only a budget cap acts on the estimate.
+
+**Media and social example flow.** `marketing-media-post` (see "Example packages") runs agent copy, `generate_image`
+(async, result file `image.png`), an approval, a wait until `publish_at`, then `social-publisher`'s `send` with
+`{"$link": "{{output:<image step>:image.png}}"}`: the image provider's file is saved as a run asset, and the link to it is
+minted only when the post is sent, after the approval and the budget check. `video-provider` shows the other shape: a
+connector `rate_limit` of 5 per minute with concurrency 2 and a price of 10 cents per `body.duration_seconds`.
+
+**Deferred.**
+
+- Block ports: a block can't declare a file-typed out port. `BlockCheck` forces a block step's output to be
+  `<first out port>.json`, so the image and video blocks use an empty out ports map and the step names its own file.
+  Fixing it is a platform change.
+- `{{asset:<id>}}` links are refused in packages (an asset id means nothing in another project): link a step's output.
+- The outbox-relay limitation for the impersonation flag (see "File links in action steps").
+- Proxy and CDN access logs outside the app still see `/l/<token>` paths; only the app's own logs are redacted.
+- No webhook receiver: completion is detected by polling only.
+- No `async` declaration in the REST wizard, the Builder tools or the OpenAPI import; packages only.
+- Authenticated result downloads (the result file is fetched without the connector's credentials), and settling the
+  ledger with the provider's reported cost.
 
 ##### Blocks and typed ports
 
@@ -578,8 +699,9 @@ need the flag on the company.
     arguments (for example an `Idempotency-Key` built from the run's context).
   - Deterministic transform or code actions, so invoicing lines are computed with no agent (P8 and code modules);
     a For each step over a list; capability provider mapping (blocks using a capability stay `unresolved`).
-  - Media capabilities, async actions, public asset URLs and Instagram or LinkedIn media publishing (P7); monetisation,
-    ranking and external publishers (P8).
+  - Instagram or LinkedIn media publishing and media capabilities beyond REST operations; monetisation, ranking and
+    external publishers (P8). Async actions and temporary file links shipped in P7: see "Asynchronous REST operations"
+    and "File links in action steps".
   - Immutable version directories in the templates repository (older versions are kept in each mirror only), automatic
     upgrades, and MCP servers awaiting review for packages (P5).
 

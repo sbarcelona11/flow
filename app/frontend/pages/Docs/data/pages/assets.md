@@ -61,6 +61,14 @@ A run's output starts inside the run. Two ways it reaches the project:
 That two-step shape is on purpose: a long run can touch dozens of files, and
 most of them are scratch.
 
+## Temporary public links
+
+For a service that has to fetch a file (a social network, an image API), create a temporary
+link from the file's preview: pick a purpose and a lifetime of 1 hour, 1 day or 7 days (never
+more), and copy the URL. It is shown only once. A link serves that one file, read-only, and
+every fetch is recorded in the audit log. Revoke it whenever you like. A workflow can also
+create one when an action is sent (see "Workflows"); those links are not shown in the run.
+
 ## Finding and versioning
 
 Search narrows the list by name, across every folder. Every asset keeps its
