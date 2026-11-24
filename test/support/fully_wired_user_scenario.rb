@@ -87,6 +87,7 @@ class FullyWiredUserScenario
     create(:terminal_session, :agent_session, user: @user, project: @project, state: "finished")
     build_github_identity
 
+    create(:catalog_source, created_by: @user)
     asset = create(:asset, scope: @project, created_by: @user, shared_by: @user)
     create(:asset_version, asset: asset, uploaded_by: @user)
   end
@@ -124,7 +125,7 @@ class FullyWiredUserScenario
     version = PackageVersion.create!(
       company: @company, namespace: @company.slug, slug: "wired", version: 1, kind: "api", name: "Wired", definition: { "name" => "Wired" },
       files: {}, package_digest: "a" * 64, published_by: @user, revoked_at: Time.current, revocation_kind: "revoked",
-      revocation_reason: "test", revoked_by: @user
+      revocation_reason: "test", revoked_by: @user, decided_by: @user, decided_at: Time.current
     )
     TemplateInstall.create!(project: @project, namespace: @company.slug, slug: "wired", version: 1, commit_sha: "b" * 40, package_digest: "a" * 64,
                             idempotency_key: "wired", package_version: version, uninstalled_at: Time.current, uninstalled_by: @user)
