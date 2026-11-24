@@ -17,11 +17,6 @@
         Files: <%= row.counts.added %> added, <%= row.counts.changed %> changed, <%= row.counts.removed %> removed.
         <%= link_to "Review", admin_held_version_path(version), class: "button" %>
       </p>
-      <%= button_to "Approve", approve_admin_held_version_path(version), method: :post, class: "button" %>
-      <%= form_with url: reject_admin_held_version_path(version), method: :post do |f| %>
-        <%= f.text_field :note, placeholder: "Why it is rejected", required: true %>
-        <%= f.submit "Reject", class: "button" %>
-      <% end %>
     </section>
   <% end %>
 </section>

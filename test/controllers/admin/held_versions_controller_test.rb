@@ -198,5 +198,17 @@ module Admin
       assert_select "section[data-version]", 50
       assert_includes response.body, "first 50 of 51"
     end
+
+    test "approve and reject are offered on the version page and not on the index" do
+      held = held_version
+
+      get :index
+      assert_select "form[action='#{approve_admin_held_version_path(held)}']", 0
+      assert_select "form[action='#{reject_admin_held_version_path(held)}']", 0
+
+      get :show, params: { id: held.id }
+      assert_select "form[action='#{approve_admin_held_version_path(held)}']", 1
+      assert_select "form[action='#{reject_admin_held_version_path(held)}']", 1
+    end
   end
 end
