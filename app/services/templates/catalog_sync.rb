@@ -35,6 +35,7 @@ module Templates
     SourceRefused = Class.new(StandardError)
 
     MAX_SOURCE_PACKAGES = 200
+    MAX_RECORDED_SKIPS = 50
     SOURCE_FAILURES = [
       RepositoryClient::Error, Tarball::TooLarge, UnreadableRevocations, SourceRefused, ActiveRecord::RecordInvalid,
       Zlib::Error, Gem::Package::Error, EOFError
@@ -110,6 +111,7 @@ module Templates
       sha = @client.head_sha
       if sha == @source.last_commit_sha
         @source.update!(last_synced_at: @now, last_error: nil)
+        @source.refresh_namespace!(now: @now)
         sweep_revoked
         return Result.new(commit_sha: sha, upserted: 0, skipped: [], revoked: 0, unchanged: true)
       end
@@ -132,7 +134,7 @@ module Templates
           raise ActiveRecord::Rollback
         end
         lock_source_packages(packages.keys)
-        sync_source_namespace
+        @source.refresh_namespace!(now: @now)
         packages.each do |identifier, files|
           package = build_source_package(identifier, files, skipped) or next
           next unless record_version(package, sha, revocations[identifier], skipped)
@@ -141,7 +143,7 @@ module Templates
         end
         revoked = revoke_missing(present: packages.keys, revocations: revocations)
         revoke_versions(present: packages.keys, revocations: revocations)
-        record_source_run(sha)
+        record_source_run(sha, skipped)
       end
       return Result.new(commit_sha: nil, upserted: 0, skipped: [], revoked: 0, unchanged: false, error: "source #{@source.namespace} was suspended during the sync") if suspended
 
@@ -154,18 +156,18 @@ module Templates
       Result.new(commit_sha: nil, upserted: 0, skipped: [], revoked: 0, unchanged: false, error: message)
     end
 
-    # A package waiting on a dependency depends on catalog state that moves without a new commit, so the commit stays
-    # unmirrored (the rerun is idempotent) and the wait is shown on the source.
     def lock_source_packages(present)
       prefix = "#{@source.namespace}/"
       identifiers = present.select { |identifier| identifier.start_with?(prefix) }
-      identifiers += CatalogTemplate.where(namespace: @source.namespace).map(&:identifier)
+      identifiers += CatalogTemplate.where(namespace: @source.namespace).pluck(:slug).map { |slug| "#{prefix}#{slug}" }
       identifiers += PackageVersion.public_catalog.where(namespace: @source.namespace).distinct.pluck(:slug).map { |slug| "#{prefix}#{slug}" }
       identifiers.uniq.sort.each { |identifier| CatalogTemplate.lock_head(*identifier.split("/", 2)) }
     end
 
-    def record_source_run(sha)
-      attributes = { last_synced_at: @now }
+    # A package waiting on a dependency depends on catalog state that moves without a new commit, so the commit stays
+    # unmirrored (the rerun is idempotent) and the wait is shown on the source.
+    def record_source_run(sha, skipped)
+      attributes = { last_synced_at: @now, last_skipped: skipped.first(MAX_RECORDED_SKIPS).map { |entry| recorded_skip(entry) } }
       if @waiting.empty?
         attributes.merge!(last_commit_sha: sha, last_error: nil)
       else
@@ -174,17 +176,16 @@ module Templates
       @source.update!(**attributes)
     end
 
-    def sync_source_namespace
-      row = CatalogNamespace.find_or_initialize_by(name: @source.namespace)
-      row.update!(display_name: @source.display_name.presence || @source.namespace, url: @source.url,
-                  verified: @source.verified, owners: Array(@source.owners), synced_at: @now)
-    end
+    def recorded_skip(entry) = { identifier: entry[:identifier].to_s.truncate(200), reason: entry[:reason].to_s.truncate(500) }
 
     def build_source_package(identifier, files, skipped)
       namespace, = identifier.split("/", 2)
       return skip(skipped, identifier, "namespace #{namespace} is not this source's namespace #{@source.namespace}") unless namespace == @source.namespace
 
       package = build_package(identifier, files, nil, skipped) or return
+      refused = DeclarativeCheck.errors(package)
+      return skip(skipped, identifier, refused.join("; ")) if refused.any?
+
       unresolved = unresolved_dependency(package)
       if unresolved
         @waiting << identifier

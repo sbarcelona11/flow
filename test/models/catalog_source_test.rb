@@ -34,6 +34,18 @@ class CatalogSourceTest < ActiveSupport::TestCase
     assert_not source(namespace: "other").valid?
   end
 
+  test "a namespace equal to a company slug or holding a company's private versions is refused" do
+    company = create(:company)
+    assert_not source(namespace: company.slug).valid?
+
+    create(:package_version, :company, namespace: "private-ns")
+    assert_not source(namespace: "private-ns").valid?
+  end
+
+  test "the reserved built-in namespace is refused" do
+    assert_not source(namespace: "aixle").valid?
+  end
+
   test "an existing source stays valid once its namespace shows up in the catalog" do
     record = create(:catalog_source, namespace: "acme")
     create(:package_version, namespace: "acme")

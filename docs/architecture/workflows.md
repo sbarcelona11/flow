@@ -978,14 +978,14 @@ An `ApiConnector`, an `ApiOperation` and a `ModuleDefinition` (the three **autho
   `last_commit_sha`, `last_synced_at`, `last_error`, `suspended_at` and `suspension_reason`. Hosts stay fixed
   (`api.github.com`, `codeload.github.com`). The built-in templates repository is not a row.
   - **Namespace ownership.** A namespace belongs to the built-in registry or to exactly one source. A source cannot be
-    created for a namespace with public versions or a `CatalogNamespace`; the built-in sync skips and reports a
+    created for a namespace with public versions, a `CatalogNamespace`, a company's slug or private versions, or the reserved `aixle`, and a company whose slug is a source's namespace cannot publish privately; the built-in sync skips and reports a
     namespace a source owns and never deletes its `CatalogNamespace` rows. A source's `CatalogNamespace` (display name,
     URL, owners, `verified`) comes from the source row, set by an administrator; a `namespaces.yaml` in the partner
     repository is ignored.
   - **Sync.** `CatalogSync` runs once per active source inside the hourly activity, with its own error handling: a
     failure (network, tarball, `revoked.yaml`, more than 200 packages) is recorded in `last_error` with nothing swept, and
     the other sources still sync. An unchanged `last_commit_sha` is a no-op. A package outside the source's namespace,
-    over 5 MB, or failing `Templates::Validator` is skipped (the reason goes to the log and the in-memory sync result; only a package waiting on a dependency is summarised in `last_error`). Dependencies must be in the source's own
+    over 5 MB, failing `Templates::Validator`, or shipping a container tool or an MCP server that launches a command (`Templates::DeclarativeCheck`) is skipped; the last run's skips (identifier and reason, at most 50) are stored on the source in `last_skipped` and shown to administrators on the sources page (partners do not see them), and a package waiting on a dependency is also summarised in `last_error`. A source's `CatalogNamespace` row is refreshed on every run, including one at an unchanged commit, and when an administrator saves the source. The tarball is streamed with a 20 MB cap, and the activity runs sources least recently synced first and starts no new one after 240 s. Dependencies must be in the source's own
     namespace or an approved public version (version and digest); otherwise the package waits and is skipped.
   - **Review state and head rule.** `package_versions.review_state` is `held`, `approved` or `rejected`
     (`reviewed_by`, `reviewed_at`, `review_note`). With `review_required` a new version is stored `held`; `installable`,

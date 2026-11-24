@@ -30,6 +30,16 @@ module Admin
       assert_select "tr[data-source='partner-x'] td.held-count", text: "1"
     end
 
+    test "the list shows what the last run skipped, escaped" do
+      create(:catalog_source, namespace: "partner-x", last_skipped: [ { "identifier" => "partner-x/a", "reason" => "<b>bad</b>" } ])
+
+      get :index
+
+      assert_select "tr[data-source='partner-x'] td.skipped", text: /1 skipped/
+      assert_select "tr[data-source='partner-x'] td.skipped li", text: /partner-x\/a: <b>bad<\/b>/
+      assert_no_match "<b>bad</b>", response.body
+    end
+
     test "creates a source, records who created it and audits it, and takes verified from the admin form" do
       assert_difference -> { CatalogSource.count } => 1, -> { Audit.count } => 1 do
         post :create, params: { catalog_source: { namespace: "newco", repository: "newco/flow-pack", branch: "main",
@@ -44,6 +54,16 @@ module Admin
       assert source.verified
       assert_not source.review_required
       assert_equal @admin, Audit.last.user
+    end
+
+    test "removing verified reaches the catalog at once, without a sync" do
+      source = create(:catalog_source, namespace: "partner-x", verified: true, display_name: "Old", last_synced_at: 1.hour.ago)
+      CatalogNamespace.create!(name: "partner-x", display_name: "Old", verified: true, owners: [], synced_at: 1.hour.ago)
+
+      patch :update, params: { id: source.id, catalog_source: { verified: "0", display_name: "New", branch: "main", owners: "" } }
+
+      publisher = CatalogNamespace.find_by!(name: "partner-x")
+      assert_equal [ false, "New" ], [ publisher.verified, publisher.display_name ]
     end
 
     test "an invalid repository is rejected with errors" do

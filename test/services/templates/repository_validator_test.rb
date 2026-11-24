@@ -164,11 +164,17 @@ class Templates::RepositoryValidatorTest < ActiveSupport::TestCase
     assert(validate["acme/acme-report"].any? { |e| e.include?("a public package can't depend on a company's private one") || e.include?("comes from a company catalog") })
   end
 
-  def partner_checkout(root = @root, namespace: "acme", slug: "dev-team-sdlc")
+  def partner_checkout(root = @root, namespace: "acme", slug: "dev-team-sdlc", declarative: true)
     target = root.join("templates", namespace, slug)
     FileUtils.mkdir_p(target.dirname)
     FileUtils.cp_r(FIXTURE, target)
+    make_declarative(target) if declarative
     target
+  end
+
+  def make_declarative(target)
+    definition = target.join("template.yaml")
+    definition.write(definition.read.sub(/  - key: run_tests\n(?:    .*\n)+?(?=  - key: board_comment)/, "  - key: run_tests\n    platform: board_add_comment\n"))
   end
 
   def partner_validate(**options) = Templates::RepositoryValidator.call(root: @root, namespace: "acme", **options)
@@ -193,6 +199,26 @@ class Templates::RepositoryValidatorTest < ActiveSupport::TestCase
     partner_checkout(namespace: "other")
 
     assert_includes partner_validate["other/dev-team-sdlc"], "namespace other is not this repository's namespace acme"
+  end
+
+  test "a partner package may not ship a container tool" do
+    partner_checkout(declarative: false)
+
+    assert_match(/tools\.run_tests: a partner package can't ship a container tool/, partner_validate["acme/dev-team-sdlc"].join)
+  end
+
+  test "a partner package may not ship an MCP server that launches a command" do
+    target = partner_checkout
+    definition = target.join("template.yaml")
+    definition.write(definition.read.sub("transport: http\n      url: https://mcp.sentry.dev/mcp", "transport: stdio\n      command: npx\n      args: [-y, sentry-mcp]"))
+
+    assert_match(/mcp_servers\.sentry: a partner package can't ship an MCP server that launches a command/, partner_validate["acme/dev-team-sdlc"].join)
+  end
+
+  test "the repository's own namespaces may still ship container tools" do
+    checkout(@root)
+
+    assert_empty validate
   end
 
   test "a partner checkout skips author ownership checks" do

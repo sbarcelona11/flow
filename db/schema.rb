@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_24_163100) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_24_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -602,6 +602,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_163100) do
     t.string "display_name"
     t.string "last_commit_sha"
     t.text "last_error"
+    t.jsonb "last_skipped", default: [], null: false
     t.datetime "last_synced_at"
     t.string "namespace", null: false
     t.string "owners", default: [], null: false, array: true

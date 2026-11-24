@@ -107,6 +107,7 @@ module Templates
       if @namespace
         errors << "namespace #{namespace} is not this repository's namespace #{@namespace}" unless namespace == @namespace
         errors << "larger than #{CatalogSync::MAX_TEMPLATE_BYTES} bytes" if payload_bytes(dir) > CatalogSync::MAX_TEMPLATE_BYTES
+        errors.concat(DeclarativeCheck.errors(package))
       elsif !registry[namespace]
         errors << "namespace #{namespace} is not registered in #{REGISTRY_KEY}"
       end

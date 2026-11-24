@@ -114,15 +114,19 @@ working. A revocation is never lifted: publish a new, higher version. A
 When a new version appears, while review is required on your source (the default), it is stored as **held**: not listed, not installable, not offered
 as an upgrade. An administrator opens the version page and sees what the install screen
 shows (the hosts the package calls, which secret goes to which host, what each operation can
-do, the modules and dependencies) and a file-by-file diff against the previous approved
-version. They approve or reject it. A rejected version stays on record so the same bytes
+do, the modules and dependencies), what installing it creates, the whole `template.yaml`
+(as a diff against the previous approved version) and a file-by-file diff. They approve or reject it. A rejected version stays on record so the same bytes
 are not reviewed again; to change the outcome, publish a new version. The outcome of a review
 is communicated to you by the Flow administrator; the product does not notify partners.
 
 A version also has to pass the same validation the install does. A package that fails it is
-skipped (not mirrored). The sync's skip reasons are not shown to partners: run
-`templates:validate` locally to see them, or ask your Flow contact. Flow administrators see
-only a package waiting on a dependency, on the source.
+skipped (not mirrored). **Declarative only:** a partner package may not ship a container tool
+(a tool with a `docker_image` or `command`) or an MCP server that launches a command
+(`transport: stdio`); it is skipped like any other invalid package. A later phase may allow them.
+
+Flow administrators see the skipped packages and each reason on the source (the last run's, up
+to 50). Partners do not: run `templates:validate` locally to see the same reasons, or ask your
+Flow contact.
 
 ## Dependencies
 
@@ -140,7 +144,7 @@ source does not lift the revocations; publish new versions.
 ## Validate before you push
 
 The check Flow's CI uses for its own repository runs in single-namespace mode on yours. It
-reports the same content problems the sync would skip a package for: another namespace,
+reports the same content problems the sync would skip a package for: another namespace, a container tool or an MCP server that launches a command,
 more than 200 packages, a package over 5 MB, the validator's rules, a directory that does
 not match `namespace/slug`, a missing `README.md`, a missing `SETUP.md` when the package needs setup (secrets, integrations or repositories), and a dependency on a
 version that is not in your repository. A dependency on another namespace is reported as a

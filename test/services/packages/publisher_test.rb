@@ -198,4 +198,11 @@ class Packages::PublisherTest < ActiveSupport::TestCase
     assert_match(/is also a public publisher's namespace/, refusal)
     assert_empty PackageVersion.for_company(@company)
   end
+
+  test "a company whose slug is a partner source's namespace can't publish under it" do
+    CatalogSource.new(namespace: @company.slug, repository: "partner-corp/flow-pack").save!(validate: false)
+
+    assert_match(/is also a partner source's namespace/, refusal)
+    assert_empty PackageVersion.for_company(@company)
+  end
 end

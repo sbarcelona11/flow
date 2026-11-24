@@ -43,6 +43,10 @@ module Packages
         refuse!("#{company.slug} is also a public publisher's namespace, so a package of yours would read as theirs. " \
                 "Ask an administrator to change the company's slug before publishing.")
       end
+      if CatalogSource.exists?(namespace: company.slug)
+        refuse!("#{company.slug} is also a partner source's namespace, so a package of yours would read as theirs. " \
+                "Ask an administrator to change the company's slug before publishing.")
+      end
       PackageVersion.transaction do
         company.lock!
         newest = PackageVersion.for_company(company).where(slug: @slug).maximum(:version)

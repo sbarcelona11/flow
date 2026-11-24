@@ -11,7 +11,7 @@
   <table>
     <thead>
       <tr>
-        <th>Source</th><th>Status</th><th>Last sync</th><th>Last error</th><th>Held</th><th></th>
+        <th>Source</th><th>Status</th><th>Last sync</th><th>Last error</th><th>Skipped</th><th>Held</th><th></th>
       </tr>
     </thead>
     <tbody>
@@ -27,7 +27,17 @@
             <% if source.suspended? %><br><%= source.suspension_reason %><% end %>
           </td>
           <td><%= source.last_synced_at ? l(source.last_synced_at, format: :short) : "never" %></td>
-          <td><%= source.last_error %></td>
+          <td><%= visible(source.last_error) %></td>
+          <td class="skipped">
+            <% if source.last_skipped.any? %>
+              <details>
+                <summary><%= source.last_skipped.size %> skipped</summary>
+                <ul>
+                  <% source.last_skipped.each do |entry| %><li><code><%= visible(entry["identifier"]) %></code>: <%= visible(entry["reason"]) %></li><% end %>
+                </ul>
+              </details>
+            <% end %>
+          </td>
           <td class="held-count"><%= @held_counts.fetch(source.namespace, 0) %></td>
           <td>
             <% if source.suspended? %>

@@ -82,6 +82,20 @@ class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
     assert_equal 1, @repo.tarball_requests.size
   end
 
+  test "the publisher row follows the source on a run at an unchanged commit" do
+    @source.update!(verified: true, display_name: "Partner Corp")
+    publish("billing")
+    sync
+    assert CatalogNamespace.find_by!(name: "partner").verified
+
+    @source.update!(verified: false, display_name: "Partner Inc")
+    result = sync
+
+    assert result.unchanged
+    publisher = CatalogNamespace.find_by!(name: "partner")
+    assert_equal [ false, "Partner Inc" ], [ publisher.verified, publisher.display_name ]
+  end
+
   test "a held version leaves the approved head alone, an approved newer version moves it" do
     approve_source!
     publish("billing")
@@ -304,6 +318,54 @@ class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
     assert_equal %w[partner/needs-base partner/other-pkg], PackageVersion.public_catalog.where(namespace: "partner").map(&:identifier).sort
     assert_nil @source.reload.last_error
     assert_equal @repo.head_sha, @source.last_commit_sha
+  end
+
+  CONTAINER_TOOL = {
+    "key" => "scan", "name" => "scan", "display_name" => "Scan", "execution_mode" => "container",
+    "docker_image" => "ghcr.io/partner/scan@sha256:#{'a' * 64}", "command" => "scan --all"
+  }.freeze
+  LAUNCHED_SERVER = { "key" => "local", "custom" => { "name" => "Local", "transport" => "stdio", "command" => "npx", "args" => [ "-y", "local-mcp@1.2.3" ] } }.freeze
+
+  test "skipped packages and their reasons are recorded on the source and cleared by a clean run" do
+    publish("billing")
+    publish("squat", namespace: "acme")
+
+    sync
+
+    assert_equal [ { "identifier" => "acme/squat", "reason" => "namespace acme is not this source's namespace partner" } ], @source.reload.last_skipped
+
+    @repo.remove_template("acme/squat").commit!
+    sync
+
+    assert_empty @source.reload.last_skipped
+  end
+
+  test "at most 50 skips are recorded" do
+    60.times { |n| publish("sq#{n}", namespace: "acme") }
+
+    sync
+
+    assert_equal 50, @source.reload.last_skipped.size
+  end
+
+  test "a package with a container tool is skipped with the reason and the others are mirrored" do
+    publish("billing")
+    publish("scanner", extra: { "tools" => [ CONTAINER_TOOL ] })
+
+    result = sync
+
+    assert_equal [ "partner/billing" ], PackageVersion.public_catalog.where(namespace: "partner").map(&:identifier)
+    skipped = result.skipped.find { |entry| entry[:identifier] == "partner/scanner" }
+    assert_match(/container tool/, skipped[:reason])
+  end
+
+  test "a package with an MCP server that launches a command is skipped with the reason" do
+    publish("local", extra: { "mcp_servers" => [ LAUNCHED_SERVER ] })
+
+    result = sync
+
+    assert_empty PackageVersion.public_catalog.where(namespace: "partner")
+    assert_match(/MCP server that launches a command/, result.skipped.sole[:reason])
   end
 
   test "a package with invalid bytes is skipped and the others are mirrored without raising" do

@@ -84,7 +84,10 @@ module Admin
 
     def save_with_audit(action, comment)
       CatalogSource.transaction do
-        @source.save && audit!(@source, action, comment, changes: JSON.parse(@source.saved_changes.to_json))
+        next false unless @source.save
+
+        @source.refresh_namespace! if CatalogNamespace.exists?(name: @source.namespace)
+        audit!(@source, action, comment, changes: JSON.parse(@source.saved_changes.to_json))
       end
     end
 
