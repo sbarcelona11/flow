@@ -25,6 +25,21 @@ class Packages::FileDiffTest < ActiveSupport::TestCase
     assert_equal "added", result.entries.first.change
   end
 
+  test "a bidi override in a file line is shown as a marker, not applied" do
+    result = Packages::FileDiff.between(nil, version("a.txt" => "if (admin) {\u202E // x\n"))
+
+    assert_equal [ [ "+", "if (admin) {\\u{202E} // x" ] ], result.entries.first.lines
+  end
+
+  test "a bidi override in the definition is shown as a marker" do
+    current = PackageVersion.new(definition: { "name" => "Pay\u202Ement" })
+
+    entry = Packages::FileDiff.definition_between(nil, current)
+
+    assert(entry.lines.any? { |_, text| text.include?("Pay\\u{202E}ment") })
+    assert_equal "template.yaml", entry.name
+  end
+
   test "a binary file is summarised, never decoded" do
     bytes = "\x00\x01\xFF".b
     result = Packages::FileDiff.between(nil, version("logo.png" => bytes))

@@ -11,8 +11,8 @@
   <% @rows.each do |row| %>
     <% version = row.version %>
     <section data-version="<%= version.id %>">
-      <h2><%= version.name %> <code><%= version.ref %></code></h2>
-      <p><%= version.summary %></p>
+      <h2><%= visible(version.name) %> <code><%= visible(version.ref) %></code></h2>
+      <p><%= visible(version.summary) %></p>
       <p class="file-counts">
         Files: <%= row.counts.added %> added, <%= row.counts.changed %> changed, <%= row.counts.removed %> removed.
         <%= link_to "Review", admin_held_version_path(version), class: "button" %>

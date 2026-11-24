@@ -6,12 +6,13 @@ module Packages
   # hides something says how much, counted against the real files.
   module FileDiff
     MAX_FILES = 50
+    MAX_LISTED_NAMES = 500
     MAX_LINES = 300
     FILE_CELL_BUDGET = 1_000_000
     TOTAL_CELL_BUDGET = 4_000_000
 
     Entry = Data.define(:name, :change, :kind, :size, :sha256, :lines, :hidden_lines, :note)
-    Result = Data.define(:entries, :hidden_files)
+    Result = Data.define(:entries, :hidden_files, :hidden_names)
     Counts = Data.define(:added, :changed, :removed)
 
     class Budget
@@ -39,7 +40,29 @@ module Packages
       after = current.files
       names = differing_names(previous, current)
       entries = names.first(MAX_FILES).map { |name| entry(name, before[name], after[name], budget) }
-      Result.new(entries: entries, hidden_files: [ names.size - MAX_FILES, 0 ].max)
+      Result.new(entries: entries, hidden_files: [ names.size - MAX_FILES, 0 ].max, hidden_names: names.drop(MAX_FILES).first(MAX_LISTED_NAMES))
+    end
+
+    # The definition is not among the stored files, so it is diffed as a pseudo-file `template.yaml`: pretty-printed with
+    # sorted keys, through the same trimming, line cap and notices as any other file.
+    # @param previous [PackageVersion, nil] nil shows the whole definition as added
+    def definition_between(previous, current, budget: Budget.new(TOTAL_CELL_BUDGET))
+      entry(Templates::Package::DEFINITION_FILE, definition_file(previous), definition_file(current), budget)
+    end
+
+    def definition_file(version)
+      return unless version
+
+      text = YAML.dump(sorted(version.definition))
+      { "base64" => Base64.strict_encode64(text), "sha256" => Digest::SHA256.hexdigest(text), "size" => text.bytesize }
+    end
+
+    def sorted(value)
+      case value
+      when Hash then value.sort_by { |key, _| key.to_s }.to_h { |key, child| [ key, sorted(child) ] }
+      when Array then value.map { |child| sorted(child) }
+      else value
+      end
     end
 
     def differing_names(previous, current)
@@ -117,9 +140,9 @@ module Packages
                 lines: rows, hidden_lines: old_mid.size + new_mid.size - rows.size, note: note)
     end
 
-    # Line endings are kept in the comparison, so a CRLF-only change is a change; display makes them visible.
+    # Line endings are kept in the comparison, so a CRLF-only change is a change; display makes them visible, with the other control characters.
     def display(line)
-      text = line.delete_suffix("\n").gsub("\r", "\\r")
+      text = VisibleChars.call(line.delete_suffix("\n").gsub("\r", "\\r"))
       line.end_with?("\n") ? text : "#{text} [no newline at end of file]"
     end
 

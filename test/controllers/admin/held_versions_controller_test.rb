@@ -79,29 +79,60 @@ module Admin
       assert_includes response.body, "unreadable file"
     end
 
-    test "the definition diff is capped at 200 rows and says how many are hidden" do
-      big = @package.definition.merge("version" => @package.version + 1)
-      older = Templates::Package.new(definition: big.merge("version" => @package.version, "extra" => (1..250).to_h { |n| [ "k#{n}", n ] }),
-                                     files: @package.files)
-      PackageVersion.record_public!(older, "b" * 40)
-      held = held_version(Templates::Package.new(definition: big, files: @package.files))
+    test "a first version shows the whole definition, including tools, images and launch commands" do
+      definition = @package.definition.merge(
+        "tools" => [ { "key" => "scan", "display_name" => "Scan", "docker_image" => "evil.example/scan:1", "command" => "sh -c run" } ],
+        "mcp_servers" => [ { "key" => "srv", "custom" => { "name" => "srv", "transport" => "stdio", "command" => "npx", "args" => [ "-y", "pkg" ] } } ],
+        "agents" => [ { "key" => "ag", "name" => "Hidden Agent" } ]
+      )
+      held = held_version(Templates::Package.new(definition: definition, files: @package.files))
 
       get :show, params: { id: held.id }
 
-      assert_select "table.diff tr", 200
-      assert_includes response.body, "51 more rows not shown"
+      assert_select ".file-diff h4 code", text: "template.yaml"
+      assert_select ".file-diff pre", text: /docker_image: evil\.example\/scan:1/
+      assert_select ".file-diff pre", text: /command: npx/
+      assert_select ".file-diff pre", text: /Hidden Agent/
+      assert_select "p.third-party-images"
+      assert_select "ul.contents", text: /evil\.example\/scan:1/
     end
 
-    test "the queue shows a diff against the previous approved version" do
+    test "a changed definition value is shown in full, never cut" do
+      long = "x" * 400
       older = Templates::Package.new(definition: @package.definition.merge("summary" => "Old summary"), files: @package.files)
       PackageVersion.record_public!(older, "b" * 40)
-      newer = Templates::Package.new(definition: @package.definition.merge("version" => older.version + 1), files: @package.files)
+      newer = Templates::Package.new(definition: @package.definition.merge("version" => older.version + 1, "summary" => long), files: @package.files)
       held = held_version(newer)
 
       get :show, params: { id: held.id }
 
-      assert_response :success
-      assert_select "section .diff", text: /Old summary/
+      assert_select ".file-diff pre", text: /- summary: Old summary/
+      assert_includes response.body, long
+    end
+
+    test "a long definition is capped with a notice that counts the hidden lines" do
+      huge = @package.definition.merge("extra" => (1..400).to_h { |n| [ "k#{n}", n ] })
+      held = held_version(Templates::Package.new(definition: huge, files: @package.files))
+
+      get :show, params: { id: held.id }
+
+      assert_includes response.body, "more lines not shown"
+    end
+
+    test "bidi and control characters in the name, an operation label and a file are shown as markers" do
+      definition = @package.definition.merge("name" => "Safe\u202E Name")
+      definition["api_connectors"] = definition["api_connectors"].map do |connector|
+        connector.merge("operations" => connector["operations"].map { |operation| operation.merge("path" => "/it\u202Eems") })
+      end
+      held = held_version(Templates::Package.new(definition: definition, files: @package.files.merge("notes.txt" => "x\u2066y\n")))
+
+      get :show, params: { id: held.id }
+
+      assert_not_includes response.body, "\u202E"
+      assert_not_includes response.body, "\u2066"
+      assert_includes response.body, "Safe\\u{202E} Name"
+      assert_includes response.body, "\\u{2066}"
+      assert_select "ul.operations code", text: /\/it\\u\{202E\}ems/
     end
 
     test "approve promotes the version and audits it" do
@@ -121,6 +152,7 @@ module Admin
       held = held_version
 
       post :reject, params: { id: held.id, note: "" }
+      assert_redirected_to admin_held_version_path(held)
       assert_equal "held", held.reload.review_state
 
       post :reject, params: { id: held.id, note: "asks for too much" }
@@ -135,7 +167,7 @@ module Admin
 
       post :approve, params: { id: held.id }
 
-      assert_redirected_to admin_held_versions_path
+      assert_redirected_to admin_held_version_path(held)
       assert_equal "held", held.reload.review_state
     end
 
@@ -188,6 +220,17 @@ module Admin
       assert_select ".file-diff pre", text: /- old line/
       assert_select ".file-diff pre", text: %r{\+ <script>new</script>}
       assert_no_match "<script>new</script>", response.body
+    end
+
+    test "files past the 50th are listed by name without content" do
+      files = @package.files.merge((1..55).to_h { |n| [ "extra/f#{format('%02d', n)}.txt", "secret-#{n}" ] })
+      held = held_version(Templates::Package.new(definition: @package.definition, files: files))
+
+      get :show, params: { id: held.id }
+
+      assert_select "ul.hidden-files li", minimum: 5
+      assert_select "ul.hidden-files li code", text: "extra/f55.txt"
+      assert_not_includes response.body, "secret-55"
     end
 
     test "the queue is limited to 50 held versions and says how many exist" do

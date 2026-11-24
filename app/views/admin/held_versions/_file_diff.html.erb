@@ -1,0 +1,15 @@
+<div class="file-diff">
+  <h4><code><%= visible(file.name) %></code> (<%= file.change %>)</h4>
+  <% if file.kind == :binary %>
+    <p>binary file, <%= file.size %> bytes, sha256 <%= file.sha256 %></p>
+  <% elsif file.kind == :unreadable %>
+    <p><%= file.note %>, stored sha256 <%= file.sha256 %></p>
+  <% elsif file.kind == :not_compared %>
+    <p><%= file.note %>; <%= file.size %> bytes, sha256 <%= file.sha256 %></p>
+  <% else %>
+    <% if file.note %><p><strong><%= file.note %></strong></p><% end %>
+    <pre><% file.lines.each do |op, text| %><%= op %> <%= text %>
+<% end %></pre>
+    <% if file.hidden_lines.positive? %><p><%= file.hidden_lines %> more lines not shown.</p><% end %>
+  <% end %>
+</div>

@@ -4,7 +4,7 @@ module Admin
   class ApplicationController < Administrate::ApplicationController
     include AuthConcern
 
-    helper_method :current_user, :true_user, :impersonated?
+    helper_method :current_user, :true_user, :impersonated?, :visible
 
     before_action :authenticate_admin!
 
@@ -19,6 +19,9 @@ module Admin
     # Re-add associations skipped via {SkipAdministrateCollectionIncludes} on dashboards — they are
     # still needed on standalone index tables, but redundant on nested Administrate collections.
     # Also preloads what virtual index columns read, so they do not query per row.
+    def visible(value) = Packages::VisibleChars.call(value)
+    private :visible
+
     INDEX_COLLECTION_INCLUDES_EXTRAS = {
       "Company" => [ :session_concurrency_limit_row ],
       "Step" => [ :workflow ],

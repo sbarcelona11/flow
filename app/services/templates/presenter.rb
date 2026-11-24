@@ -55,9 +55,11 @@ module Templates
         board_columns: Array(package.board&.dig("columns")).pluck("name"),
         dependencies: package.dependencies.map { |dependency| dependency.slice(:ref, :digest, :source).compact },
         revoked: template.revoked?, revocation_reason: template.revocation_reason,
-        runs_third_party_images: package.section("tools").any? { |t| t["docker_image"] }
+        runs_third_party_images: runs_third_party_images?(package)
       )
     end
+
+    def runs_third_party_images?(package) = package.section("tools").any? { |t| t["docker_image"] }
 
     def requires(package)
       {

@@ -4,7 +4,6 @@ module Admin
   # Versions a partner source published that wait for an administrator before they reach the catalog.
   class HeldVersionsController < Admin::ApplicationController
     QUEUE_LIMIT = 50
-    DIFF_ROWS_LIMIT = 200
 
     def index
       scope = PackageVersion.awaiting_review
@@ -24,7 +23,7 @@ module Admin
 
     def approve
       version = PackageVersion.awaiting_review.find(params[:id])
-      review("#{version.ref} approved.") do
+      review(version, "#{version.ref} approved.") do
         Templates::VersionReview.approve!(version, by: true_user)
         audit!(version, "package_version_approved", "#{true_user.email} approved #{version.ref}")
       end
@@ -33,9 +32,9 @@ module Admin
     def reject
       version = PackageVersion.awaiting_review.find(params[:id])
       note = params[:note].to_s.strip
-      return redirect_to(admin_held_versions_path, alert: "A note is required to reject a version.", status: :see_other) if note.empty?
+      return redirect_to(admin_held_version_path(version), alert: "A note is required to reject a version.", status: :see_other) if note.empty?
 
-      review("#{version.ref} rejected.") do
+      review(version, "#{version.ref} rejected.") do
         Templates::VersionReview.reject!(version, by: true_user, note: note)
         audit!(version, "package_version_rejected", "#{true_user.email} rejected #{version.ref}: #{note}")
       end
@@ -44,16 +43,20 @@ module Admin
     private
 
     Row = Data.define(:version, :counts)
-    Entry = Data.define(:version, :permissions, :previous, :diff, :hidden_diff_rows, :files)
+    Entry = Data.define(:version, :permissions, :previous, :definition, :contents, :runs_third_party_images, :files)
 
-    def review(notice)
+    def review(version, notice)
       failure = nil
       begin
         PackageVersion.transaction { yield }
       rescue ArgumentError, ActiveRecord::RecordInvalid => e
         failure = e.message
       end
-      redirect_to admin_held_versions_path, failure ? { alert: failure, status: :see_other } : { notice: notice, status: :see_other }
+      if failure
+        redirect_to admin_held_version_path(version), alert: failure, status: :see_other
+      else
+        redirect_to admin_held_versions_path, notice: notice, status: :see_other
+      end
     end
 
     def previous_of(version)
@@ -73,10 +76,13 @@ module Admin
 
     def entry_for(version)
       previous = previous_of(version)
-      permissions = Packages::Permissions.for([ { version: version, package: readable_package(version) } ], name_map: {}, project: nil)
-      diff = previous ? Packages::DefinitionDiff.between(previous, version) : nil
-      Entry.new(version: version, permissions: permissions, previous: previous, diff: diff&.first(DIFF_ROWS_LIMIT),
-                hidden_diff_rows: [ (diff&.size || 0) - DIFF_ROWS_LIMIT, 0 ].max, files: Packages::FileDiff.between(previous, version))
+      package = readable_package(version)
+      permissions = Packages::Permissions.for([ { version: version, package: package } ], name_map: {}, project: nil)
+      budget = Packages::FileDiff::Budget.new(Packages::FileDiff::TOTAL_CELL_BUDGET)
+      Entry.new(version: version, permissions: permissions, previous: previous,
+                definition: Packages::FileDiff.definition_between(previous, version, budget: budget),
+                contents: Templates::Presenter.contents(package), runs_third_party_images: Templates::Presenter.runs_third_party_images?(package),
+                files: Packages::FileDiff.between(previous, version, budget: budget))
     end
 
     def audit!(version, action, comment)
