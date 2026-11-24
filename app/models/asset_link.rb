@@ -3,8 +3,13 @@
 # A temporary public URL to the current bytes of one file, for a service that has to fetch it (a social network, a
 # media API). It sits beside the permanent /share/:token links (PubliclyShareable) and shares nothing with them.
 #
-# The token is shown once, when the link is minted; only its SHA-256 digest is stored, so nothing in the database, a
-# log or a backup can be turned back into a working URL. The lifetime is mandatory and capped, in the database too.
+# The token is shown once, when the link is minted; only its SHA-256 digest is stored, so nothing in the database or a
+# backup can be turned back into a working URL. The lifetime is mandatory and capped, in the database too.
+#
+# The token is also kept out of logs and error reports: Middleware::AssetLinkTokenRedactor takes it out of the request
+# path before Rails logs ("Started GET", lograge) or Sentry (request URL, transaction name) see it, and
+# SentryConfiguration.scrub_request redacts it again on the way out. What is NOT redacted is anything outside this app:
+# a reverse proxy's or CDN's access log, and the Referer a visitor's browser sends (the response sets no-referrer).
 class AssetLink < ApplicationRecord
   DEFAULT_TTL = 1.hour
   MIN_TTL = 60.seconds
@@ -25,14 +30,17 @@ class AssetLink < ApplicationRecord
   validates :token_digest, :expires_at, presence: true
   validates :purpose, presence: true, length: { maximum: PURPOSE_MAX }
   validate :one_target
-  validate :target_belongs_to_project
+  validate :target_belongs_to_project, on: :create
 
   scope :live, -> { where(revoked_at: nil).where("expires_at > ?", Time.current) }
 
   class << self
     # Returns [link, url]. The url is the only place the token ever appears.
     def mint!(target:, purpose:, ttl:, created_by:, step_run: nil, project: nil)
-      project ||= step_run&.workflow_run&.project || project_of(target)
+      run_project = step_run&.workflow_run&.project
+      raise ArgumentError, "the step run belongs to another project" if run_project && project && project != run_project
+
+      project = run_project || project || project_of(target)
       raise ActiveRecord::RecordInvalid, unprojected unless project
 
       token = SecureRandom.urlsafe_base64(32)
@@ -77,6 +85,12 @@ class AssetLink < ApplicationRecord
       when Array then value.map { |v| redact(v) }
       else value
       end
+    end
+
+    # Ends links for good (they are not un-revoked when a file is restored).
+    def revoke_all!(links)
+      links = links.live if links.respond_to?(:live)
+      links.each { |link| link.revoke!(by: nil) }
     end
 
     private
@@ -125,9 +139,10 @@ class AssetLink < ApplicationRecord
   # False once the file is gone, deleted or moved out of the project the link was minted for.
   def target_available?
     if asset
-      asset.deleted_at.nil? && asset.status != "dismissed" && asset_in_project?
+      asset.deleted_at.nil? && asset.status == "active" && asset_in_project?
     elsif workflow_run_asset
-      workflow_run_asset.workflow_run.project_id == project_id
+      run = workflow_run_asset.workflow_run
+      run.project_id == project_id && run.project.company_id == company_id
     else
       false
     end
@@ -150,10 +165,12 @@ class AssetLink < ApplicationRecord
   private
 
   def asset_in_project?
+    return false unless asset.company_id == company_id
+
     if asset.scope_type == "Project"
       asset.scope_id == project_id
     else
-      asset.scope_type == "Company" && asset.scope_id == company_id
+      asset.scope_type == "Company"
     end
   end
 
@@ -163,7 +180,8 @@ class AssetLink < ApplicationRecord
 
   def target_belongs_to_project
     return unless project && target
-    return if target.is_a?(Asset) && target.deleted_at.nil? && asset_in_project? && asset.company_id == project.company_id
+    return if target.is_a?(Asset) && target.deleted_at.nil? && asset.status == "active" && asset_in_project? &&
+              asset.company_id == project.company_id
     return if target.is_a?(WorkflowRunAsset) && workflow_run_asset.workflow_run.project_id == project_id
 
     errors.add(:base, "file does not belong to this project")

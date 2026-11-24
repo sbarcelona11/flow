@@ -236,4 +236,16 @@ class FolderServiceTest < ActiveSupport::TestCase
     assert_raises(FolderService::CollisionError) { @service.destroy!(path: "dashboard", recursive: true) }
     assert { Folder.for_project(@project).exists?(path: "dashboard") }
   end
+
+  test "destroy! of a folder with its contents revokes the temporary links of the files it deletes" do
+    @service.create!("clips")
+    asset = create(:asset, scope: @project, folder: "clips", created_by: @owner)
+    create(:asset_version, asset: asset, uploaded_by: @owner, file: AssetFileUploader.upload(StringIO.new("x"), :store))
+    link, url = AssetLink.mint!(target: asset, purpose: "x", ttl: 1.hour, created_by: @owner)
+
+    @service.destroy!(path: "clips", recursive: true)
+
+    assert_not_nil link.reload.revoked_at
+    assert_nil AssetLink.find_live(url.split("/l/").last)
+  end
 end

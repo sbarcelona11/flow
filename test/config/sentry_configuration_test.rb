@@ -101,4 +101,15 @@ class SentryConfigurationTest < ActiveSupport::TestCase
 
     assert_equal({ "X-B3-Traceid" => "t" }, request.headers)
   end
+
+  test "a link token in a request URL or the transaction name never leaves the process" do
+    token = "b" * 43
+    request = Struct.new(:data, :cookies, :headers, :url, :query_string).new({}, {}, {}, "https://flow.example.com/l/#{token}?x=1", "x=1")
+    event = Struct.new(:request, :transaction).new(request, "GET /l/#{token}")
+
+    SentryConfiguration.scrub_request(event)
+
+    assert_equal "https://flow.example.com/l/redacted?x=1", request.url
+    assert_equal "GET /l/redacted", event.transaction
+  end
 end

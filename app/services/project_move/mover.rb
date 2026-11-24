@@ -22,7 +22,7 @@ module ProjectMove
     # these keys made DEFERRABLE instead.
     SCOPED = [ Agent, Asset, ConfigItem, Folder, MCPServer, Repository, SessionConcurrencyLimit, Skill, Tool, Workflow ].freeze
     # Rows that carry both columns with nothing tying them together.
-    DENORMALIZED = [ Integration, TerminalSession, TriggerEvent, EntityVersion, WebhookEndpoint, YoutrackPairing ].freeze
+    DENORMALIZED = [ AssetLink, Integration, TerminalSession, TriggerEvent, EntityVersion, WebhookEndpoint, YoutrackPairing ].freeze
     # Rows whose project_id and company_id are both NOT NULL under fk_<table>_project_company. The key is DEFERRABLE, so
     # it is checked at commit, after the project and these rows have both moved.
     DEFERRED = { ApiConnector => "fk_api_connectors_project_company",

@@ -163,4 +163,40 @@ class Web::AssetLinksControllerTest < ActionDispatch::IntegrationTest
     assert_equal 300, count
     assert_response :too_many_requests
   end
+
+  test "the token reaches no log line, and the request logs a redacted path" do
+    buffer = StringIO.new
+    previous = [ Rails.logger, ActiveSupport::LogSubscriber.logger ]
+    # The "Started GET" line comes from a LogSubscriber, which keeps the logger it was booted with.
+    Rails.logger = ActiveSupport::LogSubscriber.logger = ActiveSupport::Logger.new(buffer)
+    begin
+      get url_path
+    ensure
+      Rails.logger, ActiveSupport::LogSubscriber.logger = previous
+    end
+
+    assert_response :success
+    assert_not_includes buffer.string, @token
+    assert_includes buffer.string, "/l/redacted"
+  end
+
+  test "a request through the router with a redacted-looking path is just another dead link" do
+    get "/l/redacted"
+
+    assert_equal [ 404, "" ], [ response.status, response.body ]
+  end
+
+  test "the 429 carries the safety headers too" do
+    limits = ActiveSupport::Cache::MemoryStore.new
+    store = Web::AssetLinksController.cache_store
+
+    store.stub(:increment, ->(*args, **options) { limits.increment(*args, **options) }) do
+      61.times { get url_path }
+    end
+
+    assert_response :too_many_requests
+    assert_equal [ "sandbox", "private, no-store", "noindex" ],
+                 response.headers.values_at("Content-Security-Policy", "Cache-Control", "X-Robots-Tag")
+    assert_nil response.headers["Set-Cookie"]
+  end
 end

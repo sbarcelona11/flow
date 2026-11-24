@@ -184,6 +184,63 @@ class AssetLinkTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::RecordInvalid) { mint(target: foreign, project: @project) }
   end
 
+  test "a given step run decides the project, and a project that disagrees with it is refused" do
+    step_run = create(:step_run, workflow_run: create(:workflow_run, project: @project))
+    stranger = create(:project, company: @company, owner: @user)
+
+    assert_raises(ArgumentError) { mint(step_run: step_run, project: stranger) }
+    assert_equal @project, mint(step_run: step_run, project: @project).first.project
+  end
+
+  test "deleting an asset revokes its links for good, and restoring it does not revive them" do
+    link, url = mint
+    token = url.split("/l/").last
+
+    @asset.soft_delete!
+
+    assert_not_nil link.reload.revoked_at
+    assert_nil AssetLink.find_live(token)
+
+    @asset.restore!
+
+    assert_nil AssetLink.find_live(token)
+    _, fresh = mint
+    assert_not_nil AssetLink.find_live(fresh.split("/l/").last)
+  end
+
+  test "only an active asset is linked or served: not one waiting for review, not a dismissed one" do
+    %w[pending_review dismissed].each do |status|
+      assert_raises(ActiveRecord::RecordInvalid, status) { mint(target: create(:asset, scope: @project, created_by: @user, status: status)) }
+
+      _, url = mint
+      @asset.update_columns(status: status)
+      assert_nil AssetLink.find_live(url.split("/l/").last), "#{status} asset still served"
+      @asset.update_columns(status: "active")
+    end
+  end
+
+  test "a link outside the project its file belongs to is not served" do
+    other = create(:project, company: @company, owner: @user)
+    link, url = mint
+    link.update_columns(project_id: other.id)
+
+    assert_nil AssetLink.find_live(url.split("/l/").last)
+  end
+
+  test "a link whose company no longer matches its file's company is not served" do
+    shared = create(:asset, scope: @company, created_by: @user)
+    create(:asset_version, asset: shared, uploaded_by: @user, file: AssetFileUploader.upload(StringIO.new("x"), :store))
+    link, url = mint(target: shared, project: @project)
+    mine, mine_url = mint
+    other_company = create(:company)
+
+    link.update_columns(company_id: other_company.id)
+    mine.update_columns(company_id: other_company.id)
+
+    assert_nil AssetLink.find_live(url.split("/l/").last)
+    assert_nil AssetLink.find_live(mine_url.split("/l/").last)
+  end
+
   test "the purpose is required and shortened to 100 characters" do
     assert_raises(ActiveRecord::RecordInvalid) { mint(purpose: "  ") }
     assert_equal 100, mint(purpose: "x" * 300).first.purpose.length

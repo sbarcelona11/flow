@@ -28,6 +28,9 @@ module Aixle
     config.secret_key_base = Settings.rails.secret_key_base
     config.public_file_server.enabled = true
 
+    # First, so that no logger or error reporter downstream ever sees a temporary link's token.
+    require_relative "../lib/middleware/asset_link_token_redactor"
+    config.middleware.insert_before 0, Middleware::AssetLinkTokenRedactor
     config.middleware.use Rack::Attack
 
     # The runner gateway routes /runner/v1/* and /up only (config/routes.rb), so

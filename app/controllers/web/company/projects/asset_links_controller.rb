@@ -9,7 +9,7 @@ class Web::Company::Projects::AssetLinksController < Web::Company::Projects::App
              with: -> { render json: { error: "Too many links. Try again in a minute." }, status: :too_many_requests }
 
   def index
-    links = asset.asset_links.live.includes(:created_by).order(created_at: :desc)
+    links = asset.asset_links.where(project: current_project).live.includes(:created_by).order(created_at: :desc)
     render json: { links: links.map { |link| AssetLinkResource.new(link).to_h } }
   end
 
@@ -24,7 +24,7 @@ class Web::Company::Projects::AssetLinksController < Web::Company::Projects::App
   end
 
   def destroy
-    asset.asset_links.live.find(params[:id]).revoke!(by: current_user)
+    asset.asset_links.where(project: current_project).live.find(params[:id]).revoke!(by: current_user)
     head :no_content
   end
 

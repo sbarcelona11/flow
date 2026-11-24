@@ -282,6 +282,17 @@ class ProjectMove::MoverTest < ActiveSupport::TestCase
     assert_operator project_lock + 1, :<, strip
   end
 
+  test "a link follows its project, and a link to a company file that stayed with the source stops serving" do
+    own, = AssetLink.mint!(target: @s.project_asset, purpose: "own", ttl: 1.hour, created_by: @s.owner)
+    kept, = AssetLink.mint!(target: @s.company_asset, project: @s.project, purpose: "company", ttl: 1.hour, created_by: @s.owner)
+    assert_equal [ own, kept ].map(&:id).sort, AssetLink.where(project: @s.project).ids.sort
+
+    move(member_policy: "add")
+
+    assert_equal [ @s.target.id ] * 2, [ own, kept ].map { |link| link.reload.company_id }
+    assert_equal [ true, false ], [ own.reload.live?, kept.reload.live? ]
+  end
+
   private
 
   def move(member_policy:, owner: @s.owner, confirm_cancellations: true)

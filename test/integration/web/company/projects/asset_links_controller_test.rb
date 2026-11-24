@@ -172,4 +172,20 @@ class Web::Company::Projects::AssetLinksControllerTest < ActionDispatch::Integra
 
     assert_response :too_many_requests
   end
+
+  test "links minted from another project for a company file are neither listed nor revocable here" do
+    company_asset = create(:asset, scope: @company, created_by: @user)
+    create(:asset_version, asset: company_asset, uploaded_by: @user, file: AssetFileUploader.upload(StringIO.new("x"), :store))
+    project_b = create(:project, company: @company, owner: @user)
+    link_a, = AssetLink.mint!(target: company_asset, project: @project, purpose: "from A", ttl: 1.hour, created_by: @user)
+    link_b, = AssetLink.mint!(target: company_asset, project: project_b, purpose: "from B", ttl: 1.hour, created_by: @user)
+    sign_in_as(@user)
+
+    get company_project_asset_asset_links_path(project_b, company_asset), as: :json
+    assert_equal [ link_b.id ], response.parsed_body["links"].pluck("id")
+
+    delete company_project_asset_asset_link_path(project_b, company_asset, link_a), as: :json
+    assert_response :not_found
+    assert_nil link_a.reload.revoked_at
+  end
 end

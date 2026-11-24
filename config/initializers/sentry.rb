@@ -90,6 +90,10 @@ module SentryConfiguration
 
   # Belt and braces over send_default_pii: whatever request data an event still
   # carries goes through the same parameter filter the Rails logs use.
+  def redact_link_token(text)
+    text.to_s.gsub(%r{/l/[A-Za-z0-9_-]{43}}, "/l/redacted")
+  end
+
   def scrub_request(event)
     request = event.request
     return event unless request
@@ -97,6 +101,8 @@ module SentryConfiguration
     filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
     request.data = filter.filter(request.data) if request.data.is_a?(Hash)
     request.cookies = {} if request.respond_to?(:cookies=)
+    request.url = redact_link_token(request.url) if request.respond_to?(:url=) && request.url
+    event.transaction = redact_link_token(event.transaction) if event.respond_to?(:transaction=) && event.transaction
     if request.headers.is_a?(Hash)
       request.headers = request.headers.reject { |name, _| SENSITIVE_HEADERS.any? { |h| h.casecmp?(name.to_s) } }
     end

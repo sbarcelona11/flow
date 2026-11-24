@@ -1975,6 +1975,13 @@ end
 - `public_token` generated once and preserved (stable URL); revoking sets
   `public: false` while keeping the token for re-enabling
 
+**Temporary links** (`AssetLink`, `GET /l/:token`) are separate from the permanent link above: a token stored only
+as its SHA-256 digest, an expiry of at most 7 days, revocable, one file's raw bytes, sandboxed, no session. Every dead
+case (unknown, expired, revoked, file deleted or not active) answers the same empty 404. `HEAD` and a satisfiable
+`Range` (206) work while live; an unsatisfiable `Range` is answered 200 with the whole file (RFC 9110 lets a server
+ignore `Range`). `Middleware::AssetLinkTokenRedactor` removes the token from the request path before any log or error
+report sees it.
+
 ---
 
 ## 9. Validation

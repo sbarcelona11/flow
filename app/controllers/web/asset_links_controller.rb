@@ -7,16 +7,17 @@ module Web
   # Every way a link can be dead (unknown, malformed, expired, revoked, its file deleted) answers with the same
   # empty 404, headers included, so a probe learns nothing about which tokens ever existed.
   class AssetLinksController < ActionController::API
-    # Per address, then per link: a social network's fetcher retries, a scraper walks tokens.
-    rate_limit to: 60, within: 1.minute, by: -> { request.remote_ip }, name: "ip", with: -> { head :too_many_requests }
-    rate_limit to: 300, within: 1.hour, by: -> { Digest::SHA256.hexdigest(params[:token].to_s) }, name: "link",
-               with: -> { head :too_many_requests }
-
+    # Before the rate limits, so that their 429 carries the same headers as everything else.
     before_action :serve_no_session
     before_action :set_safety_headers
 
+    # Per address, then per link: a social network's fetcher retries, a scraper walks tokens.
+    rate_limit to: 60, within: 1.minute, by: -> { request.remote_ip }, name: "ip", with: -> { head :too_many_requests }
+    rate_limit to: 300, within: 1.hour, by: -> { AssetLink.digest(link_token) }, name: "link",
+               with: -> { head :too_many_requests }
+
     def show
-      link = AssetLink.find_live(params[:token])
+      link = AssetLink.find_live(link_token)
       served = link&.serve_attributes
       return head(:not_found) unless served
 
@@ -32,6 +33,9 @@ module Web
     end
 
     private
+
+    # The token is taken out of the path by Middleware::AssetLinkTokenRedactor so that no log or error report has it.
+    def link_token = request.env[Middleware::AssetLinkTokenRedactor::TOKEN_KEY] || params[:token].to_s
 
     def serve_no_session
       request.session_options[:skip] = true

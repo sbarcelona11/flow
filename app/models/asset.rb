@@ -110,8 +110,12 @@ class Asset < ApplicationRecord
   def shared_file = latest_version&.file
   def shared_content_type = latest_version&.content_type
 
+  # A deleted file's links stay dead: restoring the file does not bring them back.
   def soft_delete!
-    update!(UNSHARED.merge(deleted_at: Time.current))
+    transaction do
+      update!(UNSHARED.merge(deleted_at: Time.current))
+      AssetLink.revoke_all!(asset_links)
+    end
   end
 
   def restore!

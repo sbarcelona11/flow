@@ -92,8 +92,10 @@ class FolderService
       deleted_assets = 0
       deleted_folders = 0
       ActiveRecord::Base.transaction do
-        deleted_assets = own_assets.where("folder = :p OR folder LIKE :pre", p: path, pre: subtree_pattern(path))
-                                    .update_all(Asset::UNSHARED.merge(deleted_at: Time.current, updated_at: Time.current))
+        doomed = own_assets.where("folder = :p OR folder LIKE :pre", p: path, pre: subtree_pattern(path))
+        links = AssetLink.where(asset_id: doomed.select(:id)).live.to_a
+        deleted_assets = doomed.update_all(Asset::UNSHARED.merge(deleted_at: Time.current, updated_at: Time.current))
+        AssetLink.revoke_all!(links)
         deleted_folders = own_folders.where("path = :p OR path LIKE :pre", p: path, pre: subtree_pattern(path))
                                       .delete_all
       end
