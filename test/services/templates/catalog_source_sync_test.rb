@@ -330,4 +330,51 @@ class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
     assert_nil @source.last_commit_sha
     assert_empty PackageVersion.public_catalog.where(namespace: "partner")
   end
+
+  class SuspendingRepository < FakeTemplatesRepository
+    attr_accessor :source
+
+    def tarball(sha)
+      CatalogSource.where(id: source.id).update_all(status: "suspended", suspension_reason: "abuse")
+      super
+    end
+  end
+
+  def head_lock_held?(namespace, slug)
+    sql = CatalogTemplate.sanitize_sql_array([ <<~SQL.squish, "catalog_head:#{namespace}/#{slug}" ])
+      SELECT EXISTS (
+        SELECT 1 FROM pg_locks
+        WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+          AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(?, 0)
+      )
+    SQL
+    CatalogTemplate.connection.select_value(sql)
+  end
+
+  test "writing a head takes the lock approvals use for that package" do
+    approve_source!
+    publish("billing")
+
+    sync
+
+    assert head_lock_held?("partner", "billing")
+    assert_not head_lock_held?("partner", "other")
+  end
+
+  test "a source suspended while its repository is being fetched writes nothing" do
+    approve_source!
+    repo = SuspendingRepository.new
+    repo.source = @source
+    repo.put("namespaces.yaml", "[]")
+    repo.add_package(api_package("billing", namespace: "partner", version: 1)).commit!
+
+    result = Templates::CatalogSync.new(client: repo, source: @source).call
+
+    assert_empty PackageVersion.public_catalog.where(namespace: "partner")
+    assert_nil head
+    assert_nil CatalogNamespace.find_by(name: "partner")
+    assert_equal [ nil, nil, nil ], [ @source.reload.last_commit_sha, @source.last_error, @source.last_synced_at ]
+    assert_equal 0, result.upserted
+    assert_match(/suspended/, result.error)
+  end
 end

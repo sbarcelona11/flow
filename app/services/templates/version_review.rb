@@ -6,7 +6,7 @@ module Templates
   class VersionReview
     def self.approve!(version, by:)
       CatalogTemplate.transaction do
-        lock_package(version)
+        CatalogTemplate.lock_head(version.namespace, version.slug)
         version.lock!
         refuse_unreviewable!(version)
         version.approve!(by: by)
@@ -20,14 +20,6 @@ module Templates
         version.lock!
         version.reject!(by: by, note: note)
       end
-    end
-
-    # Serializes approvals of one package, including the first one when no head row exists to lock yet.
-    def self.lock_package(version)
-      key = "catalog_head:#{version.namespace}/#{version.slug}"
-      CatalogTemplate.connection.execute(
-        CatalogTemplate.sanitize_sql_array([ "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", key ])
-      )
     end
 
     def self.refuse_unreviewable!(version)
@@ -49,6 +41,6 @@ module Templates
       row.save!
     end
 
-    private_class_method :refuse_unreviewable!, :promote_head, :suspended?, :lock_package
+    private_class_method :refuse_unreviewable!, :promote_head, :suspended?
   end
 end

@@ -125,7 +125,12 @@ module Templates
       @waiting = []
       upserted = 0
       revoked = 0
+      suspended = false
       CatalogTemplate.transaction do
+        if @source.lock!.suspended?
+          suspended = true
+          raise ActiveRecord::Rollback
+        end
         sync_source_namespace
         packages.each do |identifier, files|
           package = build_source_package(identifier, files, skipped) or next
@@ -137,6 +142,8 @@ module Templates
         revoke_versions(present: packages.keys, revocations: revocations)
         record_source_run(sha)
       end
+      return Result.new(commit_sha: nil, upserted: 0, skipped: [], revoked: 0, unchanged: false, error: "source #{@source.namespace} was suspended during the sync") if suspended
+
       sweep_revoked
       Result.new(commit_sha: sha, upserted: upserted, skipped: skipped, revoked: revoked, unchanged: false)
     rescue *SOURCE_FAILURES => e
@@ -194,10 +201,11 @@ module Templates
     end
 
     def upsert_head(package, sha, entries)
+      CatalogTemplate.lock_head(package.namespace, package.slug)
       version = PackageVersion.public_catalog.find_by!(namespace: package.namespace, slug: package.slug, version: package.version)
       return false unless version.approved?
 
-      head = CatalogTemplate.find_by(namespace: package.namespace, slug: package.slug)
+      head = CatalogTemplate.lock.find_by(namespace: package.namespace, slug: package.slug)
       return false if head && package.version < head.version
 
       upsert(package, sha, entries)

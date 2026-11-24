@@ -24,6 +24,14 @@ class CatalogTemplate < ApplicationRecord
 
   def publisher = CatalogNamespace.find_by(name: namespace)
 
+  # Transaction-scoped. Serializes every writer of one package's head, including the first
+  # one, when there is no row yet to lock.
+  def self.lock_head(namespace, slug)
+    connection.execute(
+      sanitize_sql_array([ "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "catalog_head:#{namespace}/#{slug}" ])
+    )
+  end
+
   def self.find_by_identifier(identifier)
     namespace, slug = identifier.to_s.split("/", 2)
     find_by(namespace: namespace, slug: slug) if slug.present?
