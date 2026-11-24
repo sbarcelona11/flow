@@ -44,15 +44,33 @@ class Web::Company::Projects::ApiConnectorReviewsTest < ActionDispatch::Integrat
 
   test "the review payload carries every column the digest covers, or names it as hidden on purpose" do
     hidden = { "ApiConnector" => %w[scope_type scope_id], "ApiOperation" => %w[api_connector_id] }
-    shown_as = { "async_config" => "async" }
     enabled { get review_company_project_api_connector_path(@project, @connector), as: :json }
 
     { "ApiConnector" => json["connector"], "ApiOperation" => json["operations"].first }.each do |type, shown|
       Authoring::Review::CONTENT_COLUMNS.fetch(type).each do |column|
-        assert shown.key?(shown_as.fetch(column, column).camelize(:lower)) || hidden.fetch(type).include?(column),
+        assert shown.key?(column.camelize(:lower)) || hidden.fetch(type).include?(column),
                "#{type}##{column} is covered by the digest but neither shown to the reviewer nor listed as hidden on purpose"
       end
     end
+  end
+
+  test "the review carries an async operation's whole section, and a row without a deadline still renders" do
+    section = { "handle" => { "header" => "Location" },
+                "status" => { "path" => "/jobs/{handle}", "state_path" => "status", "done_values" => [ "ok" ], "failed_values" => [ "bad" ] },
+                "result" => { "result_url_path" => "output.url", "content_types" => [ "image/png" ] }, "result_hosts" => [ "files.acme-cdn.com" ] }
+    @operation.update_columns(async_config: section.merge("deadline_seconds" => 900))
+    enabled { get review_company_project_api_connector_path(@project, @connector), as: :json }
+
+    shown = json["operations"].first
+    assert_equal "/jobs/{handle}", shown.dig("asyncConfig", "status", "path")
+    assert_equal "Location", shown.dig("asyncConfig", "handle", "header")
+    assert_equal 900, shown.dig("async", "deadlineSeconds")
+
+    @operation.update_columns(async_config: section)
+    enabled { get review_company_project_api_connector_path(@project, @connector), as: :json }
+
+    assert_response :success
+    assert_nil json["operations"].first.dig("async", "deadlineSeconds")
   end
 
   test "review of another project's connector is a 404" do

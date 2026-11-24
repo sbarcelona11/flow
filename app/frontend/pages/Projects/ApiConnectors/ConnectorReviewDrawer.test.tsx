@@ -38,6 +38,12 @@ const reviewPayload = (overrides = {}) => ({
       reviewState: 'waiting',
       reviewDigest: 'op-11',
       inputSchema: { type: 'object' },
+      asyncConfig: {
+        handle: { header: 'Location' },
+        status: { path: '/renders/{handle}' },
+        idempotency_header: 'Idempotency-Key',
+        result: { content_types: ['image/png'] },
+      },
       async: {
         deadlineSeconds: 900,
         resultHosts: ['files.acme-cdn.com'],
@@ -100,6 +106,10 @@ describe('Projects/ApiConnectors/ConnectorReviewDrawer', () => {
     const drawer = await open();
 
     expect(within(drawer).getByText('Fetches results from files.acme-cdn.com')).toBeInTheDocument();
+    expect(within(drawer).getByText('Reads the job handle from the Location header')).toBeInTheDocument();
+    expect(within(drawer).getByText("Polls GET /renders/{handle} with the connector's sign-in")).toBeInTheDocument();
+    expect(within(drawer).getByText('Sends an idempotency key in Idempotency-Key')).toBeInTheDocument();
+    expect(within(drawer).getByText('Accepts files of type image/png')).toBeInTheDocument();
   });
 
   it('says which package a connector came from and who stands behind it', async () => {

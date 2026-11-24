@@ -240,10 +240,8 @@ module Packages
       end
 
       # The package says `async`; the row keeps it as `async_config`.
-      def result_hosts_of(async) = AsyncRules.result_hosts(async)
-
       def fetch_host_changes(label, shipped_async, installed_async, changes)
-        (result_hosts_of(shipped_async) - result_hosts_of(installed_async)).each do |host|
+        (AsyncRules.result_hosts(shipped_async) - AsyncRules.result_hosts(installed_async)).each do |host|
           changes << "Fetches results from #{line(host)}"
           next if @known_hosts.include?(host)
 

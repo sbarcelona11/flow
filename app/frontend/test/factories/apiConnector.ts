@@ -31,6 +31,7 @@ export const buildApiOperation = (overrides: Partial<ApiOperation> = {}): ApiOpe
   costCents: null,
   inputSchema: {},
   async: null,
+  asyncConfig: null,
   origin: 'web',
   reviewState: 'reviewed',
   reviewDigest: 'digest-operation-11',

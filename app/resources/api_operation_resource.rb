@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class ApiOperationResource < ApplicationResource
-  preserve_keys :input_schema
+  preserve_keys :input_schema, :async_config
 
   attributes :id, :name, :path, :summary, :description, :effect, :enabled
 
@@ -16,7 +16,12 @@ class ApiOperationResource < ApplicationResource
     DeepKeyCamelizer.verbatim(operation.input_schema)
   end
 
-  typelize "{ deadlineSeconds: number; resultHosts: string[]; resultKind: 'inline' | 'file'; contentTypes: string[] } | null"
+  typelize "Record<string, unknown> | null"
+  attribute :async_config do |operation|
+    DeepKeyCamelizer.verbatim(operation.async_config) if operation.async?
+  end
+
+  typelize "{ deadlineSeconds: number | null; resultHosts: string[]; resultKind: 'inline' | 'file'; contentTypes: string[] } | null"
   attribute :async do |operation|
     next unless operation.async?
 

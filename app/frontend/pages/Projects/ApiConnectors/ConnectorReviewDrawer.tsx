@@ -55,6 +55,31 @@ const STATE_TEXT = { waiting: 'Waiting for review', reviewed: 'Approved', reject
 const failure = (error: unknown) =>
   error instanceof ApiError || error instanceof Error ? error.message : 'That did not work. Try again.';
 
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/** What the digest covers beyond the result hosts, one line each: where the handle comes from, what is polled, what a result may be. */
+function asyncLines(operation: ApiOperation): string[] {
+  const config = operation.asyncConfig;
+  if (!config) return [];
+  const handle = asRecord(config.handle);
+  const status = asRecord(config.status);
+  const result = asRecord(config.result);
+  const lines: string[] = [];
+  if (typeof handle.body_path === 'string')
+    lines.push(`Reads the job handle from the response field ${plainLine(handle.body_path, 80)}`);
+  if (typeof handle.header === 'string')
+    lines.push(`Reads the job handle from the ${plainLine(handle.header, 80)} header`);
+  if (typeof status.path === 'string')
+    lines.push(`Polls GET ${plainLine(status.path, 300)} with the connector's sign-in`);
+  if (typeof config.idempotency_header === 'string')
+    lines.push(`Sends an idempotency key in ${plainLine(config.idempotency_header, 80)}`);
+  if (Array.isArray(result.content_types)) {
+    lines.push(`Accepts files of type ${result.content_types.map((type) => plainLine(String(type), 80)).join(', ')}`);
+  }
+  return lines;
+}
+
 /**
  * What a connector asks to be trusted with: the host, which secret goes there, and every operation proposed with it.
  * Approve sends the digests of what is shown here, and nothing is approved without that click.
@@ -235,6 +260,11 @@ export function ConnectorReviewDrawer({
                       </Text>
                     )}
                     <EffectLine effect={operation.effect} />
+                    {asyncLines(operation).map((line) => (
+                      <Text key={line} fz={12}>
+                        {line}
+                      </Text>
+                    ))}
                     {operation.async?.resultHosts.map((host) => (
                       <Text key={host} fz={12}>
                         {`Fetches results from ${plainLine(host, 200)}`}
@@ -278,11 +308,12 @@ export function ConnectorReviewDrawer({
 
             <AdvancedJson
               label="Advanced: the operations as written"
-              value={review.operations.map(({ name, httpMethod, path, inputSchema }) => ({
+              value={review.operations.map(({ name, httpMethod, path, inputSchema, asyncConfig }) => ({
                 name,
                 httpMethod,
                 path,
                 inputSchema,
+                ...(asyncConfig ? { asyncConfig } : {}),
               }))}
             />
           </>

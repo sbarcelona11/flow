@@ -96,5 +96,6 @@ class Packages::AsyncRulesTest < ActiveSupport::TestCase
     assert_equal 900, Rules.deadline_seconds(VALID)
     assert_equal [ "files.acme-cdn.com" ], Rules.result_hosts(VALID.merge("result_hosts" => [ "Files.Acme-CDN.com" ]))
     assert_empty Rules.result_hosts(nil)
+    assert_nil Rules.deadline_seconds({ "handle" => {} })
   end
 end

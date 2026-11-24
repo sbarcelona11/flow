@@ -64,7 +64,7 @@ class Templates::PackageInstallerTest < ActiveSupport::TestCase
     assert_equal [ 1, 1 ], [ @api_version.reload.install_count, root.package_version.reload.install_count ]
   end
 
-  test "an installed async operation keeps its section, and an export carries it back" do
+  test "an installed async operation keeps its section, disabled and unreviewed" do
     install_report
 
     operation = ApiConnector.for_project(@project).sole.api_operations.find_by!(name: "render_image")

@@ -24,6 +24,7 @@ module Packages
 
     module_function
 
+    # `http_method:` is part of the contract; no rule depends on it yet.
     def errors(async, **)
       return [ "must be an object" ] unless async.is_a?(Hash)
 
@@ -43,7 +44,7 @@ module Packages
       Integer(section(async, "result")["max_bytes"] || DEFAULT_MEDIA_BYTES)
     end
 
-    def deadline_seconds(async) = Integer(async.to_h.stringify_keys["deadline_seconds"])
+    def deadline_seconds(async) = Integer(async.to_h.stringify_keys["deadline_seconds"], exception: false)
 
     def result_hosts(async) = Array(async.to_h.stringify_keys["result_hosts"]).filter_map { |host| host.to_s.downcase.presence }
 
