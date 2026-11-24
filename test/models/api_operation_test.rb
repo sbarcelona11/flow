@@ -98,6 +98,27 @@ class ApiOperationTest < ActiveSupport::TestCase
     assert_not build_operation(input_schema: scalar).valid?
   end
 
+  test "unit_cost_cents and quantity_path are set together or not at all" do
+    assert build_operation(unit_cost_cents: 10, quantity_path: "body.duration_seconds").valid?
+    assert build_operation(unit_cost_cents: nil, quantity_path: nil).valid?
+
+    without_path = build_operation(unit_cost_cents: 10)
+    assert_not without_path.valid?
+    assert without_path.errors.key?(:quantity_path)
+    without_cost = build_operation(quantity_path: "body.duration_seconds")
+    assert_not without_cost.valid?
+    assert without_cost.errors.key?(:unit_cost_cents)
+  end
+
+  test "a unit cost is a whole number of cents up to Budgets::MAX_CENTS and the path a dot path" do
+    [ -1, Budgets::MAX_CENTS + 1, 1.5, "abc" ].each do |cents|
+      assert_not build_operation(unit_cost_cents: cents, quantity_path: "body.n").valid?, cents.inspect
+    end
+    [ "", "body..n", "body n", "a.b.c.d.e.f.g.h.i", "body.#{'x' * 65}" ].each do |path|
+      assert_not build_operation(unit_cost_cents: 1, quantity_path: path).valid?, path.inspect
+    end
+  end
+
   test "an unknown method is refused" do
     assert_not build_operation(http_method: "TRACE").valid?
   end

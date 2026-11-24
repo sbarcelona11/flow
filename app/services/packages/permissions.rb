@@ -39,8 +39,10 @@ module Packages
             AsyncRules.result_hosts(operation["async"]).each do |result_host|
               hosts << { host: result_host, connector: name, result_host: true, new_to_project: known.exclude?(result_host) }
             end
-            operations << { connector: name, label: "#{operation['http_method']} #{base_path}#{operation['path']}",
-                            effect: operation["effect"], cost_cents: operation["cost_cents"], package: "#{package.identifier}@#{package.version}" }
+            row = { connector: name, label: "#{operation['http_method']} #{base_path}#{operation['path']}",
+                    effect: operation["effect"], cost_cents: operation["cost_cents"], package: "#{package.identifier}@#{package.version}" }
+            row.merge!(unit_cost_cents: operation["unit_cost_cents"], quantity_path: operation["quantity_path"]) if operation["unit_cost_cents"]
+            operations << row
           end
         end
         modules.concat(module_rows(package))

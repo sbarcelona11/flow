@@ -28,7 +28,8 @@ class Api::V1::Projects::ActionTargetsTest < ActionDispatch::IntegrationTest
     mcp, wrapper_target, rest = response.parsed_body
     assert_equal({ "type" => "mcp_tool", "mcpServerId" => server.id, "serverName" => "Billing", "tool" => "search",
                    "toolId" => nil, "apiOperationId" => nil, "name" => "search", "description" => "Find", "inputSchema" => schema,
-                   "baseEffect" => "read", "drifted" => true, "httpMethod" => nil, "path" => nil }, mcp.except("_preserveKeys"))
+                   "baseEffect" => "read", "drifted" => true, "httpMethod" => nil, "path" => nil, "costCents" => nil,
+                   "unitCostCents" => nil, "quantityPath" => nil, "async" => nil }, mcp.except("_preserveKeys"))
     assert_equal [ "wrapper", wrapper.id, "Invoice lines", "write" ],
                  wrapper_target.values_at("type", "toolId", "name", "baseEffect")
     assert_equal [ "rest_operation", operation.id, "Payments", "list_charges", "read", "GET", operation.path ],

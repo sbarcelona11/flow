@@ -211,6 +211,7 @@ module Packages
       errors << [ :effect, "is not included in the list" ] unless Step::ACTION_EFFECTS.include?(attrs["effect"])
       errors.concat(effect_floor_errors(attrs["http_method"], attrs["effect"]).map { |message| [ :effect, message ] })
       errors.concat(cost_errors(attrs["cost_cents"]).map { |message| [ :cost_cents, message ] })
+      errors.concat(unit_cost_errors(attrs["unit_cost_cents"], attrs["quantity_path"]))
       errors.concat(path_errors(attrs["path"]).map { |message| [ :path, message ] })
       errors.concat(input_schema_errors(attrs["input_schema"], attrs["path"], strict: strict))
       errors.concat(AsyncRules.errors(attrs["async"], http_method: attrs["http_method"]).map { |message| [ :async, message ] }) if attrs.key?("async")
@@ -222,6 +223,20 @@ module Packages
       return [] if value.is_a?(Integer) && (0..Budgets::MAX_CENTS).cover?(value)
 
       [ "must be a whole number from 0 to #{Budgets::MAX_CENTS}" ]
+    end
+
+    # [[attribute, message]]: a per-unit cost and the argument that counts the units are both set or neither.
+    def unit_cost_errors(unit_cost, quantity_path)
+      cost_errors(unit_cost).map { |message| [ :unit_cost_cents, message ] } + unit_pairing_errors(unit_cost, quantity_path)
+    end
+
+    # The pairing and the path, for a caller that checks the cost's own range itself.
+    def unit_pairing_errors(unit_cost, quantity_path)
+      errors = []
+      errors.concat(AsyncRules.dot_path_errors("quantity_path", quantity_path).map { |message| [ :quantity_path, message ] }) unless quantity_path.nil?
+      errors << [ :quantity_path, "is required with unit_cost_cents" ] if quantity_path.nil? && !unit_cost.nil?
+      errors << [ :unit_cost_cents, "is required with quantity_path" ] if unit_cost.nil? && !quantity_path.nil?
+      errors
     end
 
     def item_errors(config, key, auth_type)

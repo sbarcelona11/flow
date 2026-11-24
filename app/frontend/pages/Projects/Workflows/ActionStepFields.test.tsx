@@ -56,12 +56,13 @@ function renderFields({
   kindConfig = config,
   dirty = false,
   upgradable = true,
+  actionTarget = target,
 } = {}) {
   const onFieldChange = vi.fn();
   renderPage(
     <ActionStepFields
       step={{ id: 1, kindConfig } as never}
-      targets={{ status: 'ready', targets: [target] } as never}
+      targets={{ status: 'ready', targets: [actionTarget] } as never}
       blocks={{ status: 'ready', blocks }}
       projectId={7}
       readOnly={readOnly}
@@ -168,5 +169,67 @@ describe('Projects/Workflows/ActionStepFields: newer block version', () => {
   it('offers no upgrade to a read-only builder', () => {
     renderFields({ blocks, readOnly: true });
     expect(screen.queryByRole('button', { name: 'Upgrade' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Projects/Workflows/ActionStepFields: an asynchronous target', () => {
+  const video = {
+    ...target,
+    name: 'generate_video',
+    apiOperationId: 12,
+    httpMethod: 'POST',
+    path: '/videos',
+    baseEffect: 'write',
+    unitCostCents: 10,
+    quantityPath: 'body.duration_seconds',
+    async: { deadlineSeconds: 3600, resultHosts: [], resultKind: 'file', contentTypes: ['video/mp4'] },
+  } as ActionTarget;
+  const videoConfig = {
+    target: 'rest_operation' as const,
+    apiOperationId: 12,
+    arguments: {},
+    effect: 'write' as const,
+    outputName: 'result.mp4',
+  };
+
+  it('shows the estimate and the wait', () => {
+    renderFields({ actionTarget: video, kindConfig: videoConfig as never, upgradable: false });
+
+    expect(screen.getByText('$0.10 × duration_seconds')).toBeInTheDocument();
+    expect(screen.getByText('Runs in the background: waits up to 60 minutes')).toBeInTheDocument();
+  });
+
+  it('proposes result.mp4 for a video/mp4 result when the target is chosen', async () => {
+    const { onFieldChange } = renderFields({
+      actionTarget: video,
+      kindConfig: { arguments: {}, effect: 'write', outputName: 'result.json' } as never,
+      upgradable: false,
+    });
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Tool' }));
+    await userEvent.click(await screen.findByRole('option', { name: /\/videos/ }));
+
+    expect(onFieldChange).toHaveBeenCalledWith('kindConfig', expect.objectContaining({ outputName: 'result.mp4' }));
+    expect(onFieldChange).toHaveBeenCalledWith('outputAssetSpecs', [
+      { name: 'result.mp4', assetType: 'file', required: true, namePattern: null },
+    ]);
+  });
+
+  it('keeps an output name the author typed', async () => {
+    const { onFieldChange } = renderFields({
+      actionTarget: video,
+      kindConfig: { arguments: {}, effect: 'write', outputName: 'clip.mp4' } as never,
+      upgradable: false,
+    });
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Tool' }));
+    await userEvent.click(await screen.findByRole('option', { name: /\/videos/ }));
+
+    expect(onFieldChange).toHaveBeenCalledWith('kindConfig', expect.objectContaining({ outputName: 'clip.mp4' }));
+  });
+
+  it('shows no wait for a synchronous target', () => {
+    renderFields({ upgradable: false });
+    expect(screen.queryByText(/Runs in the background/)).not.toBeInTheDocument();
   });
 });

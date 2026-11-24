@@ -21,9 +21,11 @@ class ApiOperation < ApplicationRecord
   validate :effect_not_below_minimum
   validates :cost_cents, numericality: { only_integer: true, in: 0..Budgets::MAX_CENTS }, allow_nil: true
   validate :cost_cents_is_readable
+  validates :unit_cost_cents, numericality: { only_integer: true, in: 0..Budgets::MAX_CENTS }, allow_nil: true
   validate :path_template
   validate :input_schema_shape
   validate :async_section
+  validate :unit_cost_section
 
   scope :enabled, -> { where(enabled: true) }
 
@@ -46,6 +48,14 @@ class ApiOperation < ApplicationRecord
 
   def result_hosts = Packages::AsyncRules.result_hosts(async_config)
 
+  def async_summary
+    return unless async?
+
+    { deadline_seconds: Packages::AsyncRules.deadline_seconds(async_config), result_hosts: result_hosts,
+      result_kind: async_config.dig("result", "result_url_path") ? "file" : "inline",
+      content_types: Array(async_config.dig("result", "content_types")) }
+  end
+
   def placeholders
     path.to_s.scan(PLACEHOLDER).flatten
   end
@@ -67,6 +77,12 @@ class ApiOperation < ApplicationRecord
 
   def path_template
     self.class.path_errors(path).each { |message| errors.add(:path, message) }
+  end
+
+  def unit_cost_section
+    Packages::ConnectorRules.unit_pairing_errors(unit_cost_cents_before_type_cast, quantity_path).each do |attribute, message|
+      errors.add(attribute, message)
+    end
   end
 
   def async_section

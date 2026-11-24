@@ -25,11 +25,13 @@ module Connectors
         [ Operation.new(key: api_operation.id.to_s, name: api_operation.name, description: api_operation.description,
                         input_schema: api_operation.input_schema || {}, output_schema: nil,
                         base_effect: Actions::Effect.base_for_operation(api_operation), drifted: false,
-                        cost_cents: api_operation.cost_cents) ]
+                        cost_cents: api_operation.cost_cents, unit_cost_cents: api_operation.unit_cost_cents,
+                        quantity_path: api_operation.quantity_path) ]
       end
 
       def target_attributes(api_operation, _operation)
-        { api_operation_id: api_operation.id, http_method: api_operation.http_method, path: api_operation.path }
+        { api_operation_id: api_operation.id, http_method: api_operation.http_method, path: api_operation.path,
+          async: api_operation.async_summary }
       end
 
       def owner(api_operation) = api_operation&.api_connector&.name

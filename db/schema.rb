@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_23_102000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_23_103000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -50,6 +50,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_102000) do
     t.string "tool_name"
     t.datetime "updated_at", null: false
     t.integer "estimated_cost_cents"
+    t.integer "reported_cost_cents"
     t.index ["api_operation_id"], name: "index_action_calls_on_api_operation_id"
     t.index ["company_id"], name: "index_action_calls_on_company_id"
     t.index ["mcp_server_id"], name: "index_action_calls_on_mcp_server_id"
@@ -201,6 +202,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_102000) do
     t.bigint "template_install_id"
     t.datetime "package_revoked_at"
     t.jsonb "async_config"
+    t.integer "unit_cost_cents"
+    t.string "quantity_path"
     t.index ["api_connector_id", "name"], name: "index_api_operations_on_api_connector_id_and_name", unique: true
     t.index ["api_connector_id"], name: "index_api_operations_on_api_connector_id"
     t.index ["created_by_id"], name: "index_api_operations_on_created_by_id"

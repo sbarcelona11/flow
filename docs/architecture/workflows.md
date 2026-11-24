@@ -642,16 +642,21 @@ inputs, `mark_running!` or any session. A refusal marks the step run failed with
 `budget_exceeded`, marks the run for a run-scope verdict, and returns the existing five-key failure hash (the
 message travels in `validation_errors`), so no new session and no cost exist. Retries under `on_failure: retry`
 are refused the same way, for free, and bounded by `max_retries`. For actions, `Actions::Pipeline#check` takes
-the verdict with the call's estimate after the approval check and before argument resolution, through the
+the verdict with the call's estimate after the approval check and after argument resolution (a per-unit cost reads the resolved arguments; resolution has no side effects), through the
 existing `outcome.fail!` path: before `action_attempted_at` is set, no `ActionCall` row, nothing sent, and the
 single attempt is not used. When the step or run has a cap the pipeline takes a per-run
 `pg_advisory_xact_lock` inside the same transaction that records the attempt mark and the estimate
 (`ActionCall.estimated_cost_cents`, set at `begin_attempt`), so parallel action steps cannot pass the run cap
 together. An uncapped run takes no lock.
 
-**Action estimates.** The estimate is `[operation.cost_cents, block cost].compact.max`: `api_operations.cost_cents`
+**Action estimates.** The estimate is `[operation cost, block cost].compact.max` (`Budgets::Estimate`): `api_operations.cost_cents`
 (0..1,000,000, set in the connector's operation editor as "Cost per call (USD)") and the block's manifest
-`cost_cents`; a block can only raise the operation's estimate. The block cost is looked up only when a cap
+`cost_cents`; a block can only raise the operation's estimate. An operation with `unit_cost_cents` and
+`quantity_path` costs `unit_cost_cents * ceil(quantity)`, where the quantity is the value at that dot path in the
+resolved arguments (a number of at least 0 or a numeric string; a huge one clamps to `Budgets::MAX_CENTS`). A
+quantity that is missing or unreadable falls back to `cost_cents`, so it never lowers the estimate below it. The
+provider's own figure (`async.result.cost_path`) is only recorded as `action_calls.reported_cost_cents`; the
+ledger keeps counting the estimate. The block cost is looked up only when a cap
 exists (`Modules::Registry#block_cost_cents`), so an uncapped run records the operation's estimate only.
 
 **Failure category and the run.** A budget stop is `error_category: "budget_exceeded"` on the step run. It is not

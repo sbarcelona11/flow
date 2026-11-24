@@ -53,6 +53,28 @@ class Budgets::LedgerTest < ActiveSupport::TestCase
     assert_equal 75, ledger.run_spent_cents
   end
 
+  test "estimates of failed, unknown and timed-out async calls stay counted and the reported cost does not" do
+    outcomes = %w[failed unknown succeeded].each_with_index.map do |outcome, index|
+      step_run = attempt(@step, spent: 0)
+      call = estimate(step_run, 100 + index)
+      call.update!(outcome: outcome, reported_cost_cents: 7)
+      step_run
+    end
+    timed_out = attempt(@other_step, spent: 0)
+    estimate(timed_out, 5)
+    create(:action_job, step_run: timed_out, state: "timed_out")
+
+    assert_equal 303, Budgets::Ledger.new(outcomes.first).step_spent_cents
+    assert_equal 308, Budgets::Ledger.new(outcomes.first).run_spent_cents
+  end
+
+  test "a queued job counts nothing until it is submitted" do
+    step_run = attempt(@step, spent: 0)
+    create(:action_job, step_run: step_run, state: "queued")
+
+    assert_equal 0, Budgets::Ledger.new(step_run).run_spent_cents
+  end
+
   test "a running session stops at the cap, not below it" do
     @step.update!(budget_cents: 100)
 

@@ -5,6 +5,7 @@ import { useState } from 'react';
 
 import type { ActionTarget, ModuleBlock, Step } from '@/types/generated';
 
+import { estimateLabel } from 'shared/lib/actionCost';
 import { EFFECT_LABELS, EFFECT_TEXTS } from 'shared/lib/actionEffects';
 import { companyProjectMCPServerPath } from 'shared/routes';
 import { SchemaForm } from 'shared/ui/SchemaForm';
@@ -18,7 +19,7 @@ import {
   fromArguments,
   toArguments,
 } from './actionArguments';
-import { ACTION_OUTPUT_DEFAULT, actionOutputSpecs } from './builderDraft';
+import { ACTION_OUTPUT_DEFAULT, actionOutputSpecs, defaultOutputName } from './builderDraft';
 import classes from './BuilderPage.module.css';
 import { UpgradeStepsDialog, type StepUpgradeResult } from './UpgradeStepsDialog';
 import type { ActionTargets } from './useActionTargets';
@@ -32,6 +33,17 @@ const INPUT_STYLES = {
     color: 'var(--text-1)',
     fontSize: 13,
   },
+};
+
+const GENERATED_OUTPUT = /^result\.[a-z0-9]+$/;
+
+/** A name the author typed stays; the default `result.<ext>` follows the chosen target's result type. */
+const proposedOutputName = (current: string | undefined, target: ActionTarget) =>
+  current && !GENERATED_OUTPUT.test(current) ? current : defaultOutputName(target);
+
+const waitMinutes = (seconds: number) => {
+  const minutes = Math.ceil(seconds / 60);
+  return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
 };
 
 const DRIFTED_HINT = 'Changed since approved — review it on the server page';
@@ -244,6 +256,8 @@ export function ActionStepFields({
   const chooseTool = (value: string | null) => {
     const target = targets.targets.find((t) => targetValue(t) === value);
     if (!target || target.drifted) return;
+    const outputName = proposedOutputName(config.outputName, target);
+    if (outputName !== config.outputName) onFieldChange('outputAssetSpecs', actionOutputSpecs(outputName));
     onFieldChange('kindConfig', {
       target: target.type,
       ...(target.type === 'wrapper'
@@ -253,7 +267,7 @@ export function ActionStepFields({
           : { mcpServerId: target.mcpServerId, tool: target.tool }),
       arguments: {},
       effect: target.baseEffect,
-      outputName: config.outputName ?? ACTION_OUTPUT_DEFAULT,
+      outputName,
     });
   };
 
@@ -366,6 +380,12 @@ export function ActionStepFields({
         </div>
       )}
       {selected?.description && <div className={classes.consequence}>{selected.description}</div>}
+      {selected && estimateLabel(selected) && <div className={classes.consequence}>{estimateLabel(selected)}</div>}
+      {selected?.async?.deadlineSeconds != null && (
+        <div className={classes.consequence}>
+          Runs in the background: waits up to {waitMinutes(selected.async.deadlineSeconds)}
+        </div>
+      )}
 
       {selected && (
         <>

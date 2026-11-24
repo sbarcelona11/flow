@@ -122,7 +122,9 @@ module Actions
         @job.open? && @job.consecutive_poll_errors >= ActionJob::POLL_ERROR_LIMIT
     end
 
+    # The provider's own figure is only recorded: Budgets::Ledger keeps counting the estimate.
     def done(status)
+      @job.action_call&.update!(reported_cost_cents: status.reported_cost_cents) if status.reported_cost_cents
       return @job.complete!(result: status.result) unless status.file
 
       claimed = open_rows.where(provider_done_at: nil).update_all(provider_done_at: @now, fetch_enqueued_at: @now, last_polled_at: @now)

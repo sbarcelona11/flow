@@ -48,6 +48,16 @@ class Packages::ConnectorRulesTest < ActiveSupport::TestCase
     assert_equal %w[K], Rules.secret_names("api_key_query", { "config_item_name" => "K", "query_param" => "api_key" })
   end
 
+  test "a package's unit cost and quantity path come together and the path is a dot path" do
+    operation = { "name" => "gen", "http_method" => "POST", "path" => "/videos", "effect" => "write", "input_schema" => { "type" => "object" } }
+
+    assert_empty Rules.operation_errors(operation.merge("unit_cost_cents" => 10, "quantity_path" => "body.duration_seconds"))
+    assert_equal [ :quantity_path ], Rules.operation_errors(operation.merge("unit_cost_cents" => 10)).map(&:first)
+    assert_equal [ :unit_cost_cents ], Rules.operation_errors(operation.merge("quantity_path" => "body.n")).map(&:first)
+    assert_predicate Rules.operation_errors(operation.merge("unit_cost_cents" => 10, "quantity_path" => "body..n")), :any?
+    assert_predicate Rules.operation_errors(operation.merge("unit_cost_cents" => -1, "quantity_path" => "body.n")), :any?
+  end
+
   test "default headers refuse credentials, transport headers and multi-line values" do
     assert_empty Rules.default_header_errors({ "X-Client" => "aixle" })
     [ "Authorization", "Cookie", "X-Api-Key", "Host" ].each { |name| assert_predicate Rules.default_header_errors({ name => "v" }), :any?, name }

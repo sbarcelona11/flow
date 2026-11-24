@@ -3,11 +3,13 @@
 module Actions
   class Catalog
     Target = Data.define(:type, :mcp_server_id, :server_name, :tool, :tool_id, :api_operation_id, :name, :description,
-                         :input_schema, :base_effect, :drifted, :http_method, :path)
+                         :input_schema, :base_effect, :drifted, :http_method, :path, :cost_cents, :unit_cost_cents,
+                         :quantity_path, :async)
 
     Resolved = Data.define(:transport, :connection, :operation)
 
-    NO_REFERENCES = { mcp_server_id: nil, tool: nil, tool_id: nil, api_operation_id: nil, http_method: nil, path: nil }.freeze
+    NO_REFERENCES = { mcp_server_id: nil, tool: nil, tool_id: nil, api_operation_id: nil, http_method: nil, path: nil,
+                      async: nil }.freeze
 
     # @param include_awaiting_review [Boolean] also resolve targets that wait for their first review (C12). Only the
     #   save-time checks pass it; a run resolves enabled targets only.
@@ -64,7 +66,8 @@ module Actions
       Target.new(**NO_REFERENCES, **transport.target_attributes(connection, operation),
                  type: transport.class.transport_target, server_name: transport.owner(connection), name: operation.name,
                  description: operation.description, input_schema: operation.input_schema,
-                 base_effect: operation.base_effect, drifted: operation.drifted)
+                 base_effect: operation.base_effect, drifted: operation.drifted, cost_cents: operation.cost_cents,
+                 unit_cost_cents: operation.unit_cost_cents, quantity_path: operation.quantity_path)
     end
 
     private

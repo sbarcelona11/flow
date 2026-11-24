@@ -289,7 +289,8 @@ module Packages
         end
         effect_change(installed, operation, target["effect"], changes)
         changes << "Its inputs change" if operation.input_schema.to_h != target["input_schema"].to_h
-        changes << "Its cost changes" if operation.cost_cents != target["cost_cents"]
+        changes << "Its cost changes" if [ operation.cost_cents, operation.unit_cost_cents, operation.quantity_path ] !=
+                                         target.values_at("cost_cents", "unit_cost_cents", "quantity_path")
         if operation.async_config != target["async_config"]
           changes << "Its asynchronous settings change"
           fetch_host_changes("#{line(installed.name)} / #{line(shipped['name'])}", target["async_config"], operation.async_config, changes)

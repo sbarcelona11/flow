@@ -238,16 +238,16 @@ module Actions
         return Refusal.new(:action_not_approved, "This action needs an approval that was given in this run.")
       end
 
-      estimate = estimated_cost_cents(operation)
+      arguments = resolved_arguments(transport, operation, outputs)
+      return arguments if arguments.is_a?(Refusal)
+
+      estimate = Budgets::Estimate.cents(operation: operation, arguments: arguments, block_cents: @block_cost_cents)
       lock_run_budget
       exceeded = Budgets::Ledger.new(@step_run).verdict(estimate_cents: estimate, starting: true)
       if exceeded
         @run_budget_refused = exceeded.scope == :run
         return Refusal.new(:budget_exceeded, exceeded.message(:refused_action))
       end
-
-      arguments = resolved_arguments(transport, operation, outputs)
-      return arguments if arguments.is_a?(Refusal)
 
       job = new_job(transport, connection, operation, depends_on)
       return job if job.is_a?(Refusal)
@@ -281,10 +281,6 @@ module Actions
 
     # A block's cost can only raise what the operation declares, as its effect can. It is read only when a cap
     # exists, before the step run's row lock is taken.
-    def estimated_cost_cents(operation)
-      [ operation.cost_cents, @block_cost_cents ].compact.max
-    end
-
     def block_cost_cents
       return unless @config["block"].present?
 

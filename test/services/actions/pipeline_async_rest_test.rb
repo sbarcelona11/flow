@@ -33,13 +33,13 @@ module Actions
         .to_return(status: 202, body: { id: "job-1" }.to_json, headers: { "Content-Type" => "application/json" })
     end
 
-    def config(output_name: nil, operation: @operation)
-      { "target" => "rest_operation", "api_operation_id" => operation.id, "arguments" => {}, "effect" => "write",
+    def config(output_name: nil, operation: @operation, arguments: {})
+      { "target" => "rest_operation", "api_operation_id" => operation.id, "arguments" => arguments, "effect" => "write",
         "output_name" => output_name }.compact
     end
 
-    def start_async(step_run = @step_run)
-      Pipeline.start(step_run: step_run, kind_config: config(output_name: "image.png"), depends_on_step_ids: [])
+    def start_async(step_run = @step_run, arguments: {})
+      Pipeline.start(step_run: step_run, kind_config: config(output_name: "image.png", arguments: arguments), depends_on_step_ids: [])
     end
 
     def status_returns(state, url: nil, error: nil, code: 200)
@@ -273,6 +273,53 @@ module Actions
 
       content = @run.workflow_run_assets.sole.file.read
       assert_not_includes content, SECRET
+    end
+
+    test "a 60-second video at 10 cents a second is refused under a 5-dollar cap before anything is sent" do
+      @operation.update!(unit_cost_cents: 10, quantity_path: "body.duration_seconds")
+      @run.update_columns(budget_cents: 500)
+
+      result = start_async(arguments: { "body" => { "duration_seconds" => 60 } })
+
+      assert_equal [ "done", "failed", "budget_exceeded" ], [ result["mode"], @step_run.reload.state, @step_run.error_category ]
+      assert_not_requested :post, "https://api.example.com/v1/images"
+      assert_equal [ 0, 0 ], [ ActionJob.count, ActionCall.count ]
+    end
+
+    test "a 20-second video fits the same cap and its estimate is recorded on the call" do
+      @operation.update!(unit_cost_cents: 10, quantity_path: "body.duration_seconds")
+      @run.update_columns(budget_cents: 500)
+
+      start_async(arguments: { "body" => { "duration_seconds" => 20 } })
+
+      assert_equal 200, ActionCall.sole.estimated_cost_cents
+      assert_equal 200, Budgets::Ledger.run_spent_cents(@run.id)
+    end
+
+    test "arguments that cannot be resolved are refused before the budget is read" do
+      @run.update_columns(budget_cents: 10)
+
+      result = Pipeline.start(step_run: @step_run, kind_config: config(arguments: { "body" => "{{context:missing}}" }),
+                              depends_on_step_ids: [])
+
+      assert_equal [ "done", "failed", "action_invalid_arguments" ], [ result["mode"], @step_run.reload.state, @step_run.error_category ]
+      assert_equal [ 0, 0 ], [ ActionJob.count, ActionCall.count ]
+    end
+
+    test "the provider's reported cost is recorded on the call and does not settle the ledger" do
+      @operation.update!(unit_cost_cents: 10, quantity_path: "body.duration_seconds",
+                         async_config: ASYNC.merge("result" => { "result_path" => "output", "cost_path" => "metrics.cost_usd",
+                                                                 "cost_multiplier" => 100 }))
+      handle = start_async(arguments: { "body" => { "duration_seconds" => 8 } })["tool_result_id"]
+      stub_request(:get, STATUS_URL).to_return(status: 200, headers: { "Content-Type" => "application/json" },
+                                               body: { status: "succeeded", output: "ok", metrics: { cost_usd: 0.42 } }.to_json)
+
+      assert_equal "completed", poll(handle)
+      finish(handle)
+
+      call = ActionCall.sole
+      assert_equal [ 80, 42 ], [ call.estimated_cost_cents, call.reported_cost_cents ]
+      assert_equal 80, Budgets::Ledger.run_spent_cents(@run.id)
     end
   end
 end

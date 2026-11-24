@@ -1,4 +1,4 @@
-import type { ModuleBlock, Step, SubStep, Workflow } from '@/types/generated';
+import type { ActionTarget, ModuleBlock, Step, SubStep, Workflow } from '@/types/generated';
 
 import { sanitizeCapCents } from 'shared/lib/budgetCap';
 import { scanReferences } from 'shared/lib/references';
@@ -26,6 +26,24 @@ export const isControlKind = (kind: StepKind) => kind === 'approval' || kind ===
 export const runsSession = (kind: StepKind) => !isControlKind(kind) && kind !== 'action';
 
 export const ACTION_OUTPUT_DEFAULT = 'result.json';
+
+const EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'audio/mpeg': 'mp3',
+  'audio/x-wav': 'wav',
+  'image/svg+xml': 'svg',
+  'text/plain': 'txt',
+  'video/quicktime': 'mov',
+};
+
+/** The output file an action proposes: `result.<ext>` for a target that returns a file, `result.json` otherwise. */
+export function defaultOutputName(target: Pick<ActionTarget, 'async'> | null): string {
+  const type = target?.async?.resultKind === 'file' ? target.async.contentTypes[0] : undefined;
+  if (!type) return ACTION_OUTPUT_DEFAULT;
+  const subtype = type.split('/')[1]?.split(';')[0]?.split('+').pop();
+  const extension = EXTENSIONS[type] ?? subtype;
+  return extension ? `result.${extension}` : ACTION_OUTPUT_DEFAULT;
+}
 
 export const CONTROL_STEP_MAX_SECONDS = 518_400;
 export const APPROVAL_DEFAULT_SECONDS = 86_400;

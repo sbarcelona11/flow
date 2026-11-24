@@ -54,6 +54,16 @@ class Packages::PermissionsTest < ActiveSupport::TestCase
                    { host: "known-cdn.example.com", connector: "Acme", result_host: true, new_to_project: false } ], result.hosts
   end
 
+  test "an operation priced per unit shows its unit cost and the argument that counts the units" do
+    api = api_package("acme", host: "api.acme.example.com", connector: "Acme")
+    operation = api.definition["api_connectors"].first["operations"].last
+    operation.merge!("unit_cost_cents" => 10, "quantity_path" => "body.duration_seconds")
+
+    row = summary(packages: [ { version: @version, package: api } ]).operations.find { |entry| entry[:label].include?(operation["path"]) }
+
+    assert_equal [ 10, "body.duration_seconds" ], row.values_at(:unit_cost_cents, :quantity_path)
+  end
+
   test "trust and publisher follow the source: a company package, a verified publisher and the community" do
     member = create(:user, name: "Ada Lovelace")
     company_version = record_version(api_package("ledger", namespace: @project.company.slug), company: @project.company, publisher: member)

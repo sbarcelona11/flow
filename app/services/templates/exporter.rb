@@ -575,7 +575,8 @@ module Templates
     def operation_definition(operation)
       { "name" => operation.name, "http_method" => operation.http_method, "path" => operation.path,
         "summary" => operation.summary.presence, "description" => operation.description.presence, "effect" => operation.effect,
-        "input_schema" => operation.input_schema, "cost_cents" => operation.cost_cents, "async" => operation.async_config }.compact
+        "input_schema" => operation.input_schema, "cost_cents" => operation.cost_cents, "unit_cost_cents" => operation.unit_cost_cents,
+        "quantity_path" => operation.quantity_path, "async" => operation.async_config }.compact
     end
 
     # Each module is one file, so the package digest covers it byte for byte (C2).
