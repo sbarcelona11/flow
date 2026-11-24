@@ -25,6 +25,7 @@ import { formatFileSize } from 'shared/lib/formatFileSize';
 import { MarkdownPreview } from './MarkdownPreview';
 import type { PreviewItem } from './previewItem';
 import { getPreviewType, MAX_TEXT_SIZE } from './previewType';
+import { TemporaryLinks } from './TemporaryLinks';
 
 interface AssetPreviewModalProps {
   items: PreviewItem[];
@@ -34,6 +35,8 @@ interface AssetPreviewModalProps {
   onClose: () => void;
   /** Offered only to someone who may change the asset. */
   onUnshare?: (asset: Asset) => Promise<boolean>;
+  /** Offered only to someone who may write to this project: shows the temporary public links of a library asset. */
+  temporaryLinksProjectId?: number;
 }
 
 type TextState = { key: string; status: 'ready'; text: string } | { key: string; status: 'error' };
@@ -41,7 +44,14 @@ type TextState = { key: string; status: 'ready'; text: string } | { key: string;
 const isEditableTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]') !== null;
 
-export function AssetPreviewModal({ items, index, onIndexChange, onClose, onUnshare }: AssetPreviewModalProps) {
+export function AssetPreviewModal({
+  items,
+  index,
+  onIndexChange,
+  onClose,
+  onUnshare,
+  temporaryLinksProjectId,
+}: AssetPreviewModalProps) {
   const [textState, setTextState] = useState<TextState | null>(null);
 
   const count = items.length;
@@ -310,6 +320,10 @@ export function AssetPreviewModal({ items, index, onIndexChange, onClose, onUnsh
             )}
           </Group>
         </Group>
+
+        {item.source && temporaryLinksProjectId !== undefined && (
+          <TemporaryLinks key={item.key} projectId={temporaryLinksProjectId} assetId={item.source.id} />
+        )}
       </Stack>
     </Modal>
   );

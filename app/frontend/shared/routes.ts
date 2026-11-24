@@ -222,6 +222,11 @@ export function publicAssetRawPath(token: ScalarType, options?: object): string 
   return "/" + "share" + "/" + token + "/" + "raw" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["token","format"]);
 }
 
+/** /l/:token */
+export function publicAssetLinkPath(token: ScalarType, options?: object): string {
+  return "/" + "l" + "/" + token + $buildOptions(options, ["token"]);
+}
+
 /** /marketplace/aws/register(.:format) */
 export function marketplaceRegistrationLandingPath(options?: object): string {
   return "/" + "marketplace" + "/" + "aws" + "/" + "register" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
@@ -2030,6 +2035,16 @@ export function companyProjectAixleBuilderSessionPath(project_id: ScalarType, id
 /** /company/projects/:project_id/aixle_builder/:id/finish(.:format) */
 export function companyProjectAixleBuilderFinishPath(project_id: ScalarType, id: ScalarType, options?: object): string {
   return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "aixle_builder" + "/" + id + "/" + "finish" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","id","format"]);
+}
+
+/** /company/projects/:project_id/assets/:asset_id/asset_links(.:format) */
+export function companyProjectAssetAssetLinksPath(project_id: ScalarType, asset_id: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "assets" + "/" + asset_id + "/" + "asset_links" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","asset_id","format"]);
+}
+
+/** /company/projects/:project_id/assets/:asset_id/asset_links/:id(.:format) */
+export function companyProjectAssetAssetLinkPath(project_id: ScalarType, asset_id: ScalarType, id: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "assets" + "/" + asset_id + "/" + "asset_links" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","asset_id","id","format"]);
 }
 
 /** /company/projects/:project_id/assets(.:format) */

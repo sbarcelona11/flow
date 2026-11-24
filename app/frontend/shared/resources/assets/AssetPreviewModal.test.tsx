@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Asset } from '@/types/generated';
+import { answerFetch } from 'test/fetchStub';
 import { renderPage, screen, userEvent, waitFor } from 'test/renderPage';
 
 import { AssetPreviewModal } from './AssetPreviewModal';
@@ -676,6 +677,21 @@ describe('AssetPreviewModal', () => {
       expect(await screen.findByRole('heading', { name: 'Second' })).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'First' })).not.toBeInTheDocument();
       fetchSpy.mockRestore();
+    });
+  });
+
+  describe('temporary links', () => {
+    it('offers them for a library asset only when the caller passes a project', async () => {
+      answerFetch({ 'GET /company/projects/7/assets/1/asset_links': { links: [] } });
+      const props = { ...single(makeAsset(), '/download/1'), onClose: vi.fn() };
+
+      const { unmount } = renderPage(<AssetPreviewModal {...props} />);
+      expect(screen.queryByText('Temporary links')).not.toBeInTheDocument();
+      unmount();
+
+      renderPage(<AssetPreviewModal {...props} temporaryLinksProjectId={7} />);
+      expect(await screen.findByText('Temporary links')).toBeInTheDocument();
+      expect(await screen.findByText('No live links.')).toBeInTheDocument();
     });
   });
 });

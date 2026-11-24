@@ -83,6 +83,10 @@ post "/webhooks/teams/activities", to: "webhooks/teams#activities", as: :teams_a
 get "/share/:token", to: "web/public_assets#show", as: :public_asset
 get "/share/:token/raw", to: "web/public_assets#raw", as: :public_asset_raw
 
+# Temporary link to one file's raw bytes, for a service that has to fetch it. Unlike /share it expires, can be
+# revoked, and is only ever minted by a person or by an approved action step.
+get "/l/:token", to: "web/asset_links#show", as: :public_asset_link, format: false
+
 # Where AWS Marketplace sends a buyer who has just subscribed to the SaaS
 # listing. The POST is cross-site and carries no session cookie — SameSite=Lax
 # withholds it — so it only exchanges the token and hands the licence to the
@@ -690,7 +694,9 @@ scope module: :web, defaults: { format: :html } do
         post "aixle_builder/start", to: "aixle_builder#start", as: :aixle_builder_start
         get "aixle_builder/:id/session", to: "aixle_builder#show_session", as: :aixle_builder_session
         post "aixle_builder/:id/finish", to: "aixle_builder#finish", as: :aixle_builder_finish
-        resources :assets, only: %i[index]
+        resources :assets, only: %i[index] do
+          resources :asset_links, only: %i[index create destroy]
+        end
         resources :analytics, only: :index
         resources :repositories, only: %i[index create update destroy]
         resources :triggers, only: %i[index]

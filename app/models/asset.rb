@@ -17,6 +17,7 @@ class Asset < ApplicationRecord
   belongs_to :terminal_session, optional: true
 
   has_many :versions, class_name: "AssetVersion", dependent: :destroy, inverse_of: :asset
+  has_many :asset_links, dependent: nil
 
   before_validation :normalize_folder
 

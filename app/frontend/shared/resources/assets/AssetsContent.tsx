@@ -907,6 +907,7 @@ export function AssetsContent({
         onIndexChange={noop}
         onClose={() => setPreviewAsset(null)}
         onUnshare={canExecute ? (asset) => assetMutations.unshare(asset.id) : undefined}
+        temporaryLinksProjectId={canExecute && isProjectContext ? projectId : undefined}
       />
 
       {/* Version History Modal */}

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_23_103000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_23_104000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -212,6 +212,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_103000) do
     t.check_constraint "NOT enabled OR reviewed_at IS NOT NULL", name: "api_operations_enabled_requires_review"
     t.check_constraint "origin::text = ANY (ARRAY['web'::character varying, 'builder'::character varying, 'mcp'::character varying, 'package'::character varying]::text[])", name: "api_operations_origin"
     t.check_constraint "rejected_at IS NULL OR NOT enabled AND reviewed_at IS NULL", name: "api_operations_rejected_never_enabled"
+  end
+
+  create_table "asset_links", force: :cascade do |t|
+    t.bigint "asset_id"
+    t.bigint "company_id", null: false
+    t.datetime "created_at", null: false
+    t.bigint "created_by_id"
+    t.datetime "expires_at", null: false
+    t.integer "fetch_count", default: 0, null: false
+    t.datetime "last_fetched_at"
+    t.bigint "project_id", null: false
+    t.string "purpose", limit: 100, null: false
+    t.datetime "revoked_at"
+    t.bigint "revoked_by_id"
+    t.bigint "step_run_id"
+    t.string "token_digest", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "workflow_run_asset_id"
+    t.index ["asset_id"], name: "index_asset_links_on_asset_id"
+    t.index ["company_id"], name: "index_asset_links_on_company_id"
+    t.index ["created_by_id"], name: "index_asset_links_on_created_by_id"
+    t.index ["project_id"], name: "index_asset_links_on_project_id"
+    t.index ["revoked_by_id"], name: "index_asset_links_on_revoked_by_id"
+    t.index ["step_run_id"], name: "index_asset_links_on_step_run_id"
+    t.index ["token_digest"], name: "index_asset_links_on_token_digest", unique: true
+    t.index ["workflow_run_asset_id"], name: "index_asset_links_on_workflow_run_asset_id"
+    t.check_constraint "expires_at > created_at AND expires_at <= (created_at + 'P7D'::interval)", name: "asset_links_bounded_lifetime"
+    t.check_constraint "num_nonnulls(asset_id, workflow_run_asset_id) = 1", name: "asset_links_one_target"
   end
 
   create_table "asset_versions", force: :cascade do |t|
@@ -2677,6 +2705,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_103000) do
   add_foreign_key "api_operations", "api_connectors", on_delete: :cascade
   add_foreign_key "api_operations", "template_installs", on_delete: :nullify
   add_foreign_key "api_operations", "users", column: "created_by_id", on_delete: :nullify
+  add_foreign_key "asset_links", "assets", on_delete: :cascade
+  add_foreign_key "asset_links", "companies", on_delete: :cascade
+  add_foreign_key "asset_links", "projects", on_delete: :cascade
+  add_foreign_key "asset_links", "step_runs", on_delete: :nullify
+  add_foreign_key "asset_links", "users", column: "created_by_id", on_delete: :nullify
+  add_foreign_key "asset_links", "users", column: "revoked_by_id", on_delete: :nullify
+  add_foreign_key "asset_links", "workflow_run_assets", on_delete: :cascade
   add_foreign_key "asset_versions", "assets", on_delete: :cascade
   add_foreign_key "asset_versions", "users", column: "uploaded_by_id", on_delete: :nullify
   add_foreign_key "assets", "companies", on_delete: :cascade, validate: false
