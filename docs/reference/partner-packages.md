@@ -10,7 +10,7 @@ held for review, and listed once an administrator approves it.
 - **Your namespace.** An administrator assigns you one namespace (for example `acme`).
   Your repository may publish only that namespace. Display name, URL, owners and the
   `verified` mark are set by Flow's administrators; nothing in your repository can set them.
-- **A review before listing.** A new version is held until an administrator approves it.
+- **A review before listing.** While review is required on your source (the default), a new version is held until an administrator approves it.
 - **Suspension.** An administrator can suspend your source at any time.
 
 ## Repository layout
@@ -21,13 +21,13 @@ templates/
   acme/                            your namespace, the only directory allowed here
     acme-api/
       template.yaml                required
-      README.md                    required
-      SETUP.md                     required when the package needs secrets, integrations or repositories
+      README.md                    required by templates:validate, recommended for users
+      SETUP.md                     required by templates:validate when the package needs secrets, integrations or repositories
       modules/block/list-clients@1.json
 ```
 
 - Packages sit at `templates/<namespace>/<slug>/`. A package under another namespace is
-  skipped and reported on your source.
+  skipped (not mirrored).
 - There is no `namespaces.yaml`. If you have one it is ignored by Flow.
 - The repository is read from the branch the administrator registered (default `main`).
   Only `api.github.com` and `codeload.github.com` are contacted; your repository cannot
@@ -57,8 +57,7 @@ whether a package is accepted:
 ## Versions never change
 
 A version number, once seen by Flow, is fixed. If a package's bytes change, its `version`
-must go up. The same version with different bytes is refused whole and reported
-("version N changed without a version bump"), and the version already listed stays as it was.
+must go up. The same version with different bytes is refused whole (skipped, not mirrored), and the version already listed stays as it was.
 Removing a package from the repository withdraws its versions: no new installs, installed
 copies keep working.
 
@@ -104,8 +103,10 @@ repository.
   reason: Sends invoices twice.
 ```
 
-Revoked versions stop being installable and Flow disables what they created in projects
-that installed them. A revocation is never lifted: publish a new, higher version. A
+An entry with `kind: revoked` (the default) stops the version being installable and makes
+Flow disable what it created in projects that installed it. `kind: withdrawn`, like removing
+a package or version from the repository, only stops new installs: installed copies keep
+working. A revocation is never lifted: publish a new, higher version. A
 `revoked.yaml` that cannot be read stops the whole sync before anything is written.
 
 ## What Flow's review checks
@@ -115,10 +116,13 @@ as an upgrade. An administrator opens the version page and sees what the install
 shows (the hosts the package calls, which secret goes to which host, what each operation can
 do, the modules and dependencies) and a file-by-file diff against the previous approved
 version. They approve or reject it. A rejected version stays on record so the same bytes
-are not reviewed again; to change the outcome, publish a new version.
+are not reviewed again; to change the outcome, publish a new version. The outcome of a review
+is communicated to you by the Flow administrator; the product does not notify partners.
 
 A version also has to pass the same validation the install does. A package that fails it is
-skipped and the reason is shown on your source.
+skipped (not mirrored). The sync's skip reasons are not shown to partners: run
+`templates:validate` locally to see them, or ask your Flow contact. Flow administrators see
+only a package waiting on a dependency, on the source.
 
 ## Dependencies
 
@@ -151,7 +155,7 @@ a changed package whose version was not raised. The task exits non-zero on any e
 
 ### Without a Flow checkout
 
-Flow publishes its web image to `ghcr.io/aixlehq/flow-web` (tags `X.Y.Z`, `X.Y`, `latest`).
+Flow publishes its web image to `ghcr.io/aixlehq/flow-web` (tags `X.Y.Z`, `X.Y`, `X`; `latest` only moves on stable releases).
 No dedicated validator image exists. The command below is a template, not a tested
 recipe: it runs the rake task inside the web image with your repository mounted read-only.
 It needs Docker, a pull of the image, and a Flow version at least as new as the one you
@@ -170,3 +174,6 @@ The task loads the Rails environment, so the image may also ask for the settings
 production boot requires (a database URL, for example). If it does, use a Flow checkout
 and the command above instead, or ask your Flow contact for the current recommended
 invocation.
+
+The image runs as root with `--entrypoint`. The command has not been run end to end; Flow
+should run it once before this guide goes to a partner.
