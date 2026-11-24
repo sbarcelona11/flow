@@ -42,6 +42,14 @@ module Actions
       assert RateLimiter.acquire(capped)
     end
 
+    test "a processing job past its deadline no longer holds a concurrency slot" do
+      create(:action_job, state: "processing", rate_limit_key: "api_connector:1", submitted_at: 2.hours.ago,
+                          deadline_at: 1.minute.ago)
+      capped = limit(requests: 10, concurrency: 1)
+
+      assert RateLimiter.acquire(capped)
+    end
+
     test "a rollback gives the slot back" do
       ActiveRecord::Base.transaction(requires_new: true) do
         assert RateLimiter.acquire(limit(requests: 1))

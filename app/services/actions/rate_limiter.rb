@@ -11,7 +11,7 @@ module Actions
 
     def acquire(limit, now: Time.current)
       lock_key(limit) if limit.concurrency
-      return false if limit.concurrency && in_flight(limit) >= limit.concurrency
+      return false if limit.concurrency && in_flight(limit, now) >= limit.concurrency
 
       window = Time.zone.at((now.to_i / limit.per_seconds) * limit.per_seconds)
       prune(limit.key, window)
@@ -34,9 +34,10 @@ module Actions
     end
 
     # A job that has been admitted and not finished holds a slot, including one whose submit is still in flight. The
-    # transaction-scoped lock makes the count and the admission one step per key.
-    def in_flight(limit)
-      ActionJob.where(rate_limit_key: limit.key, state: "processing").count
+    # transaction-scoped lock makes the count and the admission one step per key. A job past its own deadline can no
+    # longer be legitimately sending, so a job nobody closed (its workflow is gone) frees its slot at its deadline.
+    def in_flight(limit, now)
+      ActionJob.where(rate_limit_key: limit.key, state: "processing").where("deadline_at > ?", now).count
     end
 
     def lock_key(limit)
