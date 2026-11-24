@@ -111,7 +111,7 @@ working. A revocation is never lifted: publish a new, higher version. A
 
 ## What Flow's review checks
 
-When a new version appears, it is stored as **held**: not listed, not installable, not offered
+When a new version appears, while review is required on your source (the default), it is stored as **held**: not listed, not installable, not offered
 as an upgrade. An administrator opens the version page and sees what the install screen
 shows (the hosts the package calls, which secret goes to which host, what each operation can
 do, the modules and dependencies) and a file-by-file diff against the previous approved
@@ -142,7 +142,7 @@ source does not lift the revocations; publish new versions.
 The check Flow's CI uses for its own repository runs in single-namespace mode on yours. It
 reports the same content problems the sync would skip a package for: another namespace,
 more than 200 packages, a package over 5 MB, the validator's rules, a directory that does
-not match `namespace/slug`, a missing `README.md` or `SETUP.md`, and a dependency on a
+not match `namespace/slug`, a missing `README.md`, a missing `SETUP.md` when the package needs setup (secrets, integrations or repositories), and a dependency on a
 version that is not in your repository. A dependency on another namespace is reported as a
 warning: Flow checks at sync time that it is an approved public version with that digest.
 

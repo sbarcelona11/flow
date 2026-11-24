@@ -638,7 +638,7 @@ need the flag on the company.
   A workflow action step names its REST target as `{target: rest_operation, api_connector, api_operation, package?, block?}`.
 - **Versions.** `package_versions` keeps every version of a slug (the public mirror used to keep only the head). A row
   is immutable except its revocation columns; `CatalogSync` appends a row per new version, and the same version with
-  other bytes is skipped and reported. The repository's CI (`Templates::RepositoryValidator`) checks that each
+  other bytes is refused whole (logged). The repository's CI (`Templates::RepositoryValidator`) checks that each
   `requires.packages` entry exists in the tree at that version and digest; a pin older than the head is a warning.
   `Packages::Resolver` resolves dependencies by exact version and digest (transitive, depth 5, 20 packages, no cycles,
   one version per package). A public package can't depend on a private one.
