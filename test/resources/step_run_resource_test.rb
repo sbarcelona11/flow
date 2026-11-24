@@ -96,4 +96,16 @@ class StepRunResourceTest < ActiveSupport::TestCase
 
     assert_equal({ "scope" => "step", "capCents" => 100, "spentCents" => 102 }, stop)
   end
+
+  test "the latest action job exposes its state, deadline, polls and whether it is queued" do
+    assert_nil StepRunResource.new(@step_run).to_h["actionJob"]
+    create(:action_job, step_run: @step_run, state: "failed", polls: 9)
+    deadline = 20.minutes.from_now.change(usec: 0)
+    create(:action_job, step_run: @step_run, state: "queued", polls: 2, deadline_at: deadline)
+
+    job = StepRunResource.new(@step_run.reload).to_h["actionJob"]
+
+    assert_equal [ "queued", 2, true ], [ job["state"], job["polls"], job["queued"] ]
+    assert_equal deadline, job["deadlineAt"].to_time
+  end
 end

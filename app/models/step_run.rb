@@ -10,6 +10,7 @@ class StepRun < ApplicationRecord
 
   has_many :sub_step_runs, dependent: :destroy
   has_many :action_calls, dependent: :destroy
+  has_many :action_jobs, dependent: :destroy
   has_many :produced_workflow_run_assets, class_name: "WorkflowRunAsset", foreign_key: :produced_by_step_run_id,
                                          dependent: :nullify, inverse_of: :produced_by_step_run
 

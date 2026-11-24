@@ -59,6 +59,11 @@ module Connectors
         api_operation.async? ? ::Packages::AsyncRules.deadline_seconds(api_operation.async_config) : nil
       end
 
+      def poll_hint_seconds(api_operation)
+        hint = Integer(api_operation.async_config.to_h.stringify_keys["poll_hint_seconds"], exception: false) if api_operation.async?
+        hint if hint&.positive?
+      end
+
       def call(connection:, operation:, arguments:, context:)
         return submit(connection, arguments, context) if connection.async?
 
@@ -88,7 +93,7 @@ module Connectors
         reply = ::Rest::StatusCaller.call(api_operation: operation, handle: port_handle["handle"], project: project)
         job = ::Rest::AsyncResponse.job_status(reply, operation.async_config)
         label = operation.api_connector.name
-        return Result.new(error: "#{label} is no longer finished") unless job.state == "done"
+        return Result.new(error: not_finished_message(label, job)) unless job.state == "done"
 
         result_section = ::Packages::AsyncRules.section(operation.async_config, "result")
         return Result.new(ok: true, structured: json_value(job.result), status: reply.status) if result_section["result_path"]
@@ -97,6 +102,12 @@ module Connectors
       end
 
       private
+
+      def not_finished_message(label, job)
+        return "#{label} could not be asked for its result: #{job.error}" if job.transient
+
+        "#{label} is no longer finished"
+      end
 
       def fetch_file(operation, reply, result_section, label)
         url = ::Rest::AsyncResponse.dig(reply.structured, result_section["result_url_path"].to_s)

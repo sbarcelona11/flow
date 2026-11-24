@@ -827,6 +827,41 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
       expect(screen.getByText('This action may already have run, so it was not sent again.')).toBeInTheDocument();
     });
 
+    it('an action step waiting on its provider shows "Waiting for … to finish" and its give-up time', () => {
+      const deadlineAt = '2026-11-24T14:20:00Z';
+      const action = buildStepRun({
+        id: 305,
+        stepName: 'Make image',
+        stepKind: 'action',
+        state: 'running',
+        actionCall: { ...call, outcome: null, durationMs: null },
+        actionJob: { state: 'processing', deadlineAt, polls: 3, queued: false },
+      });
+      renderAuthedPage(<ShowPage />, {
+        props: seed({ run: makeRun({ state: 'running', stepRuns: [action] }) }),
+      });
+
+      const giveUpAt = new Date(deadlineAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      expect(
+        screen.getByText(`Waiting for Billing to finish · checked 3 times · gives up at ${giveUpAt}`),
+      ).toBeInTheDocument();
+    });
+
+    it('action_timed_out shows "Did not finish in time"', () => {
+      const action = buildStepRun({
+        id: 306,
+        stepName: 'Make image',
+        stepKind: 'action',
+        state: 'failed',
+        errorCategory: 'action_timed_out',
+        errorMessage: 'Billing did not finish within 15 minutes.',
+        actionCall: { ...call, outcome: 'failed', error: 'Billing did not finish within 15 minutes.' },
+      });
+      renderAuthedPage(<ShowPage />, { props: seed({ run: makeRun({ state: 'failed', stepRuns: [action] }) }) });
+
+      expect(screen.getByText('Did not finish in time')).toBeInTheDocument();
+    });
+
     it('names the server that needs connecting', () => {
       const action = buildStepRun({
         id: 303,

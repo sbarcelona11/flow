@@ -12,7 +12,7 @@ module Actions
     WRAPPER_OUTPUTS = "A Wrapper action can't read step outputs: its parameters become part of a shell command."
 
     Refusal = Data.define(:category, :message)
-    Attempt = Data.define(:transport, :connection, :operation, :arguments, :action_call, :tool_result, :estimate)
+    Attempt = Data.define(:transport, :connection, :operation, :arguments, :action_call, :tool_result, :estimate, :job)
 
     def self.start(step_run:, kind_config:, depends_on_step_ids:)
       new(step_run, kind_config).start(depends_on_step_ids)
@@ -40,13 +40,23 @@ module Actions
       workflow_run.mark_budget_failed! if @run_budget_refused
       return attempt if attempt.is_a?(Hash)
 
-      attempt.transport.async? ? call_async(attempt) : call_sync(attempt)
+      return call_job(attempt) if attempt.job
+
+      attempt.transport.async_for?(attempt.connection) ? call_async(attempt) : call_sync(attempt)
     end
 
-    def status(handle) = { "state" => ToolResult.find(handle["tool_result_id"]).state }
+    def status(handle)
+      kind, id = decode_handle(handle["tool_result_id"])
+      return { "state" => ToolResult.find(id).state } if kind == :tool_result
+
+      { "state" => JobPoll.new(ActionJob.find(id)).call }
+    end
 
     def finish(handle, stopped)
-      tool_result = attempt_record(handle["tool_result_id"])
+      kind, id = decode_handle(handle["tool_result_id"])
+      return finish_job(ActionJob.find_by!(id: id, step_run: @step_run), stopped) if kind == :action_job
+
+      tool_result = attempt_record(id)
       action_call = last_call
       return close_stopped(tool_result, action_call, stopped) if stopped || outcome.terminal?(@step_run)
 
@@ -54,6 +64,13 @@ module Actions
     end
 
     private
+
+    # A missing handle is a Wrapper that never started: it has no tool result to look up.
+    def decode_handle(value) = value.nil? ? [ :tool_result, nil ] : JobHandle.decode(value)
+
+    def finish_job(job, stopped)
+      { "outcome" => JobFinish.new(step_run: @step_run, job: job, config: @config, stopped: stopped).call["outcome"] }
+    end
 
     def outcome = StepRunOutcome
 
@@ -109,7 +126,18 @@ module Actions
                                        arguments: checked.arguments, attempted_at: now,
                                        estimated_cost_cents: checked.estimate)
       checked.tool_result&.save!
+      save_job(checked.job, action_call)
       checked.with(action_call: action_call)
+    end
+
+    # A read action may start again, so a job left open by an earlier attempt is closed before the new one takes its
+    # place: only one job per step run can be open.
+    def save_job(job, action_call)
+      return unless job
+
+      ActionJob.open_jobs.where(step_run: @step_run).find_each { |open| open.fail!("Replaced by a new attempt.") }
+      job.action_call = action_call
+      job.save!
     end
 
     def already_attempted
@@ -118,6 +146,7 @@ module Actions
       action_call = last_call || ActionCall.create!(step_run: @step_run, **call_attributes(transport_for(@config["target"])),
                                                     attempted_at: @step_run.action_attempted_at)
       action_call.finish!(outcome: "unknown", error: message) if action_call.outcome.nil?
+      ActionJob.open_jobs.where(step_run: @step_run).find_each { |job| job.fail!(message, unknown: true) }
       outcome.fail!(@step_run, :action_outcome_unknown, message)
     end
 
@@ -162,10 +191,28 @@ module Actions
       arguments = resolved_arguments(transport, operation, outputs)
       return arguments if arguments.is_a?(Refusal)
 
+      job = new_job(transport, connection, operation, depends_on)
+      return job if job.is_a?(Refusal)
+
       Attempt.new(transport: transport, connection: connection, operation: operation, arguments: arguments,
-                  action_call: nil, tool_result: transport.async? ? new_tool_result(connection) : nil, estimate: estimate)
+                  action_call: nil, tool_result: job.nil? && transport.async_for?(connection) ? new_tool_result(connection) : nil,
+                  estimate: estimate, job: job)
     rescue NotImplementedError, ActiveRecord::AssociationTypeMismatch => e
       Refusal.new(:action_failed, "#{e.class.name} while preparing #{preparing_label(resolved)}")
+    end
+
+    # The port says which connections keep their state in an ActionJob (REST) and which in a ToolResult (Wrapper), so the
+    # pipeline never branches on a transport.
+    def new_job(transport, connection, operation, depends_on)
+      return unless transport.async_for?(connection) && transport.uses_action_jobs?
+
+      seconds = transport.job_deadline_seconds(connection)
+      unless seconds
+        return Refusal.new(:action_failed, "#{transport.label(connection, operation)} has incomplete asynchronous settings: no deadline")
+      end
+
+      ActionJob.new(step_run: @step_run, state: "processing", deadline_at: Time.current + seconds, kind_config: @config,
+                    target_type: @config["target"], depends_on_step_ids: Array(depends_on))
     end
 
     def capped? = @step_run.budget_cents.present? || workflow_run.budget_cents.present?
@@ -256,7 +303,8 @@ module Actions
 
     def context(attempt)
       Connectors::Context.new(project: project, user: workflow_run.user, step_run_id: @step_run.id,
-                              run_id: workflow_run.id, tool_result_id: attempt.tool_result&.id)
+                              run_id: workflow_run.id, tool_result_id: attempt.tool_result&.id,
+                              idempotency_key: attempt.job && "aixle-step-run-#{@step_run.id}")
     end
 
     def make_call(attempt)
@@ -299,6 +347,25 @@ module Actions
       unknown(attempt, "#{label(attempt)} may have started. Check it before retrying.")
     end
 
+    # The submit is the only call made here: waiting and the result belong to JobPoll, FetchResultJob and JobFinish.
+    def call_job(attempt)
+      label = label(attempt)
+      result = scrubbed(make_call(attempt))
+      attempt.action_call.update!(config_item_names: Array(result.config_item_names))
+      handle = result.structured.is_a?(Hash) ? result.structured["handle"] : nil
+      return submitted(attempt.job, handle) if result.ok? && handle.present?
+      return close(attempt, "failed", :action_failed, result.error.to_s) unless result.ok? || result.unknown?
+
+      unknown(attempt, "#{result.error.to_s.chomp('.')}. #{outcome.unknown_advice(label)}")
+    rescue StandardError => e
+      unknown(attempt, "#{e.class.name} while submitting to #{label}. #{outcome.unknown_advice(label)}")
+    end
+
+    def submitted(job, handle)
+      job.update!(handle: handle, submitted_at: Time.current)
+      { "mode" => "async", "tool_result_id" => JobHandle.encode(job), "deadline_seconds" => job.workflow_deadline_seconds }
+    end
+
     # A transport's own redactor is applied to everything the pipeline stores or audits, so a transport that returns raw
     # fields plus a redactor cannot leak a secret into the output file or ActionCall#error. Idempotent for transports
     # that already redact.
@@ -329,6 +396,7 @@ module Actions
     def close(attempt, call_outcome, category, message)
       @step_run.with_lock do
         attempt.action_call.finish!(outcome: call_outcome, error: message)
+        attempt.job&.fail!(message, unknown: call_outcome == "unknown")
         outcome.fail!(@step_run, category, message)
       end
     end

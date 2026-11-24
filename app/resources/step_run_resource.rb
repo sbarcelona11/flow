@@ -146,6 +146,14 @@ class StepRunResource < ApplicationResource
       effect: call.effect, outcome: call.outcome, duration_ms: call.duration_ms, error: call.error }
   end
 
+  typelize "{ state: string; deadlineAt: string; polls: number; queued: boolean } | null"
+  attribute :action_job do |sr|
+    job = sr.action_jobs.max_by(&:id)
+    next nil unless job
+
+    { state: job.state, deadline_at: job.deadline_at, polls: job.polls, queued: job.state == "queued" }
+  end
+
   typelize "number | null"
   attribute :budget_cents do |sr|
     sr.budget_cents

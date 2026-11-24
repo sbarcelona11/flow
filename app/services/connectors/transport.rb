@@ -26,6 +26,7 @@ module Connectors
 
     def job_deadline_seconds(_connection) = nil
     def rate_limit(_connection) = nil
+    def poll_hint_seconds(_connection) = nil
 
     def connections(_project) = not_implemented(:connections)
     def operations(_connection) = not_implemented(:operations)

@@ -29,6 +29,12 @@ export function formatTime(value: string | null | undefined): string {
   return d ? d.toLocaleTimeString() : '—';
 }
 
+/** e.g. "14:20" — a deadline of a few minutes or hours, where seconds and the date are noise. */
+export function formatClockTime(value: string | null | undefined): string {
+  const d = parseDate(value);
+  return d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
+}
+
 /** e.g. "Feb 28" — a day this month or next, where the year is noise. */
 export function formatMonthDay(value: string | null | undefined): string {
   const d = parseDate(value);

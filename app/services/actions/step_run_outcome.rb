@@ -19,14 +19,16 @@ module Actions
 
     class OutputNotSaved < StandardError; end
 
-    def complete!(step_run, action_call, config, payload, redact: nil)
+    def complete!(step_run, action_call, config, payload, redact: nil, asset: nil)
       action_call.finish!(outcome: "succeeded")
       step_run.with_lock do
         next done(step_run) if terminal?(step_run)
 
         begin
-          OutputWriter.write!(step_run: step_run, name: config["output_name"].presence || Step::ACTION_DEFAULT_OUTPUT_NAME,
-                              payload: payload)
+          unless asset
+            OutputWriter.write!(step_run: step_run, name: config["output_name"].presence || Step::ACTION_DEFAULT_OUTPUT_NAME,
+                                payload: payload)
+          end
         rescue OutputWriter::TooLarge => e
           next fail!(step_run, :action_output_too_large, "The tool's output is too large to keep: #{e.message}.")
         rescue StandardError => e

@@ -316,4 +316,31 @@ class Connectors::Transports::RestTest < ActiveSupport::TestCase
     assert_not_predicate result, :unknown?
     assert_equal "Payments is no longer finished", result.error
   end
+
+  test "finish when the status cannot be read says so instead of claiming the job is no longer finished" do
+    stub_request(:get, "https://api.example.com/v1/jobs/job-1").to_return(status: 503)
+
+    result = @transport.finish(port_handle("job-1"))
+
+    assert_not_predicate result, :ok?
+    assert_not_predicate result, :unknown?
+    assert_match(/\APayments could not be asked for its result/, result.error)
+  end
+
+  test "the poll hint is the operation's positive hint, and nothing without one" do
+    assert_nil @transport.poll_hint_seconds(async_operation)
+    assert_nil @transport.poll_hint_seconds(@refund)
+    async_operation.update!(async_config: ASYNC.merge("poll_hint_seconds" => 45))
+
+    assert_equal 45, @transport.poll_hint_seconds(async_operation)
+  end
+
+  test "a done status whose result is a URL says a file is to be fetched" do
+    async_operation(FILE_ASYNC)
+    stub_status(status: "succeeded", output: { url: "https://files.acme-cdn.com/a.png" })
+
+    status = @transport.status(port_handle("job-1"))
+
+    assert_equal [ "done", true ], [ status.state, status.file ]
+  end
 end

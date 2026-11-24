@@ -4,6 +4,7 @@ import type StepRun from 'types/generated/StepRun';
 import type WorkflowRunAsset from 'types/generated/WorkflowRunAsset';
 
 import { formatCapCents } from 'shared/lib/budgetCap';
+import { formatClockTime } from 'shared/lib/formatDate';
 
 const FAILURE_COPY: Record<string, (server: string | null, rest: boolean) => string> = {
   action_outcome_unknown: () => 'May already have run — not sent again',
@@ -14,6 +15,7 @@ const FAILURE_COPY: Record<string, (server: string | null, rest: boolean) => str
   action_target_missing: (_server, rest) => `The ${rest ? 'operation' : 'tool'} is no longer available in this project`,
   action_not_approved: () => 'Waiting on an approval that did not happen',
   action_failed: () => 'The call failed',
+  action_timed_out: () => 'Did not finish in time',
   budget_exceeded: () => 'Stopped at its budget cap',
 };
 
@@ -43,6 +45,7 @@ export function ActionStepPanel({ step, assets }: ActionStepPanelProps) {
   const output = assets.filter((asset) => asset.producedByStepRunId === step.id);
   const failure = step.errorCategory ? FAILURE_COPY[step.errorCategory] : undefined;
   const running = step.state === 'running' && (!call || call.outcome === null);
+  const waiting = step.state === 'running' && step.actionJob && ['queued', 'processing'].includes(step.actionJob.state);
 
   return (
     <Paper component="section" aria-label={`Action: ${step.stepName ?? 'Action'}`} withBorder p="md" radius={0}>
@@ -56,9 +59,15 @@ export function ActionStepPanel({ step, assets }: ActionStepPanelProps) {
           )}
         </Group>
         {call && <Text size="sm">{actionTarget(call)}</Text>}
-        {running && (
+        {running && !waiting && (
           <Text size="sm" c="dimmed">
             Running…
+          </Text>
+        )}
+        {running && step.actionJob && waiting && (
+          <Text size="sm" c="dimmed">
+            Waiting for {call?.serverName ?? 'the provider'} to finish · checked {step.actionJob.polls}{' '}
+            {step.actionJob.polls === 1 ? 'time' : 'times'} · gives up at {formatClockTime(step.actionJob.deadlineAt)}
           </Text>
         )}
         {call?.outcome && (

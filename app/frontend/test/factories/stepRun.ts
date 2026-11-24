@@ -30,6 +30,7 @@ export const buildStepRun = (overrides: Partial<StepRun> = {}): StepRun => ({
   stepKind: 'agent',
   stepKindConfig: {},
   actionCall: null,
+  actionJob: null,
   budgetCents: null,
   budgetSpentCents: null,
   budgetStop: null,

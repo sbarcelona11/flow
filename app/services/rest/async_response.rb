@@ -77,7 +77,8 @@ module Rest
     def done(body, async_config)
       config = Packages::AsyncRules.section(async_config, "result")
       inline = config["result_path"] ? dig(body, config["result_path"]) : nil
-      Connectors::JobStatus.new(state: "done", result: inline, reported_cost_cents: cost(body, config))
+      Connectors::JobStatus.new(state: "done", result: inline, reported_cost_cents: cost(body, config),
+                                file: config["result_url_path"].present?)
     end
 
     def failed(body, status, result)
