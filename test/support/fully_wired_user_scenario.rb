@@ -128,6 +128,9 @@ class FullyWiredUserScenario
     )
     TemplateInstall.create!(project: @project, namespace: @company.slug, slug: "wired", version: 1, commit_sha: "b" * 40, package_digest: "a" * 64,
                             idempotency_key: "wired", package_version: version, uninstalled_at: Time.current, uninstalled_by: @user)
+    asset = create(:asset, scope: @project, created_by: @user)
+    link, = AssetLink.mint!(target: asset, purpose: "wired", ttl: 1.hour, created_by: @user)
+    link.revoke!(by: @user)
     flag = FeatureFlag.create!(key: "external_runners", enabled: true, updated_by: @user)
     flag.overrides.create!(company: @company, enabled: false, reason: "asked to wait", created_by: @user)
   end
