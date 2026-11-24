@@ -1982,6 +1982,15 @@ case (unknown, expired, revoked, file deleted or not active) answers the same em
 ignore `Range`). `Middleware::AssetLinkTokenRedactor` removes the token from the request path before any log or error
 report sees it.
 
+**File links in action steps.** An action argument `{"$link": "{{output:<step>:<file>}}" | "{{asset:<id>}}", ...}`
+becomes a fresh temporary link only when the call is sent (after the approval, effect and budget checks); the URL is
+never stored, and provider echoes of it are redacted. A package can carry only links to a step's output, never to a
+project file. A run started from an impersonated session (`workflow_runs.impersonated`, set in `WorkflowService.enqueue`)
+never mints file links; an impersonated approve, skip or in-place retry of a normal run does not change who started
+it, so its links are minted in the run user's name; a run created from inside a flagged run (an agent's tool call, via
+`Current.originating_run`) inherits the flag. Known limitation: the outbox relay can re-dispatch a pending trigger event
+after an inline dispatch failure and create that run without the session context, so it is not flagged.
+
 ---
 
 ## 9. Validation

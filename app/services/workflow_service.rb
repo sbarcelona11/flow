@@ -52,7 +52,7 @@ class WorkflowService
     # or trigger author who caused it — with every step failed on the reason, and
     # #dispatch! ends it without an execution (docs/design/project-teams.md).
     def enqueue(workflow:, project:, user:, source:, task: nil, mode: :interactive, overrides: {}, input_asset_ids: [], repository_ids: [], agent_runtime: nil, requested_model: nil, shared_context: {},
-                retried_from: nil, idempotency_key: nil, runner_id: RUNNER_NOT_PICKED, team: nil)
+                retried_from: nil, idempotency_key: nil, runner_id: RUNNER_NOT_PICKED, team: nil, originating_run: Current.originating_run)
       runner_picked = !runner_id.equal?(RUNNER_NOT_PICKED)
       pick = team && ProjectTeams::Picker.call(team: team, workflow: workflow, agent_runtime: agent_runtime)
       user = pick.user if pick&.picked?
@@ -66,7 +66,7 @@ class WorkflowService
         retried_from_run: retried_from,
         idempotency_key: idempotency_key.presence,
         board_task_id: task&.id,
-        impersonated: Current.user_session&.impersonator_id.present?,
+        impersonated: Current.user_session&.impersonator_id.present? || originating_run&.impersonated? || false,
         mode: mode,
         step_overrides: overrides,
         input_asset_ids: input_asset_ids,

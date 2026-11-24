@@ -33,6 +33,7 @@ module PersonalTools
       begin
         run = WorkflowService.start(
           workflow: workflow, project: project, user: user, source: :mcp, idempotency_key: key,
+          originating_run: session.try(:step_run)&.workflow_run,
           mode: (params[:mode].presence || "interactive").to_sym,
           **runner_pick
         )

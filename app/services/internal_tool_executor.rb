@@ -17,7 +17,7 @@ class InternalToolExecutor
       validate_params!(tool, params)
       handler_class = resolve_handler(tool)
       handler = handler_class.new(params: params || {}, session: session, mcp_server: mcp_server)
-      handler.execute
+      Current.set(originating_run: (session.step_run.workflow_run if session.respond_to?(:step_run) && session.step_run)) { handler.execute }
     rescue InternalTools::WorkflowContextError => e
       { exit_code: 1, stdout: "", stderr: e.message }
     rescue StandardError => e

@@ -10,4 +10,6 @@
 class Current < ActiveSupport::CurrentAttributes
   attribute :user_session
   attribute :feature_snapshot
+  # The run an agent is acting from, so a run it starts inherits that run's `impersonated` flag.
+  attribute :originating_run
 end

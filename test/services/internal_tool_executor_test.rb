@@ -10,6 +10,23 @@ class InternalToolExecutorTest < ActiveSupport::TestCase
     @session.define_singleton_method(:step_run) { nil }
   end
 
+  test "a handler runs with the run of its session as the originating run, and nothing is left behind" do
+    run = create(:workflow_run, :running, impersonated: true)
+    session = Object.new
+    session.define_singleton_method(:step_run) { Struct.new(:workflow_run).new(run) }
+    tool = create(:tool, :internal, name: "origin_test", display_name: "Origin Test", input_schema: {})
+    InternalTools.const_set(:OriginTest, Class.new(InternalTools::Base) do
+      def execute = success(Current.originating_run&.id.to_s)
+    end)
+
+    result = InternalToolExecutor.execute(tool, {}, session)
+
+    assert_equal run.id.to_s, result[:stdout]
+    assert_nil Current.originating_run
+  ensure
+    InternalTools.send(:remove_const, :OriginTest) if InternalTools.const_defined?(:OriginTest)
+  end
+
   test "executes handler resolved by tool name" do
     tool = create(:tool, :internal, name: "echo_test",
       display_name: "Echo Test", input_schema: {})

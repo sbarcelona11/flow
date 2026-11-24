@@ -195,6 +195,47 @@ module Actions
       Current.reset
     end
 
+    def asset_link_config
+      asset = create(:asset, scope: @project, created_by: @user)
+      config({ "body" => { "u" => { "$link" => "{{asset:#{asset.id}}}" } } })
+    end
+
+    def link_workflow_start(parent_run)
+      workflow = create(:workflow, scope: @project)
+      step = create(:step, workflow: workflow, position: 1, allow_non_interactive: true)
+      create(:agent_credential, user: @user, company: @company)
+      parent_step = create(:step_run, workflow_run: parent_run, step: create(:step, workflow: @workflow))
+      session = create(:terminal_session, :running, :agent_session, user: @user, project: @project, mode: "non_interactive", initial_prompt: "go")
+      parent_step.update!(terminal_session: session)
+      mock_workflow_execution_start
+      result = PersonalTools::TriggerWorkflow.new(params: { project_id: @project.id, workflow_id: workflow.id, mode: "non_interactive" },
+                                                  user: @user, session: session.reload).execute
+      run = WorkflowRun.find(JSON.parse(result[:stdout])["run_id"])
+      [ run, create(:step_run, workflow_run: run, step: step) ]
+    end
+
+    test "a run an agent of an impersonated run triggers is flagged too, and its links are refused" do
+      stub_request(:post, POSTS)
+      @run.update_columns(impersonated: true)
+
+      run, step_run = link_workflow_start(@run)
+      Pipeline.start(step_run: step_run, kind_config: asset_link_config, depends_on_step_ids: [])
+
+      assert run.impersonated?
+      assert_refused(step_run)
+      assert_match(/impersonated session/, step_run.error_message)
+    end
+
+    test "a run an agent of a normal run triggers is not flagged and its link mints" do
+      stub_request(:post, POSTS).to_return(status: 200, headers: JSON_TYPE, body: "{}")
+
+      run, step_run = link_workflow_start(@run)
+      Pipeline.start(step_run: step_run, kind_config: asset_link_config, depends_on_step_ids: [])
+
+      assert_not run.impersonated?
+      assert_equal 1, AssetLink.where(step_run: step_run).count
+    end
+
     test "a malformed lifetime fails the step as failed, not unknown, and sends nothing" do
       stub_request(:post, POSTS)
 
