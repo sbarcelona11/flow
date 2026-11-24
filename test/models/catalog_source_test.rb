@@ -53,4 +53,31 @@ class CatalogSourceTest < ActiveSupport::TestCase
   test "the status is limited to active and suspended" do
     assert_not source(status: "gone").valid?
   end
+
+  test "renaming an unsynced source onto a claimed namespace is refused, onto a free one allowed" do
+    record = create(:catalog_source, namespace: "free-one")
+    create(:package_version, namespace: "taken")
+    CatalogNamespace.create!(name: "claimed", display_name: "Claimed", synced_at: Time.current)
+
+    assert_not record.update(namespace: "taken")
+    assert_not record.update(namespace: "claimed")
+    assert_predicate record.reload, :valid?
+    assert record.update(namespace: "free-two")
+  end
+
+  test "a synced source whose namespace rows exist can still update other fields" do
+    record = create(:catalog_source, namespace: "acme")
+    create(:package_version, namespace: "acme")
+    CatalogNamespace.create!(name: "acme", display_name: "Acme", synced_at: Time.current)
+
+    assert record.update(display_name: "Acme Corp", branch: "dev")
+  end
+
+  test "the url must be http(s) when present" do
+    assert_predicate source(url: ""), :valid?
+    assert_predicate source(url: "https://acme.example/x"), :valid?
+    [ "javascript:alert(1)", "ftp://acme.example", "not a url", "https://" ].each do |bad|
+      assert_not source(url: bad).valid?, "#{bad} should be refused"
+    end
+  end
 end

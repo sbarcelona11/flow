@@ -29,6 +29,7 @@ class PackageVersion < ApplicationRecord
   scope :visible_to, ->(company) { where(company_id: [ nil, company.id ]) }
   scope :approved, -> { where(review_state: "approved") }
   scope :held, -> { where(review_state: "held") }
+  scope :awaiting_review, -> { public_catalog.held.where(revoked_at: nil) }
   scope :rejected, -> { where(review_state: "rejected") }
   scope :installable, -> { where(revoked_at: nil, review_state: "approved") }
 

@@ -115,5 +115,33 @@ module Admin
       assert_response :success
       assert_select "input[name='catalog_source[namespace]']"
     end
+
+    test "renaming an unsynced source onto a claimed namespace is refused" do
+      source = create(:catalog_source)
+      create(:package_version, namespace: "taken")
+
+      patch :update, params: { id: source.id, catalog_source: { namespace: "taken" } }
+
+      assert_response :unprocessable_content
+      assert_not_equal "taken", source.reload.namespace
+    end
+
+    test "the audit records what changed, including verified" do
+      source = create(:catalog_source)
+
+      patch :update, params: { id: source.id, catalog_source: { verified: "1" } }
+
+      assert_equal [ false, true ], Audit.last.audited_changes["verified"]
+    end
+
+    test "a revoked held version is not counted" do
+      create(:catalog_source, namespace: "partner-y")
+      create(:package_version, namespace: "partner-y", review_state: "held")
+      create(:package_version, namespace: "partner-y", review_state: "held", revoked_at: Time.current, revocation_kind: "revoked")
+
+      get :index
+
+      assert_select "tr[data-source='partner-y'] td.held-count", text: "1"
+    end
   end
 end

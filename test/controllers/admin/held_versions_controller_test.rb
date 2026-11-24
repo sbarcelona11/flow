@@ -84,5 +84,65 @@ module Admin
       assert_redirected_to admin_held_versions_path
       assert_equal "held", held.reload.review_state
     end
+
+    test "approve and reject answer 404 for a version that is not held" do
+      approved = create(:package_version, namespace: @package.namespace, review_state: "approved")
+
+      assert_raises(ActiveRecord::RecordNotFound) { post :approve, params: { id: approved.id } }
+      assert_raises(ActiveRecord::RecordNotFound) { post :reject, params: { id: approved.id, note: "x" } }
+    end
+
+    test "reject leaves the catalog head alone when an earlier version is approved" do
+      PackageVersion.record_public!(@package, "b" * 40)
+      CatalogTemplate.new.assign_package(@package, commit_sha: "b" * 40).save!
+      newer = Templates::Package.new(definition: @package.definition.merge("version" => @package.version + 1), files: @package.files)
+      held = held_version(newer)
+
+      post :reject, params: { id: held.id, note: "no" }
+
+      assert_equal @package.version, CatalogTemplate.find_by!(namespace: @package.namespace, slug: @package.slug).version
+    end
+
+    test "a failed service call writes no audit" do
+      held = held_version
+      CatalogSource.find_by!(namespace: held.namespace).update!(status: "suspended", suspension_reason: "x")
+
+      assert_no_difference -> { Audit.count } do
+        post :approve, params: { id: held.id }
+      end
+    end
+
+    test "a first version shows every file as additions" do
+      held = held_version
+
+      get :index
+
+      assert_select "section[data-version='#{held.id}'] .file-diff", minimum: 1
+      assert_select "section[data-version='#{held.id}'] .file-diff pre", text: /\A\+ /
+    end
+
+    test "a changed file is shown as a line diff and file content is escaped" do
+      older = Templates::Package.new(definition: @package.definition, files: @package.files.merge("notes.txt" => "keep\nold line\n"))
+      PackageVersion.record_public!(older, "b" * 40)
+      newer = Templates::Package.new(definition: @package.definition.merge("version" => older.version + 1),
+                                     files: @package.files.merge("notes.txt" => "keep\n<script>new</script>\n"))
+      held_version(newer)
+
+      get :index
+
+      assert_select ".file-diff h4 code", text: "notes.txt"
+      assert_select ".file-diff pre", text: /- old line/
+      assert_select ".file-diff pre", text: %r{\+ <script>new</script>}
+      assert_no_match "<script>new</script>", response.body
+    end
+
+    test "the queue is limited to 50 held versions and says how many exist" do
+      51.times { |n| create(:package_version, namespace: @package.namespace, slug: "bulk-#{n}", review_state: "held") }
+
+      get :index
+
+      assert_select "section[data-version]", 50
+      assert_includes response.body, "first 50 of 51"
+    end
   end
 end

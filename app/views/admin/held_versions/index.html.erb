@@ -6,6 +6,7 @@
 
 <section class="main-content__body">
   <% if @entries.empty? %><p>Nothing is waiting for review.</p><% end %>
+  <% if @total > @entries.size %><p>Showing the first <%= @entries.size %> of <%= @total %> held versions.</p><% end %>
 
   <% @entries.each do |entry| %>
     <% version = entry.version %>
@@ -45,7 +46,7 @@
       <% if entry.diff.nil? %>
         <p>No earlier approved version: everything is new.</p>
       <% elsif entry.diff.empty? %>
-        <p>No difference in the definition or files.</p>
+        <p>No difference in the definition.</p>
       <% else %>
         <table class="diff">
           <% entry.diff.each do |row| %>
@@ -57,7 +58,26 @@
             </tr>
           <% end %>
         </table>
+        <% if entry.hidden_diff_rows.positive? %><p><%= entry.hidden_diff_rows %> more rows not shown.</p><% end %>
       <% end %>
+
+      <h3>Files</h3>
+      <% if entry.files.entries.empty? %>
+        <p>No file differs.</p>
+      <% end %>
+      <% entry.files.entries.each do |file| %>
+        <div class="file-diff">
+          <h4><code><%= file.name %></code> (<%= file.change %>)</h4>
+          <% if file.binary %>
+            <p>binary file, <%= file.size %> bytes, sha256 <%= file.sha256 %></p>
+          <% else %>
+            <pre><% file.lines.each do |op, text| %><%= op %> <%= text %>
+<% end %></pre>
+            <% if file.hidden_lines.positive? %><p><%= file.hidden_lines %> more lines not shown.</p><% end %>
+          <% end %>
+        </div>
+      <% end %>
+      <% if entry.files.hidden_files.positive? %><p><%= entry.files.hidden_files %> more files not shown.</p><% end %>
 
       <%= button_to "Approve", approve_admin_held_version_path(version), method: :post, class: "button" %>
       <%= form_with url: reject_admin_held_version_path(version), method: :post do |f| %>

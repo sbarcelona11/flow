@@ -33,7 +33,7 @@ module Admin
       @templates_commit = CatalogTemplate.listed.order(synced_at: :desc).pick(:commit_sha)
 
       @sources_count = CatalogSource.count
-      @held_count = PackageVersion.held.count
+      @held_count = PackageVersion.awaiting_review.count
 
       render layout: "administrate/application"
     end

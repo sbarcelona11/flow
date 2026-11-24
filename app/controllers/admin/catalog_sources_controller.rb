@@ -8,7 +8,7 @@ module Admin
 
     def index
       @sources = CatalogSource.order(:namespace).to_a
-      @held_counts = PackageVersion.held.group(:namespace).count
+      @held_counts = PackageVersion.awaiting_review.group(:namespace).count
 
       render layout: "administrate/application"
     end
@@ -22,8 +22,7 @@ module Admin
     def create
       @source = CatalogSource.new(source_params(locked: false))
       @source.created_by = true_user
-      if @source.save
-        audit!(@source, "catalog_source_created", "#{true_user.email} added the partner source #{@source.namespace} (#{@source.repository})")
+      if save_with_audit("catalog_source_created", "#{true_user.email} added the partner source #{@source.namespace} (#{@source.repository})")
         redirect_to admin_catalog_sources_path, notice: "#{@source.namespace} added.", status: :see_other
       else
         render :new, status: :unprocessable_content, layout: "administrate/application"
@@ -35,8 +34,8 @@ module Admin
     end
 
     def update
-      if @source.update(source_params(locked: identity_locked?))
-        audit!(@source, "catalog_source_updated", "#{true_user.email} edited the partner source #{@source.namespace}")
+      @source.assign_attributes(source_params(locked: identity_locked?))
+      if save_with_audit("catalog_source_updated", "#{true_user.email} edited the partner source #{@source.namespace}")
         redirect_to admin_catalog_sources_path, notice: "#{@source.namespace} saved.", status: :see_other
       else
         render :edit, status: :unprocessable_content, layout: "administrate/application"
@@ -47,14 +46,18 @@ module Admin
       reason = params[:reason].to_s.strip
       return redirect_to(admin_catalog_sources_path, alert: "A reason is required to suspend a source.", status: :see_other) if reason.empty?
 
-      CatalogSources::Suspension.suspend!(@source, reason: reason, by: true_user)
-      audit!(@source, "catalog_source_suspended", "#{true_user.email} suspended #{@source.namespace}: #{reason}")
+      CatalogSource.transaction do
+        CatalogSources::Suspension.suspend!(@source, reason: reason, by: true_user)
+        audit!(@source, "catalog_source_suspended", "#{true_user.email} suspended #{@source.namespace}: #{reason}")
+      end
       redirect_to admin_catalog_sources_path, notice: "#{@source.namespace} suspended; its versions are revoked.", status: :see_other
     end
 
     def reactivate
-      CatalogSources::Suspension.reactivate!(@source)
-      audit!(@source, "catalog_source_reactivated", "#{true_user.email} reactivated #{@source.namespace}")
+      CatalogSource.transaction do
+        CatalogSources::Suspension.reactivate!(@source)
+        audit!(@source, "catalog_source_reactivated", "#{true_user.email} reactivated #{@source.namespace}")
+      end
       redirect_to admin_catalog_sources_path, notice: "#{@source.namespace} reactivated.", status: :see_other
     end
 
@@ -79,8 +82,14 @@ module Admin
       attributes
     end
 
-    def audit!(source, action, comment)
-      Audit.create!(auditable: source, action: action, comment: comment, user: true_user, audited_changes: {},
+    def save_with_audit(action, comment)
+      CatalogSource.transaction do
+        @source.save && audit!(@source, action, comment, changes: JSON.parse(@source.saved_changes.to_json))
+      end
+    end
+
+    def audit!(source, action, comment, changes: {})
+      Audit.create!(auditable: source, action: action, comment: comment, user: true_user, audited_changes: changes,
                     remote_address: request.remote_ip, request_uuid: request.uuid)
     end
   end
