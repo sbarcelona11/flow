@@ -14,10 +14,17 @@ import {
   ACTION_EFFECTS,
   type ActionEffect,
   allowedEffects,
+  DEFAULT_LINK_SECONDS,
+  describeFileLink,
   type Field,
   fieldsFor,
+  type FileLink,
+  type FileSource,
   fromArguments,
+  fromLinkArgument,
+  LINK_LIFETIMES,
   toArguments,
+  toLinkArgument,
 } from './actionArguments';
 import { ACTION_OUTPUT_DEFAULT, actionOutputSpecs, defaultOutputName } from './builderDraft';
 import classes from './BuilderPage.module.css';
@@ -100,18 +107,105 @@ interface ArgumentFieldsProps {
   initial: Record<string, unknown>;
   readOnly: boolean;
   noun: 'tool' | 'operation';
+  fileSources: FileSource[];
   onChange: (args: Record<string, unknown>) => void;
 }
 
-function ArgumentFields({ fields, initial, readOnly, noun, onChange }: ArgumentFieldsProps) {
+type Links = Record<string, FileLink>;
+
+const linksOf = (initial: Record<string, unknown>, fields: Field[]): Links =>
+  Object.fromEntries(
+    fields
+      .filter((field) => field.type !== 'json')
+      .flatMap((field) => {
+        const link = fromLinkArgument(initial[field.name]);
+        return link ? [[field.name, link] as const] : [];
+      }),
+  );
+
+interface FileLinkControlProps {
+  name: string;
+  link: FileLink | undefined;
+  sources: FileSource[];
+  readOnly: boolean;
+  onChange: (link: FileLink | null) => void;
+}
+
+function FileLinkControl({ name, link, sources, readOnly, onChange }: FileLinkControlProps) {
+  const [choosing, setChoosing] = useState(false);
+  if (!link) {
+    if (readOnly || sources.length === 0) return null;
+    if (!choosing) {
+      return (
+        <Button size="compact-xs" variant="subtle" onClick={() => setChoosing(true)}>
+          Use a file link
+        </Button>
+      );
+    }
+    return (
+      <Select
+        data={sources}
+        placeholder="Choose the file to link"
+        aria-label={`File to link for ${name}`}
+        searchable
+        styles={INPUT_STYLES}
+        onChange={(token) => token && onChange({ token, ttlSeconds: DEFAULT_LINK_SECONDS, purpose: '' })}
+      />
+    );
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div className={classes.consequence}>{describeFileLink(link, sources)}</div>
+      {!readOnly && (
+        <>
+          <Select
+            data={LINK_LIFETIMES.map((option) => ({ value: String(option.seconds), label: option.label }))}
+            value={String(link.ttlSeconds)}
+            onChange={(seconds) => seconds && onChange({ ...link, ttlSeconds: Number(seconds) })}
+            allowDeselect={false}
+            aria-label={`Link lifetime for ${name}`}
+            styles={INPUT_STYLES}
+          />
+          <TextInput
+            value={link.purpose}
+            maxLength={100}
+            placeholder="Purpose (shown on the link), defaults to the workflow and step"
+            aria-label={`Link purpose for ${name}`}
+            onChange={(e) => onChange({ ...link, purpose: e.currentTarget.value })}
+            styles={INPUT_STYLES}
+          />
+          <Button size="compact-xs" variant="subtle" onClick={() => onChange(null)}>
+            Remove link
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ArgumentFields({ fields, initial, readOnly, noun, fileSources, onChange }: ArgumentFieldsProps) {
   const [values, setValues] = useState(() => fromArguments(initial, fields));
+  const [links, setLinks] = useState(() => linksOf(initial, fields));
 
   if (fields.length === 0) return <div className={classes.consequence}>This {noun} takes no arguments.</div>;
+
+  const emit = (nextValues: Record<string, string>, nextLinks: Links) => {
+    const args = toArguments(nextValues, fields);
+    for (const [field, link] of Object.entries(nextLinks)) args[field] = toLinkArgument(link);
+    onChange(args);
+  };
 
   const change = (name: string, value: string) => {
     const next = { ...values, [name]: value };
     setValues(next);
-    onChange(toArguments(next, fields));
+    emit(next, links);
+  };
+
+  const changeLink = (name: string, link: FileLink | null) => {
+    const rest = Object.fromEntries(Object.entries(links).filter(([field]) => field !== name));
+    const next = link ? { ...rest, [name]: link } : rest;
+    setLinks(next);
+    emit(values, next);
   };
 
   return (
@@ -125,6 +219,20 @@ function ArgumentFields({ fields, initial, readOnly, noun, onChange }: ArgumentF
           value: values[field.name] ?? '',
           styles: INPUT_STYLES,
         };
+        if (links[field.name]) {
+          return (
+            <div key={field.name}>
+              <div className={classes.fieldLabel}>{field.name}</div>
+              <FileLinkControl
+                name={field.name}
+                link={links[field.name]}
+                sources={fileSources}
+                readOnly={readOnly}
+                onChange={(link) => changeLink(field.name, link)}
+              />
+            </div>
+          );
+        }
         if (field.type === 'json') {
           return (
             <Textarea
@@ -148,12 +256,22 @@ function ArgumentFields({ fields, initial, readOnly, noun, onChange }: ArgumentF
           );
         }
         return (
-          <TextInput
-            key={field.name}
-            {...common}
-            placeholder={field.type === 'string' ? undefined : field.type}
-            onChange={(e) => change(field.name, e.currentTarget.value)}
-          />
+          <div key={field.name}>
+            <TextInput
+              {...common}
+              placeholder={field.type === 'string' ? undefined : field.type}
+              onChange={(e) => change(field.name, e.currentTarget.value)}
+            />
+            {field.type === 'string' && (
+              <FileLinkControl
+                name={field.name}
+                link={undefined}
+                sources={fileSources}
+                readOnly={readOnly}
+                onChange={(link) => link && changeLink(field.name, link)}
+              />
+            )}
+          </div>
         );
       })}
       <div className={classes.consequence}>
@@ -221,6 +339,8 @@ interface ActionStepFieldsProps {
   hasApproval: boolean;
   onFieldChange: (field: string, value: unknown) => void;
   onAddApproval: () => void;
+  /** The files an argument can take as a temporary link: earlier steps' outputs and the project's assets. */
+  fileSources?: FileSource[];
   stepUpgrade?: StepUpgradeContext;
 }
 
@@ -233,6 +353,7 @@ export function ActionStepFields({
   hasApproval,
   onFieldChange,
   onAddApproval,
+  fileSources = [],
   stepUpgrade,
 }: ActionStepFieldsProps) {
   const [upgrading, setUpgrading] = useState(false);
@@ -413,6 +534,7 @@ export function ActionStepFields({
                 initial={config.arguments ?? {}}
                 readOnly={readOnly}
                 noun={selected.type === 'rest_operation' ? 'operation' : 'tool'}
+                fileSources={selected.type === 'wrapper' ? [] : fileSources}
                 onChange={(args) => onFieldChange('kindConfig', { ...config, arguments: args })}
               />
             )}

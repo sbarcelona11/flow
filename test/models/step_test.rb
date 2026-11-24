@@ -889,6 +889,31 @@ class StepTest < ActiveSupport::TestCase
     StepResourceLink.where(step: step).where.not(column => nil).order(:position).pluck(column)
   end
 
+  test "a $link with an extra key, a lifetime over 7 days or a token inside a longer string is invalid" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      [ { "$link" => "{{asset:1}}", "extra" => 1 }, { "$link" => "{{asset:1}}", "ttl_seconds" => 8.days.to_i },
+        { "$link" => "see {{asset:1}}" } ].each do |link|
+        step = build_action(kind_config: action_config("arguments" => { "query" => link }))
+
+        assert_not step.valid?, link.inspect
+        assert_includes step.errors[:kind_config].join, "file link"
+      end
+      valid = build_action(kind_config: action_config("arguments" => { "query" => { "$link" => "{{asset:1}}", "ttl_seconds" => 3600, "purpose" => "Post" } }))
+      assert valid.valid?, valid.errors.full_messages.to_sentence
+    end
+  end
+
+  test "a $link on a wrapper target is invalid" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      tool = create(:tool, scope: @project)
+      step = build_action(kind_config: { "target" => "wrapper", "tool_id" => tool.id, "effect" => "write",
+                                         "arguments" => { "u" => { "$link" => "{{asset:1}}" } } })
+
+      assert_not step.valid?
+      assert_includes step.errors[:kind_config], "a Wrapper action can't take a file link"
+    end
+  end
+
   def action_config(overrides = {})
     { "target" => "mcp_tool", "mcp_server_id" => action_server.id, "tool" => "search",
       "arguments" => { "query" => "invoices" }, "effect" => "read" }.merge(overrides)

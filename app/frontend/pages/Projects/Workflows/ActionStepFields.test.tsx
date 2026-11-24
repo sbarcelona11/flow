@@ -233,3 +233,78 @@ describe('Projects/Workflows/ActionStepFields: an asynchronous target', () => {
     expect(screen.queryByText(/Runs in the background/)).not.toBeInTheDocument();
   });
 });
+
+describe('Projects/Workflows/ActionStepFields: a file link argument', () => {
+  const post = {
+    ...target,
+    name: 'publish',
+    apiOperationId: 13,
+    httpMethod: 'POST',
+    path: '/posts',
+    baseEffect: 'write',
+    inputSchema: { type: 'object', properties: { media_url: { type: 'string' } } },
+  } as ActionTarget;
+  const postConfig = {
+    target: 'rest_operation' as const,
+    apiOperationId: 13,
+    arguments: {},
+    effect: 'write' as const,
+    outputName: 'result.json',
+  };
+  const sources = [{ value: '{{output:12:image.png}}', label: 'image.png' }];
+
+  function renderPost({ kindConfig = postConfig, readOnly = false, fileSources = sources } = {}) {
+    const onFieldChange = vi.fn();
+    renderPage(
+      <ActionStepFields
+        step={{ id: 1, kindConfig } as never}
+        targets={{ status: 'ready', targets: [post] } as never}
+        blocks={{ status: 'ready', blocks: [] }}
+        projectId={7}
+        readOnly={readOnly}
+        hasApproval
+        onFieldChange={onFieldChange}
+        onAddApproval={vi.fn()}
+        fileSources={fileSources}
+      />,
+    );
+    return { onFieldChange };
+  }
+
+  it('Use a file link inserts the reference with a one hour lifetime and shows it as a link', async () => {
+    const { onFieldChange } = renderPost();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Use a file link' }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'File to link for media_url' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'image.png' }));
+
+    expect(onFieldChange).toHaveBeenLastCalledWith('kindConfig', {
+      ...postConfig,
+      arguments: { media_url: { $link: '{{output:12:image.png}}', ttl_seconds: 3600 } },
+    });
+    expect(screen.getByText('Link to image.png (1 hour)')).toBeInTheDocument();
+  });
+
+  it('shows a saved link and removes it', async () => {
+    const saved = {
+      ...postConfig,
+      arguments: { media_url: { $link: '{{output:12:image.png}}', ttl_seconds: 86_400 } },
+    };
+    const { onFieldChange } = renderPost({ kindConfig: saved });
+
+    expect(screen.getByText('Link to image.png (1 day)')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Remove link' }));
+
+    expect(onFieldChange).toHaveBeenLastCalledWith('kindConfig', { ...postConfig, arguments: {} });
+  });
+
+  it('is not offered without files to link or to a viewer', () => {
+    renderPost({ fileSources: [] });
+    expect(screen.queryByRole('button', { name: 'Use a file link' })).not.toBeInTheDocument();
+  });
+
+  it('is hidden when the builder is read-only', () => {
+    renderPost({ readOnly: true });
+    expect(screen.queryByRole('button', { name: 'Use a file link' })).not.toBeInTheDocument();
+  });
+});

@@ -70,7 +70,7 @@ module Actions
     def placeholder?(value)
       case value
       when String then value.match?(PLACEHOLDER)
-      when Hash then value.values.any? { |item| placeholder?(item) }
+      when Hash then FileLinks.link?(value) || value.values.any? { |item| placeholder?(item) }
       when Array then value.any? { |item| placeholder?(item) }
       else false
       end

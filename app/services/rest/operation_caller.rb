@@ -194,7 +194,7 @@ module Rest
     end
 
     def log(message)
-      Rails.logger.info("[Rest::OperationCaller] operation=#{@operation.id} #{described} #{message}")
+      Rails.logger.info("[Rest::OperationCaller] operation=#{@operation.id} #{described} #{AssetLink.redact(message)}")
     end
 
     def failure(message, unknown: false, status: nil)

@@ -60,7 +60,7 @@ module Actions
     def payload
       case @job.result
       when nil then ""
-      when Hash, Array, String then @job.result
+      when Hash, Array, String then AssetLink.redact(@job.result)
       else JSON.generate(@job.result)
       end
     end
@@ -74,6 +74,7 @@ module Actions
     end
 
     def close(call_outcome, category, message)
+      message = AssetLink.redact(message)
       @step_run.with_lock do
         action_call.finish!(outcome: call_outcome, error: message) if action_call&.outcome.nil?
         StepRunOutcome.fail!(@step_run, category, message)

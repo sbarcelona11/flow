@@ -4,10 +4,14 @@ import type { Step } from '@/types/generated';
 
 import {
   allowedEffects,
+  describeFileLink,
   fieldsFor,
+  fileSources,
   fromArguments,
+  fromLinkArgument,
   MAX_OUTPUT_TOKENS,
   toArguments,
+  toLinkArgument,
   withoutPortBinding,
   withPortBinding,
 } from './actionArguments';
@@ -183,5 +187,53 @@ describe('withoutPortBinding', () => {
     const target = withoutPortBinding(steps, 2, 'input').find((s) => s.id === 2);
     expect(target?.kindConfig.arguments).toEqual({ other: 'x' });
     expect(target?.dependsOnStepIds).toEqual([1]);
+  });
+});
+
+describe('file links', () => {
+  const sources = [{ value: '{{output:12:image.png}}', label: 'image.png' }];
+
+  it('writes the link with its lifetime, and the purpose only when there is one', () => {
+    const link = { token: '{{output:12:image.png}}', ttlSeconds: 3600, purpose: ' ' };
+
+    expect(toLinkArgument(link)).toEqual({ $link: '{{output:12:image.png}}', ttl_seconds: 3600 });
+    expect(toLinkArgument({ ...link, purpose: 'Post' })).toMatchObject({ purpose: 'Post' });
+  });
+
+  it('reads a saved link back and describes it', () => {
+    const link = fromLinkArgument({ $link: '{{output:12:image.png}}', ttl_seconds: 86_400 });
+
+    expect(link).toEqual({ token: '{{output:12:image.png}}', ttlSeconds: 86_400, purpose: '' });
+    expect(describeFileLink(link!, sources)).toBe('Link to image.png (1 day)');
+    expect(describeFileLink({ ...link!, ttlSeconds: 3600 }, sources)).toBe('Link to image.png (1 hour)');
+    expect(fromLinkArgument('plain')).toBeNull();
+  });
+
+  it('keeps a link out of a text field', () => {
+    const fields = fieldsFor({ type: 'object', properties: { media_url: { type: 'string' } } });
+
+    expect(fromArguments({ media_url: { $link: '{{asset:3}}' } }, fields)).toEqual({});
+  });
+
+  it('offers the outputs of every earlier step, then the project assets', () => {
+    const step = (id: number, name: string, dependsOnStepIds: number[], outputs: string[]) =>
+      ({
+        id,
+        name,
+        dependsOnStepIds,
+        outputAssetSpecs: outputs.map((file) => ({ name: file, assetType: 'file', required: true, namePattern: null })),
+      }) as never;
+    const steps = [
+      step(1, 'A', [], ['a.png']),
+      step(2, 'B', [1], ['b.png']),
+      step(3, 'C', [], ['c.png']),
+      step(4, 'D', [2], []),
+    ];
+
+    expect(fileSources(steps, steps[3], [{ id: 9, name: 'logo.png' }])).toEqual([
+      { value: '{{output:1:a.png}}', label: 'a.png' },
+      { value: '{{output:2:b.png}}', label: 'b.png' },
+      { value: '{{asset:9}}', label: 'logo.png' },
+    ]);
   });
 });

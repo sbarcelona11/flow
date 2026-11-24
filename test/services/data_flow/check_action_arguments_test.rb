@@ -73,4 +73,29 @@ class DataFlow::CheckActionArgumentsTest < ActiveSupport::TestCase
 
     assert_includes DataFlow::Check.for_workflow(@workflow.reload, project: @project).issues.map(&:code), "output_undeclared"
   end
+
+  test "a link to an output no upstream step declares is the output error, and one to an upstream output is clean" do
+    action({ "a" => { "$link" => "{{output:#{@collect.id}:summary.md}}" } }, depends_on: [ @collect.id ])
+    assert_empty issues
+
+    bad = action({ "a" => { "$link" => "{{output:#{@collect.id}:nope.md}}" }, "b" => { "$link" => "{{output:#{@collect.id}:summary.md}}" } })
+
+    assert_equal [ [ bad.id.to_s, "output_undeclared" ], [ bad.id.to_s, "output_not_upstream" ] ].sort,
+                 issues.select { |i| i.step_key == bad.id.to_s }.map { |i| [ i.step_key, i.code ] }.sort
+  end
+
+  test "a link to a deleted or foreign asset is ref_missing and a live project asset is clean" do
+    live = create(:asset, scope: @project, created_by: @project.owner)
+    gone = create(:asset, scope: @project, created_by: @project.owner, deleted_at: Time.current)
+    step = action({ "a" => { "$link" => "{{asset:#{live.id}}}" }, "b" => { "$link" => "{{asset:#{gone.id}}}" } })
+
+    assert_equal [ [ step.id.to_s, "ref_missing", "{{asset:#{gone.id}}}" ] ], issues.map { |i| [ i.step_key, i.code, i.token ] }
+  end
+
+  test "a link with a lifetime out of range is an invalid_file_link error" do
+    step = action({ "a" => { "$link" => "{{asset:#{create(:asset, scope: @project, created_by: @project.owner).id}}}" } })
+    step.update_columns(kind_config: step.kind_config.merge("arguments" => { "a" => { "$link" => "{{asset:1}}", "ttl_seconds" => 9_999_999 } }))
+
+    assert_includes issues.map { |i| [ i.step_key, i.code ] }, [ step.id.to_s, "invalid_file_link" ]
+  end
 end

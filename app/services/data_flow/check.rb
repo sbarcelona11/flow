@@ -219,10 +219,13 @@ module DataFlow
     def argument_reference_issues(node, upstream)
       return [] unless node.arguments
 
-      Actions::OutputInputs.references(node.arguments).uniq(&:text).filter_map do |ref|
+      shape_issues = Actions::FileLinks.errors(node.arguments).map { |message| issue(node, "error", "invalid_file_link", "arguments", "#{quote(node)}: #{message}.") }
+      refs = Actions::OutputInputs.references(node.arguments) + Actions::FileLinks.references(node.arguments)
+      shape_issues + refs.uniq(&:text).filter_map do |ref|
         unless ref.valid?
           next issue(node, "error", "ref_missing", "arguments", "#{quote(node)} has an output reference that cannot be read: #{ref.text}", ref)
         end
+        next file_link_asset_issue(node, ref) if ref.type == "asset"
 
         producer = @by_key[ref.id]
         if producer.nil?
@@ -238,6 +241,13 @@ module DataFlow
                 fix: dependency_fix(node, producer))
         end
       end
+    end
+
+    def file_link_asset_issue(node, ref)
+      return nil if assets[ref.id]
+
+      issue(node, "error", "ref_missing", "arguments",
+            "#{quote(node)} links a file that was deleted or is not an active file of this project (##{ref.id}).", ref)
     end
 
     # Adding the edge is the fix unless the target already runs after this
@@ -475,10 +485,14 @@ module DataFlow
 
     def assets
       @assets ||= begin
-        ids = @nodes.flat_map { |node| InstructionReferences.ids(node.instructions, "asset") + node.asset_ids }
+        ids = @nodes.flat_map { |node| InstructionReferences.ids(node.instructions, "asset") + node.asset_ids + link_asset_ids(node) }
         ids += @base_asset_ids + @run_input_asset_ids.to_a
         @project ? Asset.accessible_from_project(@project).where(id: ids.uniq).index_by(&:id) : {}
       end
+    end
+
+    def link_asset_ids(node)
+      Actions::FileLinks.references(node.arguments).select { |ref| ref.type == "asset" && ref.valid? }.map(&:id)
     end
 
     def rows(type)

@@ -108,7 +108,7 @@ module Actions
 
     def apply(status)
       case status.state
-      when "failed" then @job.fail!(status.error.to_s.truncate(ERROR_LIMIT).presence || "The provider reported that the job failed")
+      when "failed" then @job.fail!(AssetLink.redact(status.error.to_s).truncate(ERROR_LIMIT).presence || "The provider reported that the job failed")
       when "done" then done(status)
       else running(status)
       end
@@ -125,7 +125,7 @@ module Actions
     # The provider's own figure is only recorded: Budgets::Ledger keeps counting the estimate.
     def done(status)
       record_reported_cost(status.reported_cost_cents)
-      return @job.complete!(result: status.result) unless status.file
+      return @job.complete!(result: AssetLink.redact(status.result)) unless status.file
 
       claimed = open_rows.where(provider_done_at: nil).update_all(provider_done_at: @now, fetch_enqueued_at: @now, last_polled_at: @now)
       FetchResultJob.perform_later(@job.id) if claimed == 1

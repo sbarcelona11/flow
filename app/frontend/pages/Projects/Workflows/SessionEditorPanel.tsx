@@ -24,6 +24,7 @@ import { type ToolGroup } from 'shared/lib/toolPicker';
 import { AGENT_SELECT_OPTIONS } from 'shared/ui/agentRuntimes';
 import { InfoHint } from 'shared/ui/InfoHint';
 
+import { fileSources } from './actionArguments';
 import { ActionStepFields, type StepUpgradeContext } from './ActionStepFields';
 import { BudgetCapField } from './BudgetCapField';
 import { CONTROL_STEP_MAX_SECONDS, isControlKind, runsSession, type StepKind } from './builderDraft';
@@ -883,6 +884,7 @@ export function SessionEditorPanel({
             hasApproval={hasApproval}
             onFieldChange={onFieldChange}
             onAddApproval={onAddApprovalBefore}
+            fileSources={fileSources(allSteps, step, assets)}
             stepUpgrade={stepUpgrade}
           />
           {budgetField}

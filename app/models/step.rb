@@ -280,7 +280,15 @@ class Step < ApplicationRecord
       errors.add(:kind_config, "arguments must be at most #{ACTION_ARGUMENTS_MAX_BYTES / 1024} KB")
     elsif Actions::OutputInputs.references(arguments).size > ACTION_OUTPUT_REFERENCES_MAX
       errors.add(:kind_config, "arguments can read at most #{ACTION_OUTPUT_REFERENCES_MAX} step outputs")
+    else
+      validate_action_file_links(config["target"], arguments)
     end
+  end
+
+  def validate_action_file_links(target, arguments)
+    messages = Actions::FileLinks.errors(arguments)
+    messages << "a Wrapper action can't take a file link" if target == "wrapper" && Actions::FileLinks.references(arguments).any?
+    messages.each { |message| errors.add(:kind_config, message) }
   end
 
   def validate_action_block_reference(block)

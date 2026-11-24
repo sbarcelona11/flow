@@ -13,12 +13,13 @@ module Actions
     QUEUED_SUBMIT_DEADLINE_SECONDS = 20
     CANCELLED_UNSENT = "cancelled before it was sent"
     WRAPPER_OUTPUTS = "A Wrapper action can't read step outputs: its parameters become part of a shell command."
+    WRAPPER_LINKS = "A Wrapper action can't take a file link: its parameters become part of a shell command."
 
     # Not a StandardError, so the transport's own rescues cannot swallow the deadline.
     class SubmitDeadline < Exception; end # rubocop:disable Lint/InheritException
 
     Refusal = Data.define(:category, :message)
-    Attempt = Data.define(:transport, :connection, :operation, :arguments, :action_call, :tool_result, :estimate, :job)
+    Attempt = Data.define(:transport, :connection, :operation, :arguments, :action_call, :tool_result, :estimate, :job, :links)
 
     def self.start(step_run:, kind_config:, depends_on_step_ids:)
       new(step_run, kind_config).start(depends_on_step_ids)
@@ -119,6 +120,8 @@ module Actions
 
     def wrapper_outputs? = output_references.any? && @config["target"] == "wrapper"
 
+    def wrapper_links? = @config["target"] == "wrapper" && FileLinks.references(@config["arguments"]).any?
+
     def reads_outputs? = output_references.any? && @config["target"] != "wrapper"
 
     # Storage is read before the row lock is taken, and only for a step run that is still to be attempted: a second
@@ -151,6 +154,7 @@ module Actions
       return already_attempted if @step_run.action_attempted_at && effect != "read"
       return NEEDS_OUTPUTS if outputs.nil? && reads_outputs?
       return outcome.fail!(@step_run, :action_invalid_arguments, WRAPPER_OUTPUTS) if wrapper_outputs?
+      return outcome.fail!(@step_run, :action_invalid_arguments, WRAPPER_LINKS) if wrapper_links?
 
       checked = check(depends_on, outputs)
       return refuse(checked) if checked.is_a?(Refusal)
@@ -254,7 +258,7 @@ module Actions
 
       Attempt.new(transport: transport, connection: connection, operation: operation, arguments: arguments,
                   action_call: nil, tool_result: job.nil? && transport.async_for?(connection) ? new_tool_result(connection) : nil,
-                  estimate: estimate, job: job)
+                  estimate: estimate, job: job, links: @pending_links)
     rescue NotImplementedError, ActiveRecord::AssociationTypeMismatch => e
       Refusal.new(:action_failed, "#{e.class.name} while preparing #{preparing_label(resolved)}")
     end
@@ -317,8 +321,8 @@ module Actions
     def resolved_arguments(transport, operation, outputs)
       return invalid_arguments(too_many_outputs) if output_references.size > Step::ACTION_OUTPUT_REFERENCES_MAX
 
-      arguments = Arguments.resolve(@config["arguments"] || {}, shared_context: workflow_run.shared_context,
-                                                                  outputs: outputs.to_h)
+      prepared, @pending_links = FileLinks.prepare(@config["arguments"] || {}, workflow_run: workflow_run, project: project)
+      arguments = Arguments.resolve(prepared, shared_context: workflow_run.shared_context, outputs: outputs.to_h)
       blocker = transport.action_blocker(operation.input_schema, arguments)
       return invalid_arguments(blocker) if blocker
 
@@ -337,6 +341,7 @@ module Actions
     def unavailable_message(error)
       ref = error.ref
       return "An output the arguments name can't be read: #{error.reason}." unless ref.valid?
+      return "The file #{ref.text} can't be linked: #{error.reason}." if ref.type == "asset"
 
       step_name = workflow_run.workflow.steps.where(id: ref.id.to_s[/\A\d+\z/]).pick(:name) || "a step"
       "The output #{ref.name} of #{step_name} isn't available: #{error.reason}."
@@ -365,12 +370,25 @@ module Actions
                               idempotency_key: attempt.job && "aixle-step-run-#{@step_run.id}")
     end
 
+    # The links are minted here, after the attempt is marked and the checks passed, so a refused or queued step never
+    # creates one and nothing stored ever holds a URL. A definite refusal by the provider revokes them; an unknown
+    # outcome keeps them, because the request may have arrived and the provider may still fetch the file.
     def make_call(attempt)
-      return transport_call(attempt) unless @submit_deadline
-
-      Timeout.timeout(@submit_deadline, SubmitDeadline) { transport_call(attempt) }
+      sent = mint_links(attempt)
+      result = @submit_deadline ? Timeout.timeout(@submit_deadline, SubmitDeadline) { transport_call(sent) } : transport_call(sent)
+      FileLinks.revoke(@step_run) if attempt.links.any? && !result.ok? && !result.unknown?
+      result
+    rescue FileLinks::MintFailed => e
+      Connectors::Result.new(error: e.message)
     rescue SubmitDeadline
       Connectors::Result.new(unknown: true, error: "#{label(attempt)} did not answer within #{@submit_deadline} seconds")
+    end
+
+    def mint_links(attempt)
+      return attempt if attempt.links.blank?
+
+      FileLinks.revoke(@step_run)
+      attempt.with(arguments: FileLinks.mint!(attempt.arguments, attempt.links, step_run: @step_run))
     end
 
     def transport_call(attempt)
@@ -442,9 +460,7 @@ module Actions
     # fields plus a redactor cannot leak a secret into the output file or ActionCall#error. Idempotent for transports
     # that already redact.
     def scrubbed(result)
-      redact = result.redactor
-      return result unless redact
-
+      redact = ->(text) { AssetLink.redact(result.redactor ? result.redactor.call(text) : text) }
       result.dup.tap do |copy|
         copy.error = redact.call(result.error.to_s) unless result.error.nil?
         copy.text = redact.call(result.text.to_s) unless result.text.nil?

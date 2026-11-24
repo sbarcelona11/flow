@@ -34,16 +34,20 @@ module Actions
 
     def key(ref) = [ ref.id, ref.name ]
 
-    def read(workflow_run, ref)
-      return unavailable("the step isn't saved yet") unless ref.id.match?(InstructionReferences::ID)
+    # [asset, nil], or [nil, why not]: the file a completed step of this run wrote under the reference's name.
+    def find_asset(workflow_run, ref)
+      return [ nil, "the step isn't saved yet" ] unless ref.id.to_s.match?(InstructionReferences::ID)
 
       step_run = workflow_run.step_runs.where(step_id: ref.id.to_i, state: "completed").order(:id).last
-      return unavailable("the step hasn't completed in this run") unless step_run
+      return [ nil, "the step hasn't completed in this run" ] unless step_run
 
       asset = workflow_run.workflow_run_assets.where(produced_by_step_run_id: step_run.id, name: ref.name).order(:id).last
-      return unavailable("the step wrote no file with that name") unless asset
+      asset ? [ asset, nil ] : [ nil, "the step wrote no file with that name" ]
+    end
 
-      text_of(asset)
+    def read(workflow_run, ref)
+      asset, reason = find_asset(workflow_run, ref)
+      asset ? text_of(asset) : unavailable(reason)
     end
 
     def text_of(asset)
@@ -66,7 +70,7 @@ module Actions
     def each_string(value, &block)
       case value
       when String then yield value
-      when Hash then value.each_value { |item| each_string(item, &block) }
+      when Hash then value.each_value { |item| each_string(item, &block) } unless FileLinks.link?(value)
       when Array then value.each { |item| each_string(item, &block) }
       end
     end
