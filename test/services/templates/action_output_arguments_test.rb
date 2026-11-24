@@ -93,4 +93,33 @@ class Templates::ActionOutputArgumentsTest < ActiveSupport::TestCase
 
     assert_match(/block/, error.message)
   end
+
+  test "an output link travels in a package and resolves to the installed step's output" do
+    install(definition(arguments: { "media_url" => { "$link" => "{{output:collect:summary.md}}", "ttl_seconds" => 3600 } }))
+
+    collect, post = @project.workflows.sole.steps.not_deleted.order(:position).to_a
+    assert_equal({ "$link" => "{{output:#{collect.id}:summary.md}}", "ttl_seconds" => 3600 }, post.kind_config.dig("arguments", "media_url"))
+  end
+
+  test "a package that carries a link to a project file is refused by the validator and the installer, creating nothing" do
+    asset_link = definition(arguments: { "media_url" => { "$link" => "{{asset:123}}" } })
+
+    error = assert_raises(Templates::Validator::InvalidPackage) { Templates::Validator.validate!(Templates::Package.new(definition: asset_link)) }
+    assert_match(/can't be shipped in a package/, error.message)
+
+    assert_no_difference([ "Workflow.count", "Step.count" ]) do
+      assert_raises(StandardError) { install(asset_link) }
+    end
+  end
+
+  test "an export refuses a workflow whose action links a project file" do
+    install(definition)
+    post = @project.workflows.sole.steps.not_deleted.find_by(kind: "action")
+    asset = create(:asset, scope: @project, created_by: @user)
+    post.update_columns(kind_config: post.kind_config.merge("arguments" => { "u" => { "$link" => "{{asset:#{asset.id}}}" } }))
+
+    error = assert_raises(Templates::Exporter::ExportError) { export(@project) }
+
+    assert_match(/link a step's output instead/, error.errors.join)
+  end
 end

@@ -52,7 +52,7 @@ module Actions
     # Returns the stored asset, or nil when the job was closed or failed instead.
     def store(job, result)
       unless result.ok?
-        message = result.error.to_s.truncate(ERROR_LIMIT).presence || "#{label(job)} finished, but its result could not be fetched"
+        message = AssetLink.redact(result.error.to_s).truncate(ERROR_LIMIT).presence || "#{label(job)} finished, but its result could not be fetched"
         return job.fail!(message, unknown: result.unknown?) && nil
       end
       return job.fail!("#{label(job)} finished, but returned no file") && nil unless result.file

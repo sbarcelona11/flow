@@ -216,6 +216,7 @@ module Templates
 
     # `{{output:<step id>:<name>}}` in the arguments becomes the step's package key.
     def export_arguments(arguments, step_keys, where)
+      Actions::FileLinks.package_errors(arguments).each { |message| unresolved("#{where}: #{message}") }
       Actions::OutputInputs.map_strings(arguments) do |text|
         InstructionReferences.rewrite(text) do |ref|
           next nil unless ref.type == "output" && ref.valid?

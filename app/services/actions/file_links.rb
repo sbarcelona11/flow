@@ -13,25 +13,39 @@ module Actions
     Pending = Data.define(:placeholder, :target, :ttl, :purpose)
 
     class MintFailed < StandardError; end
+    class Invalid < StandardError; end
 
     module_function
 
     def link?(value) = value.is_a?(Hash) && value.key?(KEY)
 
+    # What a package may carry: only a step's output. A project file's id means nothing in another project, and would let
+    # a package mint a public link to a file of whoever installs it.
+    def package_errors(arguments)
+      links(arguments).filter_map do |link|
+        ref = whole_token(link[KEY])
+        next if ref && ref.type == "output"
+
+        "a link to a project file can't be shipped in a package: link a step's output instead"
+      end.uniq
+    end
+
     def errors(arguments)
-      links = each_link(arguments).to_a
-      too_many = links.size > MAX_LINKS ? [ "arguments can hold at most #{MAX_LINKS} file links" ] : []
-      too_many + links.flat_map { |link| link_errors(link) }.uniq
+      found = links(arguments).to_a
+      too_many = found.size > MAX_LINKS ? [ "arguments can hold at most #{MAX_LINKS} file links" ] : []
+      too_many + found.flat_map { |link| link_errors(link) }.uniq
     end
 
     def references(arguments)
-      each_link(arguments).flat_map { |link| InstructionReferences.scan(link[KEY]) if link[KEY].is_a?(String) }.compact
+      links(arguments).flat_map { |link| InstructionReferences.scan(link[KEY]) if link[KEY].is_a?(String) }.compact
     end
 
     # Resolves what each link points at without minting anything, so a step that is refused or queued creates no token.
     def prepare(arguments, workflow_run:, project:)
       pending = []
       prepared = replace_links(arguments) do |link|
+        raise Invalid, link_errors(link).first if link_errors(link).any?
+
         entry = Pending.new(placeholder: placeholder(pending.size + 1), target: target_of(link[KEY], workflow_run, project),
                             ttl: link["ttl_seconds"], purpose: link["purpose"])
         pending << entry
@@ -45,19 +59,26 @@ module Actions
 
       urls = pending.to_h { |entry| [ entry.placeholder, mint_url(entry, step_run) ] }
       OutputInputs.map_strings(arguments) { |text| urls.fetch(text, text) }
-    rescue ActiveRecord::ActiveRecordError => e
+    rescue StandardError => e
       revoke(step_run)
       raise MintFailed, "A file link could not be created (#{e.class.name.demodulize})."
     end
 
+    # For checks that must not see a URL: every link stands in as a text value.
+    def with_placeholders(arguments) = replace_links(arguments) { |_link| placeholder(0) }
+
+    def used_by?(workflow)
+      Step.where(workflow_id: workflow.id, kind: "action").not_deleted.any? { |step| links(step.kind_config["arguments"]).any? }
+    end
+
     def revoke(step_run) = AssetLink.revoke_all!(AssetLink.where(step_run: step_run))
 
-    def each_link(value, &block)
-      return enum_for(:each_link, value) unless block
+    def links(value, &block)
+      return enum_for(:links, value) unless block
 
       case value
-      when Hash then link?(value) ? yield(value) : value.each_value { |item| each_link(item, &block) }
-      when Array then value.each { |item| each_link(item, &block) }
+      when Hash then link?(value) ? yield(value) : value.each_value { |item| links(item, &block) }
+      when Array then value.each { |item| links(item, &block) }
       end
     end
 
@@ -95,7 +116,11 @@ module Actions
       return unless value.is_a?(String)
 
       refs = InstructionReferences.scan(value)
-      refs.one? && refs.first.text == value && refs.first.valid? && TOKEN_TYPES.include?(refs.first.type) && refs.first
+      ref = refs.first
+      return unless refs.one? && ref.text == value && TOKEN_TYPES.include?(ref.type)
+
+      # A package's output token names a step by package key, which only the installer turns into an id.
+      ref if ref.valid? || ref.type == "output"
     end
 
     def placeholder(number) = "https://#{Settings.domain}/l/pending-#{number}"
@@ -128,7 +153,7 @@ module Actions
       url
     end
 
-    private_class_method :each_link, :replace_links, :link_errors, :option_errors, :whole_token, :placeholder, :default_purpose,
+    private_class_method :replace_links, :link_errors, :option_errors, :whole_token, :placeholder, :default_purpose,
                          :target_of, :asset_target, :output_target, :mint_url
   end
 end

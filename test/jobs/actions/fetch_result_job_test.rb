@@ -72,6 +72,16 @@ module Actions
       assert_equal 0, @run.workflow_run_assets.count
     end
 
+    test "a download failure that quotes a link URL keeps the URL out of the job row" do
+      url = "https://flow.example.com/l/#{SecureRandom.urlsafe_base64(32)}"
+      stub_request(:get, FILE_URL).to_return(status: 404, body: "no such file for #{url}")
+
+      FetchResultJob.perform_now(@job.id)
+
+      assert_equal "failed", @job.reload.state
+      assert_not_includes @job.error, url.split("/l/").last
+    end
+
     test "an unexpected error while storing fails the job with a clear message instead of looping" do
       @job.update!(kind_config: @config.merge("output_name" => "../escape.png"))
       stub_request(:get, FILE_URL).to_return(body: PNG_BYTES, headers: { "Content-Type" => "image/png" })

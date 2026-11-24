@@ -175,7 +175,7 @@ module Rest
     end
 
     def answered(status, body)
-      excerpt = @redactor.redact_text(body.to_s).strip[0, ERROR_EXCERPT]
+      excerpt = AssetLink.redact(@redactor.redact_text(body.to_s)).strip[0, ERROR_EXCERPT]
       [ "#{@connector.name} answered #{status} to #{described}", excerpt.presence ].compact.join(": ")
     end
 

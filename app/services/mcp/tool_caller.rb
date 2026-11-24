@@ -87,7 +87,7 @@ module MCP
     end
 
     def unexpected(error, unknown:)
-      Rails.logger.warn("[ToolCaller] server=#{@server.id} tool=#{@tool}: #{error.class}: #{redact(error.message)}")
+      Rails.logger.warn("[ToolCaller] server=#{@server.id} tool=#{@tool}: #{error.class}: #{AssetLink.redact(redact(error.message))}")
       failure("#{error.class} while calling #{@server.name}", unknown: unknown)
     end
 

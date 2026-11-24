@@ -39,6 +39,7 @@ module Packages
         errors << "#{label}: api_connector and package belong to a REST operation target"
       end
       errors.concat(block_ref_errors(config["block"], label)) if config["block"]
+      errors.concat(Actions::FileLinks.package_errors(config["arguments"]).map { |message| "#{label}: #{message}" })
       errors
     end
 

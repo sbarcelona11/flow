@@ -535,6 +535,9 @@ module Templates
     def install_action_config(config)
       config = config.to_h
       check_installed_block!(config["block"]) if config["block"]
+      if (message = Actions::FileLinks.package_errors(config["arguments"]).first)
+        raise Planner::NotInstallable, "This package can't be installed: #{message}"
+      end
       case config["target"]
       when "mcp_tool" then config.except("mcp_server").merge("mcp_server_id" => reviewed_server_id(config["mcp_server"]))
       when "wrapper" then config.merge("tool_id" => @ids["tools"].fetch(config["tool"])).except("tool")

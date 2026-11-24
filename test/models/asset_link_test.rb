@@ -262,4 +262,25 @@ class AssetLinkTest < ActiveSupport::TestCase
     assert_equal "see https://example.com/share/abc", AssetLink.redact("see https://example.com/share/abc")
     assert_nil AssetLink.redact(nil)
   end
+
+  test "redact also catches the URL-encoded, JSON-escaped and truncated forms" do
+    _, url = mint
+    token = url.split("/l/").last
+    encoded = CGI.escape(url)
+    escaped = url.gsub("/", "\\/")
+
+    [ "media_url=#{encoded}&x=1", "media_url=#{encoded.downcase}", "{\"u\":\"#{escaped}\"}", "see #{url[0..-12]}", "/l/#{token}" ].each do |text|
+      redacted = AssetLink.redact(text)
+
+      assert_not_includes redacted, token[0, 20], text
+      assert_includes redacted, AssetLink::REDACTED
+    end
+    assert_equal "see https://example.com/l/short", AssetLink.redact("see https://example.com/l/short")
+  end
+
+  test "redact reaches the keys of a hash too" do
+    _, url = mint
+
+    assert_equal({ AssetLink::REDACTED => 1 }, AssetLink.redact(url => 1))
+  end
 end

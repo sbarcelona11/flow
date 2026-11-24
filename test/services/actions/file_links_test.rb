@@ -72,6 +72,12 @@ module Actions
       assert_equal [ WorkflowRunAsset, Asset ], pending.map { |entry| entry.target.class }
     end
 
+    test "prepare refuses a link whose shape is invalid, so a malformed lifetime never reaches the mint" do
+      assert_raises(FileLinks::Invalid) do
+        FileLinks.prepare({ "a" => link("{{asset:1}}", ttl_seconds: "soon") }, workflow_run: @run, project: @project)
+      end
+    end
+
     test "prepare refuses an output the run never wrote and an asset outside the project" do
       error = assert_raises(Arguments::Unavailable) do
         FileLinks.prepare({ "a" => link("{{output:#{@producer.id}:image.png}}") }, workflow_run: @run, project: @project)
@@ -101,9 +107,9 @@ module Actions
     test "mint clamps a lifetime again" do
       produce
       step_run = create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow))
-      _, pending = FileLinks.prepare({ "a" => link("{{output:#{@producer.id}:image.png}}", ttl_seconds: 5) }, workflow_run: @run, project: @project)
+      _, pending = FileLinks.prepare({ "a" => link("{{output:#{@producer.id}:image.png}}") }, workflow_run: @run, project: @project)
 
-      FileLinks.mint!({ pending.first.placeholder => 1 }, pending, step_run: step_run)
+      FileLinks.mint!({ "a" => "x" }, [ pending.first.with(ttl: 5) ], step_run: step_run)
 
       assert_equal AssetLink::MIN_TTL.to_i, (AssetLink.sole.expires_at - AssetLink.sole.created_at).round
     end

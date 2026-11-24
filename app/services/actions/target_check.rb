@@ -47,6 +47,8 @@ module Actions
       arguments = @config["arguments"]
       return nil unless arguments.is_a?(Hash) && schema.is_a?(Hash)
 
+      arguments = FileLinks.with_placeholders(arguments)
+
       unknown = unknown_keys(arguments, schema)
       return "#{unknown.first} is not one of its arguments" if unknown.any?
       return nil if placeholder?(arguments)
@@ -70,7 +72,7 @@ module Actions
     def placeholder?(value)
       case value
       when String then value.match?(PLACEHOLDER)
-      when Hash then FileLinks.link?(value) || value.values.any? { |item| placeholder?(item) }
+      when Hash then value.values.any? { |item| placeholder?(item) }
       when Array then value.any? { |item| placeholder?(item) }
       else false
       end

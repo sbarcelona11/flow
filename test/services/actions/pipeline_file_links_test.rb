@@ -119,6 +119,50 @@ module Actions
       assert_not_nil AssetLink.sole.revoked_at
     end
 
+    def token_of(url) = url.split("/l/").last
+
+    def assert_error_hides_token(step_run, url)
+      assert_equal "action_failed", step_run.reload.error_category
+      assert_not_includes stored_everywhere, token_of(url)
+      assert_not_includes step_run.error_message, token_of(url)
+    end
+
+    test "a provider error that echoes the URL-encoded query, a JSON-escaped URL or a cut-off URL is redacted" do
+      @operation.update!(http_method: "GET", path: "/social/posts", effect: "read")
+      read = { "query" => { "media_url" => link } }
+      bodies = {
+        "encoded" => ->(req) { "bad request: #{req.uri.query}" },
+        "escaped" => ->(req) { %({"error":"#{Addressable::URI.unencode(req.uri.query.to_s[/media_url=([^&]+)/, 1]).gsub('/') { '\\/' }}"}) },
+        "truncated" => ->(req) { ("x" * 470) + Addressable::URI.unencode(req.uri.query.to_s[/media_url=([^&]+)/, 1]) }
+      }
+      bodies.each do |name, body|
+        stub_request(:get, POSTS).with(query: hash_including({})).to_return { |req| { status: 400, body: body.call(req) } }
+        run = new_run
+        Pipeline.start(step_run: run, kind_config: config(read, effect: "read"), depends_on_step_ids: [])
+        url = WebMock::RequestRegistry.instance.requested_signatures.hash.keys.last.uri.query[/media_url=([^&]+)/, 1]
+
+        assert_equal "action_failed", run.reload.error_category, name
+        assert_not_includes stored_everywhere, token_of(CGI.unescape(url)), name
+      end
+    end
+
+    test "the exact token the pipeline minted is scrubbed even where the provider echoes it bare" do
+      stub_request(:post, POSTS).to_return { |req| { status: 400, body: "bad id #{JSON.parse(req.body)['media_url'].split('/l/').last}" } }
+
+      start
+
+      assert_equal "action_failed", @step_run.reload.error_category
+      assert_not_includes stored_everywhere, token_of(sent_urls.first)
+    end
+
+    test "a malformed lifetime fails the step as failed, not unknown, and sends nothing" do
+      stub_request(:post, POSTS)
+
+      Pipeline.start(step_run: @step_run, kind_config: config({ "body" => { "u" => link(ttl_seconds: "soon") } }), depends_on_step_ids: [])
+
+      assert_refused(@step_run)
+    end
+
     test "a refused step never mints: an output the run never wrote" do
       stub_request(:post, POSTS)
       run = new_run

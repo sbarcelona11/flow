@@ -15,9 +15,17 @@ class AssetLink < ApplicationRecord
   MIN_TTL = 60.seconds
   MAX_TTL = 7.days
   PURPOSE_MAX = 100
+  TOKEN_LENGTH = 43
   TOKEN_FORMAT = /\A[A-Za-z0-9_-]{43}\z/
   URL_PATTERN = %r{https?://[^/\s"'<>]+/l/[A-Za-z0-9_-]{43}}
   REDACTED = "[redacted link]"
+  # What a provider can echo of a link: URL-encoded in a query string (%2F), JSON-escaped by PHP (\/), or cut short by
+  # a truncated excerpt (at least 20 characters of the token are enough to be a secret worth hiding).
+  SEPARATOR = '(?:\\\\?/|%2F)'
+  TOLERANT_PATTERN = Regexp.new(
+    "(?:https?(?::|%3A)#{SEPARATOR}#{SEPARATOR}(?:[A-Za-z0-9._-]|:|%3A)+)?#{SEPARATOR}l#{SEPARATOR}[A-Za-z0-9_-]{20,43}",
+    Regexp::IGNORECASE
+  )
 
   belongs_to :company
   belongs_to :project
@@ -80,8 +88,8 @@ class AssetLink < ApplicationRecord
     # record that people or logs can read.
     def redact(value)
       case value
-      when String then value.gsub(URL_PATTERN, REDACTED)
-      when Hash then value.transform_values { |v| redact(v) }
+      when String then value.gsub(TOLERANT_PATTERN, REDACTED)
+      when Hash then value.to_h { |key, v| [ redact(key), redact(v) ] }
       when Array then value.map { |v| redact(v) }
       else value
       end

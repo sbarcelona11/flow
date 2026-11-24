@@ -37,6 +37,20 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     assert_equal "web", WorkflowRun.sole.source
   end
 
+  test "an impersonated session cannot start a workflow whose actions create public file links" do
+    create(:step, workflow: @workflow, position: 1).update_columns(
+      kind: "action", kind_config: { "target" => "rest_operation", "api_operation_id" => 1, "effect" => "read",
+                                     "arguments" => { "u" => { "$link" => "{{asset:1}}" } } }
+    )
+    UserSession.where(user: @user).update_all(impersonator_id: create(:user, :admin, company: @company).id)
+
+    assert_no_difference("WorkflowRun.count") do
+      post company_project_workflow_runs_path(@project), params: { workflow_run: { workflow_id: @workflow.id, mode: "non_interactive" } }
+    end
+
+    assert_match(/own session, not an impersonated one/, flash[:alert])
+  end
+
   test "cancel redirects" do
     run = create(:workflow_run, :running, workflow: @workflow, project: @project, user: @user)
     WorkflowService.stubs(:cancel)

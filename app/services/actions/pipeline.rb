@@ -332,6 +332,8 @@ module Actions
       invalid_arguments("The run's context has no value for #{e.key}.")
     rescue Arguments::Unavailable => e
       invalid_arguments(unavailable_message(e))
+    rescue FileLinks::Invalid => e
+      invalid_arguments("A file link is invalid: #{e.message}.")
     end
 
     def too_many_outputs
@@ -387,8 +389,12 @@ module Actions
     def mint_links(attempt)
       return attempt if attempt.links.blank?
 
+      # A read action may be started again, and then sends again: the earlier call's links are revoked first. Two starts of
+      # the same read step run that overlap can revoke the link of one in flight; accepted for read actions.
       FileLinks.revoke(@step_run)
-      attempt.with(arguments: FileLinks.mint!(attempt.arguments, attempt.links, step_run: @step_run))
+      minted = FileLinks.mint!(attempt.arguments, attempt.links, step_run: @step_run)
+      @minted_tokens = JSON.generate(minted).scan(AssetLink::TOLERANT_PATTERN).map { |url| url[-AssetLink::TOKEN_LENGTH..] }
+      attempt.with(arguments: minted)
     end
 
     def transport_call(attempt)
@@ -460,7 +466,10 @@ module Actions
     # fields plus a redactor cannot leak a secret into the output file or ActionCall#error. Idempotent for transports
     # that already redact.
     def scrubbed(result)
-      redact = ->(text) { AssetLink.redact(result.redactor ? result.redactor.call(text) : text) }
+      redact = lambda do |text|
+        text = AssetLink.redact(result.redactor ? result.redactor.call(text) : text)
+        Array(@minted_tokens).reduce(text) { |scrubbed, token| scrubbed.gsub(token, AssetLink::REDACTED) }
+      end
       result.dup.tap do |copy|
         copy.error = redact.call(result.error.to_s) unless result.error.nil?
         copy.text = redact.call(result.text.to_s) unless result.text.nil?
