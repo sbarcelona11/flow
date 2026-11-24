@@ -284,6 +284,18 @@ class Connectors::Transports::RestTest < ActiveSupport::TestCase
     assert_not_includes result.error, "sig=1"
   end
 
+  test "finish when the host sends a malformed response is a known failure" do
+    async_operation(FILE_ASYNC)
+    stub_status(status: "succeeded", output: { url: "https://files.acme-cdn.com/a.png" })
+    stub_request(:get, "https://files.acme-cdn.com/a.png").to_raise(Net::HTTPBadResponse)
+
+    result = @transport.finish(port_handle("job-1"))
+
+    assert_not_predicate result, :ok?
+    assert_not_predicate result, :unknown?
+    assert_match(/file could not be fetched/, result.error)
+  end
+
   test "finish without a result URL is a known failure" do
     async_operation(FILE_ASYNC)
     stub_status(status: "succeeded", output: {})

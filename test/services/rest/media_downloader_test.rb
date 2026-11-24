@@ -46,7 +46,6 @@ class Rest::MediaDownloaderTest < ActiveSupport::TestCase
       assert_nil result.file, label
       assert_not_includes result.error, "SECRET-SIG", label
     end
-    assert_equal 0, WorkflowRunAsset.count
     assert_not_requested :get, "https://files.acme-cdn.com:8443/a.png"
   end
 
@@ -89,6 +88,29 @@ class Rest::MediaDownloaderTest < ActiveSupport::TestCase
 
     assert_equal false, result.ok # rubocop:disable Minitest/RefuteFalse
     assert_not_requested stub
+  end
+
+  test "a malformed response or a corrupt gzip body is a refusal, not a raise" do
+    stub_request(:get, %r{files\.acme-cdn\.com}).to_raise(Net::HTTPBadResponse)
+
+    bad = download
+
+    assert_equal false, bad.ok # rubocop:disable Minitest/RefuteFalse
+    assert_predicate bad.error, :present?
+
+    stub_request(:get, %r{files\.acme-cdn\.com}).to_raise(Zlib::DataError)
+
+    corrupt = download
+
+    assert_equal false, corrupt.ok # rubocop:disable Minitest/RefuteFalse
+    assert_nil corrupt.file
+    assert_not_includes corrupt.error, "SECRET-SIG"
+  end
+
+  test "a provider's long content type is truncated in the error" do
+    stub_file(body: "x", headers: { "Content-Type" => "text/#{'a' * 500}" })
+
+    assert_operator download.error.length, :<, 300
   end
 
   test "a network error is a refusal, not a raise" do

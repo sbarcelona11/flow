@@ -93,6 +93,8 @@ class Packages::AsyncRulesTest < ActiveSupport::TestCase
   test "readers give the declared value or the default, with hosts downcased" do
     assert_equal 100.megabytes, Rules.media_max_bytes(VALID)
     assert_equal 5.megabytes, Rules.media_max_bytes(VALID.deep_merge("result" => { "max_bytes" => 5.megabytes }))
+    [ nil, "abc", -1, 0 ].each { |bad| assert_equal 100.megabytes, Rules.media_max_bytes(VALID.deep_merge("result" => { "max_bytes" => bad })), bad.inspect }
+    assert_equal 500.megabytes, Rules.media_max_bytes(VALID.deep_merge("result" => { "max_bytes" => 10**15 }))
     assert_equal 900, Rules.deadline_seconds(VALID)
     assert_equal [ "files.acme-cdn.com" ], Rules.result_hosts(VALID.merge("result_hosts" => [ "Files.Acme-CDN.com" ]))
     assert_empty Rules.result_hosts(nil)

@@ -48,7 +48,8 @@ module Rest
 
     def network_error?(error)
       error.is_a?(SystemCallError) || error.is_a?(SocketError) || error.is_a?(IOError) ||
-        error.is_a?(Net::OpenTimeout) || error.is_a?(Net::ReadTimeout) || error.is_a?(OpenSSL::SSL::SSLError)
+        error.is_a?(Net::OpenTimeout) || error.is_a?(Net::ReadTimeout) || error.is_a?(OpenSSL::SSL::SSLError) ||
+        error.is_a?(Net::ProtocolError) || error.is_a?(Net::HTTPBadResponse) || error.is_a?(Zlib::Error)
     end
 
     def describe(error, uri)
@@ -87,13 +88,6 @@ module Rest
       Array(Packages::AsyncRules.section(@config, "result")["content_types"]).map { |type| type.to_s.downcase }
     end
 
-    # A row that bypassed validation can hold anything here; the platform default and ceiling apply, and nothing raises.
-    def max_bytes
-      declared = Integer(Packages::AsyncRules.section(@config, "result")["max_bytes"], exception: false)
-      declared = Packages::AsyncRules::DEFAULT_MEDIA_BYTES unless declared&.positive?
-      [ declared, Packages::AsyncRules::MAX_MEDIA_BYTES ].min
-    end
-
     def fetch(uri, file)
       http = SafeHttp.http_for(uri, open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT)
       http.verify_mode = OpenSSL::SSL::VERIFY_PEER
@@ -113,14 +107,14 @@ module Rest
     end
 
     def accepted_type(header, uri)
-      type = header.to_s.split(";").first.to_s.strip.downcase
+      type = header.to_s.split(";").first.to_s.strip.downcase.first(100)
       return type if declared_types.include?(type)
 
       raise Refused, "#{shown(uri)} sent #{type.presence || 'no content type'}, not #{declared_types.to_sentence(two_words_connector: ' or ', last_word_connector: ' or ')}"
     end
 
     def stream(response, file, uri)
-      limit = max_bytes
+      limit = Packages::AsyncRules.media_max_bytes(@config)
       length = Integer(response["Content-Length"], exception: false)
       raise Refused, "#{shown(uri)} is larger than #{limit} bytes" if length && length > limit
 

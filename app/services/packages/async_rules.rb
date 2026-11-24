@@ -40,8 +40,11 @@ module Packages
       errors
     end
 
+    # A row that bypassed validation can hold anything: fall back to the default and never exceed the platform ceiling.
     def media_max_bytes(async)
-      Integer(section(async, "result")["max_bytes"] || DEFAULT_MEDIA_BYTES)
+      declared = Integer(section(async, "result")["max_bytes"], exception: false)
+      declared = DEFAULT_MEDIA_BYTES unless declared&.positive?
+      [ declared, MAX_MEDIA_BYTES ].min
     end
 
     def deadline_seconds(async) = Integer(async.to_h.stringify_keys["deadline_seconds"], exception: false)
