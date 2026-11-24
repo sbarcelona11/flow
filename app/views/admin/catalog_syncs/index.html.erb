@@ -84,6 +84,12 @@ than duplicating a few hundred rate-limited requests.
   </table>
 
   <p>
+    <%= link_to "Partner sources", admin_catalog_sources_path %>: <%= @sources_count %>,
+    <%= link_to "held versions", admin_held_versions_path %>: <%= @held_count %>.
+    The template sync mirrors every active partner source, so it cannot be run for one alone.
+  </p>
+
+  <p>
     A sweep runs in the background and takes minutes. Skills descriptions are read from
     GitHub raw where possible; the registry's own download endpoint allows 60 requests
     per hour for the whole deployment, and installs share that budget, so a run

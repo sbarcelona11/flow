@@ -1,0 +1,23 @@
+<%= form_with model: source, url: (source.persisted? ? admin_catalog_source_path(source) : admin_catalog_sources_path), scope: :catalog_source do |f| %>
+  <% if source.errors.any? %>
+    <div id="error_explanation">
+      <ul>
+        <% source.errors.full_messages.each do |message| %><li><%= message %></li><% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="field-unit"><%= f.label :namespace %><%= f.text_field :namespace, disabled: identity_locked? %></div>
+  <div class="field-unit"><%= f.label :repository, "Repository (owner/name)" %><%= f.text_field :repository, disabled: identity_locked? %></div>
+  <div class="field-unit"><%= f.label :branch %><%= f.text_field :branch %></div>
+  <div class="field-unit"><%= f.label :display_name %><%= f.text_field :display_name %></div>
+  <div class="field-unit"><%= f.label :url %><%= f.text_field :url %></div>
+  <div class="field-unit"><%= f.label :owners, "Owners (emails, comma separated)" %><%= f.text_field :owners, value: source.owners.join(", ") %></div>
+  <div class="field-unit"><%= f.label :verified %><%= f.check_box :verified %></div>
+  <div class="field-unit"><%= f.label :review_required, "Hold new versions for review" %><%= f.check_box :review_required %></div>
+  <% if identity_locked? %>
+    <p>Namespace and repository can no longer change: the source has synced or published versions.</p>
+  <% end %>
+
+  <div class="form-actions"><%= f.submit class: "button" %></div>
+<% end %>

@@ -32,6 +32,9 @@ module Admin
       @templates_synced_at = CatalogTemplate.maximum(:synced_at)
       @templates_commit = CatalogTemplate.listed.order(synced_at: :desc).pick(:commit_sha)
 
+      @sources_count = CatalogSource.count
+      @held_count = PackageVersion.held.count
+
       render layout: "administrate/application"
     end
 

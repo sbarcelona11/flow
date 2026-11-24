@@ -1,0 +1,69 @@
+<% content_for(:title) { "Held versions" } %>
+<header class="main-content__header">
+  <h1 class="main-content__page-title">Held versions</h1>
+  <%= link_to "Partner sources", admin_catalog_sources_path, class: "button" %>
+</header>
+
+<section class="main-content__body">
+  <% if @entries.empty? %><p>Nothing is waiting for review.</p><% end %>
+
+  <% @entries.each do |entry| %>
+    <% version = entry.version %>
+    <% permissions = entry.permissions %>
+    <section data-version="<%= version.id %>">
+      <h2><%= version.name %> <code><%= version.ref %></code></h2>
+      <p><%= version.summary %></p>
+
+      <h3>Hosts it would call</h3>
+      <ul class="hosts">
+        <% permissions.hosts.each do |host| %>
+          <li><code><%= host[:host] %></code> (<%= host[:connector] %><%= ", result host" if host[:result_host] %>)</li>
+        <% end %>
+      </ul>
+      <% if permissions.secrets.any? %>
+        <h3>Secrets</h3>
+        <ul class="secrets">
+          <% permissions.secrets.each do |secret| %><li><code><%= secret[:name] %></code> goes to <code><%= secret[:host] %></code></li><% end %>
+        </ul>
+      <% end %>
+      <% permissions.operations_by_effect.each do |effect, operations| %>
+        <h3>Operations: <%= effect %></h3>
+        <ul class="operations">
+          <% operations.each do |operation| %>
+            <li><%= operation[:connector] %>: <code><%= operation[:label] %></code><%= " (#{operation[:cost_cents]} cents)" if operation[:cost_cents] %></li>
+          <% end %>
+        </ul>
+      <% end %>
+      <% if permissions.modules.any? %>
+        <h3>Modules</h3>
+        <ul class="modules">
+          <% permissions.modules.each do |mod| %><li><%= mod[:label] %> <code><%= mod[:ref] %></code></li><% end %>
+        </ul>
+      <% end %>
+
+      <h3>Changes since <%= entry.previous ? entry.previous.ref : "the previous version" %></h3>
+      <% if entry.diff.nil? %>
+        <p>No earlier approved version: everything is new.</p>
+      <% elsif entry.diff.empty? %>
+        <p>No difference in the definition or files.</p>
+      <% else %>
+        <table class="diff">
+          <% entry.diff.each do |row| %>
+            <tr>
+              <td><%= row.change %></td>
+              <td><code><%= row.path %></code></td>
+              <td><%= row.before.to_s.truncate(120) %></td>
+              <td><%= row.after.to_s.truncate(120) %></td>
+            </tr>
+          <% end %>
+        </table>
+      <% end %>
+
+      <%= button_to "Approve", approve_admin_held_version_path(version), method: :post, class: "button" %>
+      <%= form_with url: reject_admin_held_version_path(version), method: :post do |f| %>
+        <%= f.text_field :note, placeholder: "Why it is rejected", required: true %>
+        <%= f.submit "Reject", class: "button" %>
+      <% end %>
+    </section>
+  <% end %>
+</section>

@@ -1,0 +1,49 @@
+<% content_for(:title) { "Partner sources" } %>
+<header class="main-content__header">
+  <h1 class="main-content__page-title">Partner sources</h1>
+  <div>
+    <%= link_to "Held versions", admin_held_versions_path, class: "button" %>
+    <%= link_to "New source", new_admin_catalog_source_path, class: "button" %>
+  </div>
+</header>
+
+<section class="main-content__body">
+  <table>
+    <thead>
+      <tr>
+        <th>Source</th><th>Status</th><th>Last sync</th><th>Last error</th><th>Held</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @sources.each do |source| %>
+        <tr data-source="<%= source.namespace %>">
+          <td>
+            <%= link_to source.namespace, edit_admin_catalog_source_path(source) %>
+            <%= "(verified)" if source.verified %><br>
+            <code><%= source.repository %>@<%= source.branch %></code>
+          </td>
+          <td>
+            <%= source.status %>
+            <% if source.suspended? %><br><%= source.suspension_reason %><% end %>
+          </td>
+          <td><%= source.last_synced_at ? l(source.last_synced_at, format: :short) : "never" %></td>
+          <td><%= source.last_error %></td>
+          <td class="held-count"><%= @held_counts.fetch(source.namespace, 0) %></td>
+          <td>
+            <% if source.suspended? %>
+              <%= button_to "Reactivate", reactivate_admin_catalog_source_path(source), method: :post, class: "button" %>
+            <% else %>
+              <%= form_with url: suspend_admin_catalog_source_path(source), method: :post do |f| %>
+                <%= f.text_field :reason, placeholder: "Reason", required: true %>
+                <%= f.submit "Suspend", class: "button" %>
+              <% end %>
+            <% end %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+  <% if @sources.empty? %><p>No partner sources yet.</p><% end %>
+
+  <%= button_to "Sync now (all active sources)", admin_catalog_syncs_path(catalog: "templates"), method: :post, class: "button" %>
+</section>

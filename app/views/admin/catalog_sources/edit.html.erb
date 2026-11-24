@@ -1,0 +1,3 @@
+<% content_for(:title) { "Edit #{@source.namespace}" } %>
+<header class="main-content__header"><h1 class="main-content__page-title">Edit <%= @source.namespace %></h1></header>
+<section class="main-content__body"><%= render "form", source: @source %></section>
