@@ -34,6 +34,18 @@ class PersonalMCPTemplatesTest < ActionDispatch::IntegrationTest
     assert detail["runs_third_party_images"]
   end
 
+  test "an approved first version of a partner source is searchable and readable" do
+    CatalogSource.create!(namespace: "partner", repository: "partner-corp/flow-pack")
+    version = record_version(api_package("billing", namespace: "partner")).tap { |row| row.update!(review_state: "held") }
+    assert_empty payload(call_tool("search_template_catalog", { query: "billing" }))["results"]
+
+    Templates::VersionReview.approve!(version, by: @user)
+
+    assert_equal [ "partner/billing" ], payload(call_tool("search_template_catalog", { query: "billing" }))["results"].pluck("identifier")
+    detail = payload(call_tool("get_template", { template: "partner/billing" }))
+    assert_equal "partner/billing", detail["identifier"]
+  end
+
   test "a dry run returns the plan and writes nothing" do
     assert_no_difference -> { Project.count } do
       body = call_tool("install_template", { template: "acme/dev-team-sdlc", company_id: @company.id,

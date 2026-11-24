@@ -61,6 +61,8 @@ module Templates
 
     def initialize(client: nil, now: Time.current, source: nil)
       @source = source
+      raise ArgumentError, "source #{source.namespace} is suspended" if source&.suspended?
+
       @client = client || (source ? RepositoryClient.new(repository: source.repository, branch: source.branch) : RepositoryClient.new)
       @now = now
     end
