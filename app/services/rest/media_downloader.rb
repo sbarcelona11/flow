@@ -49,7 +49,7 @@ module Rest
     def network_error?(error)
       error.is_a?(SystemCallError) || error.is_a?(SocketError) || error.is_a?(IOError) ||
         error.is_a?(Net::OpenTimeout) || error.is_a?(Net::ReadTimeout) || error.is_a?(OpenSSL::SSL::SSLError) ||
-        error.is_a?(Net::ProtocolError) || error.is_a?(Net::HTTPBadResponse) || error.is_a?(Zlib::Error)
+        error.is_a?(Net::ProtocolError) || error.is_a?(Net::HTTPHeaderSyntaxError) || error.is_a?(Net::HTTPBadResponse) || error.is_a?(Zlib::Error)
     end
 
     def describe(error, uri)

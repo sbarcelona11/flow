@@ -107,10 +107,21 @@ class Rest::MediaDownloaderTest < ActiveSupport::TestCase
     assert_not_includes corrupt.error, "SECRET-SIG"
   end
 
+  test "a malformed header is a refusal, not a raise" do
+    stub_request(:get, %r{files\.acme-cdn\.com}).to_raise(Net::HTTPHeaderSyntaxError)
+
+    result = download
+
+    assert_equal false, result.ok # rubocop:disable Minitest/RefuteFalse
+    assert_nil result.file
+    assert_not_includes result.error, "SECRET-SIG"
+  end
+
   test "a provider's long content type is truncated in the error" do
     stub_file(body: "x", headers: { "Content-Type" => "text/#{'a' * 500}" })
 
-    assert_operator download.error.length, :<, 300
+    assert_includes download.error, "sent text/#{'a' * 95},"
+    assert_not_includes download.error, "a" * 96
   end
 
   test "a network error is a refusal, not a raise" do
