@@ -18,10 +18,24 @@ module Templates
     TIMEOUT = 15
     MAX_TARBALL_BYTES = 20.megabytes
 
+    BRANCH_FORMAT = %r{\A[A-Za-z0-9][A-Za-z0-9._/-]{0,254}\z}
+
     Error = Class.new(StandardError)
 
+    def initialize(repository: REPOSITORY, branch: BRANCH)
+      repository = repository.to_s
+      branch = branch.to_s
+      unless repository.match?(CatalogSource::REPOSITORY_FORMAT) && repository.split("/").none? { |part| part.match?(/\A\.+\z/) }
+        raise Error, "#{repository.first(80).inspect} is not a GitHub owner/name repository"
+      end
+      raise Error, "#{branch.first(80).inspect} is not a usable branch name" unless branch.match?(BRANCH_FORMAT) && !branch.include?("..")
+
+      @repository = repository
+      @branch = branch
+    end
+
     def head_sha
-      response = get(URI("#{API_BASE}/repos/#{REPOSITORY}/commits/#{BRANCH}"), accept: "application/vnd.github.sha")
+      response = get(URI("#{API_BASE}/repos/#{@repository}/commits/#{@branch}"), accept: "application/vnd.github.sha")
       sha = response.body.to_s.strip
       raise Error, "unexpected commit id from GitHub: #{sha.first(80).inspect}" unless sha.match?(/\A\h{40}\z/)
 
@@ -29,7 +43,7 @@ module Templates
     end
 
     def tarball(sha)
-      response = get(URI("#{CODELOAD_BASE}/#{REPOSITORY}/tar.gz/#{sha}"), accept: "application/x-gzip")
+      response = get(URI("#{CODELOAD_BASE}/#{@repository}/tar.gz/#{sha}"), accept: "application/x-gzip")
       body = response.body.to_s
       raise Error, "tarball is larger than #{MAX_TARBALL_BYTES} bytes" if body.bytesize > MAX_TARBALL_BYTES
 

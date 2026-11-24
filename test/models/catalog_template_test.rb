@@ -15,4 +15,16 @@ class CatalogTemplateTest < ActiveSupport::TestCase
     assert_equal [ "acme", "dev-team-sdlc", 3 ], row.current_version.then { |v| [ v.namespace, v.slug, v.version ] }
     assert_nil row.current_version.company_id
   end
+
+  test "current_version never returns a held or rejected row" do
+    package = Templates::Package.from_directory(FIXTURE)
+    row = CatalogTemplate.new.assign_package(package, commit_sha: "a" * 40).tap(&:save!)
+    PackageVersion.record_public!(package, "a" * 40, review_state: "held")
+
+    assert_nil row.current_version
+
+    PackageVersion.public_catalog.sole.approve!(by: nil)
+
+    assert_equal 3, row.current_version.version
+  end
 end

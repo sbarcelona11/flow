@@ -37,6 +37,13 @@ class FakeTemplatesRepository
     self
   end
 
+  def add_package(package)
+    prefix = "templates/#{package.namespace}/#{package.slug}"
+    @files["#{prefix}/#{Templates::Package::DEFINITION_FILE}"] = package.definition.to_yaml
+    package.files.each { |path, bytes| @files["#{prefix}/#{path}"] = bytes }
+    self
+  end
+
   def put(path, bytes)
     @files[path] = bytes
     self

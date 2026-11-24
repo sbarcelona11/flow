@@ -46,4 +46,20 @@ class Templates::RepositoryClientTest < ActiveSupport::TestCase
 
     assert_requested(:get, TARBALL_URL) { |request| !request.headers.key?("Authorization") }
   end
+
+  test "a source repository and branch select the commits and archive URLs" do
+    stub_request(:get, "https://api.github.com/repos/partner-corp/flow-pack/commits/release").to_return(body: SHA)
+    stub_request(:get, "https://codeload.github.com/partner-corp/flow-pack/tar.gz/#{SHA}").to_return(body: "x")
+
+    client = Templates::RepositoryClient.new(repository: "partner-corp/flow-pack", branch: "release")
+
+    assert_equal SHA, client.head_sha
+    assert_equal "x", client.tarball(SHA)
+  end
+
+  test "a repository that is not owner/name is refused before any request" do
+    [ "https://evil.example/x/y", "../etc/passwd", "a/b/c", "a/..", "a b/c", "" ].each do |repository|
+      assert_raises(Templates::RepositoryClient::Error, repository) { Templates::RepositoryClient.new(repository: repository) }
+    end
+  end
 end

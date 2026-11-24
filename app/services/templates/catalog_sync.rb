@@ -31,8 +31,20 @@ module Templates
       def applies_to?(number) = version.nil? || version == number
     end
 
-    Result = Struct.new(:commit_sha, :upserted, :skipped, :revoked, :unchanged, keyword_init: true) do
-      def to_s = "commit=#{commit_sha} upserted=#{upserted} skipped=#{skipped.size} revoked=#{revoked} unchanged=#{unchanged}"
+    # A source's own limit, hit before anything is written.
+    SourceRefused = Class.new(StandardError)
+
+    MAX_SOURCE_PACKAGES = 200
+    SOURCE_FAILURES = [
+      RepositoryClient::Error, Tarball::TooLarge, UnreadableRevocations, SourceRefused, ActiveRecord::RecordInvalid,
+      Zlib::Error, Gem::Package::Error, EOFError
+    ].freeze
+
+    Result = Struct.new(:commit_sha, :upserted, :skipped, :revoked, :unchanged, :error, keyword_init: true) do
+      def to_s
+        base = "commit=#{commit_sha} upserted=#{upserted} skipped=#{skipped.size} revoked=#{revoked} unchanged=#{unchanged}"
+        error ? "#{base} error=#{error}" : base
+      end
     end
 
     def self.call(...) = new(...).call
@@ -47,12 +59,15 @@ module Templates
       end
     end
 
-    def initialize(client: RepositoryClient.new, now: Time.current)
-      @client = client
+    def initialize(client: nil, now: Time.current, source: nil)
+      @source = source
+      @client = client || (source ? RepositoryClient.new(repository: source.repository, branch: source.branch) : RepositoryClient.new)
       @now = now
     end
 
     def call
+      return call_source if @source
+
       @source_namespaces = CatalogSource.pluck(:namespace)
       sha = @client.head_sha
       if mirrored?(sha)
@@ -86,6 +101,89 @@ module Templates
 
     private
 
+    # A source is untrusted input: its registry is the source row, its namespace is the only one it may write, and a
+    # failure that stops the run is recorded on the source with nothing else written, so a 404 never withdraws a version.
+    def call_source
+      @source_namespaces = []
+      sha = @client.head_sha
+      if sha == @source.last_commit_sha
+        @source.update!(last_synced_at: @now, last_error: nil)
+        sweep_revoked
+        return Result.new(commit_sha: sha, upserted: 0, skipped: [], revoked: 0, unchanged: true)
+      end
+
+      tree = Tarball.extract(@client.tarball(sha))
+      packages = self.class.group_packages(tree)
+      if packages.size > MAX_SOURCE_PACKAGES
+        raise SourceRefused, "the repository holds #{packages.size} packages; a source may hold at most #{MAX_SOURCE_PACKAGES}"
+      end
+
+      revocations = parse_revocations(tree[REVOKED_FILE]).select { |identifier, _| identifier.start_with?("#{@source.namespace}/") }
+      skipped = []
+      upserted = 0
+      revoked = 0
+      CatalogTemplate.transaction do
+        sync_source_namespace
+        packages.each do |identifier, files|
+          package = build_source_package(identifier, files, skipped) or next
+          next unless record_version(package, sha, revocations[identifier], skipped)
+
+          upserted += 1 if upsert_head(package, sha, revocations[identifier])
+        end
+        revoked = revoke_missing(present: packages.keys, revocations: revocations)
+        revoke_versions(present: packages.keys, revocations: revocations)
+        @source.update!(last_commit_sha: sha, last_synced_at: @now, last_error: nil)
+      end
+      sweep_revoked
+      Result.new(commit_sha: sha, upserted: upserted, skipped: skipped, revoked: revoked, unchanged: false)
+    rescue *SOURCE_FAILURES => e
+      message = "#{e.class.name.demodulize}: #{e.message}".truncate(1000)
+      Rails.logger.warn("[Templates::CatalogSync] source #{@source.namespace} failed: #{message}")
+      @source.update!(last_synced_at: @now, last_error: message)
+      Result.new(commit_sha: nil, upserted: 0, skipped: [], revoked: 0, unchanged: false, error: message)
+    end
+
+    def sync_source_namespace
+      row = CatalogNamespace.find_or_initialize_by(name: @source.namespace)
+      row.update!(display_name: @source.display_name.presence || @source.namespace, url: @source.url,
+                  verified: @source.verified, owners: Array(@source.owners), synced_at: @now)
+    end
+
+    def build_source_package(identifier, files, skipped)
+      namespace, = identifier.split("/", 2)
+      return skip(skipped, identifier, "namespace #{namespace} is not this source's namespace #{@source.namespace}") unless namespace == @source.namespace
+
+      package = build_package(identifier, files, nil, skipped) or return
+      unresolved = unresolved_dependency(package)
+      return skip(skipped, identifier, unresolved) if unresolved
+
+      package
+    end
+
+    def unresolved_dependency(package)
+      package.dependencies.each do |dependency|
+        namespace, slug, number = Modules::Manifest.split_ref(dependency[:ref].to_s)
+        return "#{dependency[:ref].inspect} is not a package reference" unless namespace
+        next if namespace == @source.namespace || dependency[:source] == "company"
+
+        row = PackageVersion.public_catalog.installable.find_by(namespace: namespace, slug: slug, version: number)
+        return "requires #{dependency[:ref]}, which is not an approved public version" unless row
+        return "requires #{dependency[:ref]} with a digest that does not match the catalog" unless row.package_digest == dependency[:digest]
+      end
+      nil
+    end
+
+    def upsert_head(package, sha, entries)
+      version = PackageVersion.public_catalog.find_by!(namespace: package.namespace, slug: package.slug, version: package.version)
+      return false unless version.approved?
+
+      head = CatalogTemplate.find_by(namespace: package.namespace, slug: package.slug)
+      return false if head && package.version < head.version
+
+      upsert(package, sha, entries)
+      true
+    end
+
     # Every revoked version, public or private, on every hourly run: the sweep is idempotent, so one that was lost or
     # failed runs again within the hour instead of never.
     def sweep_revoked
@@ -115,7 +213,7 @@ module Templates
     def build_package(identifier, files, registry, skipped)
       namespace, slug = identifier.split("/", 2)
       return skip(skipped, identifier, source_reason(namespace)) if source_owned?(namespace)
-      return skip(skipped, identifier, "namespace #{namespace} is not registered in #{NamespaceRegistry::FILE}") unless registry[namespace]
+      return skip(skipped, identifier, "namespace #{namespace} is not registered in #{NamespaceRegistry::FILE}") unless @source || registry[namespace]
 
       yaml = files.delete(Package::DEFINITION_FILE)
       return skip(skipped, identifier, "no #{Package::DEFINITION_FILE}") unless yaml
@@ -146,7 +244,7 @@ module Templates
 
     # A version number already mirrored with other bytes is refused whole: the head listing keeps what it had.
     def record_version(package, sha, entries, skipped)
-      case PackageVersion.record_public!(package, sha)
+      case PackageVersion.record_public!(package, sha, review_state: new_version_state)
       when :changed
         skip(skipped, package.identifier, "version #{package.version} changed without a version bump")
         false
@@ -158,6 +256,8 @@ module Templates
         true
       end
     end
+
+    def new_version_state = @source&.review_required ? "held" : "approved"
 
     def applicable(entries, version)
       matching = Array(entries).select { |entry| entry.applies_to?(version) }
@@ -181,7 +281,7 @@ module Templates
     end
 
     def revoke_missing(present:, revocations:)
-      scope = CatalogTemplate.listed.where.not(namespace: @source_namespaces).where.not(
+      scope = (@source ? CatalogTemplate.where(namespace: @source.namespace) : CatalogTemplate.where.not(namespace: @source_namespaces)).listed.where.not(
         "(namespace || '/' || slug) IN (?)", present.presence || [ "" ]
       )
       count = scope.count
@@ -202,7 +302,12 @@ module Templates
           version.revoke!(kind: entry.kind, reason: entry.reason, by: nil)
         end
       end
-      PackageVersion.public_catalog.installable.where.not(namespace: @source_namespaces).find_each do |version|
+      withdrawable = if @source
+        PackageVersion.public_catalog.where(namespace: @source.namespace, revoked_at: nil)
+      else
+        PackageVersion.public_catalog.installable.where.not(namespace: @source_namespaces)
+      end
+      withdrawable.find_each do |version|
         version.revoke!(kind: "withdrawn", reason: REMOVED_REASON, by: nil) unless present.include?(version.identifier)
       end
     end

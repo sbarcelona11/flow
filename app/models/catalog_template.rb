@@ -20,7 +20,7 @@ class CatalogTemplate < ApplicationRecord
   def identifier = "#{namespace}/#{slug}"
 
   # The mirrored version row this head stands for. Nil until a sync has recorded it.
-  def current_version = PackageVersion.public_catalog.find_by(namespace: namespace, slug: slug, version: version)
+  def current_version = PackageVersion.public_catalog.approved.find_by(namespace: namespace, slug: slug, version: version)
 
   def publisher = CatalogNamespace.find_by(name: namespace)
 
