@@ -1,0 +1,70 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "video-provider"
+version: 1
+name: "Video provider"
+summary: "Generate a video; the provider renders it in the background and charges per second."
+categories:
+  - "integrations"
+authors:
+  - github: "aixle-examples"
+requires:
+  secrets:
+    - name: "VIDEO_API_KEY"
+      description: "API key of the video provider."
+      prompt_at_install: true
+api_connectors:
+  - key: "videos"
+    name: "Videos"
+    description: "The video generation API."
+    base_url: "https://api.example.com/videos/v1"
+    auth_type: "bearer"
+    auth_config:
+      config_item_name: "VIDEO_API_KEY"
+    rate_limit:
+      requests: 5
+      per_seconds: 60
+      concurrency: 2
+    operations:
+      - name: "generate_video"
+        http_method: "POST"
+        path: "/videos"
+        summary: "Start a video render."
+        effect: "write"
+        unit_cost_cents: 10
+        quantity_path: "body.duration_seconds"
+        input_schema:
+          type: "object"
+          properties:
+            body:
+              type: "object"
+              properties:
+                prompt:
+                  type: "string"
+                duration_seconds:
+                  type: "integer"
+        async:
+          handle:
+            body_path: "id"
+          status:
+            path: "/jobs/{handle}"
+            state_path: "status"
+            done_values:
+              - "succeeded"
+            failed_values:
+              - "failed"
+            error_path: "error.message"
+          result:
+            result_url_path: "output.url"
+            content_types:
+              - "video/mp4"
+            max_bytes: 209715200
+          result_hosts:
+            - "files.example.com"
+          idempotency_header: "Idempotency-Key"
+          deadline_seconds: 3600
+modules:
+  - kind: "block"
+    ref: "aixle-examples/generate-video@1"
+    path: "modules/block/generate-video@1.json"
+    sha256: "93f325cf71843bb0e898d3358b4089e59d4cc696b72007b30fb72bc046d7db93"

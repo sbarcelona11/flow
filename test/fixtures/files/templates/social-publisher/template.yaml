@@ -1,0 +1,45 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "social-publisher"
+version: 1
+name: "Social publisher"
+summary: "Publish a post with a caption and a public link to its media."
+categories:
+  - "integrations"
+authors:
+  - github: "aixle-examples"
+requires:
+  secrets:
+    - name: "SOCIAL_TOKEN"
+      description: "Token with publishing access."
+      prompt_at_install: true
+api_connectors:
+  - key: "social"
+    name: "Social"
+    description: "The social posts API."
+    base_url: "https://api.example.com/social/v1"
+    auth_type: "bearer"
+    auth_config:
+      config_item_name: "SOCIAL_TOKEN"
+    operations:
+      - name: "publish_post"
+        http_method: "POST"
+        path: "/posts"
+        summary: "Publish a post with a media link."
+        effect: "send"
+        input_schema:
+          type: "object"
+          properties:
+            body:
+              type: "object"
+              properties:
+                media_url:
+                  type: "string"
+                  format: "uri"
+                caption:
+                  type: "string"
+modules:
+  - kind: "block"
+    ref: "aixle-examples/publish-post@1"
+    path: "modules/block/publish-post@1.json"
+    sha256: "ae897feadfffcad0607bda39fa5118fd7f74f7d05ef9482bd67807885d8cae86"

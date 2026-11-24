@@ -1,0 +1,61 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "image-provider"
+version: 1
+name: "Image provider"
+summary: "Generate an image; the provider renders it in the background."
+categories:
+  - "integrations"
+authors:
+  - github: "aixle-examples"
+requires:
+  secrets:
+    - name: "IMAGE_API_KEY"
+      description: "API key of the image provider."
+      prompt_at_install: true
+api_connectors:
+  - key: "images"
+    name: "Images"
+    description: "The image generation API."
+    base_url: "https://api.example.com/images/v1"
+    auth_type: "bearer"
+    auth_config:
+      config_item_name: "IMAGE_API_KEY"
+    operations:
+      - name: "generate_image"
+        http_method: "POST"
+        path: "/images"
+        summary: "Start an image render."
+        effect: "write"
+        cost_cents: 4
+        input_schema:
+          type: "object"
+          properties:
+            body:
+              type: "object"
+              properties:
+                prompt:
+                  type: "string"
+        async:
+          handle:
+            body_path: "id"
+          status:
+            path: "/jobs/{handle}"
+            state_path: "status"
+            done_values:
+              - "succeeded"
+            failed_values:
+              - "failed"
+            error_path: "error.message"
+          result:
+            result_url_path: "output.url"
+            content_types:
+              - "image/png"
+          result_hosts:
+            - "files.example.com"
+          deadline_seconds: 900
+modules:
+  - kind: "block"
+    ref: "aixle-examples/generate-image@1"
+    path: "modules/block/generate-image@1.json"
+    sha256: "1d65f9ac6f7a9e4d5f71634d2eef661cec7eadbca38aa7f9cc12f76006860621"

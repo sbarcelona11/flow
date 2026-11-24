@@ -1,0 +1,35 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "generate-video",
+  "version": 1,
+  "label": "Generate a video",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {}
+  },
+  "effect": "write",
+  "config": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Videos",
+    "operation": "generate_video"
+  }
+}

@@ -1,0 +1,96 @@
+format_version: 1
+namespace: "aixle-examples"
+slug: "marketing-media-post"
+version: 1
+name: "Marketing media post"
+summary: "From a brief to an approved social post with a generated image, published at the chosen time."
+categories:
+  - "workflows"
+authors:
+  - github: "aixle-examples"
+requires:
+  packages:
+    - ref: "aixle-examples/image-provider@1"
+      digest: "f9255b4ba14b2ae2e40387d5ba7f0cec26c2c436531c0d92ec0b8cb5bf734856"
+    - ref: "aixle-examples/video-provider@1"
+      digest: "f60fc4d00819d88ac2c1f8d81db8c00b990db85762d4a6aff8a0a97572939c51"
+    - ref: "aixle-examples/social-publisher@1"
+      digest: "31f31aedf1ca2dde227fba004010ee1fd4b8f1e27ef64b304dc08920292891ba"
+agents:
+  - key: "copywriter"
+    name: "copywriter"
+    title: "Copywriter"
+    persona: "Writes plain, specific marketing copy and a visual prompt for it."
+workflows:
+  - key: "media_post"
+    name: "Marketing media post"
+    description: "Brief, copy and visual prompt, generated image, approval, wait, social post with the image."
+    steps:
+      - key: "write"
+        name: "Write the post"
+        agent: "copywriter"
+        instructions: "From the brief the person gave when starting this run, write the post copy (at most 120 words) and a one-paragraph visual prompt for its image."
+        depends_on: []
+        output_asset_specs:
+          - name: "caption.md"
+          - name: "visual-prompt.md"
+      - key: "generate"
+        name: "Generate the image"
+        kind: "action"
+        depends_on:
+          - "write"
+        budget_cents: 50
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/image-provider"
+          api_connector: "images"
+          api_operation: "generate_image"
+          block: "aixle-examples/generate-image@1"
+          effect: "write"
+          output_name: "image.png"
+          arguments:
+            body:
+              prompt: "{{output:write:visual-prompt.md}}"
+      - key: "approve"
+        name: "Approve the post"
+        kind: "approval"
+        depends_on:
+          - "write"
+          - "generate"
+        kind_config:
+          timeout_seconds: 86400
+          on_timeout: "fail"
+      - key: "wait"
+        name: "Wait until the publish time"
+        kind: "wait"
+        depends_on:
+          - "approve"
+        kind_config:
+          until_context_key: "publish_at"
+      - key: "publish"
+        name: "Publish"
+        kind: "action"
+        depends_on:
+          - "approve"
+          - "wait"
+        kind_config:
+          target: "rest_operation"
+          package: "aixle-examples/social-publisher"
+          api_connector: "social"
+          api_operation: "publish_post"
+          block: "aixle-examples/publish-post@1"
+          effect: "send"
+          output_name: "post.json"
+          arguments:
+            body:
+              media_url:
+                $link: "{{output:generate:image.png}}"
+                ttl_seconds: 3600
+                purpose: "social post"
+              caption: "{{output:write:caption.md}}"
+triggers:
+  - kind: "schedule"
+    workflow: "media_post"
+    cron: "0 10 * * 3"
+    timezone: "UTC"
+    trigger_mode: "manual"

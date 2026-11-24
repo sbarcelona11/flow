@@ -1,0 +1,38 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "publish-post",
+  "version": 1,
+  "label": "Publish a social post",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "post": "aixle/record@1"
+    }
+  },
+  "effect": "send",
+  "config": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "media_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "caption": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Social",
+    "operation": "publish_post"
+  }
+}

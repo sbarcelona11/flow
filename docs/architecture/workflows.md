@@ -558,6 +558,12 @@ need the flag on the company.
   system (`projectx-api`, `slack-api`, `crm-api`, `company-data-api`, `invoicing-api`, `linkedin-api`) and a workflow
   package per use case (`projectx-weekly-report`, `lead-search`, `monthly-invoicing`, `marketing-text-post`), all
   against `https://api.example.com/...` in the `aixle-examples` namespace, with triggers installed inactive.
+  The P7 media examples add `image-provider` (async, a file result, a flat cost), `video-provider` (async, a connector
+  `rate_limit`, a unit cost per second of video, an idempotency header), `social-publisher` (a `send` operation that takes
+  a public media link) and the workflow `marketing-media-post` (agent, async image, approval, wait until `publish_at`,
+  publish with a `$link` to the image output). Their result file host `files.example.com` is the only host besides
+  `api.example.com`. The media blocks declare no out port, because a block step's output name must be its out port's
+  `<port>.json` and the image step names its file `image.png`.
   They are fixtures, not published: the real vendors (CRM, company data, invoicing, Slack or Teams) are the product
   owner's choice. `Templates::ExamplePackagesTest` runs them through the repository CI, the installer, the review gate and
   the action pipeline.

@@ -2,7 +2,7 @@
 
 require "test_helper"
 
-# The four use-case example packages (P6 Task 9): an API package per external system and a workflow package per use case,
+# The use-case example packages (P6 Task 9, media examples P7 Task 10): an API package per external system and a workflow package per use case,
 # all against api.example.com in the maintainers' own namespace. They go through the repository's CI, the installer, the
 # review gate and the action pipeline exactly as a real package does.
 class Templates::ExamplePackagesTest < ActiveSupport::TestCase
@@ -10,10 +10,11 @@ class Templates::ExamplePackagesTest < ActiveSupport::TestCase
 
   TEMPLATES = Rails.root.join("test/fixtures/files/templates")
   NAMESPACE = "aixle-examples"
-  API_PACKAGES = %w[projectx-api slack-api crm-api company-data-api invoicing-api linkedin-api].freeze
-  WORKFLOW_PACKAGES = %w[projectx-weekly-report lead-search monthly-invoicing marketing-text-post].freeze
+  API_PACKAGES = %w[projectx-api slack-api crm-api company-data-api invoicing-api linkedin-api image-provider video-provider social-publisher].freeze
+  WORKFLOW_PACKAGES = %w[projectx-weekly-report lead-search monthly-invoicing marketing-text-post marketing-media-post].freeze
   DEPENDENCIES = { "projectx-weekly-report" => %w[projectx-api slack-api], "lead-search" => %w[company-data-api crm-api],
-                   "monthly-invoicing" => %w[projectx-api invoicing-api], "marketing-text-post" => %w[linkedin-api] }.freeze
+                   "monthly-invoicing" => %w[projectx-api invoicing-api], "marketing-text-post" => %w[linkedin-api],
+                   "marketing-media-post" => %w[image-provider video-provider social-publisher] }.freeze
 
   setup do
     @user = create(:user, :employee, :onboarding_completed)
@@ -67,7 +68,7 @@ class Templates::ExamplePackagesTest < ActiveSupport::TestCase
       text = package(slug).then { |pkg| [ pkg.definition.to_json, *pkg.files.values ].join("\n") }
       hosts = text.scan(%r{https?://([^/"\s\\]+)}).flatten.uniq
 
-      assert_equal [], hosts - [ "api.example.com" ], slug
+      assert_equal [], hosts - %w[api.example.com files.example.com], slug
       assert_equal NAMESPACE, package(slug).namespace
     end
   end
@@ -84,7 +85,8 @@ class Templates::ExamplePackagesTest < ActiveSupport::TestCase
     effects = API_PACKAGES.to_h { |slug| [ slug, package(slug).api_connectors.flat_map { |c| c["operations"].pluck("effect") }.sort ] }
 
     assert_equal({ "projectx-api" => %w[read read], "slack-api" => %w[send], "crm-api" => %w[read write], "company-data-api" => %w[read],
-                   "invoicing-api" => %w[irreversible], "linkedin-api" => %w[send] }, effects)
+                   "invoicing-api" => %w[irreversible], "linkedin-api" => %w[send], "image-provider" => %w[write],
+                   "video-provider" => %w[write], "social-publisher" => %w[send] }, effects)
   end
 
   WORKFLOW_PACKAGES.each do |slug|

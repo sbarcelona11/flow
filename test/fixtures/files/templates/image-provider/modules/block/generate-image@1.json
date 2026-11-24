@@ -1,0 +1,32 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-examples",
+  "slug": "generate-image",
+  "version": 1,
+  "label": "Generate an image",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {}
+  },
+  "effect": "write",
+  "config": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Images",
+    "operation": "generate_image"
+  }
+}

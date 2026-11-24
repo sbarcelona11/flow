@@ -103,6 +103,32 @@ class Packages::CrossCompanyInstallTest < ActionDispatch::IntegrationTest
     assert_equal [ { "id" => "r1" } ], JSON.parse(run.workflow_run_assets.sole.file.read)
   end
 
+  def video_installer
+    package = Templates::Package.from_directory(Rails.root.join("test/fixtures/files/templates/video-provider"))
+    Templates::Installer.new(package_version: record_version(package), user: @writer_b, target: { project: @project_b }, idempotency_key: SecureRandom.hex(4),
+                             secret_bindings: { "VIDEO_API_KEY" => { "value" => "b-video-key" } })
+  end
+
+  test "company B installs aixle-examples/video-provider with its async section, rate limit and result host intact" do
+    video_installer.apply
+
+    connector = ApiConnector.for_project(@project_b).sole
+    operation = connector.api_operations.sole
+    assert_equal({ "requests" => 5, "per_seconds" => 60, "concurrency" => 2 }, connector.rate_limit)
+    assert_equal [ "package", false ], [ connector.origin, connector.enabled ]
+    assert_equal [ [ "files.example.com" ], 3600, "Idempotency-Key", "video/mp4" ],
+                 [ operation.result_hosts, operation.async_config["deadline_seconds"], operation.async_config["idempotency_header"],
+                   operation.async_config.dig("result", "content_types", 0) ]
+    assert_equal [ 209_715_200, 10, "body.duration_seconds", "write" ],
+                 [ operation.async_config.dig("result", "max_bytes"), operation.unit_cost_cents, operation.quantity_path, operation.effect ]
+  end
+
+  test "the permissions summary lists files.example.com as a result host" do
+    hosts = video_installer.plan(require_inputs: false).permissions.hosts
+
+    assert_equal [ [ "api.example.com", false ], [ "files.example.com", true ] ], hosts.map { |row| [ row[:host], row[:result_host] ] }
+  end
+
   test "a package published privately in company A can't be seen or installed from company B" do
     row = Packages::Publisher.publish!(project: @source, user_session: @session_a, slug: "projectx-private", name: "ProjectX", version: 1,
                                        api_connector_ids: [ @connector.id ], module_definition_ids: [ @block.id ])
