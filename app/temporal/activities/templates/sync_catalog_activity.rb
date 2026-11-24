@@ -46,7 +46,7 @@ module Activities
       end
 
       def fail_source(source, error)
-        message = "#{error.class.name.demodulize}: #{error.message}".truncate(1000)
+        message = "#{error.class.name.demodulize}: #{error.message.lines.first.to_s.strip}".truncate(1000)
         log(:error, "templates catalog source #{source.namespace} failed: #{message}")
         source.update_columns(last_synced_at: Time.current, last_error: message)
         ::Templates::CatalogSync::Result.new(commit_sha: nil, upserted: 0, skipped: [], revoked: 0, unchanged: false, error: message)

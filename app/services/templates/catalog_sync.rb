@@ -131,6 +131,7 @@ module Templates
           suspended = true
           raise ActiveRecord::Rollback
         end
+        lock_source_packages(packages.keys)
         sync_source_namespace
         packages.each do |identifier, files|
           package = build_source_package(identifier, files, skipped) or next
@@ -155,6 +156,14 @@ module Templates
 
     # A package waiting on a dependency depends on catalog state that moves without a new commit, so the commit stays
     # unmirrored (the rerun is idempotent) and the wait is shown on the source.
+    def lock_source_packages(present)
+      prefix = "#{@source.namespace}/"
+      identifiers = present.select { |identifier| identifier.start_with?(prefix) }
+      identifiers += CatalogTemplate.where(namespace: @source.namespace).map(&:identifier)
+      identifiers += PackageVersion.public_catalog.where(namespace: @source.namespace).distinct.pluck(:slug).map { |slug| "#{prefix}#{slug}" }
+      identifiers.uniq.sort.each { |identifier| CatalogTemplate.lock_head(*identifier.split("/", 2)) }
+    end
+
     def record_source_run(sha)
       attributes = { last_synced_at: @now }
       if @waiting.empty?

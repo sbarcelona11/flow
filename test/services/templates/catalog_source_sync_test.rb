@@ -377,4 +377,24 @@ class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
     assert_equal 0, result.upserted
     assert_match(/suspended/, result.error)
   end
+
+  test "every package the run can touch is locked, in sorted order, before the first write" do
+    approve_source!
+    publish("gone")
+    publish("billing")
+    sync
+    @repo.remove_template("partner/gone").commit!
+    publish("zeta")
+    statements = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| statements << payload[:sql] }
+
+    sync
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+    keys = statements.filter_map { |sql| sql[/catalog_head:[\w\/-]+/] if sql.include?("pg_advisory_xact_lock") }
+    first_write = statements.index { |sql| sql.match?(/\A\s*(INSERT|UPDATE|DELETE)/i) }
+    lock_indexes = statements.each_index.select { |i| statements[i].include?("pg_advisory_xact_lock") }
+    assert_equal %w[catalog_head:partner/billing catalog_head:partner/gone catalog_head:partner/zeta], keys.first(3)
+    assert_operator lock_indexes.first(3).last, :<, first_write, statements.first(10).join("\n")
+  end
 end
