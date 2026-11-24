@@ -53,6 +53,7 @@ module Templates
     end
 
     def call
+      @source_namespaces = CatalogSource.pluck(:namespace)
       sha = @client.head_sha
       if mirrored?(sha)
         sweep_revoked
@@ -68,7 +69,7 @@ module Templates
       revoked = 0
 
       CatalogTemplate.transaction do
-        sync_namespaces(registry)
+        sync_namespaces(registry, skipped)
         packages.each do |identifier, files|
           package = build_package(identifier, files, registry, skipped) or next
           next unless record_version(package, sha, revocations[identifier], skipped)
@@ -94,21 +95,26 @@ module Templates
     end
 
     def mirrored?(sha)
-      CatalogTemplate.exists? && CatalogTemplate.listed.where.not(commit_sha: sha).none? &&
-        CatalogTemplate.exists?(commit_sha: sha)
+      own = CatalogTemplate.where.not(namespace: @source_namespaces)
+      own.exists? && own.listed.where.not(commit_sha: sha).none? && own.exists?(commit_sha: sha)
     end
 
-    def sync_namespaces(registry)
+    def sync_namespaces(registry, skipped)
       registry.entries.each_value do |entry|
+        if source_owned?(entry.name)
+          skip(skipped, NamespaceRegistry::FILE, source_reason(entry.name))
+          next
+        end
         row = CatalogNamespace.find_or_initialize_by(name: entry.name)
         row.update!(display_name: entry.display_name, url: entry.url, verified: entry.verified,
                     owners: entry.owners, synced_at: @now)
       end
-      CatalogNamespace.where.not(name: registry.names).delete_all
+      CatalogNamespace.where.not(name: registry.names + @source_namespaces).delete_all
     end
 
     def build_package(identifier, files, registry, skipped)
       namespace, slug = identifier.split("/", 2)
+      return skip(skipped, identifier, source_reason(namespace)) if source_owned?(namespace)
       return skip(skipped, identifier, "namespace #{namespace} is not registered in #{NamespaceRegistry::FILE}") unless registry[namespace]
 
       yaml = files.delete(Package::DEFINITION_FILE)
@@ -127,6 +133,10 @@ module Templates
     rescue Psych::Exception => e
       skip(skipped, identifier, "#{Package::DEFINITION_FILE}: #{e.message}")
     end
+
+    def source_owned?(namespace) = @source_namespaces.include?(namespace)
+
+    def source_reason(namespace) = "namespace #{namespace} belongs to a catalog source"
 
     def skip(skipped, identifier, reason)
       Rails.logger.warn("[Templates::CatalogSync] skipped #{identifier}: #{reason}")
@@ -171,7 +181,7 @@ module Templates
     end
 
     def revoke_missing(present:, revocations:)
-      scope = CatalogTemplate.listed.where.not(
+      scope = CatalogTemplate.listed.where.not(namespace: @source_namespaces).where.not(
         "(namespace || '/' || slug) IN (?)", present.presence || [ "" ]
       )
       count = scope.count
@@ -185,12 +195,14 @@ module Templates
     def revoke_versions(present:, revocations:)
       revocations.each do |identifier, entries|
         namespace, slug = identifier.split("/", 2)
+        next if source_owned?(namespace)
+
         PackageVersion.public_catalog.where(namespace: namespace, slug: slug).find_each do |version|
           entry = applicable(entries, version.version) or next
           version.revoke!(kind: entry.kind, reason: entry.reason, by: nil)
         end
       end
-      PackageVersion.public_catalog.installable.find_each do |version|
+      PackageVersion.public_catalog.installable.where.not(namespace: @source_namespaces).find_each do |version|
         version.revoke!(kind: "withdrawn", reason: REMOVED_REASON, by: nil) unless present.include?(version.identifier)
       end
     end

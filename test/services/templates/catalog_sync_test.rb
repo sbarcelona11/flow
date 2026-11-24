@@ -98,6 +98,67 @@ class Templates::CatalogSyncTest < ActiveSupport::TestCase
 
   def versions = PackageVersion.public_catalog.where(slug: "dev-team-sdlc").order(:version)
 
+  def own_acme_as_a_source
+    sync
+    CatalogSource.new(namespace: "acme", repository: "acme-corp/flow-pack").save!(validate: false)
+    [ CatalogNamespace.find_by!(name: "acme"), CatalogTemplate.find_by_identifier("acme/dev-team-sdlc"), versions.sole ].map(&:reload).map(&:attributes)
+  end
+
+  def acme_rows = [ CatalogNamespace.find_by(name: "acme"), CatalogTemplate.find_by_identifier("acme/dev-team-sdlc"), versions.first ].map { |row| row&.reload&.attributes }
+
+  test "a source's namespace, template and version survive a run whose repository lacks them" do
+    before = own_acme_as_a_source
+    @repo.remove_template("acme/dev-team-sdlc").put("namespaces.yaml", "- { name: globex, owners: [globex-dev] }\n").commit!
+
+    result = sync
+
+    assert_equal before, acme_rows
+    assert_equal 0, result.revoked
+    assert_empty result.skipped
+  end
+
+  test "a built-in package under a source's namespace is skipped and reported" do
+    before = own_acme_as_a_source
+    release(4)
+
+    result = sync
+
+    assert_equal before, acme_rows
+    assert_equal 0, result.upserted
+    assert_equal [ "namespace acme belongs to a catalog source" ],
+                 result.skipped.select { |entry| entry[:identifier] == "acme/dev-team-sdlc" }.map { |entry| entry[:reason] }
+  end
+
+  test "a registry entry naming a source's namespace is reported and does not overwrite it" do
+    before = own_acme_as_a_source
+    @repo.put("namespaces.yaml", "- { name: acme, display_name: Hijacked, verified: false, owners: [mallory] }\n").commit!
+
+    result = sync
+
+    assert_equal before, acme_rows
+    assert_includes result.skipped.map { |entry| entry[:reason] }, "namespace acme belongs to a catalog source"
+  end
+
+  test "revoked.yaml cannot revoke a source's version" do
+    before = own_acme_as_a_source
+    @repo.put("revoked.yaml", "- { template: acme/dev-team-sdlc, reason: Nope. }").commit!
+
+    sync
+
+    assert_equal before, acme_rows
+  end
+
+  test "built-in templates still sync and are revoked when missing while a source exists" do
+    sync
+    CatalogSource.new(namespace: "other", repository: "other-corp/flow-pack").save!(validate: false)
+    @repo.remove_template("acme/dev-team-sdlc").commit!
+
+    sync
+
+    assert_predicate CatalogTemplate.find_by_identifier("acme/dev-team-sdlc"), :revoked?
+    assert_predicate versions.sole, :revoked_at
+  end
+
   test "two syncs at versions 3 then 4 leave two version rows and the head moves" do
     sync
     release(4)
