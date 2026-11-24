@@ -400,7 +400,7 @@ namespace :admin do
     post :suspend, on: :member
     post :reactivate, on: :member
   end
-  resources :held_versions, only: %i[index] do
+  resources :held_versions, only: %i[index show] do
     post :approve, on: :member
     post :reject, on: :member
   end

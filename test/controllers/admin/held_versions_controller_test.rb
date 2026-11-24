@@ -35,16 +35,70 @@ module Admin
       assert_response :success
       assert_includes response.body, held.ref
       assert_not_includes response.body, "other/approved-one"
+      assert_select "section[data-version='#{held.id}']"
+      assert_select "a[href='#{admin_held_version_path(held)}']", text: "Review"
+    end
+
+    test "the show page lists hosts and permissions" do
+      held = held_version
+
+      get :show, params: { id: held.id }
+
+      assert_response :success
       assert_select "section[data-version='#{held.id}'] .hosts li"
+    end
+
+    test "the show page is refused for a non-admin and 404 for a version that is not awaiting review" do
+      approved = create(:package_version, namespace: @package.namespace, review_state: "approved")
+      assert_raises(ActiveRecord::RecordNotFound) { get :show, params: { id: approved.id } }
+
+      sign_in create(:user, :with_company)
+      get :show, params: { id: held_version.id }
+      assert_redirected_to admin_login_path
+    end
+
+    test "the index shows file counts and decodes no file content" do
+      held = held_version
+      broken = PackageVersion.find(held.id).files.merge("bad.txt" => { "base64" => "!!!", "sha256" => "f" * 64, "size" => 3 })
+      PackageVersion.connection.execute("UPDATE package_versions SET files = #{PackageVersion.connection.quote(broken.to_json)}::jsonb WHERE id = #{held.id}")
+
+      get :index
+
+      assert_response :success
+      assert_select "section[data-version='#{held.id}'] .file-counts", text: /added/
+    end
+
+    test "the show page does not 500 on a malformed stored file" do
+      held = held_version
+      broken = PackageVersion.find(held.id).files.merge("bad.txt" => { "base64" => "!!!", "sha256" => "f" * 64, "size" => 3 })
+      PackageVersion.connection.execute("UPDATE package_versions SET files = #{PackageVersion.connection.quote(broken.to_json)}::jsonb WHERE id = #{held.id}")
+
+      get :show, params: { id: held.id }
+
+      assert_response :success
+      assert_includes response.body, "unreadable file"
+    end
+
+    test "the definition diff is capped at 200 rows and says how many are hidden" do
+      big = @package.definition.merge("version" => @package.version + 1)
+      older = Templates::Package.new(definition: big.merge("version" => @package.version, "extra" => (1..250).to_h { |n| [ "k#{n}", n ] }),
+                                     files: @package.files)
+      PackageVersion.record_public!(older, "b" * 40)
+      held = held_version(Templates::Package.new(definition: big, files: @package.files))
+
+      get :show, params: { id: held.id }
+
+      assert_select "table.diff tr", 200
+      assert_includes response.body, "51 more rows not shown"
     end
 
     test "the queue shows a diff against the previous approved version" do
       older = Templates::Package.new(definition: @package.definition.merge("summary" => "Old summary"), files: @package.files)
       PackageVersion.record_public!(older, "b" * 40)
       newer = Templates::Package.new(definition: @package.definition.merge("version" => older.version + 1), files: @package.files)
-      held_version(newer)
+      held = held_version(newer)
 
-      get :index
+      get :show, params: { id: held.id }
 
       assert_response :success
       assert_select "section .diff", text: /Old summary/
@@ -115,7 +169,7 @@ module Admin
     test "a first version shows every file as additions" do
       held = held_version
 
-      get :index
+      get :show, params: { id: held.id }
 
       assert_select "section[data-version='#{held.id}'] .file-diff", minimum: 1
       assert_select "section[data-version='#{held.id}'] .file-diff pre", text: /\A\+ /
@@ -126,9 +180,9 @@ module Admin
       PackageVersion.record_public!(older, "b" * 40)
       newer = Templates::Package.new(definition: @package.definition.merge("version" => older.version + 1),
                                      files: @package.files.merge("notes.txt" => "keep\n<script>new</script>\n"))
-      held_version(newer)
+      held = held_version(newer)
 
-      get :index
+      get :show, params: { id: held.id }
 
       assert_select ".file-diff h4 code", text: "notes.txt"
       assert_select ".file-diff pre", text: /- old line/

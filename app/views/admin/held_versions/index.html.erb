@@ -5,80 +5,18 @@
 </header>
 
 <section class="main-content__body">
-  <% if @entries.empty? %><p>Nothing is waiting for review.</p><% end %>
-  <% if @total > @entries.size %><p>Showing the first <%= @entries.size %> of <%= @total %> held versions.</p><% end %>
+  <% if @rows.empty? %><p>Nothing is waiting for review.</p><% end %>
+  <% if @total > @rows.size %><p>Showing the first <%= @rows.size %> of <%= @total %> held versions.</p><% end %>
 
-  <% @entries.each do |entry| %>
-    <% version = entry.version %>
-    <% permissions = entry.permissions %>
+  <% @rows.each do |row| %>
+    <% version = row.version %>
     <section data-version="<%= version.id %>">
       <h2><%= version.name %> <code><%= version.ref %></code></h2>
       <p><%= version.summary %></p>
-
-      <h3>Hosts it would call</h3>
-      <ul class="hosts">
-        <% permissions.hosts.each do |host| %>
-          <li><code><%= host[:host] %></code> (<%= host[:connector] %><%= ", result host" if host[:result_host] %>)</li>
-        <% end %>
-      </ul>
-      <% if permissions.secrets.any? %>
-        <h3>Secrets</h3>
-        <ul class="secrets">
-          <% permissions.secrets.each do |secret| %><li><code><%= secret[:name] %></code> goes to <code><%= secret[:host] %></code></li><% end %>
-        </ul>
-      <% end %>
-      <% permissions.operations_by_effect.each do |effect, operations| %>
-        <h3>Operations: <%= effect %></h3>
-        <ul class="operations">
-          <% operations.each do |operation| %>
-            <li><%= operation[:connector] %>: <code><%= operation[:label] %></code><%= " (#{operation[:cost_cents]} cents)" if operation[:cost_cents] %></li>
-          <% end %>
-        </ul>
-      <% end %>
-      <% if permissions.modules.any? %>
-        <h3>Modules</h3>
-        <ul class="modules">
-          <% permissions.modules.each do |mod| %><li><%= mod[:label] %> <code><%= mod[:ref] %></code></li><% end %>
-        </ul>
-      <% end %>
-
-      <h3>Changes since <%= entry.previous ? entry.previous.ref : "the previous version" %></h3>
-      <% if entry.diff.nil? %>
-        <p>No earlier approved version: everything is new.</p>
-      <% elsif entry.diff.empty? %>
-        <p>No difference in the definition.</p>
-      <% else %>
-        <table class="diff">
-          <% entry.diff.each do |row| %>
-            <tr>
-              <td><%= row.change %></td>
-              <td><code><%= row.path %></code></td>
-              <td><%= row.before.to_s.truncate(120) %></td>
-              <td><%= row.after.to_s.truncate(120) %></td>
-            </tr>
-          <% end %>
-        </table>
-        <% if entry.hidden_diff_rows.positive? %><p><%= entry.hidden_diff_rows %> more rows not shown.</p><% end %>
-      <% end %>
-
-      <h3>Files</h3>
-      <% if entry.files.entries.empty? %>
-        <p>No file differs.</p>
-      <% end %>
-      <% entry.files.entries.each do |file| %>
-        <div class="file-diff">
-          <h4><code><%= file.name %></code> (<%= file.change %>)</h4>
-          <% if file.binary %>
-            <p>binary file, <%= file.size %> bytes, sha256 <%= file.sha256 %></p>
-          <% else %>
-            <pre><% file.lines.each do |op, text| %><%= op %> <%= text %>
-<% end %></pre>
-            <% if file.hidden_lines.positive? %><p><%= file.hidden_lines %> more lines not shown.</p><% end %>
-          <% end %>
-        </div>
-      <% end %>
-      <% if entry.files.hidden_files.positive? %><p><%= entry.files.hidden_files %> more files not shown.</p><% end %>
-
+      <p class="file-counts">
+        Files: <%= row.counts.added %> added, <%= row.counts.changed %> changed, <%= row.counts.removed %> removed.
+        <%= link_to "Review", admin_held_version_path(version), class: "button" %>
+      </p>
       <%= button_to "Approve", approve_admin_held_version_path(version), method: :post, class: "button" %>
       <%= form_with url: reject_admin_held_version_path(version), method: :post do |f| %>
         <%= f.text_field :note, placeholder: "Why it is rejected", required: true %>

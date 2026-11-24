@@ -9,7 +9,15 @@ module Admin
     def index
       scope = PackageVersion.awaiting_review
       @total = scope.count
-      @entries = scope.order(:namespace, :slug, :version).limit(QUEUE_LIMIT).map { |version| entry_for(version) }
+      versions = scope.order(:namespace, :slug, :version).limit(QUEUE_LIMIT).to_a
+      @rows = versions.map { |version| Row.new(version: version, counts: Packages::FileDiff.counts(previous_of(version), version)) }
+
+      render layout: "administrate/application"
+    end
+
+    def show
+      version = PackageVersion.awaiting_review.find(params[:id])
+      @entry = entry_for(version)
 
       render layout: "administrate/application"
     end
@@ -35,6 +43,7 @@ module Admin
 
     private
 
+    Row = Data.define(:version, :counts)
     Entry = Data.define(:version, :permissions, :previous, :diff, :hidden_diff_rows, :files)
 
     def review(notice)
@@ -47,12 +56,24 @@ module Admin
       redirect_to admin_held_versions_path, failure ? { alert: failure, status: :see_other } : { notice: notice, status: :see_other }
     end
 
+    def previous_of(version)
+      PackageVersion.public_catalog.approved
+                    .where(namespace: version.namespace, slug: version.slug).where(version: ...version.version)
+                    .order(version: :desc).first
+    end
+
+    def readable_package(version)
+      files = version.files.filter_map do |name, file|
+        [ name, Base64.strict_decode64(file.fetch("base64")) ]
+      rescue ArgumentError, KeyError
+        nil
+      end
+      Templates::Package.new(definition: version.definition, files: files.to_h)
+    end
+
     def entry_for(version)
-      package = version.to_package
-      previous = PackageVersion.public_catalog.approved
-                               .where(namespace: version.namespace, slug: version.slug).where(version: ...version.version)
-                               .order(version: :desc).first
-      permissions = Packages::Permissions.for([ { version: version, package: package } ], name_map: {}, project: nil)
+      previous = previous_of(version)
+      permissions = Packages::Permissions.for([ { version: version, package: readable_package(version) } ], name_map: {}, project: nil)
       diff = previous ? Packages::DefinitionDiff.between(previous, version) : nil
       Entry.new(version: version, permissions: permissions, previous: previous, diff: diff&.first(DIFF_ROWS_LIMIT),
                 hidden_diff_rows: [ (diff&.size || 0) - DIFF_ROWS_LIMIT, 0 ].max, files: Packages::FileDiff.between(previous, version))

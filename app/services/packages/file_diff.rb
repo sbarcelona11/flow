@@ -2,43 +2,75 @@
 
 module Packages
   # What changed in a package's files between two versions, as text an administrator can read before approving partner
-  # code. Capped so a huge package cannot blow up the page; whatever is cut is counted, never silently dropped.
+  # code. Work is bounded (a cell budget for the line comparison, a cap on files and lines shown), and every bound that
+  # hides something says how much, counted against the real files.
   module FileDiff
     MAX_FILES = 50
     MAX_LINES = 300
-    MAX_COMPARED_LINES = 2000
+    FILE_CELL_BUDGET = 1_000_000
+    TOTAL_CELL_BUDGET = 4_000_000
 
-    Entry = Data.define(:name, :change, :binary, :size, :sha256, :lines, :hidden_lines)
+    Entry = Data.define(:name, :change, :kind, :size, :sha256, :lines, :hidden_lines, :note)
     Result = Data.define(:entries, :hidden_files)
+    Counts = Data.define(:added, :changed, :removed)
+
+    class Budget
+      attr_reader :remaining
+
+      def initialize(cells) = @remaining = cells
+
+      def spend(cells) = @remaining -= cells
+    end
 
     module_function
 
-    # @param previous [PackageVersion, nil] the version to compare against; nil shows every file as added
-    # @param current [PackageVersion]
-    def between(previous, current)
+    # File counts from the stored per-file hashes, without decoding anything.
+    def counts(previous, current)
+      names = differing_names(previous, current)
       before = previous ? previous.files : {}
       after = current.files
-      names = (before.keys | after.keys).sort.select { |name| bytes(before, name) != bytes(after, name) }
-      entries = names.first(MAX_FILES).map { |name| entry(name, bytes(before, name), bytes(after, name)) }
+      Counts.new(added: names.count { |name| !before.key?(name) }, removed: names.count { |name| !after.key?(name) },
+                 changed: names.count { |name| before.key?(name) && after.key?(name) })
+    end
+
+    # @param previous [PackageVersion, nil] nil shows every file as added
+    def between(previous, current, budget: Budget.new(TOTAL_CELL_BUDGET))
+      before = previous ? previous.files : {}
+      after = current.files
+      names = differing_names(previous, current)
+      entries = names.first(MAX_FILES).map { |name| entry(name, before[name], after[name], budget) }
       Result.new(entries: entries, hidden_files: [ names.size - MAX_FILES, 0 ].max)
     end
 
-    def bytes(files, name)
-      file = files[name]
-      file && Base64.strict_decode64(file.fetch("base64"))
+    def differing_names(previous, current)
+      before = previous ? previous.files : {}
+      after = current.files
+      (before.keys | after.keys).sort.select { |name| fingerprint(before[name]) != fingerprint(after[name]) }
     end
 
-    def entry(name, old, new)
-      change = old.nil? ? "added" : (new.nil? ? "removed" : "changed")
-      shown = new || old
-      if binary?(old) || binary?(new)
-        return Entry.new(name: name, change: change, binary: true, size: shown.bytesize,
-                         sha256: Digest::SHA256.hexdigest(shown), lines: [], hidden_lines: 0)
-      end
+    def fingerprint(file) = file && (file["sha256"] || file["base64"])
 
-      lines = line_diff(text_lines(old), text_lines(new))
-      Entry.new(name: name, change: change, binary: false, size: shown.bytesize, sha256: nil,
-                lines: lines.first(MAX_LINES), hidden_lines: [ lines.size - MAX_LINES, 0 ].max)
+    def entry(name, old_file, new_file, budget)
+      change = old_file.nil? ? "added" : (new_file.nil? ? "removed" : "changed")
+      shown = new_file || old_file
+      old = decode(old_file)
+      new = decode(new_file)
+      return plain(name, change, :unreadable, shown, "unreadable file (stored content is not valid base64)") if old == :bad || new == :bad
+      return plain(name, change, :binary, shown, nil, (new || old)) if binary?(old) || binary?(new)
+
+      text_entry(name, change, old, new, budget)
+    end
+
+    def plain(name, change, kind, stored, note, bytes = nil)
+      size = bytes ? bytes.bytesize : stored["size"]
+      sha = bytes ? Digest::SHA256.hexdigest(bytes) : stored["sha256"]
+      Entry.new(name: name, change: change, kind: kind, size: size, sha256: sha, lines: [], hidden_lines: 0, note: note)
+    end
+
+    def decode(file)
+      file && Base64.strict_decode64(file.fetch("base64"))
+    rescue ArgumentError, KeyError
+      :bad
     end
 
     def binary?(content)
@@ -47,13 +79,65 @@ module Packages
       content.include?("\0") || !content.dup.force_encoding(Encoding::UTF_8).valid_encoding?
     end
 
-    def text_lines(content) = content.nil? ? [] : content.dup.force_encoding(Encoding::UTF_8).lines.map(&:chomp)
+    def text_lines(content) = content.nil? ? [] : content.dup.force_encoding(Encoding::UTF_8).lines
 
-    # Rows of `[op, text]` with op "+" or "-", from a longest-common-subsequence walk over the first MAX_COMPARED_LINES
-    # lines of each side.
+    def text_entry(name, change, old, new, budget)
+      old_lines = text_lines(old)
+      new_lines = text_lines(new)
+      prefix = common_prefix(old_lines, new_lines)
+      suffix = common_suffix(old_lines, new_lines, prefix)
+      old_mid = old_lines[prefix...(old_lines.size - suffix)]
+      new_mid = new_lines[prefix...(new_lines.size - suffix)]
+      cells = old_mid.size * new_mid.size
+      size = (new || old).bytesize
+      sha = Digest::SHA256.hexdigest(new || old)
+
+      if cells > FILE_CELL_BUDGET
+        return too_large(name, change, old, new, old_lines, new_lines, old_mid, new_mid)
+      elsif cells > budget.remaining
+        note = "not compared (comparison budget used up): #{old_lines.size} lines before, #{new_lines.size} lines after"
+        return Entry.new(name: name, change: change, kind: :not_compared, size: size, sha256: sha, lines: [], hidden_lines: 0, note: note)
+      end
+
+      budget.spend(cells)
+      rows = line_diff(old_mid, new_mid).map { |op, line| [ op, display(line) ] }
+      Entry.new(name: name, change: change, kind: :text, size: size, sha256: sha, lines: rows.first(MAX_LINES),
+                hidden_lines: [ rows.size - MAX_LINES, 0 ].max, note: nil)
+    end
+
+    def too_large(name, change, old, new, old_lines, new_lines, old_mid, new_mid)
+      half = MAX_LINES / 2
+      old_shown = old_mid.first(half)
+      new_shown = new_mid.first(MAX_LINES - old_shown.size)
+      rows = old_shown.map { |line| [ "-", display(line) ] } + new_shown.map { |line| [ "+", display(line) ] }
+      note = "file too large to diff line by line: old #{old_lines.size} lines / sha256 #{old ? Digest::SHA256.hexdigest(old) : 'none'}, " \
+             "new #{new_lines.size} lines / sha256 #{new ? Digest::SHA256.hexdigest(new) : 'none'}, " \
+             "#{old_mid.size + new_mid.size} lines differ in the middle"
+      Entry.new(name: name, change: change, kind: :too_large, size: (new || old).bytesize, sha256: Digest::SHA256.hexdigest(new || old),
+                lines: rows, hidden_lines: old_mid.size + new_mid.size - rows.size, note: note)
+    end
+
+    # Line endings are kept in the comparison, so a CRLF-only change is a change; display makes them visible.
+    def display(line)
+      text = line.delete_suffix("\n").gsub("\r", "\\r")
+      line.end_with?("\n") ? text : "#{text} [no newline at end of file]"
+    end
+
+    def common_prefix(old, new)
+      limit = [ old.size, new.size ].min
+      index = 0
+      index += 1 while index < limit && old[index] == new[index]
+      index
+    end
+
+    def common_suffix(old, new, prefix)
+      limit = [ old.size, new.size ].min - prefix
+      count = 0
+      count += 1 while count < limit && old[old.size - 1 - count] == new[new.size - 1 - count]
+      count
+    end
+
     def line_diff(old, new)
-      old = old.first(MAX_COMPARED_LINES)
-      new = new.first(MAX_COMPARED_LINES)
       table = Array.new(old.size + 1) { Array.new(new.size + 1, 0) }
       (old.size - 1).downto(0) do |i|
         (new.size - 1).downto(0) do |j|
