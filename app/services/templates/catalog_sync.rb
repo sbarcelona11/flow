@@ -120,6 +120,7 @@ module Templates
 
       revocations = parse_revocations(tree[REVOKED_FILE]).select { |identifier, _| identifier.start_with?("#{@source.namespace}/") }
       skipped = []
+      @waiting = []
       upserted = 0
       revoked = 0
       CatalogTemplate.transaction do
@@ -132,7 +133,7 @@ module Templates
         end
         revoked = revoke_missing(present: packages.keys, revocations: revocations)
         revoke_versions(present: packages.keys, revocations: revocations)
-        @source.update!(last_commit_sha: sha, last_synced_at: @now, last_error: nil)
+        record_source_run(sha)
       end
       sweep_revoked
       Result.new(commit_sha: sha, upserted: upserted, skipped: skipped, revoked: revoked, unchanged: false)
@@ -141,6 +142,18 @@ module Templates
       Rails.logger.warn("[Templates::CatalogSync] source #{@source.namespace} failed: #{message}")
       @source.update!(last_synced_at: @now, last_error: message)
       Result.new(commit_sha: nil, upserted: 0, skipped: [], revoked: 0, unchanged: false, error: message)
+    end
+
+    # A package waiting on a dependency depends on catalog state that moves without a new commit, so the commit stays
+    # unmirrored (the rerun is idempotent) and the wait is shown on the source.
+    def record_source_run(sha)
+      attributes = { last_synced_at: @now }
+      if @waiting.empty?
+        attributes.merge!(last_commit_sha: sha, last_error: nil)
+      else
+        attributes[:last_error] = "#{@waiting.size} package(s) waiting on dependencies: #{@waiting.join(', ')}".truncate(1000)
+      end
+      @source.update!(**attributes)
     end
 
     def sync_source_namespace
@@ -155,9 +168,14 @@ module Templates
 
       package = build_package(identifier, files, nil, skipped) or return
       unresolved = unresolved_dependency(package)
-      return skip(skipped, identifier, unresolved) if unresolved
+      if unresolved
+        @waiting << identifier
+        return skip(skipped, identifier, unresolved)
+      end
 
       package
+    rescue StandardError => e
+      skip(skipped, identifier, "#{e.class.name.demodulize}: #{e.message}".truncate(300))
     end
 
     def unresolved_dependency(package)

@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-
 require "test_helper"
 
 class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
@@ -136,7 +135,7 @@ class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
     sync
     publish("billing", version: 2)
     sync
-    other = CatalogSource.create!(namespace: "other", repository: "other-corp/flow-pack")
+    CatalogSource.create!(namespace: "other", repository: "other-corp/flow-pack")
     other_row = record_version(api_package("tool", namespace: "other"))
     builtin = record_version(api_package("builtin", namespace: "acme"))
     approve_source!
@@ -150,8 +149,6 @@ class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
     assert_equal [ "withdrawn" ] * 3, versions.map(&:revocation_kind)
     assert_equal [ nil, nil ], [ other_row.reload.revocation_kind, builtin.reload.revocation_kind ]
     assert_predicate head, :revoked?
-    assert_equal "partner-corp/flow-pack", @source.repository
-    assert_equal "other", other.namespace
   end
 
   test "a held version that disappears is withdrawn and one that comes back is restored" do
@@ -285,5 +282,52 @@ class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
     sync
 
     assert_nil @source.reload.last_error
+  end
+
+  test "a package waiting on a dependency is retried at the same commit and reported on the source" do
+    dependency = api_package("base", namespace: "acme")
+    row = record_version(dependency)
+    row.update!(review_state: "held")
+    publish("needs-base", requires: [ [ dependency ] ])
+    publish("other-pkg")
+
+    sync
+
+    assert_equal "1 package(s) waiting on dependencies: partner/needs-base", @source.reload.last_error
+    assert_nil @source.last_commit_sha
+    assert_not_nil @source.last_synced_at
+    assert_equal [ "partner/other-pkg" ], PackageVersion.public_catalog.where(namespace: "partner").map(&:identifier)
+
+    row.approve!(by: nil)
+    sync
+
+    assert_equal %w[partner/needs-base partner/other-pkg], PackageVersion.public_catalog.where(namespace: "partner").map(&:identifier).sort
+    assert_nil @source.reload.last_error
+    assert_equal @repo.head_sha, @source.last_commit_sha
+  end
+
+  test "a package with invalid bytes is skipped and the others are mirrored without raising" do
+    publish("billing")
+    @repo.put("templates/partner/broken/template.yaml", "name: \xFF\xFE\n".b)
+    @repo.put("templates/partner/broken2/template.yaml", "format_version: 1\nnamespace: partner\nslug: broken2\nversion: [1\n")
+
+    result = sync
+
+    assert_equal [ "partner/billing" ], PackageVersion.public_catalog.where(namespace: "partner").map(&:identifier)
+    assert_equal %w[partner/broken partner/broken2], result.skipped.pluck(:identifier).sort
+    assert_nil @source.reload.last_error
+  end
+
+  test "a tarball over the size limit records the error and writes nothing" do
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    stub_request(:get, "https://api.github.com/repos/partner-corp/flow-pack/commits/main").to_return(body: sha)
+    stub_request(:get, "https://codeload.github.com/partner-corp/flow-pack/tar.gz/#{sha}")
+      .to_return(body: "x" * (Templates::RepositoryClient::MAX_TARBALL_BYTES + 1))
+
+    Templates::CatalogSync.new(source: @source).call
+
+    assert_match(/larger than/, @source.reload.last_error)
+    assert_nil @source.last_commit_sha
+    assert_empty PackageVersion.public_catalog.where(namespace: "partner")
   end
 end
