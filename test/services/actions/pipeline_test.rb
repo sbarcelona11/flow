@@ -185,7 +185,7 @@ module Actions
 
       ActiveSupport::Notifications.subscribed(record, "sql.active_record") { start(run, probe_config) }
 
-      assert_equal %i[project user step_run_id run_id tool_result_id], Connectors::Context.members
+      assert_equal %i[project user step_run_id run_id tool_result_id idempotency_key], Connectors::Context.members
       context = @calls.sole[:context]
       assert_equal [ @project, @user, run.id, @run.id, nil ],
                    [ context.project, context.user, context.step_run_id, context.run_id, context.tool_result_id ]

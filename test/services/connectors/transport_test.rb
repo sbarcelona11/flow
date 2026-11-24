@@ -27,7 +27,7 @@ class Connectors::ValuesTest < ActiveSupport::TestCase
     context = Connectors::Context.new(project: :p, user: :u, step_run_id: 1, run_id: 2)
 
     assert context.frozen?
-    assert_equal %i[project user step_run_id run_id tool_result_id], Connectors::Context.members
+    assert_equal %i[project user step_run_id run_id tool_result_id idempotency_key], Connectors::Context.members
     assert_nil context.tool_result_id
   end
 
@@ -42,6 +42,6 @@ class Connectors::ValuesTest < ActiveSupport::TestCase
     assert_not result.unknown?
     assert Connectors::Result.new(ok: true).ok?
     assert Connectors::Result.new(unknown: true).unknown?
-    assert_equal %i[ok structured text error unknown status config_item_names redactor], Connectors::Result.members
+    assert_equal %i[ok structured text error unknown status config_item_names redactor file], Connectors::Result.members
   end
 end

@@ -16,6 +16,17 @@ module Connectors
 
     def async? = false
 
+    # Whether this connection's calls finish later. A transport that is async per operation overrides it.
+    def async_for?(_connection) = async?
+
+    # A transport that returns true keeps its async state in an ActionJob: `status(handle)` then returns a
+    # Connectors::JobStatus and `finish(handle)` a Connectors::Result. Wrapper does not, so its `status` keeps
+    # returning a String.
+    def uses_action_jobs? = false
+
+    def job_deadline_seconds(_connection) = nil
+    def rate_limit(_connection) = nil
+
     def connections(_project) = not_implemented(:connections)
     def operations(_connection) = not_implemented(:operations)
     def call(connection:, operation:, arguments:, context:) = not_implemented(:call)

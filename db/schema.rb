@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_22_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_23_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -57,6 +57,40 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_160000) do
     t.index ["step_run_id"], name: "index_action_calls_on_step_run_id"
     t.index ["step_run_id"], name: "index_action_calls_on_step_run_id_side_effect", unique: true, where: "((effect)::text <> 'read'::text)"
     t.index ["tool_id"], name: "index_action_calls_on_tool_id"
+  end
+
+  create_table "action_jobs", force: :cascade do |t|
+    t.bigint "action_call_id"
+    t.bigint "company_id", null: false
+    t.integer "consecutive_poll_errors", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "deadline_at", null: false
+    t.bigint "depends_on_step_ids", default: [], null: false, array: true
+    t.text "error"
+    t.datetime "fetch_enqueued_at"
+    t.string "handle"
+    t.jsonb "kind_config", default: {}, null: false
+    t.datetime "last_polled_at"
+    t.boolean "outcome_unknown", default: false, null: false
+    t.integer "polls", default: 0, null: false
+    t.bigint "project_id", null: false
+    t.datetime "provider_done_at"
+    t.string "rate_limit_key"
+    t.jsonb "result"
+    t.string "state", default: "queued", null: false
+    t.bigint "step_run_id", null: false
+    t.datetime "submitted_at"
+    t.string "target_type", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "workflow_run_asset_id"
+    t.index ["action_call_id"], name: "index_action_jobs_on_action_call_id"
+    t.index ["company_id"], name: "index_action_jobs_on_company_id"
+    t.index ["project_id"], name: "index_action_jobs_on_project_id"
+    t.index ["rate_limit_key", "state"], name: "index_action_jobs_on_rate_limit_key_and_state"
+    t.index ["step_run_id"], name: "index_action_jobs_on_step_run_id"
+    t.index ["step_run_id"], name: "index_action_jobs_on_step_run_id_open", unique: true, where: "((state)::text = ANY ((ARRAY['queued'::character varying, 'processing'::character varying])::text[]))"
+    t.index ["workflow_run_asset_id"], name: "index_action_jobs_on_workflow_run_asset_id"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'processing'::character varying, 'completed'::character varying, 'failed'::character varying, 'timed_out'::character varying]::text[])", name: "action_jobs_state_valid"
   end
 
   create_table "agent_credentials", force: :cascade do |t|
@@ -2614,6 +2648,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_160000) do
   add_foreign_key "action_calls", "projects", on_delete: :cascade
   add_foreign_key "action_calls", "step_runs", on_delete: :cascade
   add_foreign_key "action_calls", "tools", on_delete: :nullify
+  add_foreign_key "action_jobs", "action_calls", on_delete: :nullify
+  add_foreign_key "action_jobs", "projects", on_delete: :cascade
+  add_foreign_key "action_jobs", "step_runs", on_delete: :cascade
+  add_foreign_key "action_jobs", "workflow_run_assets", on_delete: :nullify
   add_foreign_key "agent_credentials", "companies"
   add_foreign_key "agent_credentials", "users"
   add_foreign_key "agents", "companies", on_delete: :cascade, validate: false
