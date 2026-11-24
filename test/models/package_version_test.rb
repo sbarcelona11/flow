@@ -134,4 +134,62 @@ class PackageVersionTest < ActiveSupport::TestCase
     assert_equal "community", build(:package_version).trust(unverified)
     assert_equal "community", build(:package_version).trust(nil)
   end
+
+  test "a new public version is approved and installable" do
+    version = create(:package_version)
+
+    assert_equal "approved", version.review_state
+    assert_includes PackageVersion.installable, version
+    assert_includes PackageVersion.approved, version
+  end
+
+  test "held and rejected versions are never installable" do
+    held = create(:package_version, review_state: "held")
+    rejected = create(:package_version, review_state: "rejected")
+
+    assert_empty PackageVersion.installable.where(id: [ held.id, rejected.id ])
+    assert_equal [ held ], PackageVersion.held.to_a
+    assert_equal [ rejected ], PackageVersion.rejected.to_a
+  end
+
+  test "the database refuses an unknown review state" do
+    assert_db_refuses { PackageVersion.new(attributes_for(:package_version, review_state: "maybe")).save!(validate: false) }
+  end
+
+  test "approve! records who approved a held version and when" do
+    reviewer = create(:user)
+    version = create(:package_version, review_state: "held")
+
+    version.approve!(by: reviewer)
+
+    assert_equal "approved", version.reload.review_state
+    assert_equal reviewer, version.reviewed_by
+    assert_not_nil version.reviewed_at
+  end
+
+  test "reject! needs a note and records the reviewer" do
+    reviewer = create(:user)
+    version = create(:package_version, review_state: "held")
+
+    assert_raises(ArgumentError) { version.reject!(by: reviewer, note: " ") }
+    version.reject!(by: reviewer, note: "not ours")
+
+    assert_equal [ "rejected", "not ours", reviewer ], [ version.reload.review_state, version.review_note, version.reviewed_by ]
+  end
+
+  test "a review only moves a held version" do
+    approved = create(:package_version)
+    rejected = create(:package_version, review_state: "rejected")
+
+    assert_raises(ArgumentError) { approved.approve!(by: create(:user)) }
+    assert_raises(ArgumentError) { approved.reject!(by: create(:user), note: "late") }
+    assert_raises(ArgumentError) { rejected.approve!(by: create(:user)) }
+  end
+
+  test "the review does not unlock the definition" do
+    version = create(:package_version, review_state: "held")
+    version.approve!(by: create(:user))
+
+    assert_raises(ActiveRecord::ReadOnlyRecord) { version.update!(definition: { "x" => 1 }) }
+  end
 end

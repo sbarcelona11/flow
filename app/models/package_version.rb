@@ -5,17 +5,21 @@
 # Only the revocation columns move. `catalog_templates` stays the public head listing.
 class PackageVersion < ApplicationRecord
   REVOCATION_KINDS = %w[withdrawn revoked].freeze
-  REVOCATION_COLUMNS = %w[revoked_at revocation_kind revocation_reason revoked_by_id updated_at install_count].freeze
+  REVIEW_STATES = %w[held approved rejected].freeze
+  MUTABLE_COLUMNS = %w[revoked_at revocation_kind revocation_reason revoked_by_id updated_at install_count
+                       review_state reviewed_by_id reviewed_at review_note].freeze
 
   belongs_to :company, optional: true
   belongs_to :published_by, class_name: "User", optional: true
   belongs_to :source_project, class_name: "Project", optional: true
   belongs_to :revoked_by, class_name: "User", optional: true
+  belongs_to :reviewed_by, class_name: "User", optional: true
 
   validates :namespace, :slug, :name, :package_digest, presence: true
   validates :version, numericality: { only_integer: true, greater_than: 0 }
   validates :kind, inclusion: { in: Templates::Package::KINDS }
   validates :revocation_kind, inclusion: { in: REVOCATION_KINDS }, allow_nil: true
+  validates :review_state, inclusion: { in: REVIEW_STATES }
   validate :source_is_public_or_private
 
   before_update :only_the_revocation_changes
@@ -23,7 +27,10 @@ class PackageVersion < ApplicationRecord
   scope :public_catalog, -> { where(company_id: nil) }
   scope :for_company, ->(company) { where(company_id: company.id) }
   scope :visible_to, ->(company) { where(company_id: [ nil, company.id ]) }
-  scope :installable, -> { where(revoked_at: nil) }
+  scope :approved, -> { where(review_state: "approved") }
+  scope :held, -> { where(review_state: "held") }
+  scope :rejected, -> { where(review_state: "rejected") }
+  scope :installable, -> { where(revoked_at: nil, review_state: "approved") }
 
   # Adds a version to the public history. :inserted for a new (namespace, slug, version), :unchanged for the same bytes,
   # :changed when the version number is mirrored already with another digest, in which case nothing is written.
@@ -34,14 +41,14 @@ class PackageVersion < ApplicationRecord
     where(id: newest)
   end
 
-  def self.record_public!(package, commit_sha)
+  def self.record_public!(package, commit_sha, review_state: "approved")
     existing = public_catalog.find_by(namespace: package.namespace, slug: package.slug, version: package.version)
     return (existing.package_digest == package.digest ? :unchanged : :changed) if existing
 
     create!(
       namespace: package.namespace, slug: package.slug, version: package.version, kind: package.kind, name: package.name,
       summary: package.definition["summary"], definition: package.definition, files: CatalogTemplate.serialize_files(package),
-      package_digest: package.digest, commit_sha: commit_sha
+      package_digest: package.digest, commit_sha: commit_sha, review_state: review_state
     )
     :inserted
   end
@@ -54,7 +61,9 @@ class PackageVersion < ApplicationRecord
 
   def revoked? = revoked_at.present?
 
-  def installable_now? = !revoked? && installable?
+  def approved? = review_state == "approved"
+
+  def installable_now? = !revoked? && approved? && installable?
 
   def installable? = definition["format_version"] == Templates::Package::FORMAT_VERSION
 
@@ -90,6 +99,16 @@ class PackageVersion < ApplicationRecord
   end
 
   # Lifts a withdrawal (the package is back in the repository). A revocation is never lifted.
+  def approve!(by:)
+    review!("approved", by: by, note: nil)
+  end
+
+  def reject!(by:, note:)
+    raise ArgumentError, "a note is required" if note.to_s.strip.empty?
+
+    review!("rejected", by: by, note: note)
+  end
+
   def restore!
     return self unless revocation_kind == "withdrawn"
 
@@ -99,6 +118,13 @@ class PackageVersion < ApplicationRecord
 
   private
 
+  def review!(state, by:, note:)
+    raise ArgumentError, "only a held version can be reviewed" unless review_state == "held"
+
+    update!(review_state: state, reviewed_by: by, reviewed_at: Time.current, review_note: note)
+    self
+  end
+
   def source_is_public_or_private
     return errors.add(:commit_sha, "is required for a public version") if company_id.nil? && commit_sha.blank?
 
@@ -106,7 +132,7 @@ class PackageVersion < ApplicationRecord
   end
 
   def only_the_revocation_changes
-    frozen_changes = changed - REVOCATION_COLUMNS
-    raise ActiveRecord::ReadOnlyRecord, "a published version only changes its revocation (#{frozen_changes.join(', ')})" if frozen_changes.any?
+    frozen_changes = changed - MUTABLE_COLUMNS
+    raise ActiveRecord::ReadOnlyRecord, "a published version only changes its revocation and review (#{frozen_changes.join(', ')})" if frozen_changes.any?
   end
 end

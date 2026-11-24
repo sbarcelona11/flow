@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_24_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_24_163100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -593,6 +593,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_030000) do
     t.index ["registry_synced_at"], name: "index_catalog_skills_on_registry_synced_at"
     t.index ["search_vector"], name: "index_catalog_skills_on_search_vector", using: :gin
     t.index ["source"], name: "index_catalog_skills_on_source"
+  end
+
+  create_table "catalog_sources", force: :cascade do |t|
+    t.string "branch", default: "main", null: false
+    t.datetime "created_at", null: false
+    t.bigint "created_by_id"
+    t.string "display_name"
+    t.string "last_commit_sha"
+    t.text "last_error"
+    t.datetime "last_synced_at"
+    t.string "namespace", null: false
+    t.string "owners", default: [], null: false, array: true
+    t.string "repository", null: false
+    t.boolean "review_required", default: true, null: false
+    t.string "status", default: "active", null: false
+    t.datetime "suspended_at"
+    t.text "suspension_reason"
+    t.datetime "updated_at", null: false
+    t.string "url"
+    t.boolean "verified", default: false, null: false
+    t.index ["created_by_id"], name: "index_catalog_sources_on_created_by_id"
+    t.index ["namespace"], name: "index_catalog_sources_on_namespace", unique: true
+    t.check_constraint "status::text = ANY (ARRAY['active'::character varying, 'suspended'::character varying]::text[])", name: "catalog_sources_status_valid"
   end
 
   create_table "catalog_templates", force: :cascade do |t|
@@ -1361,13 +1384,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_030000) do
     t.integer "install_count", default: 0, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "review_state", default: "approved", null: false
+    t.bigint "reviewed_by_id"
+    t.datetime "reviewed_at"
+    t.text "review_note"
     t.index "COALESCE(company_id, (0)::bigint), namespace, slug, version", name: "index_package_versions_on_catalog_and_version", unique: true
     t.index ["company_id"], name: "index_package_versions_on_company_id"
     t.index ["published_by_id"], name: "index_package_versions_on_published_by_id"
+    t.index ["reviewed_by_id"], name: "index_package_versions_on_reviewed_by_id"
     t.index ["revoked_by_id"], name: "index_package_versions_on_revoked_by_id"
     t.index ["source_project_id"], name: "index_package_versions_on_source_project_id"
     t.check_constraint "(company_id IS NULL) = (commit_sha IS NOT NULL)", name: "package_versions_source"
     t.check_constraint "(revoked_at IS NULL) = (revocation_kind IS NULL)", name: "package_versions_revocation"
+    t.check_constraint "review_state::text = ANY (ARRAY['held'::character varying, 'approved'::character varying, 'rejected'::character varying]::text[])", name: "package_versions_review_state"
     t.check_constraint "revocation_kind IS NULL OR (revocation_kind::text = ANY (ARRAY['withdrawn'::character varying, 'revoked'::character varying]::text[]))", name: "package_versions_revocation_kind"
   end
 
@@ -2745,6 +2774,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_030000) do
   add_foreign_key "board_view_presets", "boards", on_delete: :cascade
   add_foreign_key "board_view_presets", "users"
   add_foreign_key "boards", "projects", on_delete: :cascade
+  add_foreign_key "catalog_sources", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "chat_channel_connections", "chat_conversations", on_delete: :cascade
   add_foreign_key "chat_channel_connections", "companies", on_delete: :cascade
   add_foreign_key "chat_channel_connections", "users", column: "requested_by_id", on_delete: :nullify
@@ -2830,6 +2860,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_030000) do
   add_foreign_key "package_versions", "companies", on_delete: :cascade
   add_foreign_key "package_versions", "projects", column: "source_project_id", on_delete: :nullify
   add_foreign_key "package_versions", "users", column: "published_by_id", on_delete: :nullify
+  add_foreign_key "package_versions", "users", column: "reviewed_by_id", on_delete: :nullify
   add_foreign_key "package_versions", "users", column: "revoked_by_id", on_delete: :nullify
   add_foreign_key "project_collaborators", "projects", on_delete: :cascade
   add_foreign_key "project_collaborators", "users"

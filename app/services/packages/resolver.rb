@@ -119,7 +119,7 @@ module Packages
     end
 
     def lookup(namespace, slug, number, company)
-      scope = company ? (@company ? PackageVersion.for_company(@company) : PackageVersion.none) : PackageVersion.public_catalog
+      scope = company ? (@company ? PackageVersion.for_company(@company) : PackageVersion.none) : PackageVersion.public_catalog.approved
       scope = scope.lock("FOR SHARE") if @lock
       scope.find_by(namespace: namespace, slug: slug, version: number)
     end

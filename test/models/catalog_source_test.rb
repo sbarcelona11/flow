@@ -1,0 +1,56 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class CatalogSourceTest < ActiveSupport::TestCase
+  def source(**attrs) = CatalogSource.new({ namespace: "acme", repository: "acme-corp/flow-pack" }.merge(attrs))
+
+  test "a namespace and a repository make a valid source with safe defaults" do
+    record = source
+
+    assert_predicate record, :valid?
+    assert_equal [ "main", "active", true, false ], [ record.branch, record.status, record.review_required, record.verified ]
+    assert_predicate record, :active?
+  end
+
+  test "the repository must be owner/name and nothing else" do
+    [ "https://github.com/acme-corp/flow-pack", "acme-corp", "acme-corp/..", "../flow-pack", "-acme/flow-pack", "acme corp/flow", "a/b/c" ].each do |bad|
+      assert_not source(repository: bad).valid?, "#{bad} should be refused"
+    end
+    assert_predicate source(repository: "Acme-Corp/flow.pack_1"), :valid?
+  end
+
+  test "the namespace follows the package name format and is unique" do
+    assert_not source(namespace: "Not Valid").valid?
+    create(:catalog_source, namespace: "acme")
+    assert_not source.valid?
+  end
+
+  test "a namespace already used by the built-in catalog is refused when the source is created" do
+    create(:package_version, namespace: "acme")
+    assert_not source.valid?
+
+    CatalogNamespace.create!(name: "other", display_name: "Other", synced_at: Time.current)
+    assert_not source(namespace: "other").valid?
+  end
+
+  test "an existing source stays valid once its namespace shows up in the catalog" do
+    record = create(:catalog_source, namespace: "acme")
+    create(:package_version, namespace: "acme")
+
+    assert_predicate record.reload, :valid?
+  end
+
+  test "a suspended source needs a reason" do
+    assert_not source(status: "suspended").valid?
+    record = source(status: "suspended", suspension_reason: "abuse")
+
+    assert_predicate record, :valid?
+    assert_predicate record, :suspended?
+    assert_not_includes CatalogSource.active, record
+  end
+
+  test "the status is limited to active and suspended" do
+    assert_not source(status: "gone").valid?
+  end
+end

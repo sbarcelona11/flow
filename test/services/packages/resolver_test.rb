@@ -116,6 +116,16 @@ class Packages::ResolverTest < ActiveSupport::TestCase
     assert_equal %w[acme/shared@1 acme/left@1 acme/right@1 acme/root@1], result.order.map(&:ref)
   end
 
+  test "a held or rejected public version is not found" do
+    %w[held rejected].each do |state|
+      api = api_package("billing-#{state}")
+      record_version(api).update_columns(review_state: state)
+      root = record_version(api_package("report-#{state}", requires: [ [ api ] ]))
+
+      assert_equal [ "acme/billing-#{state}@1 was not found" ], resolve(root).errors
+    end
+  end
+
   test "a company package resolves only for its own company, and another gets not found" do
     other = create(:company)
     api = api_package("billing", namespace: @company.slug)
