@@ -4,6 +4,9 @@ class ActionJob < ApplicationRecord
   STATES = %w[queued processing completed failed timed_out].freeze
   OPEN_STATES = %w[queued processing].freeze
   POLL_ERROR_LIMIT = 5
+  # How long a synchronous call waits for a free slot of a rate-limited connector; an asynchronous one waits as long as
+  # its own deadline.
+  QUEUED_SYNC_DEADLINE_SECONDS = 3_600
   # The workflow polls at most every 900 s after the first 16 minutes, so it can notice the deadline 900 s late, and
   # then the fetch needs up to 600 s: 2 * 900 + 600.
   WORKFLOW_MARGIN_SECONDS = 2_400
@@ -32,6 +35,15 @@ class ActionJob < ApplicationRecord
 
   def fail!(message, unknown: false)
     close!("failed", error: message, outcome_unknown: unknown)
+  end
+
+  # Closes a job only while it is still queued, so a step that ended while it waited cannot close a job that a poll
+  # sent in the meantime. Returns whether this call closed it.
+  def cancel_unsent!(message)
+    closed = self.class.where(id: id, state: "queued")
+                 .update_all(state: "failed", error: message, outcome_unknown: false, updated_at: Time.current)
+    reload
+    closed == 1
   end
 
   def time_out!(message)

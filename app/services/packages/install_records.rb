@@ -63,7 +63,7 @@ module Packages
       connector = propose(ApiConnector.new(
         scope: @project, name: item.install_name, description: entry["description"], base_url: entry["base_url"],
         auth_type: entry["auth_type"], auth_config: bound_auth_config(entry), default_headers: entry["default_headers"] || {},
-        package_key: entry["key"]
+        rate_limit: entry["rate_limit"], package_key: entry["key"]
       ))
       operations = Array(entry["operations"]).map do |operation|
         propose(ApiOperation.new(

@@ -10,7 +10,7 @@ authors: [{ github: acme-platform }]
 requires:
   packages:
     - ref: "acme/acme-api@1"
-      digest: bcd6f4af898d9d3c53fcd888fffdf85a754dc2bb81c17de681dffa77795ca576
+      digest: d64625da179f6dd439c49885063a305aa8c869af7bda2fa57237957b7662c57c
 
 workflows:
   - key: report

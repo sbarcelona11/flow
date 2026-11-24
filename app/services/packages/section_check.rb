@@ -115,6 +115,7 @@ module Packages
       Packages::ConnectorRules.default_header_errors(connector["default_headers"] || {}).each do |message|
         @errors << "#{label} default_headers: #{message}"
       end
+      Packages::ConnectorRules.rate_limit_errors(connector["rate_limit"]).each { |message| @errors << "#{label} rate_limit: #{message}" }
       (Packages::ConnectorRules.secret_names(connector["auth_type"], config) - declared).each do |name|
         @errors << "#{label}: secret #{name} is used but not declared in requires.secrets"
       end

@@ -158,6 +158,17 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_equal async, @connector.api_operations.find_by!(name: "create_item").async_config
   end
 
+  test "a connector's new rate limit is shown in the plan and applied" do
+    limit = { "requests" => 5, "per_seconds" => 60 }
+    v2 = record_version(px(2, connectors: [ connector(rate_limit: limit) ]))
+
+    assert_includes upgrader(v2).plan.connectors.sole[:changes], "Its rate limit changes"
+
+    apply(v2)
+
+    assert_equal limit, @connector.reload.rate_limit
+  end
+
   test "a secret follows a new host only when the person confirms that pair" do
     v2 = record_version(px(2, connectors: [ connector(host: "api2.example.com") ]))
 

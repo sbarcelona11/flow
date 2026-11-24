@@ -64,7 +64,13 @@ export function ActionStepPanel({ step, assets }: ActionStepPanelProps) {
             Running…
           </Text>
         )}
-        {running && step.actionJob && waiting && (
+        {running && step.actionJob?.queued && (
+          <Text size="sm" c="dimmed">
+            Waiting for a free slot at {call?.serverName ?? 'the provider'}, so it has not been sent yet · gives up at{' '}
+            {formatClockTime(step.actionJob.deadlineAt)}
+          </Text>
+        )}
+        {running && step.actionJob && waiting && !step.actionJob.queued && (
           <Text size="sm" c="dimmed">
             Waiting for {call?.serverName ?? 'the provider'} to finish · checked {step.actionJob.polls}{' '}
             {step.actionJob.polls === 1 ? 'time' : 'times'} · gives up at {formatClockTime(step.actionJob.deadlineAt)}

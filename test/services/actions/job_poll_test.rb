@@ -110,7 +110,11 @@ module Actions
     end
 
     test "a queued job waits as processing and times out at its deadline" do
-      @job.update_columns(state: "queued")
+      @step_run.update_columns(action_attempted_at: nil)
+      @operation.api_connector.update!(rate_limit: { "requests" => 1, "per_seconds" => 3600 })
+      RateLimiter.acquire(Connectors::RateLimit.new(key: "api_connector:#{@operation.api_connector.id}", requests: 1,
+                                                    per_seconds: 3600, concurrency: nil))
+      @job.update_columns(state: "queued", handle: nil, submitted_at: nil)
 
       assert_equal "processing", poll
       travel 901.seconds

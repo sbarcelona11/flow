@@ -411,6 +411,14 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     assert(api_errors { |d| d["api_connectors"][0]["operations"][0]["input_schema"] = schema }.any? { |e| e.include?("must not carry credentials") })
   end
 
+  test "a connector's rate limit is checked by the connector rules" do
+    assert_empty api_errors { |d| d["api_connectors"][0]["rate_limit"] = { "requests" => 10, "per_seconds" => 60, "concurrency" => 2 } }
+
+    [ { "requests" => 0, "per_seconds" => 60 }, { "requests" => 1, "per_seconds" => 100_000 }, { "requests" => 1, "per_seconds" => 60, "burst" => 1 } ].each do |limit|
+      assert_predicate api_errors { |d| d["api_connectors"][0]["rate_limit"] = limit }, :any?, limit.inspect
+    end
+  end
+
   ASYNC_SECTION = { "handle" => { "body_path" => "id" },
                     "status" => { "path" => "/jobs/{handle}", "state_path" => "status", "done_values" => [ "succeeded" ], "failed_values" => [ "failed" ] },
                     "result" => { "result_url_path" => "output.url", "content_types" => [ "image/png" ] },

@@ -236,4 +236,17 @@ class ApiConnectorTest < ActiveSupport::TestCase
   def record_project = @project
 
   def provenance_record(**attrs) = create(:api_connector, scope: @project, **attrs)
+
+  test "a rate_limit outside its ranges or with an unknown key is invalid" do
+    [ { "requests" => 0, "per_seconds" => 60 }, { "requests" => 5, "per_seconds" => 100_000 },
+      { "requests" => 5, "per_seconds" => 60, "burst" => 2 }, { "requests" => 5 },
+      { "requests" => 5, "per_seconds" => 60, "concurrency" => 101 } ].each do |limit|
+      connector = build_connector(rate_limit: limit)
+
+      assert_not connector.valid?, limit.inspect
+      assert connector.errors[:rate_limit].any?
+    end
+    assert build_connector(rate_limit: { "requests" => 10_000, "per_seconds" => 86_400, "concurrency" => 100 }).valid?
+    assert build_connector(rate_limit: nil).valid?
+  end
 end

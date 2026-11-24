@@ -86,6 +86,7 @@ module Packages
         if installed.default_headers.to_h != entry["default_headers"].to_h
           changes << "Default headers become #{header_names(entry['default_headers'])}"
         end
+        changes << "Its rate limit changes" if installed.rate_limit.to_h != entry["rate_limit"].to_h
         changes << "Its description changes" if installed.description.to_s != entry["description"].to_s
         secrets = plan_secrets(key, entry, installed, old, host_from, host_to)
         auth_config = new_auth_config(entry, secrets)

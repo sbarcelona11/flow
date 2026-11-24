@@ -16,6 +16,10 @@ module Actions
         "It may still finish and charge for it; check #{label} before retrying."
     end
 
+    def self.queued_timed_out_message(label)
+      "Waited for a free slot at #{label} until its deadline, so the action was never sent."
+    end
+
     def initialize(job, now: Time.current)
       @job = job
       @now = now
@@ -25,6 +29,7 @@ module Actions
       return @job.state unless @job.open?
       return awaiting_fetch if @job.provider_done_at
       return waiting if @job.state == "queued"
+      return sent_unseen if @job.submitted_at.nil?
       return "processing" if within_hint?
 
       apply(read_status)
@@ -34,6 +39,14 @@ module Actions
     end
 
     private
+
+    # A job that left the queue and has no submit recorded was sent by a poll that did not come back (a retried status
+    # activity finds it so). It is never sent again: it may have reached the provider.
+    def sent_unseen
+      @job.fail!("#{label} may have received this request, but the answer was lost. #{StepRunOutcome.unknown_advice(label)}",
+                 unknown: true)
+      @job.state
+    end
 
     def transport = @transport ||= Connectors::Registry.for_target(@job.target_type).new
 
@@ -51,8 +64,21 @@ module Actions
     end
 
     def waiting
-      time_out if @now >= @job.deadline_at
+      return time_out_waiting if @now >= @job.deadline_at
+
+      Pipeline.submit_queued(@job)
       @job.open? ? "processing" : @job.state
+    end
+
+    def time_out_waiting
+      @job.time_out!(self.class.queued_timed_out_message(connector_label))
+      @job.state
+    end
+
+    def connector_label
+      transport.config_label(@job.kind_config, @job.project)
+    rescue StandardError
+      "the connector"
     end
 
     def time_out = @job.time_out!(self.class.timed_out_message(@job, label))

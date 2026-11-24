@@ -73,6 +73,7 @@ module Packages
         @reviewer.restamp!(connector) do
           connector.update!(base_url: row[:base_url], auth_type: shipped["auth_type"], auth_config: confirmed_auth_config(row),
                             default_headers: shipped["default_headers"] || {}, description: shipped["description"],
+                            rate_limit: shipped["rate_limit"],
                             template_install: @new_install)
           record_bindings(connector)
         end

@@ -21,6 +21,7 @@ api_connectors:
     auth_type: bearer
     auth_config: { config_item_name: ACME_TOKEN }
     default_headers: { X-Client: aixle }
+    rate_limit: { requests: 30, per_seconds: 60, concurrency: 2 }
     operations:
       - name: list_clients
         http_method: GET

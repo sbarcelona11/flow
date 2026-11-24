@@ -847,6 +847,28 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
       ).toBeInTheDocument();
     });
 
+    it('a queued action says it waits for a free slot and has not been sent', () => {
+      const deadlineAt = '2026-11-24T14:20:00Z';
+      const action = buildStepRun({
+        id: 307,
+        stepName: 'Make image',
+        stepKind: 'action',
+        state: 'running',
+        actionCall: null,
+        actionJob: { state: 'queued', deadlineAt, polls: 0, queued: true },
+      });
+      renderAuthedPage(<ShowPage />, {
+        props: seed({ run: makeRun({ state: 'running', stepRuns: [action] }) }),
+      });
+
+      const giveUpAt = new Date(deadlineAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      expect(
+        screen.getByText(
+          `Waiting for a free slot at the provider, so it has not been sent yet · gives up at ${giveUpAt}`,
+        ),
+      ).toBeInTheDocument();
+    });
+
     it('action_timed_out shows "Did not finish in time"', () => {
       const action = buildStepRun({
         id: 306,

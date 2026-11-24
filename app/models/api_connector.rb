@@ -33,6 +33,7 @@ class ApiConnector < ApplicationRecord
   validate :base_url_safety, if: -> { base_url.present? && (new_record? || will_save_change_to_base_url?) }
   validate :auth_config_shape
   validate :default_headers_are_not_credentials
+  validate :rate_limit_shape
 
   scope :for_project, ->(project) { unarchived.where(scope_type: "Project", scope_id: project.id) }
   scope :enabled, -> { where(enabled: true) }
@@ -67,6 +68,10 @@ class ApiConnector < ApplicationRecord
 
   def auth_config_shape
     Packages::ConnectorRules.auth_config_errors(auth_type, auth_config).each { |message| errors.add(:auth_config, message) }
+  end
+
+  def rate_limit_shape
+    Packages::ConnectorRules.rate_limit_errors(rate_limit).each { |message| errors.add(:rate_limit, message) }
   end
 
   def default_headers_are_not_credentials

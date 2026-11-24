@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_23_101000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_23_102000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -165,6 +165,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_101000) do
     t.bigint "template_install_id"
     t.datetime "package_revoked_at"
     t.string "package_key"
+    t.jsonb "rate_limit"
     t.index ["company_id"], name: "index_api_connectors_on_company_id"
     t.index ["created_by_id"], name: "index_api_connectors_on_created_by_id"
     t.index ["project_id", "name"], name: "index_api_connectors_on_project_and_name", unique: true, where: "(archived_at IS NULL)"
@@ -1442,6 +1443,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_23_101000) do
     t.datetime "updated_at", null: false
     t.index ["integration_id", "operation_key"], name: "idx_pull_request_operations_key", unique: true
     t.index ["repository_id", "pull_request_number"], name: "idx_on_repository_id_pull_request_number_59fcb5ad05"
+  end
+
+  create_table "rate_limit_windows", force: :cascade do |t|
+    t.integer "count", default: 0, null: false
+    t.string "key", null: false
+    t.datetime "window_started_at", null: false
+    t.index ["key", "window_started_at"], name: "index_rate_limit_windows_on_key_and_window_started_at", unique: true
   end
 
   create_table "received_webhooks", force: :cascade do |t|

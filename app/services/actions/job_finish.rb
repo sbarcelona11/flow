@@ -39,9 +39,16 @@ module Actions
     end
 
     def give_up_message
+      return JobPoll.queued_timed_out_message(connector_label) if @job.state == "queued"
       return JobPoll.timed_out_message(@job, label) unless @job.provider_done_at
 
       "#{label} finished, but its result could not be fetched in time. Check #{label} for the result."
+    end
+
+    def connector_label
+      Connectors::Registry.for_target(@job.target_type).new.config_label(@job.kind_config, @job.project)
+    rescue StandardError
+      "the connector"
     end
 
     def complete
@@ -78,14 +85,20 @@ module Actions
     def stopped_result
       state = StepRunOutcome.terminal?(@step_run) ? @step_run.state.to_s : @stopped.to_s
       # The job closes before the step run is locked, so a fetch finishing at the same moment never waits on this lock.
-      if @job.open?
-        @job.fail!("The step ended as #{state} while #{label} ran. #{StepRunOutcome.unknown_advice(label)}",
-                   unknown: @job.submitted_at.present?)
-      end
+      close_job(state) if @job.open?
       @step_run.with_lock do
         close_stopped_call(state) if action_call && action_call.outcome.nil?
         { "outcome" => state }
       end
+    end
+
+    # A queued job was never sent: nothing may have reached the provider, so it is not unknown. A poll can send it
+    # between the read and the close, in which case it is no longer queued and closes as a sent job does.
+    def close_job(state)
+      return if @job.state == "queued" && @job.cancel_unsent!(Pipeline::CANCELLED_UNSENT)
+
+      @job.fail!("The step ended as #{state} while #{label} ran. #{StepRunOutcome.unknown_advice(label)}",
+                 unknown: true)
     end
 
     def close_stopped_call(state)

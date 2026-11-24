@@ -59,6 +59,15 @@ module Connectors
         api_operation.async? ? ::Packages::AsyncRules.deadline_seconds(api_operation.async_config) : nil
       end
 
+      def rate_limit(api_operation)
+        connector = api_operation.api_connector
+        config = connector.rate_limit.to_h.stringify_keys
+        return if config.empty?
+
+        Connectors::RateLimit.new(key: "api_connector:#{connector.id}", requests: config["requests"],
+                                  per_seconds: config["per_seconds"], concurrency: config["concurrency"])
+      end
+
       def poll_hint_seconds(api_operation)
         hint = Integer(api_operation.async_config.to_h.stringify_keys["poll_hint_seconds"], exception: false) if api_operation.async?
         hint if hint&.positive?

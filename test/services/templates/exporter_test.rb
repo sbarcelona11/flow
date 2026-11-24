@@ -167,6 +167,19 @@ class Templates::ExporterTest < ActiveSupport::TestCase
     end
   end
 
+  test "export carries a connector's rate limit" do
+    limit = { "requests" => 5, "per_seconds" => 10 }
+    operation = create(:api_operation, api_connector: create(:api_connector, scope: @source, rate_limit: limit))
+    with_feature(:workflow_action_steps, true, company: @company) do
+      @source.workflows.sole.steps.create!(
+        name: "Charge", position: 10, kind: "action",
+        kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "read" }
+      )
+
+      assert_equal [ limit ], export.package.api_connectors.pluck("rate_limit")
+    end
+  end
+
   test "export refuses a workflow with a block this project does not have" do
     sentry = create(:mcp_server, :with_tool_schemas, scope: @source, snapshot_tools: [ { "name" => "search" } ])
     with_feature(:workflow_action_steps, true, company: @company) do

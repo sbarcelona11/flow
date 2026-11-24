@@ -519,7 +519,8 @@ module Templates
 
     def connector_matches?(connector, entry)
       return false unless connector.base_url == entry["base_url"].to_s.sub(%r{/+\z}, "") && connector.auth_type == entry["auth_type"] &&
-                          connector.default_headers.to_h == entry["default_headers"].to_h
+                          connector.default_headers.to_h == entry["default_headers"].to_h &&
+                          connector.rate_limit.to_h == entry["rate_limit"].to_h
 
       operations = connector.api_operations.where(rejected_at: nil, package_revoked_at: nil).index_by(&:name)
       Array(entry["operations"]).all? do |operation|

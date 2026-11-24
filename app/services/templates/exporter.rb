@@ -565,7 +565,7 @@ module Templates
       (operations - kept).each { |operation| @notes << "Operation #{connector.name} #{operation.name} is not available to export and was left out." }
       definition = { "key" => entry.key, "name" => connector.name, "description" => connector.description.presence,
                      "base_url" => connector.base_url, "auth_type" => connector.auth_type, "auth_config" => connector.auth_config.to_h,
-                     "default_headers" => connector.default_headers.to_h.presence,
+                     "default_headers" => connector.default_headers.to_h.presence, "rate_limit" => connector.rate_limit.presence,
                      "operations" => kept.map { |operation| operation_definition(operation) } }.compact
       found = Packages::CredentialScan.find(definition, "api connector #{connector.name}")
       unresolved("#{found} looks like a credential; a package names secrets, it never carries them") if found

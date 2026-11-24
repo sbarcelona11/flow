@@ -118,6 +118,28 @@ module Packages
       end
     end
 
+    RATE_LIMIT_KEYS = %w[requests per_seconds concurrency].freeze
+    RATE_LIMIT_RANGES = { "requests" => 1..10_000, "per_seconds" => 1..86_400, "concurrency" => 1..100 }.freeze
+
+    # nil means no limit. A limit can only slow calls down, so a package may carry one without a reviewer's sign-off.
+    def rate_limit_errors(value)
+      return [] if value.nil?
+      return [ "must be an object" ] unless value.is_a?(Hash)
+
+      keys = value.keys.map(&:to_s)
+      errors = (keys - RATE_LIMIT_KEYS).map { |key| "#{key} is not a rate limit setting" }
+      errors << "requests is required" unless keys.include?("requests")
+      errors << "per_seconds is required" unless keys.include?("per_seconds")
+      value.each do |key, entry|
+        range = RATE_LIMIT_RANGES[key.to_s]
+        next unless range
+        next if entry.is_a?(Integer) && range.cover?(entry)
+
+        errors << "#{key} must be a whole number from #{range.min} to #{range.max}"
+      end
+      errors
+    end
+
     def path_errors(value)
       value = value.to_s
       return [ "can't be blank" ] if value.blank?

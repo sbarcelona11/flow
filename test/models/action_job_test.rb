@@ -56,4 +56,14 @@ class ActionJobTest < ActiveSupport::TestCase
     assert_equal({ "project_id" => job.project_id, "kind_config" => { "api_operation_id" => 3 }, "handle" => "abc" },
                  job.port_handle)
   end
+
+  test "cancel_unsent! closes only a queued job, without marking it unknown" do
+    queued = create(:action_job, state: "queued")
+    sent = create(:action_job, state: "processing")
+
+    assert queued.cancel_unsent!("cancelled before it was sent")
+    assert_not sent.cancel_unsent!("cancelled before it was sent")
+    assert_equal [ "failed", false, "cancelled before it was sent" ], [ queued.state, queued.outcome_unknown, queued.error ]
+    assert_equal "processing", sent.state
+  end
 end

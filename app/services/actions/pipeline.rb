@@ -9,13 +9,25 @@ module Actions
     REDACTED = "[redacted]"
     NEEDS_OUTPUTS = :needs_outputs
     RUN_BUDGET_LOCK = 7_301
+    # A queued call is sent from a status poll, which has little time: the send must end well inside the activity.
+    QUEUED_SUBMIT_DEADLINE_SECONDS = 20
+    CANCELLED_UNSENT = "cancelled before it was sent"
     WRAPPER_OUTPUTS = "A Wrapper action can't read step outputs: its parameters become part of a shell command."
+
+    # Not a StandardError, so the transport's own rescues cannot swallow the deadline.
+    class SubmitDeadline < Exception; end # rubocop:disable Lint/InheritException
 
     Refusal = Data.define(:category, :message)
     Attempt = Data.define(:transport, :connection, :operation, :arguments, :action_call, :tool_result, :estimate, :job)
 
     def self.start(step_run:, kind_config:, depends_on_step_ids:)
       new(step_run, kind_config).start(depends_on_step_ids)
+    end
+
+    # Sends a queued job if its connector has a free slot now, through the same checks as the first start. Returns the
+    # job's state afterwards.
+    def self.submit_queued(job)
+      new(job.step_run, job.kind_config).submit_queued(job)
     end
 
     def self.status(handle:, step_run: nil) = new(step_run, {}).status(handle)
@@ -40,9 +52,16 @@ module Actions
       workflow_run.mark_budget_failed! if @run_budget_refused
       return attempt if attempt.is_a?(Hash)
 
-      return call_job(attempt) if attempt.job
+      return call_job(attempt) if attempt.job && attempt.transport.async_for?(attempt.connection)
 
       attempt.transport.async_for?(attempt.connection) ? call_async(attempt) : call_sync(attempt)
+    end
+
+    def submit_queued(job)
+      @queued_job = job
+      @submit_deadline = QUEUED_SUBMIT_DEADLINE_SECONDS
+      start(job.depends_on_step_ids)
+      job.reload.state
     end
 
     def status(handle)
@@ -117,13 +136,27 @@ module Actions
     end
 
     def begin_attempt(depends_on, outputs)
+      if @queued_job
+        # Locked first, so a step that ends and one that sends cannot both act on the same queued job.
+        locked = ActionJob.lock.find_by(id: @queued_job.id, state: "queued")
+        return { "mode" => "async" } unless locked
+
+        @queued_job = locked
+        @queued_job.fail!(CANCELLED_UNSENT) if outcome.terminal?(@step_run)
+      end
       return outcome.done(@step_run) if outcome.terminal?(@step_run)
+
+      open_queued = @queued_job.nil? && ActionJob.find_by(step_run: @step_run, state: "queued")
+      return job_handle(open_queued) if open_queued
       return already_attempted if @step_run.action_attempted_at && effect != "read"
       return NEEDS_OUTPUTS if outputs.nil? && reads_outputs?
       return outcome.fail!(@step_run, :action_invalid_arguments, WRAPPER_OUTPUTS) if wrapper_outputs?
 
       checked = check(depends_on, outputs)
-      return outcome.fail!(@step_run, checked.category, checked.message) if checked.is_a?(Refusal)
+      return refuse(checked) if checked.is_a?(Refusal)
+
+      limit = checked.transport.rate_limit(checked.connection)
+      return wait_for_slot(checked, depends_on, limit) if limit && !RateLimiter.acquire(limit)
 
       now = Time.current
       @step_run.update!(action_attempted_at: now)
@@ -136,10 +169,29 @@ module Actions
       checked.with(action_call: action_call)
     end
 
+    def refuse(refusal)
+      @queued_job&.fail!(refusal.message)
+      outcome.fail!(@step_run, refusal.category, refusal.message)
+    end
+
+    # Nothing is marked, recorded or charged for a call that waits: it is sent, with all of that, by the poll that finds
+    # a free slot. A queued job a poll is already trying to send simply stays queued.
+    def wait_for_slot(checked, depends_on, limit)
+      return job_handle(@queued_job) if @queued_job
+
+      seconds = checked.transport.job_deadline_seconds(checked.connection) || ActionJob::QUEUED_SYNC_DEADLINE_SECONDS
+      job = ActionJob.new(step_run: @step_run, state: "queued", deadline_at: Time.current + seconds, kind_config: @config,
+                          target_type: @config["target"], depends_on_step_ids: Array(depends_on), rate_limit_key: limit.key)
+      save_job(job, nil)
+      job_handle(job)
+    end
+
     # A read action may start again, so a job left open by an earlier attempt is closed before the new one takes its
     # place: only one job per step run can be open.
     def save_job(job, action_call)
       return unless job
+
+      return job.update!(state: "processing", action_call: action_call) if job.persisted?
 
       ActionJob.open_jobs.where(step_run: @step_run).find_each { |open| open.fail!("Replaced by a new attempt.") }
       job.action_call = action_call
@@ -210,15 +262,19 @@ module Actions
     # The port says which connections keep their state in an ActionJob (REST) and which in a ToolResult (Wrapper), so the
     # pipeline never branches on a transport.
     def new_job(transport, connection, operation, depends_on)
-      return unless transport.async_for?(connection) && transport.uses_action_jobs?
+      return unless transport.uses_action_jobs? && (@queued_job || transport.async_for?(connection))
+      return @queued_job unless transport.async_for?(connection)
 
       seconds = transport.job_deadline_seconds(connection)
       unless seconds
         return Refusal.new(:action_failed, "#{transport.label(connection, operation)} has incomplete asynchronous settings: no deadline")
       end
 
+      return @queued_job if @queued_job
+
       ActionJob.new(step_run: @step_run, state: "processing", deadline_at: Time.current + seconds, kind_config: @config,
-                    target_type: @config["target"], depends_on_step_ids: Array(depends_on))
+                    target_type: @config["target"], depends_on_step_ids: Array(depends_on),
+                    rate_limit_key: transport.rate_limit(connection)&.key)
     end
 
     def capped? = @step_run.budget_cents.present? || workflow_run.budget_cents.present?
@@ -314,6 +370,14 @@ module Actions
     end
 
     def make_call(attempt)
+      return transport_call(attempt) unless @submit_deadline
+
+      Timeout.timeout(@submit_deadline, SubmitDeadline) { transport_call(attempt) }
+    rescue SubmitDeadline
+      Connectors::Result.new(unknown: true, error: "#{label(attempt)} did not answer within #{@submit_deadline} seconds")
+    end
+
+    def transport_call(attempt)
       attempt.transport.call(connection: attempt.connection, operation: attempt.operation, arguments: attempt.arguments,
                              context: context(attempt))
     end
@@ -329,9 +393,11 @@ module Actions
       return unknown(attempt, "#{result.error.to_s.chomp('.')}. #{outcome.unknown_advice(label)}") if result.unknown?
       return close(attempt, "failed", :action_failed, result.error.to_s) unless result.ok?
 
-      outcome.complete!(@step_run, attempt.action_call, @config, payload(result), redact: result.redactor) do |call|
+      completed = outcome.complete!(@step_run, attempt.action_call, @config, payload(result), redact: result.redactor) do |call|
         "Called #{label} (#{effect}) in #{call.duration_ms} ms"
       end
+      attempt.job&.complete!
+      completed
     rescue ::MCP::ToolCaller::AuthRequired => e
       close(attempt, "failed", :action_auth_required, e.message)
     rescue ::ConfigItems::ReferenceResolver::Missing => e
@@ -369,6 +435,10 @@ module Actions
 
     def submitted(job, handle)
       job.update!(handle: handle, submitted_at: Time.current)
+      job_handle(job)
+    end
+
+    def job_handle(job)
       { "mode" => "async", "tool_result_id" => JobHandle.encode(job), "deadline_seconds" => job.workflow_deadline_seconds }
     end
 

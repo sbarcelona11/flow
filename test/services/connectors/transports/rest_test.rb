@@ -18,6 +18,15 @@ class Connectors::Transports::RestTest < ActiveSupport::TestCase
     assert_not @transport.async?
   end
 
+  test "rate_limit is the connector's limit under a key every operation of it shares, or nil" do
+    assert_nil @transport.rate_limit(@refund)
+
+    @connector.update!(rate_limit: { "requests" => 5, "per_seconds" => 10, "concurrency" => 2 })
+
+    expected = Connectors::RateLimit.new(key: "api_connector:#{@connector.id}", requests: 5, per_seconds: 10, concurrency: 2)
+    assert_equal expected, @transport.rate_limit(@refund.reload)
+  end
+
   test "operations equal what the catalog built" do
     expected = [ Connectors::Operation.new(key: @refund.id.to_s, name: "refund", description: "Refund a charge",
                                            input_schema: @schema, output_schema: nil, base_effect: "irreversible", drifted: false) ]

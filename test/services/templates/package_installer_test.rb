@@ -64,6 +64,12 @@ class Templates::PackageInstallerTest < ActiveSupport::TestCase
     assert_equal [ 1, 1 ], [ @api_version.reload.install_count, root.package_version.reload.install_count ]
   end
 
+  test "an installed connector keeps its rate limit" do
+    install_report
+
+    assert_equal({ "requests" => 30, "per_seconds" => 60, "concurrency" => 2 }, ApiConnector.for_project(@project).sole.rate_limit)
+  end
+
   test "an installed async operation keeps its section, disabled and unreviewed" do
     install_report
 
