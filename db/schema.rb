@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_24_194000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_25_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -1393,6 +1393,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_194000) do
     t.index ["company_id"], name: "index_package_versions_on_company_id"
     t.index ["decided_by_id"], name: "index_package_versions_on_decided_by_id"
     t.index ["published_by_id"], name: "index_package_versions_on_published_by_id"
+    t.index ["review_state"], name: "index_package_versions_on_review_state"
     t.index ["revoked_by_id"], name: "index_package_versions_on_revoked_by_id"
     t.index ["source_project_id"], name: "index_package_versions_on_source_project_id"
     t.check_constraint "(company_id IS NULL) = (commit_sha IS NOT NULL)", name: "package_versions_source"
