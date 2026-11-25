@@ -2,7 +2,7 @@
 
 class StepResource < ApplicationResource
   KIND_TYPE = "'agent' | 'approval' | 'wait' | 'action'"
-  KIND_CONFIG_TYPE = "{ timeoutSeconds?: number; onTimeout?: 'fail' | 'skip'; delaySeconds?: number; untilContextKey?: string; " \
+  KIND_CONFIG_TYPE = "{ timeoutSeconds?: number; onTimeout?: 'fail' | 'skip'; allowEdit?: boolean; maxRevisions?: number; delaySeconds?: number; untilContextKey?: string; " \
                      "target?: 'mcp_tool' | 'wrapper' | 'rest_operation'; mcpServerId?: number; tool?: string; toolId?: number; " \
                      "apiOperationId?: number; " \
                      "arguments?: Record<string, unknown>; effect?: 'read' | 'write' | 'send' | 'irreversible'; outputName?: string; block?: string }"
