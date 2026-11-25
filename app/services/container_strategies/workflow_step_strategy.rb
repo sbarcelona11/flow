@@ -134,6 +134,8 @@ module ContainerStrategies
       injected_names = []
 
       upstream_ids = step.upstream_step_ids
+      # A revision revises what its step wrote before, a reviewer's edit included: nearest of all, so written last.
+      upstream_ids = [ step.id ] + upstream_ids if step_run.revision_instruction.present?
       if upstream_ids.present?
         nearness = upstream_ids.each_with_index.to_h
         prior_assets = workflow_run.workflow_run_assets
@@ -235,7 +237,9 @@ module ContainerStrategies
     def build_workflow_prompt(step, step_run)
       return nil unless step
 
-      InstructionReferences::Renderer.new(step: step, project: step_run&.workflow_run&.project).render(step.instructions)
+      prompt = InstructionReferences::Renderer.new(step: step, project: step_run&.workflow_run&.project).render(step.instructions)
+      feedback = step_run&.revision_instruction
+      feedback.present? ? "#{prompt}\n\nReviewer feedback: #{feedback}" : prompt
     end
 
     # The step's own instructions, not the session's initial prompt.

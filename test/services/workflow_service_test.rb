@@ -498,6 +498,112 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     assert_equal "approval_timeout", approval_run.reload.error_category
   end
 
+  # == resolve_approval: revise ==
+
+  def revisable_approval(max_revisions: 2, base: 50)
+    producer = create(:step, workflow: @workflow, position: base, name: "Draft")
+    approval = create(:step, workflow: @workflow, position: base + 1, kind: "approval", agent: nil,
+                             depends_on_step_ids: [ producer.id ], kind_config: { "max_revisions" => max_revisions })
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
+    create(:step_run, workflow_run: run, step: producer, state: "completed")
+    [ run, create(:step_run, workflow_run: run, step: approval, state: "waiting_input") ]
+  end
+
+  def revise(approval_run, instruction, user: @user)
+    WorkflowService.resolve_approval(step_run: approval_run, user: user, decision: :revise, instruction: instruction)
+  end
+
+  test "revising records the instruction, keeps the approval open for the workflow and signals step_revised" do
+    run, approval_run = revisable_approval
+    approval_run.update!(step_note: "Edited #{@user.name}: draft.md")
+    TemporalService.expects(:send_signal).with("workflow-execution-#{run.id}", "step_revised", approval_run.id).once
+
+    result = revise(approval_run, "  Shorter, mention overtime  ")
+
+    assert_equal({ ok: true }, result)
+    approval_run.reload
+    assert_equal [ "waiting_input", "revised", "Shorter, mention overtime" ],
+                 [ approval_run.state, approval_run.decision, approval_run.revision_instruction ]
+    assert_equal "Edited #{@user.name}: draft.md\nRevision requested by #{@user.name}: Shorter, mention overtime",
+                 approval_run.step_note
+  end
+
+  test "an instruction of exactly 2,000 characters is accepted" do
+    _run, approval_run = revisable_approval
+    TemporalService.stubs(:send_signal)
+
+    assert revise(approval_run, "a" * 2_000)[:ok]
+  end
+
+  test "a revise without an instruction or with one over 2,000 characters is refused" do
+    _run, approval_run = revisable_approval
+    TemporalService.expects(:send_signal).never
+
+    assert_match(/instruction/i, revise(approval_run, "  ")[:error])
+    assert_match(/2,000/, revise(approval_run, "a" * 2_001)[:error])
+    assert_nil approval_run.reload.decision
+  end
+
+  test "a revise is refused once the approval step has used up its revisions" do
+    run, approval_run = revisable_approval(max_revisions: 1)
+    create(:step_run, workflow_run: run, step: approval_run.step, state: "completed", decision: "revised",
+                      revision_instruction: "Earlier")
+    TemporalService.expects(:send_signal).never
+
+    result = revise(approval_run, "Again")
+
+    assert_match(/no more versions/i, result[:error])
+    assert_nil approval_run.reload.decision
+  end
+
+  test "revisions of the same step in another run do not count" do
+    other_run, = revisable_approval(max_revisions: 1)
+    _run, approval_run = revisable_approval(max_revisions: 1, base: 60)
+    create(:step_run, workflow_run: other_run, step: approval_run.step, state: "completed", decision: "revised")
+    TemporalService.stubs(:send_signal)
+
+    assert revise(approval_run, "Shorter")[:ok]
+  end
+
+  test "a revise is refused when the approval is not waiting, already decided, or allows no revisions" do
+    TemporalService.stubs(:send_signal)
+    _run, decided = revisable_approval
+    decided.mark_completed!
+    assert_equal "This approval was already resolved.", revise(decided, "Shorter")[:error]
+
+    _run, pending_revise = revisable_approval(base: 60)
+    assert revise(pending_revise, "Shorter")[:ok]
+    assert_equal "This approval was already resolved.", revise(pending_revise, "Again")[:error]
+
+    _run, plain = parked_approval
+    assert_match(/does not allow requesting another version/, revise(plain, "Shorter")[:error])
+  end
+
+  test "approving, rejecting or editing an approval a reviewer asked to revise is refused" do
+    TemporalService.stubs(:send_signal)
+    _run, approval_run = revisable_approval
+    revise(approval_run, "Shorter")
+
+    %i[approve reject].each do |decision|
+      result = WorkflowService.resolve_approval(step_run: approval_run, user: @user, decision: decision)
+      assert_equal "This approval was already resolved.", result[:error], decision.to_s
+    end
+    assert_equal [ "waiting_input", "revised" ], [ approval_run.reload.state, approval_run.decision ]
+
+    _run, _producer_run, edit_run, asset = editable_approval(base: 70)
+    edit_run.update!(decision: "revised")
+    assert_equal "This approval was already resolved.", edit_output(edit_run, asset, "late")[:error]
+  end
+
+  test "someone who may not control the run cannot ask for another version" do
+    _run, approval_run = revisable_approval
+    stranger = create(:user, company: @company)
+    TemporalService.expects(:send_signal).never
+
+    assert_match(/not allowed/, revise(approval_run, "Shorter", user: stranger)[:error])
+    assert_nil approval_run.reload.decision
+  end
+
   test "cancelling a run parked on an approval cancels the approval step" do
     run, approval_run = parked_approval
     TemporalService.stubs(:send_signal)

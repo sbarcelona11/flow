@@ -31,6 +31,11 @@ module Workflows
       @step_decisions[target] = :rejected if target
     end
 
+    workflow_signal
+    def step_revised(step_run_id = nil)
+      @step_decisions[step_run_id] = :revised if step_run_id
+    end
+
     private
 
     def execute_steps_parallel(steps)
@@ -79,6 +84,7 @@ module Workflows
       when "failed" then recover_from_step_failure(step_data, step_run_id)
       when "skipped" then :skipped
       when "completed" then :completed
+      when "revised" then revise_approval(step_data, step_run_id)
       else :cancelled
       end
     end
@@ -89,8 +95,39 @@ module Workflows
       when :skipped then :skipped
       when :rejected then recover_from_step_failure(step_data, step_run_id)
       when :retried then execute_step(step_data)
+      when :revised then revise_approval(step_data, step_run_id)
       else :cancelled
       end
+    end
+
+    # Re-runs the agent step the approval reviews on a new attempt that carries the reviewer's instruction, then
+    # opens a new review. A skipped re-run (on_failure: skip) reopens the review on the earlier outputs rather than
+    # passing the step on unreviewed. No history recorded before this branch holds a revise, so a replay without
+    # the marker cannot get here; it returns what that code did with a completed approval.
+    def revise_approval(step_data, step_run_id)
+      return :completed unless Temporalio::Workflow.patched("review-revise")
+
+      producer = revision_producer(step_data)
+      return recover_from_step_failure(step_data, step_run_id) unless producer
+
+      @step_failure_counts[producer["step_id"]] = 0
+      @retry_overrides[producer["step_id"]] = start_revision(step_run_id, producer)
+      outcome = execute_step(producer)
+      return outcome unless %i[completed skipped].include?(outcome)
+
+      @retry_overrides[step_data["step_id"]] = create_retry_step_run(step_data)
+      execute_step(step_data)
+    end
+
+    def revision_producer(step_data)
+      deps = Array(step_data["depends_on_step_ids"])
+      @all_steps.find { |step| step["kind"] == "agent" && deps.include?(step["step_id"]) }
+    end
+
+    def start_revision(approval_step_run_id, producer)
+      result = execute_activity(activities.workflow_start_revision_activity,
+        { approval_step_run_id: approval_step_run_id, producer_step_id: producer["step_id"] }, start_to_close_timeout: 30)
+      result["step_run_id"]
     end
 
     # await_session_change rescues Timeout::Error for its own backoff, so an
@@ -302,6 +339,8 @@ module Workflows
         if status["state"] == "cancelled" || status["step_state"] == "cancelled"
           @cancelled = true
           @step_decisions[id.to_i] = :cancelled
+        elsif status["decision"] == "revised" && control_step_run?(id.to_i)
+          @step_decisions[id.to_i] ||= :revised
         elsif status["step_state"] == "skipped" && decisions_read_from_step_state?
           # Skip and Approve are written to the step before they are signalled,
           # so a signal that never arrives costs one poll, not the run.

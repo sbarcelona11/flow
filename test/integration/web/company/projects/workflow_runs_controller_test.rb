@@ -462,6 +462,46 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     assert_match(/does not allow editing/, flash[:alert])
   end
 
+  test "revise_step asks the reviewed step for another version with the reviewer's instruction" do
+    producer = create(:step, workflow: @workflow, position: 1)
+    approval = create(:step, workflow: @workflow, position: 2, kind: "approval",
+                             depends_on_step_ids: [ producer.id ], kind_config: { "max_revisions" => 1 })
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
+    approval_run = create(:step_run, workflow_run: run, step: approval, state: "waiting_input")
+    TemporalService.expects(:send_signal).with(run.execution_workflow_id, "step_revised", approval_run.id).returns(ok: true)
+
+    post revise_step_company_project_workflow_run_path(@project, run),
+         params: { step_run_id: approval_run.id, instruction: "Shorter" }
+
+    assert_redirected_to company_project_workflow_run_path(@project, run)
+    assert_nil flash[:alert]
+    assert_equal [ "revised", "Shorter" ], [ approval_run.reload.decision, approval_run.revision_instruction ]
+  end
+
+  test "revise_step carries the refusal to the page as an error and as a flash" do
+    approval = create(:step, workflow: @workflow, position: 2, kind: "approval")
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
+    approval_run = create(:step_run, workflow_run: run, step: approval, state: "waiting_input")
+
+    post revise_step_company_project_workflow_run_path(@project, run),
+         params: { step_run_id: approval_run.id, instruction: "Shorter" }
+
+    assert_match(/does not allow requesting another version/, flash[:alert])
+    without_sub_steps_bullet { follow_redirect! }
+    assert_inertia_props { |props| props[:errors][:reviseStep].to_s.include?("does not allow requesting another version") }
+    assert_nil approval_run.reload.decision
+  end
+
+  test "revise_step on a step that is not an approval is refused" do
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
+    step_run = create(:step_run, workflow_run: run, step: create(:step, workflow: @workflow, position: 1), state: "waiting_input")
+
+    post revise_step_company_project_workflow_run_path(@project, run),
+         params: { step_run_id: step_run.id, instruction: "Shorter" }
+
+    assert_equal "Only approval steps can ask for another version.", flash[:alert]
+  end
+
   test "edit_output carries the refusal to the page as an error so the panel can show it inline" do
     producer = create(:step, workflow: @workflow, position: 1)
     approval = create(:step, workflow: @workflow, position: 2, kind: "approval", depends_on_step_ids: [ producer.id ])

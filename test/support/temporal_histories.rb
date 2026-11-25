@@ -79,8 +79,22 @@ module TemporalHistories
     def fixtures = Dir[DIR.join("**/*.json")]
 
     def record(scenario, label:)
+      outcome, history = run(scenario)
+      raise "#{scenario.name} ended #{outcome}, expected #{scenario.outcome}" unless outcome == scenario.outcome
+
+      path = scenario.path(label)
+      FileUtils.mkdir_p(path.dirname)
+      File.write(path, "#{history.to_history_json}\n")
+      path
+    end
+
+    # Runs the scenario's execution to its end: [how it ended, its history].
+    def run(scenario)
       with_registered_activities([ scenario.workflow ]) do
-        env = Temporalio::Testing::WorkflowEnvironment.start_time_skipping(data_converter: TemporalService.data_converter)
+        env = Temporalio::Testing::WorkflowEnvironment.start_time_skipping(
+          data_converter: TemporalService.data_converter,
+          test_server_download_dest_dir: ENV["TEMPORAL_TEST_SERVER_DIR"].presence
+        )
         queue = Settings.temporal.task_queue.to_s
         worker = Temporalio::Worker.new(
           client: env.client, task_queue: queue, workflows: [ scenario.workflow ],
@@ -91,13 +105,7 @@ module TemporalHistories
           handle = env.client.start_workflow(scenario.workflow, scenario.input,
             id: "history-#{scenario.workflow_type}-#{scenario.name}", task_queue: queue)
           scenario.drive&.call(Driver.new(handle))
-          outcome = outcome_of(handle)
-          raise "#{scenario.name} ended #{outcome}, expected #{scenario.outcome}" unless outcome == scenario.outcome
-
-          path = scenario.path(label)
-          FileUtils.mkdir_p(path.dirname)
-          File.write(path, "#{handle.fetch_history.to_history_json}\n")
-          path
+          [ outcome_of(handle), handle.fetch_history ]
         end
       ensure
         env&.shutdown

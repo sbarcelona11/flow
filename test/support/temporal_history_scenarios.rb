@@ -24,7 +24,42 @@ module TemporalHistoryScenarios
       execution_scenarios + admitted_execution_scenarios + container_scenarios + admitted_container_scenarios
     end
 
+    # An agent step (1, step run 11) reviewed by an approval (2, step run 12) that allows revisions.
+    # answers: per step run id, what each poll of it sees in turn; the last answer repeats. Revision
+    # attempts come from workflow_start_revision_activity (800 + call) and every other new step run,
+    # a reopened approval or a retry, from workflow_create_step_run_activity (900 + call).
+    # expire: step run id => the outcome workflow_expire_approval_activity reports.
+    def revised_approval(name, answers:, mode: "non_interactive", producer: {}, timeout: 3600, expire: {},
+                         failing: [])
+      agent = step(1, 11, auto: mode == "non_interactive").merge("kind" => "agent", "kind_config" => {}).merge(producer)
+      approval = control_step(2, 12, "approval",
+        { "timeout_seconds" => timeout, "on_timeout" => "fail", "allow_edit" => false, "max_revisions" => 3 }, deps: [ 1 ])
+      activities = execution_activities(steps: [ agent, approval ], mode: mode, control: true,
+        status: status_script(answers),
+        complete: ->(input, _call) { failing.include?(input["step_run_id"]) ? failed(input["step_run_id"]) : completed(input["step_run_id"]) })
+      activities["workflow_start_revision_activity"] = ->(_input, call) { { "step_run_id" => 800 + call } }
+      activities["workflow_expire_approval_activity"] = ->(input, _call) { { "outcome" => expire.fetch(input["step_run_id"], "failed") } }
+      scenario(name: name, workflow: Workflows::WorkflowExecutionWorkflowV2, input: { "workflow_run_id" => RUN_ID },
+        activities: activities)
+    end
+
+    def finished_session = { "state" => "finished", "step_state" => "running" }
+    def control_session(step_state) = { "state" => nil, "step_state" => step_state }
+    def revised_session = control_session("waiting_input").merge("decision" => "revised")
+
     private
+
+    def status_script(answers)
+      polls = Hash.new(0)
+      lambda { |input, _call|
+        sessions = input["step_run_ids"].to_h do |id|
+          seen = answers.fetch(id)
+          polls[id] += 1
+          [ id.to_s, seen[[ polls[id], seen.size ].min - 1] ]
+        end
+        { "cancelled" => false, "sessions" => sessions }
+      }
+    end
 
     def scenario(**) = TemporalHistories::Scenario.new(**)
 
@@ -283,11 +318,12 @@ module TemporalHistoryScenarios
             driver.await_timer(2)
             driver.signal(:container_finished, 11)
             driver.signal(:step_completed, 12)
-          })
+          }),
+        revised_approval("approval_revised_then_approved",
+          answers: { 11 => [ finished_session ], 12 => [ control_session("waiting_input"), revised_session ],
+                     800 => [ finished_session ], 900 => [ control_session("waiting_input"), control_session("completed") ] })
       ]
     end
-
-    def control_session(step_state) = { "state" => nil, "step_state" => step_state }
 
     def container_state(input)
       { "session_id" => input["session_id"], "container_id" => "container-1", "phase" => input["phase"] }

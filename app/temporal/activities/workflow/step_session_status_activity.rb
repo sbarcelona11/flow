@@ -9,7 +9,7 @@ module Activities
           session = step.terminal_session
           admission = session&.session_admission
           state = admission && !admission.released_at && session.concluded? ? "finishing" : session&.state
-          [ step.id.to_s, { "state" => state, "step_state" => step.state } ]
+          [ step.id.to_s, { "state" => state, "step_state" => step.state, "decision" => step.decision } ]
         end.to_h
         { "cancelled" => run.stopped?, "sessions" => sessions }
       end

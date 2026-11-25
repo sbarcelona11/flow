@@ -18,7 +18,7 @@ module Modules
 
       # The first problem found, as a sentence, or nil.
       def errors
-        [ :keys, :wrapper, :dependencies, :tokens, :out_ports, :governance, :credentials, :runtimes ].each do |check|
+        [ :keys, :wrapper, :dependencies, :tokens, :out_ports, :governance, :revisions, :credentials, :runtimes ].each do |check|
           problem = send(check)
           return problem if problem
         end
@@ -171,6 +171,17 @@ module Modules
       def blocking_approval?(step)
         step["kind"] == "approval" && step.dig("kind_config", "on_timeout").to_s.then { |v| v.empty? ? BLOCKING_APPROVAL_DEFAULT : v } == "fail" &&
           step.fetch("on_failure", "fail") == "fail"
+      end
+
+      def revisions
+        steps = @by_key.transform_values { |step| step.merge("depends_on" => graph_dependencies(step)) }
+        @steps.each do |step|
+          next unless step["kind"] == "approval" && step.dig("kind_config", "max_revisions").to_i.positive?
+
+          problem = Approvals::RevisionRule.problem(steps, step["key"])
+          return "graph step #{step['key']}: #{problem}." if problem
+        end
+        nil
       end
 
       def credentials

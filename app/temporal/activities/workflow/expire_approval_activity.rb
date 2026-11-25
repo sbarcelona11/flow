@@ -8,10 +8,12 @@ module Activities
         config = input["kind_config"] || step_run.step.kind_config
 
         step_run.with_lock do
+          next if step_run.decision == "revised"
+
           expire(step_run, config) if step_run.pending? || step_run.waiting_input?
         end
 
-        { "outcome" => step_run.state.to_s }
+        { "outcome" => step_run.decision == "revised" ? "revised" : step_run.state.to_s }
       end
 
       private

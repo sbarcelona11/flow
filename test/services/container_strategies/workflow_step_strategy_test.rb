@@ -270,6 +270,74 @@ module ContainerStrategies
       assert_equal "edited", edit.file.read
     end
 
+    test "a revised output reaches the step after the review in place of the original and of an edit made before it" do
+      fake = stub_container_runtime(agent_type: "claude_code")
+      Settings.stubs(:container_asset_host).returns(nil)
+      producer, approval, report, workflow_run = revision_workflow
+      session = create(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "claude_code")
+      create(:step_run, workflow_run: workflow_run, step: report, terminal_session: session)
+      first_run = create(:step_run, workflow_run: workflow_run, step: producer, state: "completed")
+      approval_run = create(:step_run, workflow_run: workflow_run, step: approval, state: "waiting_input")
+      original = run_output(workflow_run, first_run, "draft.md", "original")
+      WorkflowService.edit_approval_output(step_run: approval_run, asset: original, user: @user, content: "edited")
+      approval_run.update!(state: "completed", decision: "revised", revision_instruction: "Shorter")
+      revision_run = StepRun.next_attempt!(workflow_run: workflow_run, step: producer, revision_of: approval_run)
+      revised = run_output(workflow_run, revision_run, "draft.md", "revised")
+
+      build_strategy(session: session).send(:inject_prior_step_outputs, "abc123")
+
+      downloads = fake.execs.map { |c| Array(c).join(" ") }.select { |c| c.include?("curl") }
+      assert_equal 3, downloads.size
+      assert_includes downloads.last, Shellwords.escape(revised.file.url)
+    end
+
+    test "a revision attempt gets its own step's latest outputs, edits included, to revise from" do
+      fake = stub_container_runtime(agent_type: "claude_code")
+      Settings.stubs(:container_asset_host).returns(nil)
+      producer, approval, _report, workflow_run = revision_workflow
+      first_run = create(:step_run, workflow_run: workflow_run, step: producer, state: "completed")
+      approval_run = create(:step_run, workflow_run: workflow_run, step: approval, state: "waiting_input")
+      original = run_output(workflow_run, first_run, "draft.md", "original")
+      edit = WorkflowService.edit_approval_output(step_run: approval_run, asset: original, user: @user, content: "edited")[:asset]
+      approval_run.update!(state: "completed", decision: "revised", revision_instruction: "Shorter")
+      session = create(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "claude_code")
+      StepRun.next_attempt!(workflow_run: workflow_run, step: producer, revision_of: approval_run).update!(terminal_session: session)
+
+      build_strategy(session: session).send(:inject_prior_step_outputs, "abc123")
+
+      downloads = fake.execs.map { |c| Array(c).join(" ") }.select { |c| c.include?("curl") }
+      assert_includes downloads.last, Shellwords.escape(edit.file.url), "the reviewer's edit is what the agent revises"
+    end
+
+    test "a first run of a step does not get its own outputs" do
+      fake = stub_container_runtime(agent_type: "claude_code")
+      Settings.stubs(:container_asset_host).returns(nil)
+      producer, _approval, _report, workflow_run = revision_workflow
+      run_output(workflow_run, create(:step_run, workflow_run: workflow_run, step: producer, state: "failed"), "draft.md", "x")
+      session = create(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "claude_code")
+      StepRun.next_attempt!(workflow_run: workflow_run, step: producer).update!(terminal_session: session)
+
+      build_strategy(session: session).send(:inject_prior_step_outputs, "abc123")
+
+      assert_empty(fake.execs.map { |c| Array(c).join(" ") }.select { |c| c.include?("curl") })
+    end
+
+    test "a revision attempt's prompt ends with the reviewer's feedback, and a first run's does not" do
+      stub_container_runtime(agent_type: "claude_code")
+      producer, approval, _report, workflow_run = revision_workflow
+      producer.update!(instructions: "Write the weekly hours summary.")
+      approval_run = create(:step_run, workflow_run: workflow_run, step: approval, state: "completed", decision: "revised",
+                                       revision_instruction: "Shorter, mention overtime")
+      first = create(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "claude_code")
+      create(:step_run, workflow_run: workflow_run, step: producer, terminal_session: first)
+      second = create(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "claude_code")
+      StepRun.next_attempt!(workflow_run: workflow_run, step: producer, revision_of: approval_run).update!(terminal_session: second)
+
+      assert_equal "Write the weekly hours summary.", build_strategy(session: first).send(:agent_prompt, first.reload)
+      assert_equal "Write the weekly hours summary.\n\nReviewer feedback: Shorter, mention overtime",
+                   build_strategy(session: second).send(:agent_prompt, second.reload)
+    end
+
     test "inject_prior_step_outputs writes the request body of the webhook that started the run, as the agent" do
       fake = stub_container_runtime(agent_type: "claude_code")
       session, _step_run, _step, workflow_run = create_workflow_step_session
@@ -381,6 +449,23 @@ module ContainerStrategies
       session = create(:terminal_session, session_type: "workflow_step", user: @user, project: @project, agent_type: "claude_code")
       step_run = create(:step_run, workflow_run: workflow_run, step: step, terminal_session: session)
       [ session, step_run, step, workflow_run ]
+    end
+
+    # An agent step reviewed by an approval that allows revisions and edits, and a step after the review.
+    def revision_workflow
+      workflow = create(:workflow, scope: @project)
+      producer = create(:step, workflow: workflow, position: 1)
+      approval = create(:step, workflow: workflow, position: 2, kind: "approval", depends_on_step_ids: [ producer.id ],
+                               kind_config: { "allow_edit" => true, "max_revisions" => 2 })
+      report = create(:step, workflow: workflow, position: 3, depends_on_step_ids: [ approval.id ])
+      [ producer, approval, report, create(:workflow_run, workflow: workflow, project: @project, user: @user) ]
+    end
+
+    def run_output(workflow_run, step_run, name, body)
+      workflow_run.workflow_run_assets.create!(
+        name: name, produced_by_step_run: step_run, content_type: "text/markdown", file_size: body.bytesize,
+        file: WorkflowRunAssetUploader.upload(StringIO.new(body), :store)
+      )
     end
   end
 end

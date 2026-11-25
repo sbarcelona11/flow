@@ -34,10 +34,16 @@ class StepRun < ApplicationRecord
   # A retry is a new step run of the same step. It carries the tally — which
   # attempt it is and what the earlier ones failed with — so get_step_run can
   # tell an agent or a person more than "failed".
-  def self.next_attempt!(workflow_run:, step:)
+  #
+  # `revision_of` is the approval step run whose reviewer asked for another
+  # version. Any later attempt of an agent step keeps the latest instruction, so
+  # an on_failure retry or a team handoff of a revision still gets the feedback.
+  def self.next_attempt!(workflow_run:, step:, revision_of: nil)
     earlier = workflow_run.step_runs.where(step: step).order(:id).to_a
+    instruction = revision_of ? revision_of.revision_instruction : (earlier.last&.revision_instruction if step.runs_session?)
     workflow_run.step_runs.create!(step: step, state: :pending, retry_count: earlier.size,
-                                   error_history: earlier.filter_map(&:history_entry))
+                                   error_history: earlier.filter_map(&:history_entry),
+                                   revision_of_step_run_id: revision_of&.id, revision_instruction: instruction)
   end
 
   def history_entry

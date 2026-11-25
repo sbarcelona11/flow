@@ -157,12 +157,35 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
                  errors.grep(/notify/)
   end
 
-  test "an approval step may allow editing but not yet revisions" do
-    approval = ->(config) { ->(d) { d["workflows"].first["steps"] << { "key" => "gate", "name" => "Gate", "kind" => "approval", "kind_config" => config } } }
+  test "an approval step may allow editing, and revisions from 0 to 5" do
+    approval = lambda { |config, deps = [ "implement" ]|
+      lambda { |d|
+        d["workflows"].first["steps"] << { "key" => "gate", "name" => "Gate", "kind" => "approval", "kind_config" => config,
+                                           "depends_on" => deps }
+      }
+    }
 
     assert_empty errors_for(&approval.call({ "timeout_seconds" => 3600, "allow_edit" => true, "max_revisions" => 0 }))
+    assert_empty errors_for(&approval.call({ "max_revisions" => 5 }))
     assert_predicate errors_for(&approval.call({ "allow_edit" => "yes" })), :any?
-    assert_predicate errors_for(&approval.call({ "max_revisions" => 1 })), :any?
+    [ 6, -1, "2" ].each do |bad|
+      assert errors_for(&approval.call({ "max_revisions" => bad })).any? { |e| e.include?("max_revisions") }, bad.inspect
+    end
+  end
+
+  test "an approval that allows revisions needs one agent dependency that only it waits on, and that is never skipped for existing outputs" do
+    gate = ->(deps) { { "key" => "gate", "name" => "Gate", "kind" => "approval", "kind_config" => { "max_revisions" => 1 }, "depends_on" => deps } }
+
+    two = errors_for { |d| d["workflows"].first["steps"] << gate.call(%w[design implement]) }
+    shared = errors_for { |d| d["workflows"].first["steps"] << gate.call(%w[design]) }
+    skipped = errors_for do |d|
+      d["workflows"].first["steps"].find { |s| s["key"] == "implement" }["skip_policy"] = "if_outputs_exist"
+      d["workflows"].first["steps"] << gate.call(%w[implement])
+    end
+
+    assert two.any? { |e| e.include?("step gate") && e.include?("exactly one agent step") }, two.inspect
+    assert shared.any? { |e| e.include?("only step that waits on") }, shared.inspect
+    assert skipped.any? { |e| e.include?("if_outputs_exist") }, skipped.inspect
   end
 
   test "an action step may not carry a database id" do

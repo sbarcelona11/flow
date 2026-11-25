@@ -694,6 +694,7 @@ scope module: :web, defaults: { format: :html } do
             post :cancel
             post :approve_step
             post :reject_step
+            post :revise_step
             post :edit_output
             post :retry_step
             post :skip_step

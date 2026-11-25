@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_25_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_25_200000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -1995,6 +1995,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_190000) do
     t.bigint "workflow_run_id", null: false
     t.bigint "workflow_version_id"
     t.integer "budget_cents"
+    t.string "decision"
+    t.text "revision_instruction"
+    t.bigint "revision_of_step_run_id"
+    t.index ["revision_of_step_run_id"], name: "index_step_runs_on_revision_of_step_run_id"
     t.index ["step_id"], name: "index_step_runs_on_step_id"
     t.index ["terminal_session_id"], name: "index_step_runs_on_terminal_session_id"
     t.index ["workflow_run_id", "state"], name: "index_step_runs_on_workflow_run_id_and_state"
@@ -2951,6 +2955,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_190000) do
   add_foreign_key "step_resource_links", "steps", on_delete: :cascade
   add_foreign_key "step_resource_links", "tools", on_delete: :cascade
   add_foreign_key "step_runs", "entity_versions", column: "workflow_version_id", on_delete: :nullify
+  add_foreign_key "step_runs", "step_runs", column: "revision_of_step_run_id", on_delete: :nullify
   add_foreign_key "step_runs", "steps", on_delete: :cascade
   add_foreign_key "step_runs", "terminal_sessions"
   add_foreign_key "step_runs", "workflow_runs", on_delete: :cascade

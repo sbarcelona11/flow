@@ -471,15 +471,80 @@ class StepTest < ActiveSupport::TestCase
     assert_includes step.errors[:kind_config].join, "allow_edit"
   end
 
-  test "an approval step refuses max_revisions above zero as not available yet, and out-of-range values" do
-    available = build(:step, workflow: @workflow, kind: "approval", agent: nil, kind_config: { "max_revisions" => 1 })
-    assert_not available.valid?
-    assert_includes available.errors[:kind_config].join, "not available yet"
+  test "an approval step takes max_revisions from 0 to 5 and refuses other values" do
+    [ 1, 5 ].each do |good|
+      step = build(:step, workflow: @workflow, kind: "approval", agent: nil, kind_config: { "max_revisions" => good })
+      assert step.valid?, step.errors.full_messages.to_sentence
+    end
 
     [ 6, -1, "2" ].each do |bad|
       step = build(:step, workflow: @workflow, kind: "approval", agent: nil, kind_config: { "max_revisions" => bad })
       assert_not step.valid?, bad.inspect
       assert_includes step.errors[:kind_config].join, "max_revisions"
+    end
+  end
+
+  test "an approval that allows revisions names the one agent step it re-runs" do
+    producer = create(:step, workflow: @workflow, position: 1)
+    wait = create(:step, workflow: @workflow, position: 2, kind: "wait", agent: nil, kind_config: { "delay_seconds" => 60 })
+    approval = create(:step, workflow: @workflow, position: 3, kind: "approval", agent: nil,
+                             depends_on_step_ids: [ producer.id, wait.id ], kind_config: { "max_revisions" => 2 })
+
+    assert_equal producer, approval.approval_producer_step
+    assert_equal 2, approval.approval_max_revisions
+    assert_nil Approvals::RevisionRule.verify!(@workflow)
+    assert_nil producer.approval_producer_step
+  end
+
+  test "an approval that allows revisions needs exactly one agent dependency" do
+    first = create(:step, workflow: @workflow, position: 1)
+    second = create(:step, workflow: @workflow, position: 2)
+    approval = create(:step, workflow: @workflow, position: 3, kind: "approval", agent: nil,
+                             depends_on_step_ids: [ first.id, second.id ], kind_config: { "max_revisions" => 1 })
+
+    error = assert_raises(ActiveRecord::RecordInvalid) { Approvals::RevisionRule.verify!(@workflow) }
+    assert_equal approval, error.record
+    assert_includes error.record.errors[:kind_config].join, "exactly one agent step"
+    assert_nil approval.approval_producer_step
+
+    approval.update!(depends_on_step_ids: [])
+    assert_raises(ActiveRecord::RecordInvalid) { Approvals::RevisionRule.verify!(@workflow) }
+
+    approval.update!(kind_config: { "max_revisions" => 0 })
+    assert_nil Approvals::RevisionRule.verify!(@workflow)
+  end
+
+  test "an approval that allows revisions must be the only step that waits on its agent step" do
+    producer = create(:step, workflow: @workflow, position: 1)
+    create(:step, workflow: @workflow, position: 2, kind: "approval", agent: nil,
+                  depends_on_step_ids: [ producer.id ], kind_config: { "max_revisions" => 1 })
+    sibling = create(:step, workflow: @workflow, position: 3, depends_on_step_ids: [ producer.id ])
+
+    error = assert_raises(ActiveRecord::RecordInvalid) { Approvals::RevisionRule.verify!(@workflow) }
+    assert_includes error.record.errors[:kind_config].join, "only step that waits on"
+
+    sibling.soft_delete!
+    assert_nil Approvals::RevisionRule.verify!(@workflow)
+  end
+
+  test "an approval that allows revisions refuses an agent step skipped when its outputs exist" do
+    producer = create(:step, workflow: @workflow, position: 1, skip_policy: "if_outputs_exist")
+    create(:step, workflow: @workflow, position: 2, kind: "approval", agent: nil,
+                  depends_on_step_ids: [ producer.id ], kind_config: { "max_revisions" => 1 })
+
+    error = assert_raises(ActiveRecord::RecordInvalid) { Approvals::RevisionRule.verify!(@workflow) }
+    assert_includes error.record.errors[:kind_config].join, "if_outputs_exist"
+  end
+
+  test "a workflow write is refused when it breaks the revision rule" do
+    producer = create(:step, workflow: @workflow, position: 1)
+    create(:step, workflow: @workflow, position: 2, kind: "approval", agent: nil,
+                  depends_on_step_ids: [ producer.id ], kind_config: { "max_revisions" => 1 })
+
+    assert_raises(ActiveRecord::RecordInvalid) do
+      Versions.save!(@workflow, actor: nil) do
+        create(:step, workflow: @workflow, position: 3, depends_on_step_ids: [ producer.id ])
+      end
     end
   end
 

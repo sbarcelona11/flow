@@ -1282,6 +1282,56 @@ export function adminCatalogSyncsPath(options?: object): string {
   return "/" + "admin" + "/" + "catalog_syncs" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
 }
 
+/** /admin/catalog_sources/:id/suspend(.:format) */
+export function suspendAdminCatalogSourcePath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "catalog_sources" + "/" + id + "/" + "suspend" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
+/** /admin/catalog_sources/:id/reactivate(.:format) */
+export function reactivateAdminCatalogSourcePath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "catalog_sources" + "/" + id + "/" + "reactivate" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
+/** /admin/catalog_sources(.:format) */
+export function adminCatalogSourcesPath(options?: object): string {
+  return "/" + "admin" + "/" + "catalog_sources" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
+}
+
+/** /admin/catalog_sources/new(.:format) */
+export function newAdminCatalogSourcePath(options?: object): string {
+  return "/" + "admin" + "/" + "catalog_sources" + "/" + "new" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
+}
+
+/** /admin/catalog_sources/:id/edit(.:format) */
+export function editAdminCatalogSourcePath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "catalog_sources" + "/" + id + "/" + "edit" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
+/** /admin/catalog_sources/:id(.:format) */
+export function adminCatalogSourcePath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "catalog_sources" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
+/** /admin/held_versions/:id/approve(.:format) */
+export function approveAdminHeldVersionPath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "held_versions" + "/" + id + "/" + "approve" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
+/** /admin/held_versions/:id/reject(.:format) */
+export function rejectAdminHeldVersionPath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "held_versions" + "/" + id + "/" + "reject" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
+/** /admin/held_versions(.:format) */
+export function adminHeldVersionsPath(options?: object): string {
+  return "/" + "admin" + "/" + "held_versions" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
+}
+
+/** /admin/held_versions/:id(.:format) */
+export function adminHeldVersionPath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "held_versions" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
 /** /admin/feature_flags/:key/turn_off_everywhere(.:format) */
 export function turnOffEverywhereAdminFeatureFlagPath(key: ScalarType, options?: object): string {
   return "/" + "admin" + "/" + "feature_flags" + "/" + key + "/" + "turn_off_everywhere" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["key","format"]);
@@ -1995,6 +2045,11 @@ export function approveStepCompanyProjectWorkflowRunPath(project_id: ScalarType,
 /** /company/projects/:project_id/workflow_runs/:id/reject_step(.:format) */
 export function rejectStepCompanyProjectWorkflowRunPath(project_id: ScalarType, id: ScalarType, options?: object): string {
   return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "workflow_runs" + "/" + id + "/" + "reject_step" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","id","format"]);
+}
+
+/** /company/projects/:project_id/workflow_runs/:id/revise_step(.:format) */
+export function reviseStepCompanyProjectWorkflowRunPath(project_id: ScalarType, id: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "workflow_runs" + "/" + id + "/" + "revise_step" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","id","format"]);
 }
 
 /** /company/projects/:project_id/workflow_runs/:id/edit_output(.:format) */

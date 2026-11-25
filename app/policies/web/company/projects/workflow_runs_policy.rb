@@ -10,6 +10,7 @@ module Web
         def cancel? = controllable?
         def approve_step? = controllable?
         def reject_step? = controllable?
+        def revise_step? = controllable?
         def edit_output? = controllable?
         def retry_step? = controllable?
         def skip_step? = controllable?

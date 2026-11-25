@@ -110,13 +110,21 @@ module Modules
       assert Manifest.from_hash(composite(steps: [ blocking, send_step.merge("depends_on" => [ "ok" ]) ], ports: ports))
     end
 
-    test "an approval in a composite may allow editing but not yet revisions" do
+    test "an approval in a composite may allow editing, and revisions of the one agent step only it waits on" do
       approval = { "key" => "ok", "kind" => "approval", "name" => "OK", "kind_config" => { "allow_edit" => true, "max_revisions" => 0 } }
       ports = { "in" => {}, "out" => {} }
+      draft = { "key" => "draft", "kind" => "agent", "name" => "Draft" }
+      revising = approval.merge("depends_on" => [ "draft" ], "kind_config" => { "max_revisions" => 5 })
       assert Manifest.from_hash(composite(steps: [ approval ], ports: ports))
+      assert Manifest.from_hash(composite(steps: [ draft, revising ], ports: ports))
 
-      refused(composite(steps: [ approval.merge("kind_config" => { "max_revisions" => 1 }) ], ports: ports))
+      refused(composite(steps: [ draft, revising.merge("kind_config" => { "max_revisions" => 6 }) ], ports: ports))
       refused(composite(steps: [ approval.merge("kind_config" => { "allow_edit" => "yes" }) ], ports: ports))
+      assert_match(/exactly one agent step/, refused(composite(steps: [ revising.merge("depends_on" => []) ], ports: ports)))
+      sibling = { "key" => "post", "kind" => "agent", "name" => "Post", "depends_on" => [ "draft" ] }
+      assert_match(/only step that waits on/, refused(composite(steps: [ draft, revising, sibling ], ports: ports)))
+      skipped = draft.merge("skip_policy" => "if_outputs_exist")
+      assert_match(/if_outputs_exist/, refused(composite(steps: [ skipped, revising ], ports: ports)))
     end
 
     test "credential values in instructions or arguments are refused, placeholders and ordinary named arguments are not" do

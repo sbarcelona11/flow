@@ -93,6 +93,14 @@ class Step < ApplicationRecord
 
   def approval_max_revisions = kind_approval? ? kind_config["max_revisions"].to_i : 0
 
+  # The agent step a revise re-runs: the approval's one agent dependency (Approvals::RevisionRule).
+  def approval_producer_step
+    return unless kind_approval?
+
+    agents = dependency_steps.select(&:kind_agent?)
+    agents.first if agents.one?
+  end
+
   def runs_session? = kind_agent?
 
   def soft_delete!
@@ -343,11 +351,9 @@ class Step < ApplicationRecord
 
   def validate_approval_max_revisions
     revisions = kind_config["max_revisions"]
-    if !(revisions.is_a?(Integer) && APPROVAL_MAX_REVISIONS.cover?(revisions))
-      errors.add(:kind_config, "max_revisions must be an integer between #{APPROVAL_MAX_REVISIONS.min} and #{APPROVAL_MAX_REVISIONS.max}")
-    elsif revisions.positive?
-      errors.add(:kind_config, "max_revisions above 0 is not available yet")
-    end
+    return if revisions.is_a?(Integer) && APPROVAL_MAX_REVISIONS.cover?(revisions)
+
+    errors.add(:kind_config, "max_revisions must be an integer between #{APPROVAL_MAX_REVISIONS.min} and #{APPROVAL_MAX_REVISIONS.max}")
   end
 
   def validate_wait_config

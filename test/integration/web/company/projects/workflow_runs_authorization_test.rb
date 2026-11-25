@@ -82,6 +82,10 @@ class Web::Company::Projects::WorkflowRunsAuthorizationTest < ActionDispatch::In
     assert_run_control_matrix { post edit_output_company_project_workflow_run_path(@project, @run) }
   end
 
+  test "revise_step is a run-control write" do
+    assert_run_control_matrix { post revise_step_company_project_workflow_run_path(@project, @run) }
+  end
+
   test "retry_step is a run-control write" do
     assert_run_control_matrix { post retry_step_company_project_workflow_run_path(@project, @run) }
   end

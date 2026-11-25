@@ -155,15 +155,27 @@ module Templates
 
     def check_approvals
       @package.section("workflows").each do |workflow|
+        steps = workflow["steps"].index_by { |step| step["key"] }
         workflow["steps"].each do |step|
           next unless step["kind"] == "approval"
 
           config = step["kind_config"].to_h
           label = "workflow #{workflow['key']} step #{step['key']}"
           @errors << "#{label}: allow_edit must be true or false" if config.key?("allow_edit") && ![ true, false ].include?(config["allow_edit"])
-          @errors << "#{label}: max_revisions above 0 is not available yet" if config.key?("max_revisions") && config["max_revisions"] != 0
+          check_revisions(steps, step, config["max_revisions"], label) if config.key?("max_revisions")
         end
       end
+    end
+
+    def check_revisions(steps, step, revisions, label)
+      range = Step::APPROVAL_MAX_REVISIONS
+      unless revisions.is_a?(Integer) && range.cover?(revisions)
+        return @errors << "#{label}: max_revisions must be an integer between #{range.min} and #{range.max}"
+      end
+      return unless revisions.positive?
+
+      problem = Approvals::RevisionRule.problem(steps, step["key"])
+      @errors << "#{label}: #{problem}" if problem
     end
 
     # The save rule of Actions::OutputReferences, on package keys.

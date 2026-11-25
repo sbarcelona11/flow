@@ -99,6 +99,14 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     redirect_to company_project_workflow_run_path(current_project, run), alert: alert
   end
 
+  def revise_step
+    run = current_project.workflow_runs.find(params[:id])
+    step_run = resolve_step_run(run)
+    alert = revise_refusal(step_run) if step_run
+    options = alert ? { alert: alert, inertia: { errors: { revise_step: alert } } } : {}
+    redirect_to company_project_workflow_run_path(current_project, run), **options
+  end
+
   def edit_output
     run = current_project.workflow_runs.find(params[:id])
     step_run = run.step_runs.find_by(id: params[:step_run_id])
@@ -134,6 +142,13 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   end
 
   private
+
+  def revise_refusal(step_run)
+    return "Only approval steps can ask for another version." unless step_run.step&.kind_approval?
+
+    WorkflowService.resolve_approval(step_run: step_run, user: current_user, decision: :revise,
+                                     instruction: params[:instruction])[:error]
+  end
 
   # The generic "You are not authorized" flash is right for a role denial and
   # wrong here: nothing about the person's role changed, they are simply not the

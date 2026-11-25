@@ -104,6 +104,7 @@ module Versions
 
     Actions::Governance.verify!(record)
     Actions::OutputReferences.verify!(record)
+    Approvals::RevisionRule.verify!(record)
   end
 
   def transaction_for(record, &)

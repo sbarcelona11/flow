@@ -163,6 +163,49 @@ module Activities
         assert_equal "cancelled", @approval_run.reload.state
       end
 
+      # A revise that lands as the timer fires must not be overwritten by the expiry or read as an approval.
+      test "expiring an approval a reviewer asked to revise reports revised and changes nothing" do
+        @approval_run.mark_awaiting_approval!
+        @approval_run.update!(decision: "revised", revision_instruction: "Shorter")
+
+        result = ExpireApprovalActivity.new.execute("step_run_id" => @approval_run.id)
+
+        assert_equal "revised", result["outcome"]
+        assert_equal "waiting_input", @approval_run.reload.state
+        assert_nil @approval_run.error_message
+      end
+
+      test "the step status the run polls names a revise decision" do
+        @approval_run.mark_awaiting_approval!
+        @approval_run.update!(decision: "revised")
+
+        result = run_activity(StepSessionStatusActivity, { "workflow_run_id" => @run.id, "step_run_ids" => [ @approval_run.id ] })
+
+        assert_equal({ "state" => nil, "step_state" => "waiting_input", "decision" => "revised" },
+                     result["sessions"][@approval_run.id.to_s])
+      end
+
+      test "starting a revision completes the revised approval and creates the agent step's attempt with the instruction" do
+        producer = create(:step, workflow: @workflow, position: 3)
+        @approval_run.step.update!(depends_on_step_ids: [ producer.id ], kind_config: { "timeout_seconds" => 3600, "max_revisions" => 1 })
+        original = create(:step_run, :completed, workflow_run: @run, step: producer)
+        @approval_run.mark_awaiting_approval!
+        @approval_run.update!(decision: "revised", revision_instruction: "Mention overtime")
+        input = { "approval_step_run_id" => @approval_run.id, "producer_step_id" => producer.id }
+
+        first = nil
+        assert_difference -> { @run.step_runs.where(step: producer).count }, 1 do
+          first = StartRevisionActivity.new.execute(input)
+          assert_equal first, StartRevisionActivity.new.execute(input), "a retried activity returns the same attempt"
+        end
+
+        revision = StepRun.find(first["step_run_id"])
+        assert_equal [ "pending", "Mention overtime", @approval_run.id, 1 ],
+                     [ revision.state, revision.revision_instruction, revision.revision_of_step_run_id, revision.retry_count ]
+        assert_not_equal original.id, revision.id
+        assert_equal [ "completed", "revised" ], [ @approval_run.reload.state, @approval_run.decision ]
+      end
+
       test "starting a wait twice keeps the first started_at" do
         @wait_run.step.update!(kind_config: { "delay_seconds" => 90 })
         StartWaitActivity.new.execute("step_run_id" => @wait_run.id)

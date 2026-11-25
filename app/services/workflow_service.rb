@@ -18,6 +18,8 @@ class WorkflowService
 
   EDITABLE_OUTPUT_EXTENSIONS = %w[.md .txt].freeze
   MAX_EDITED_OUTPUT_BYTES = 200 * 1024
+  MAX_REVISION_INSTRUCTION_LENGTH = 2_000
+  APPROVAL_RESOLVED = "This approval was already resolved."
 
   class << self
     # Raises Versions::StaleVersion when `base_version` is behind.
@@ -243,9 +245,14 @@ class WorkflowService
       send_signal(step_run.workflow_run, "step_completed", step_run.id)
     end
 
-    def resolve_approval(step_run:, user:, decision:, note: nil)
+    # A revise leaves the approval waiting_input with decision "revised": the workflow completes it when it starts
+    # the new version (Activities::Workflow::StartRevisionActivity), so a worker that predates revisions keeps
+    # waiting instead of reading a completed approval as approved.
+    def resolve_approval(step_run:, user:, decision:, note: nil, instruction: nil)
+      return request_revision(step_run, user, instruction) if decision == :revise
+
       result = step_run.with_lock do
-        next { ok: false, error: "This approval was already resolved." } unless step_run.waiting_input?
+        next { ok: false, error: APPROVAL_RESOLVED } unless open_for_decision?(step_run)
 
         suffix = note.present? ? ": #{note}" : ""
         approver = user.name.presence || user.email
@@ -269,7 +276,7 @@ class WorkflowService
 
       error = edit_content_error(asset, content)
       step_run.with_lock do
-        next { error: "This approval was already resolved." } unless step_run.waiting_input?
+        next { error: APPROVAL_RESOLVED } unless open_for_decision?(step_run)
         next { error: "This approval step does not allow editing outputs." } unless step_run.step.approval_allow_edit?
         next { error: "That file is not an output of a step this approval waits on." } unless editable_source?(step_run, asset)
         next { error: error } if error
@@ -336,6 +343,47 @@ class WorkflowService
     end
 
     private
+
+    def open_for_decision?(step_run) = step_run.waiting_input? && step_run.decision.nil?
+
+    def request_revision(step_run, user, instruction)
+      return { ok: false, error: "You are not allowed to decide this approval." } unless step_run.workflow_run.controllable_by?(user)
+
+      instruction = instruction.to_s.strip
+      error = revision_instruction_error(instruction)
+      return { ok: false, error: error } if error
+
+      result = step_run.with_lock do
+        next { ok: false, error: APPROVAL_RESOLVED } unless open_for_decision?(step_run)
+
+        refusal = revision_refusal(step_run)
+        next { ok: false, error: refusal } if refusal
+
+        reviewer = user.name.presence || user.email
+        step_run.update!(decision: "revised", revision_instruction: instruction,
+                         step_note: [ step_run.step_note.presence, "Revision requested by #{reviewer}: #{instruction}" ].compact.join("\n"))
+        { ok: true }
+      end
+      send_signal(step_run.workflow_run, "step_revised", step_run.id) if result[:ok]
+      result
+    end
+
+    def revision_instruction_error(instruction)
+      return "Say what the new version should change: the instruction is required." if instruction.empty?
+
+      "The instruction can be at most 2,000 characters." if instruction.length > MAX_REVISION_INSTRUCTION_LENGTH
+    end
+
+    # The counter is the run's revised approval step runs of this step, so it holds across the reopened reviews.
+    def revision_refusal(step_run)
+      step = step_run.step
+      allowed = step.approval_max_revisions
+      return "This approval step does not allow requesting another version." unless allowed.positive?
+      return "This approval has no agent step to run again." unless step.approval_producer_step
+
+      used = StepRun.where(workflow_run_id: step_run.workflow_run_id, step_id: step.id, decision: "revised").count
+      "No more versions can be requested: this review allows #{allowed}." if used >= allowed
+    end
 
     def edit_content_error(asset, content)
       unless EDITABLE_OUTPUT_EXTENSIONS.include?(File.extname(asset.name).downcase)

@@ -44,6 +44,37 @@ class StepRunTest < ActiveSupport::TestCase
     assert_equal 900, StepRun.next_attempt!(workflow_run: @run, step: @step).budget_cents
   end
 
+  # --- revisions ---
+
+  test "a revision attempt carries the reviewer's instruction and names the approval it answers" do
+    approval = create(:step, workflow: @workflow, kind: "approval", agent: nil, depends_on_step_ids: [ @step.id ],
+                             kind_config: { "max_revisions" => 1 })
+    approval_run = create(:step_run, workflow_run: @run, step: approval, state: "waiting_input",
+                                     decision: "revised", revision_instruction: "Shorter")
+
+    revision = StepRun.next_attempt!(workflow_run: @run, step: @step, revision_of: approval_run)
+
+    assert_equal [ "Shorter", approval_run.id ], [ revision.revision_instruction, revision.revision_of_step_run_id ]
+  end
+
+  # Otherwise an on_failure retry or a team handoff of a revision runs without the feedback.
+  test "a retry of a revision keeps the reviewer's instruction, and an approval's next attempt does not take one" do
+    approval = create(:step, workflow: @workflow, kind: "approval", agent: nil, depends_on_step_ids: [ @step.id ],
+                             kind_config: { "max_revisions" => 1 })
+    approval_run = create(:step_run, workflow_run: @run, step: approval, state: "completed",
+                                     decision: "revised", revision_instruction: "Shorter")
+    StepRun.next_attempt!(workflow_run: @run, step: @step, revision_of: approval_run).mark_failed!("boom")
+
+    retry_run = StepRun.next_attempt!(workflow_run: @run, step: @step)
+    reopened = StepRun.next_attempt!(workflow_run: @run, step: approval)
+
+    assert_equal "Shorter", retry_run.revision_instruction
+    assert_nil retry_run.revision_of_step_run_id
+    assert_nil reopened.revision_instruction
+    assert_nil StepRun.next_attempt!(workflow_run: create(:workflow_run, :running, project: @project, workflow: @workflow,
+                                                                                    user: @user), step: @step).revision_instruction
+  end
+
   test "a step run for an uncapped step has no cap" do
     assert_nil @step_run.budget_cents
   end
