@@ -16,6 +16,9 @@ class WorkflowService
   # failure_reason of a run whose team had no member who could take it.
   TEAM_UNAVAILABLE = "team_unavailable"
 
+  EDITABLE_OUTPUT_EXTENSIONS = %w[.md .txt].freeze
+  MAX_EDITED_OUTPUT_BYTES = 200 * 1024
+
   class << self
     # Raises Versions::StaleVersion when `base_version` is behind.
     def update(workflow:, params:, actor:, base_version: nil)
@@ -257,9 +260,6 @@ class WorkflowService
       send_signal(step_run.workflow_run, decision == :approve ? "step_completed" : "step_rejected", step_run.id) if result[:ok]
       result
     end
-
-    EDITABLE_OUTPUT_EXTENSIONS = %w[.md .txt].freeze
-    MAX_EDITED_OUTPUT_BYTES = 200 * 1024
 
     # A reviewer's edit is a new row beside the original, attributed to the same
     # producing step run: injection reads the newest row of a name from one producer.

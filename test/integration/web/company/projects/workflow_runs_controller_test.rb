@@ -12,6 +12,8 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     sign_in_as(@user)
   end
 
+  teardown { Bullet.enable = true }
+
   test "index redirects into the unified sessions and runs list" do
     create_list(:workflow_run, 2, workflow: @workflow, project: @project, user: @user)
 
@@ -459,6 +461,81 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
 
     assert_match(/does not allow editing/, flash[:alert])
   end
+
+  test "edit_output carries the refusal to the page as an error so the panel can show it inline" do
+    producer = create(:step, workflow: @workflow, position: 1)
+    approval = create(:step, workflow: @workflow, position: 2, kind: "approval", depends_on_step_ids: [ producer.id ])
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
+    producer_run = create(:step_run, workflow_run: run, step: producer, state: "completed")
+    approval_run = create(:step_run, workflow_run: run, step: approval, state: "waiting_input")
+    asset = create(:workflow_run_asset, workflow_run: run, produced_by_step_run: producer_run, name: "draft.md")
+    Bullet.enable = false
+
+    post edit_output_company_project_workflow_run_path(@project, run),
+         params: { step_run_id: approval_run.id, asset_id: asset.id, content: "new" }
+    follow_redirect!
+
+    assert_inertia_props { |props| props[:errors][:editOutput].to_s.include?("does not allow editing") }
+  end
+  test "show hands the controller the newest text of each output a waiting allow_edit approval can edit" do
+    run, approval_run, producer_run = editable_approval_run
+    original = text_asset(run, producer_run, "draft.md", "old")
+    edited = run.workflow_run_assets.create!(
+      name: "draft.md", produced_by_step_run: producer_run, content_type: "text/markdown", file_size: 3,
+      file: WorkflowRunAssetUploader.upload(StringIO.new("new"), :store),
+      edited_by: @user, edited_at: Time.current, supersedes: original
+    )
+    text_asset(run, producer_run, "chart.png", "x", content_type: "image/png")
+
+    get company_project_workflow_run_path(@project, run)
+
+    assert_inertia_props do |props|
+      rows = props[:editableAssets]
+      rows.map { |r| r[:id] } == [ edited.id ] &&
+        rows.first.values_at(:stepRunId, :name, :content, :editedBy) == [ approval_run.id, "draft.md", "new", @user.name ] &&
+        rows.first[:originalUrl].present?
+    end
+  end
+
+  test "show sends no asset text to a viewer who cannot decide the approval" do
+    run, = editable_approval_run
+    other = create(:user, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
+    @project.add_collaborator(other)
+    sign_in_as(other)
+
+    get company_project_workflow_run_path(@project, run)
+
+    assert_inertia_props { |props| props[:editableAssets] == [] }
+  end
+
+  test "show sends no asset text once the approval is decided" do
+    run, approval_run, producer_run = editable_approval_run
+    text_asset(run, producer_run, "draft.md", "old")
+    approval_run.update!(state: "completed")
+
+    get company_project_workflow_run_path(@project, run)
+
+    assert_inertia_props { |props| props[:editableAssets] == [] }
+  end
+
+  test "show sends no asset text when the approval does not allow editing" do
+    run, _approval_run, producer_run = editable_approval_run(allow_edit: false)
+    text_asset(run, producer_run, "draft.md", "old")
+
+    get company_project_workflow_run_path(@project, run)
+
+    assert_inertia_props { |props| props[:editableAssets] == [] }
+  end
+
+  test "show caps the text it sends at 200 KB per file" do
+    run, _approval_run, producer_run = editable_approval_run
+    text_asset(run, producer_run, "big.md", "a" * ((200 * 1024) + 1))
+
+    get company_project_workflow_run_path(@project, run)
+
+    assert_inertia_props { |props| props[:editableAssets].empty? }
+  end
+
   private
 
   def run_with_sent_action(outcome: "succeeded", effect: "write", state: :failed, name: "Invoice")
@@ -475,6 +552,24 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     ActionCall.create!(step_run: action_run, target_type: "mcp_tool", mcp_server: server, tool_name: tool,
                        effect: effect, arguments: {}, attempted_at: Time.current).finish!(outcome: outcome)
     [ run, action_run ]
+  end
+
+  def editable_approval_run(allow_edit: true)
+    Bullet.enable = false # the existing show eager loading of steps' sub_steps trips Bullet once a run has steps
+    producer = create(:step, workflow: @workflow, position: 1)
+    approval = create(:step, workflow: @workflow, position: 2, kind: "approval", depends_on_step_ids: [ producer.id ],
+                             kind_config: allow_edit ? { "allow_edit" => true } : {})
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
+    producer_run = create(:step_run, workflow_run: run, step: producer, state: "completed")
+    approval_run = create(:step_run, workflow_run: run, step: approval, state: "waiting_input")
+    [ run, approval_run, producer_run ]
+  end
+
+  def text_asset(run, producer_run, name, text, content_type: "text/markdown")
+    run.workflow_run_assets.create!(
+      name: name, produced_by_step_run: producer_run, content_type: content_type, file_size: text.bytesize,
+      file: WorkflowRunAssetUploader.upload(StringIO.new(text), :store)
+    )
   end
 
   def parked_approval

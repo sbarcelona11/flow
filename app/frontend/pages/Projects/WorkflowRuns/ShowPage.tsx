@@ -27,6 +27,7 @@ import { costColor, formatCost, formatDuration, formatFileSize, formatTokens } f
 import { RunsOnBadge } from 'shared/resources/runners/runnerChoice';
 import { useRunsOnMeta } from 'shared/resources/runners/useRunsOnMeta';
 import {
+  editOutputCompanyProjectWorkflowRunPath,
   exportAllApiV1ProjectWorkflowRunWorkflowRunAssetsPath,
   exportApiV1ProjectWorkflowRunWorkflowRunAssetPath,
   finishApiV1TerminalSessionPath,
@@ -46,7 +47,7 @@ import {
 import { persistentProjectLayoutNoPadding, setPageLayout } from '../ProjectLayout';
 
 import { ActionStepPanel } from './ActionStepPanel';
-import { ApprovalPanel } from './ControlStepPanels';
+import { ApprovalPanel, type EditableAsset } from './ControlStepPanels';
 import classes from './ShowPage.module.css';
 import { SkippedSessions } from './SkippedSessions';
 import { waitLabel } from './waitLabel';
@@ -57,6 +58,7 @@ interface Props {
   project: { id: number; name: string };
   run: WorkflowRun;
   assets: WorkflowRunAsset[];
+  editableAssets?: EditableAsset[];
   cableStream: string;
 }
 
@@ -180,7 +182,13 @@ const SKIP_LABELS: Record<StepRun['stepKind'], string> = {
 };
 
 const WorkflowRunShowPage = () => {
-  const { project, run, assets, cableStream } = usePage<{ props: Props }>().props as unknown as Props;
+  const {
+    project,
+    run,
+    assets,
+    editableAssets = [],
+    cableStream,
+  } = usePage<{ props: Props }>().props as unknown as Props;
 
   const isActive = ACTIVE_STATES.has(run.state);
   const isTerminal = run.state === 'completed' || run.state === 'failed' || run.state === 'cancelled';
@@ -627,6 +635,14 @@ const WorkflowRunShowPage = () => {
                     notYoursNote={notYoursNote}
                     loading={actionLoading}
                     onDecide={(decision, note) => post(`${runPath}/${decision}_step`, { step_run_id: step.id, note })}
+                    editableAssets={editableAssets.filter((asset) => asset.stepRunId === step.id)}
+                    onSaveEdit={(assetId, content, handlers) =>
+                      router.post(
+                        editOutputCompanyProjectWorkflowRunPath(project.id, run.id),
+                        { step_run_id: step.id, asset_id: assetId, content },
+                        { preserveScroll: true, ...handlers },
+                      )
+                    }
                   />
                 ))}
 

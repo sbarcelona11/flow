@@ -21,6 +21,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       project: project_props,
       run: WorkflowRunResource.new(run, params: { viewer: current_user }.merge(budget_params(run))).to_h,
       assets: run.workflow_run_assets.map { |wra| WorkflowRunAssetResource.new(wra).to_h },
+      editable_assets: editable_assets_props(run),
       cable_stream: inertia_cable_stream(run)
     }
   end
@@ -100,7 +101,8 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     step_run = run.step_runs.find_by(id: params[:step_run_id])
     asset = run.workflow_run_assets.find_by(id: params[:asset_id])
     alert = WorkflowService.edit_approval_output(step_run: step_run, asset: asset, user: current_user, content: params[:content].to_s)[:error] if step_run && asset
-    redirect_to company_project_workflow_run_path(current_project, run), alert: alert
+    options = alert ? { alert: alert, inertia: { errors: { edit_output: alert } } } : {}
+    redirect_to company_project_workflow_run_path(current_project, run), **options
   end
 
   def retry_step
@@ -139,6 +141,40 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     return {} unless run.budget_cents || run.step_runs.any? { |sr| sr.budget_cents }
 
     { budget_spend: Budgets::Ledger.spend_by_step(run), budget_run_spent: Budgets::Ledger.run_spent_cents(run.id) }
+  end
+
+  # Asset text goes only to someone who may decide the approval, only while it is
+  # open for editing, and never above the size the edit endpoint accepts.
+  def editable_assets_props(run)
+    return [] unless run.controllable_by?(current_user)
+
+    run.step_runs.select { |sr| sr.waiting_input? && sr.step&.kind_approval? && sr.step.approval_allow_edit? }.flat_map do |step_run|
+      editable_outputs(run, step_run).map do |asset|
+        original = asset.supersedes
+        {
+          step_run_id: step_run.id, id: asset.id, name: asset.name, content: asset.file.read.force_encoding(Encoding::UTF_8),
+          edited_by: asset.edited_by&.then { |u| u.name.presence || u.email }, edited_at: asset.edited_at,
+          original_url: original && asset.edited_at && original_asset_path(original)
+        }
+      end
+    end
+  end
+
+  def editable_outputs(run, step_run)
+    producer_ids = run.step_runs.select { |sr| step_run.step.depends_on_step_ids.include?(sr.step_id) }.map(&:id)
+    run.workflow_run_assets.latest_per_name.where(produced_by_step_run_id: producer_ids)
+       .includes(:edited_by, :supersedes).select { |asset| editable_text?(asset) }
+  end
+
+  def editable_text?(asset)
+    WorkflowService::EDITABLE_OUTPUT_EXTENSIONS.include?(File.extname(asset.name).downcase) &&
+      asset.file.present? && asset.file.size <= WorkflowService::MAX_EDITED_OUTPUT_BYTES
+  end
+
+  def original_asset_path(original)
+    download_api_v1_project_workflow_run_workflow_run_asset_path(
+      project_id: original.workflow_run.project_id, workflow_run_id: original.workflow_run_id, id: original.id
+    )
   end
 
   def user_not_authorized
