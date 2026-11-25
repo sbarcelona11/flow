@@ -134,6 +134,11 @@ Anything that cannot be carried safely stops the export with a reason — for
 example a literal value in an MCP header, which has to become a
 [secret](/docs/secrets) first.
 
+An approval step in a workflow's `template.yaml` can set `allow_edit: true` under
+its `kind_config` to let the reviewer edit the step's `.md` and `.txt` output
+files (up to 200 KB each) before approving. It must be `true` or `false`, and
+defaults to `false`.
+
 ## Publishing to your company
 
 To share connectors, blocks and workflows with your own company only, open a

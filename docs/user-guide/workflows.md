@@ -143,12 +143,23 @@ one.
 - **Expires after** is 1 to 144 hours (default 24).
 - **If no one decides** is **Fail** (default) or **Skip**: when the time runs
   out the step fails, or is skipped and the run goes on.
+- **Allow the reviewer to edit the text** (off by default) lets the reviewer
+  change the text outputs the step is holding before approving.
 
 On the run page the step shows an approval panel. A reviewer chooses
 **Approve** or **Reject** and may add a note. Approving continues the run;
 rejecting fails the step ("Rejected by NAME"). The step waits for a person
 even in a non-interactive run. Once someone has decided, a second decision is
 refused. Agents cannot approve it through the `approve_step_run` tool.
+
+**Editing before approving.** When **Allow the reviewer to edit the text** is on,
+the approval panel lists the step's earlier output files that end in `.md` or
+`.txt`, and the reviewer can open one, change it and save it. Approving then
+sends the edited text to the next steps; the original is kept and the edit is
+noted on the step. Each file can be up to 200 KB, and the run page loads at most
+20 files and 1 MB of text at a time, so a larger or other kind of file (for
+example an image) is shown but can't be edited. An edit is refused if the
+output changed since the reviewer opened it; reload and edit again.
 
 **Wait.** The run pauses at this step, then continues by itself.
 

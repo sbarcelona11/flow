@@ -1242,6 +1242,34 @@ describe('Projects/Workflows/BuilderPage', () => {
     expect(screen.queryByRole('textbox', { name: 'Budget cap (USD)' })).not.toBeInTheDocument();
   });
 
+  it('an approval lets the reviewer edit the text only once the box is ticked, and sends it on Save', async () => {
+    const { bodies } = answerSave();
+    renderAuthedPage(<BuilderPage />, {
+      props: projectProps({
+        steps: [
+          makeStep({
+            id: 2,
+            name: 'Sign off',
+            position: 1,
+            kind: 'approval',
+            kindConfig: { timeoutSeconds: 86_400, onTimeout: 'fail' },
+          }),
+        ],
+      }),
+    });
+
+    await userEvent.click(screen.getAllByText('Sign off')[0]);
+    const box = screen.getByRole('checkbox', { name: 'Allow the reviewer to edit the text' });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+
+    const aggregate = await save(bodies);
+    expect((aggregate.steps as { kindConfig: Record<string, unknown> }[])[0].kindConfig).toMatchObject({
+      allowEdit: true,
+      timeoutSeconds: 86_400,
+    });
+  });
+
   it('a run budget cap set under Base Resources is sent on the aggregate', async () => {
     const { bodies } = answerSave();
     renderAuthedPage(<BuilderPage />, { props: projectProps() });

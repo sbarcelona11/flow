@@ -1,4 +1,4 @@
-import { MultiSelect, NumberInput, SegmentedControl, Select, Switch, TextInput } from '@mantine/core';
+import { Checkbox, MultiSelect, NumberInput, SegmentedControl, Select, Switch, TextInput } from '@mantine/core';
 import {
   IconArrowsExchange2,
   IconArrowUpRight,
@@ -157,6 +157,14 @@ function ApprovalSettings({ step, readOnly, onFieldChange }: ControlSettingsProp
             : 'The workflow run stops when the time runs out.'}
         </div>
       </div>
+      <Checkbox
+        mt={10}
+        label="Allow the reviewer to edit the text"
+        description="Reviewers can change .md and .txt outputs from the run page before approving."
+        checked={config.allowEdit ?? false}
+        disabled={readOnly}
+        onChange={(e) => onFieldChange('kindConfig', { ...config, allowEdit: e.currentTarget.checked })}
+      />
     </>
   );
 }
