@@ -71,8 +71,10 @@ module PersonalTools
         .merge!("minimum" => 0, "maximum" => Step::MAX_RETRIES)
       param :kind, type: :string, description: "What the step does: agent runs an agent, approval waits for a person to approve, wait pauses the run.", enum: Step::KINDS
       param :kind_config, type: :object,
-            description: "Settings of an approval step (timeout_seconds, on_timeout fail|skip) or a wait step " \
-                         "(exactly one of delay_seconds or until_context_key). Replaces the whole object."
+            description: "Settings of an approval step (timeout_seconds, on_timeout fail|skip, allow_edit true|false " \
+                         "to let the approver edit the output, max_revisions 0) or a wait step " \
+                         "(exactly one of delay_seconds or until_context_key). Replaces the whole object, " \
+                         "except that an approval keeps its current allow_edit and max_revisions when you omit them."
       param :skip_policy, type: :string, description: "When to skip this step.", enum: Step.skip_policy.values
       param :config_item_ids, type: :array,
             description: "Config item ids (secrets / environment variables) this step's agent may read with " \
@@ -115,10 +117,25 @@ module PersonalTools
       attrs = UPDATABLE.each_with_object({}) { |k, h| h[k] = params[k] if params.key?(k) }
       return error("No fields to update") if attrs.empty?
 
+      keep_approval_edit_settings(step, attrs)
+
       Versions.save!(workflow, actor: version_actor, base_version: base_version) { step.update!(attrs) }
       success(id: step.id, name: step.name, updated_fields: attrs.keys.map(&:to_s))
     rescue ActiveRecord::RecordInvalid => e
       error("Failed to update step: #{e.message}")
+    end
+
+    private
+
+    # kind_config replaces the whole object; allow_edit and max_revisions are
+    # not what a caller editing the timeout means to reset.
+    def keep_approval_edit_settings(step, attrs)
+      new_config = attrs[:kind_config]
+      return unless new_config.respond_to?(:to_h) && step.kind_approval? && (attrs[:kind] || step.kind).to_s == "approval"
+
+      config = new_config.to_h.stringify_keys
+      %w[allow_edit max_revisions].each { |key| config[key] = step.kind_config[key] unless config.key?(key) }
+      attrs[:kind_config] = config
     end
   end
 end

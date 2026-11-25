@@ -76,6 +76,18 @@ class Api::V1::Projects::Workflows::AggregatesTest < ActionDispatch::Integration
     Bullet.enable = true
   end
 
+  test "an approval step's allow_edit is saved and returned" do
+    save([ { id: @build.id, name: "Build" },
+           { key: "new-1", name: "Sign off", kind: "approval", depends_on_step_ids: [ @build.id ],
+             kind_config: { timeout_seconds: 3600, allow_edit: true } } ])
+
+    assert_response :success
+    approval = @workflow.steps.not_deleted.find_by!(name: "Sign off")
+    assert approval.approval_allow_edit?
+    saved = response.parsed_body["steps"].find { |s| s["id"] == approval.id }
+    assert saved["kindConfig"]["allowEdit"]
+  end
+
   test "an approval step is saved with its kind and timeout settings" do
     save([ { id: @build.id, name: "Build" },
            { key: "new-1", name: "Sign off", kind: "approval", depends_on_step_ids: [ @build.id ],

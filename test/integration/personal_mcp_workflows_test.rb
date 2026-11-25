@@ -208,6 +208,22 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
                  payload(call_tool("get_workflow_step", step_args))["kind_config"])
   end
 
+  test "an approval step's allow_edit is set by the tools and survives a kind_config update that omits it" do
+    workflow_args = { project_id: @project.id, workflow_id: @workflow.id }
+    created = call_tool("create_workflow_step", workflow_args.merge(name: "Sign off", kind: "approval", kind_config: { "allow_edit" => true }))
+    assert_not error?(created)
+    assert payload(created)["kind_config"]["allow_edit"]
+
+    step_args = workflow_args.merge(step_id: payload(created).fetch("id"))
+    assert_not error?(call_tool("update_workflow_step", step_args.merge(kind_config: { timeout_seconds: 7200 })))
+    config = payload(call_tool("get_workflow_step", step_args))["kind_config"]
+    assert_equal 7200, config["timeout_seconds"]
+    assert config["allow_edit"]
+
+    assert_not error?(call_tool("update_workflow_step", step_args.merge(kind_config: { allow_edit: false })))
+    refute payload(call_tool("get_workflow_step", step_args))["kind_config"]["allow_edit"]
+  end
+
   test "workflow step tools refuse a send action without an approval step right before it" do
     server = create(:mcp_server, :with_tool_schemas, scope: @project, snapshot_tools: [ { "name" => "send_invoice" } ])
     workflow_args = { project_id: @project.id, workflow_id: @workflow.id }

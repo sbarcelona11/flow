@@ -66,7 +66,8 @@ module PersonalTools
         .merge!("minimum" => 0, "maximum" => Step::MAX_RETRIES)
       param :kind, type: :string, description: "What the step does: agent runs an agent, approval waits for a person to approve, wait pauses the run.", enum: Step::KINDS
       param :kind_config, type: :object,
-            description: "Settings of an approval step (timeout_seconds, on_timeout fail|skip) or a wait step " \
+            description: "Settings of an approval step (timeout_seconds, on_timeout fail|skip, allow_edit true|false " \
+                         "to let the approver edit the output, max_revisions 0) or a wait step " \
                          "(exactly one of delay_seconds or until_context_key). Replaces the whole object."
       param :skip_policy, type: :string, description: "When to skip this step.", enum: Step.skip_policy.values
       param :config_item_ids, type: :array,
