@@ -41,7 +41,8 @@ module Packages
       before = previous ? previous.files : {}
       after = current.files
       names = differing_names(previous, current)
-      names = (names & pinned).first(MAX_FILES) + (names - pinned)
+      shown_pinned = (names & pinned).first(MAX_FILES)
+      names = shown_pinned + (names - shown_pinned)
       entries = names.first(MAX_FILES).map { |name| entry(name, before[name], after[name], budget) }
       Result.new(entries: entries, hidden_files: [ names.size - MAX_FILES, 0 ].max, hidden_names: names.drop(MAX_FILES).first(MAX_LISTED_NAMES))
     end

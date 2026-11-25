@@ -122,4 +122,14 @@ class Packages::FileDiffTest < ActiveSupport::TestCase
 
     assert_equal [ 1, 1, 1 ], [ counts.added, counts.changed, counts.removed ]
   end
+
+  test "more pinned files than the cap still count every hidden file" do
+    pinned = (1..60).map { |i| format("pin%02d.json", i) }
+    files = (pinned + %w[a.txt b.txt c.txt]).index_with { "x" }
+
+    result = Packages::FileDiff.between(nil, version(files), pinned: pinned)
+
+    assert_equal [ 50, 13 ], [ result.entries.size, result.hidden_files ]
+    assert(result.entries.all? { |entry| pinned.include?(entry.name) })
+  end
 end
