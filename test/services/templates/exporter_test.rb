@@ -56,12 +56,12 @@ class Templates::ExporterTest < ActiveSupport::TestCase
 
     exported = result.package.definition["workflows"].sole["steps"].find { |s| s["name"] == "Sign off" }
     assert_equal "approval", exported["kind"]
-    assert_equal config, exported["kind_config"]
+    assert_equal config.merge({ "allow_edit" => false, "max_revisions" => 0 }), exported["kind_config"]
     assert_nil exported["agent"]
 
     gate = install(result.package).project.workflows.sole.steps.find_by!(name: "Sign off")
     assert_equal "approval", gate.kind
-    assert_equal config, gate.kind_config
+    assert_equal config.merge({ "allow_edit" => false, "max_revisions" => 0 }), gate.kind_config
   end
 
   test "references travel as package keys and come back as the copy's ids" do

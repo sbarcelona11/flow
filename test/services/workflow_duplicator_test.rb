@@ -67,7 +67,7 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
 
     gate = copy.steps.not_deleted.find_by!(name: "Gate")
     assert_equal "approval", gate.kind
-    assert_equal config, gate.kind_config
+    assert_equal config.merge({ "allow_edit" => false, "max_revisions" => 0 }), gate.kind_config
     assert_nil gate.agent_id
   end
 

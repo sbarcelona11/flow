@@ -197,14 +197,14 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
     created = call_tool("create_workflow_step", workflow_args.merge(name: "Sign off", kind: "approval", kind_config: config))
     assert_not error?(created)
     assert_equal "approval", payload(created)["kind"]
-    assert_equal config, payload(created)["kind_config"]
+    assert_equal config.merge({ "allow_edit" => false, "max_revisions" => 0 }), payload(created)["kind_config"]
 
     step_args = workflow_args.merge(step_id: payload(created).fetch("id"))
-    assert_equal config, payload(call_tool("get_workflow_step", step_args))["kind_config"]
+    assert_equal config.merge({ "allow_edit" => false, "max_revisions" => 0 }), payload(call_tool("get_workflow_step", step_args))["kind_config"]
 
     updated = call_tool("update_workflow_step", step_args.merge(kind_config: { timeout_seconds: 7200, on_timeout: "fail" }))
     assert_not error?(updated)
-    assert_equal({ "timeout_seconds" => 7200, "on_timeout" => "fail" },
+    assert_equal({ "timeout_seconds" => 7200, "on_timeout" => "fail", "allow_edit" => false, "max_revisions" => 0 },
                  payload(call_tool("get_workflow_step", step_args))["kind_config"])
   end
 

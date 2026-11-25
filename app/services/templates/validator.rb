@@ -54,6 +54,7 @@ module Templates
       check_step_references
       check_depends_on
       check_actions
+      check_approvals
       check_reasoning_efforts
       check_budget_caps
       check_triggers
@@ -148,6 +149,19 @@ module Templates
           next if Array(step["depends_on"]).any? { |key| blocking_approval?(steps[key]) }
 
           @errors << "#{label}: #{Actions::Governance.message(config['effect'])}"
+        end
+      end
+    end
+
+    def check_approvals
+      @package.section("workflows").each do |workflow|
+        workflow["steps"].each do |step|
+          next unless step["kind"] == "approval"
+
+          config = step["kind_config"].to_h
+          label = "workflow #{workflow['key']} step #{step['key']}"
+          @errors << "#{label}: allow_edit must be true or false" if config.key?("allow_edit") && ![ true, false ].include?(config["allow_edit"])
+          @errors << "#{label}: max_revisions above 0 is not available yet" if config.key?("max_revisions") && config["max_revisions"] != 0
         end
       end
     end

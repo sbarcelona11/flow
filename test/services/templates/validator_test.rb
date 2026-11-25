@@ -157,6 +157,14 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
                  errors.grep(/notify/)
   end
 
+  test "an approval step may allow editing but not yet revisions" do
+    approval = ->(config) { ->(d) { d["workflows"].first["steps"] << { "key" => "gate", "name" => "Gate", "kind" => "approval", "kind_config" => config } } }
+
+    assert_empty errors_for(&approval.call({ "timeout_seconds" => 3600, "allow_edit" => true, "max_revisions" => 0 }))
+    assert_predicate errors_for(&approval.call({ "allow_edit" => "yes" })), :any?
+    assert_predicate errors_for(&approval.call({ "max_revisions" => 1 })), :any?
+  end
+
   test "an action step may not carry a database id" do
     errors = errors_for do |d|
       d["workflows"].first["steps"] << { "key" => "raw", "name" => "Raw", "kind" => "action",

@@ -23,6 +23,7 @@ class Step < ApplicationRecord
   APPROVAL_TIMEOUT_SECONDS = 60..CONTROL_STEP_MAX_SECONDS
   APPROVAL_DEFAULT_TIMEOUT_SECONDS = 86_400
   APPROVAL_ON_TIMEOUT = %w[fail skip].freeze
+  APPROVAL_MAX_REVISIONS = 0..5
   WAIT_DELAY_SECONDS = 1..CONTROL_STEP_MAX_SECONDS
   ACTION_EFFECTS = %w[read write send irreversible].freeze
   ACTION_TARGETS = %w[mcp_tool wrapper rest_operation].freeze
@@ -87,6 +88,10 @@ class Step < ApplicationRecord
   def control? = CONTROL_KINDS.include?(kind.to_s)
 
   def action? = kind_action?
+
+  def approval_allow_edit? = kind_approval? && kind_config["allow_edit"] == true
+
+  def approval_max_revisions = kind_approval? ? kind_config["max_revisions"].to_i : 0
 
   def runs_session? = kind_agent?
 
@@ -207,7 +212,9 @@ class Step < ApplicationRecord
       case kind.to_s
       when "approval"
         { "timeout_seconds" => config.fetch("timeout_seconds", APPROVAL_DEFAULT_TIMEOUT_SECONDS),
-          "on_timeout" => config.fetch("on_timeout", "fail") }
+          "on_timeout" => config.fetch("on_timeout", "fail"),
+          "allow_edit" => config.fetch("allow_edit", false),
+          "max_revisions" => config.fetch("max_revisions", 0) }
       when "wait"
         config.slice("delay_seconds", "until_context_key").compact
       when "action"
@@ -327,9 +334,20 @@ class Step < ApplicationRecord
     unless timeout.is_a?(Integer) && APPROVAL_TIMEOUT_SECONDS.cover?(timeout)
       errors.add(:kind_config, "timeout_seconds must be an integer between #{APPROVAL_TIMEOUT_SECONDS.min} and #{APPROVAL_TIMEOUT_SECONDS.max}")
     end
-    return if APPROVAL_ON_TIMEOUT.include?(kind_config["on_timeout"])
+    unless APPROVAL_ON_TIMEOUT.include?(kind_config["on_timeout"])
+      errors.add(:kind_config, "on_timeout must be one of: #{APPROVAL_ON_TIMEOUT.join(', ')}")
+    end
+    errors.add(:kind_config, "allow_edit must be true or false") unless [ true, false ].include?(kind_config["allow_edit"])
+    validate_approval_max_revisions
+  end
 
-    errors.add(:kind_config, "on_timeout must be one of: #{APPROVAL_ON_TIMEOUT.join(', ')}")
+  def validate_approval_max_revisions
+    revisions = kind_config["max_revisions"]
+    if !(revisions.is_a?(Integer) && APPROVAL_MAX_REVISIONS.cover?(revisions))
+      errors.add(:kind_config, "max_revisions must be an integer between #{APPROVAL_MAX_REVISIONS.min} and #{APPROVAL_MAX_REVISIONS.max}")
+    elsif revisions.positive?
+      errors.add(:kind_config, "max_revisions above 0 is not available yet")
+    end
   end
 
   def validate_wait_config

@@ -84,10 +84,10 @@ class Api::V1::Projects::Workflows::AggregatesTest < ActionDispatch::Integration
     assert_response :success
     approval = @workflow.steps.not_deleted.find_by!(name: "Sign off")
     assert_equal "approval", approval.kind
-    assert_equal({ "timeout_seconds" => 3600, "on_timeout" => "skip" }, approval.kind_config)
+    assert_equal({ "timeout_seconds" => 3600, "on_timeout" => "skip", "allow_edit" => false, "max_revisions" => 0 }, approval.kind_config)
     saved = response.parsed_body["steps"].find { |s| s["id"] == approval.id }
     assert_equal "approval", saved["kind"]
-    assert_equal({ "timeoutSeconds" => 3600, "onTimeout" => "skip" }, saved["kindConfig"])
+    assert_equal({ "timeoutSeconds" => 3600, "onTimeout" => "skip", "allowEdit" => false, "maxRevisions" => 0 }, saved["kindConfig"])
   end
 
   test "steps left out are soft-deleted, not removed" do

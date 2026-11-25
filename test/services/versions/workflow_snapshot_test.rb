@@ -84,13 +84,13 @@ class Versions::WorkflowSnapshotTest < ActiveSupport::TestCase
     v1 = @workflow.latest_version
     entry = v1.snapshot["steps"].find { |s| s["id"] == gate.id }
     assert_equal "approval", entry["kind"]
-    assert_equal config, entry["kind_config"]
+    assert_equal config.merge({ "allow_edit" => false, "max_revisions" => 0 }), entry["kind_config"]
 
     Versions.save!(@workflow, actor: @actor) { gate.update!(kind: "wait", kind_config: { "delay_seconds" => 60 }) }
     Versions.revert!(@workflow, to: v1, actor: @actor)
 
     assert_equal "approval", gate.reload.kind
-    assert_equal config, gate.kind_config
+    assert_equal config.merge({ "allow_edit" => false, "max_revisions" => 0 }), gate.kind_config
   end
 
   test "reverting brings a send action back with its approval, and refuses a version that has none" do

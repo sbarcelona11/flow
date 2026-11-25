@@ -110,6 +110,15 @@ module Modules
       assert Manifest.from_hash(composite(steps: [ blocking, send_step.merge("depends_on" => [ "ok" ]) ], ports: ports))
     end
 
+    test "an approval in a composite may allow editing but not yet revisions" do
+      approval = { "key" => "ok", "kind" => "approval", "name" => "OK", "kind_config" => { "allow_edit" => true, "max_revisions" => 0 } }
+      ports = { "in" => {}, "out" => {} }
+      assert Manifest.from_hash(composite(steps: [ approval ], ports: ports))
+
+      refused(composite(steps: [ approval.merge("kind_config" => { "max_revisions" => 1 }) ], ports: ports))
+      refused(composite(steps: [ approval.merge("kind_config" => { "allow_edit" => "yes" }) ], ports: ports))
+    end
+
     test "credential values in instructions or arguments are refused, placeholders and ordinary named arguments are not" do
       assert_match(/credentials/, refused(composite(steps: with_step(1, "instructions" => "use sk-abcdefghijklmnop1234 {{port:audience}}"))))
       leaky = graph.first.deep_merge("kind_config" => { "arguments" => { "note" => "sk_live_#{'a1B2' * 6}" } })

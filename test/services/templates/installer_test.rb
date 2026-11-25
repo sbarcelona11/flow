@@ -55,7 +55,7 @@ class Templates::InstallerTest < ActiveSupport::TestCase
 
     steps = project.workflows.sole.steps.order(:position)
     assert_equal %w[approval wait], steps.map(&:kind)
-    assert_equal({ "timeout_seconds" => 3600, "on_timeout" => "skip" }, steps.first.kind_config)
+    assert_equal({ "timeout_seconds" => 3600, "on_timeout" => "skip", "allow_edit" => false, "max_revisions" => 0 }, steps.first.kind_config)
     assert_equal({ "delay_seconds" => 60 }, steps.second.kind_config)
   end
 

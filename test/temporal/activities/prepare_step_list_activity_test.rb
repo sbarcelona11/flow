@@ -102,7 +102,7 @@ module Activities
 
         assert_equal "agent", result[agent_step.id]["kind"]
         assert_equal "approval", result[approval.id]["kind"]
-        assert_equal({ "timeout_seconds" => 600, "on_timeout" => "skip" }, result[approval.id]["kind_config"])
+        assert_equal({ "timeout_seconds" => 600, "on_timeout" => "skip", "allow_edit" => false, "max_revisions" => 0 }, result[approval.id]["kind_config"])
       end
     end
   end

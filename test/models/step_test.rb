@@ -450,8 +450,37 @@ class StepTest < ActiveSupport::TestCase
 
   test "an approval step fills its default timeout and on_timeout" do
     step = create(:step, workflow: @workflow, kind: "approval", agent: nil)
-    assert_equal({ "timeout_seconds" => 86_400, "on_timeout" => "fail" }, step.kind_config)
+    assert_equal({ "timeout_seconds" => 86_400, "on_timeout" => "fail", "allow_edit" => false, "max_revisions" => 0 }, step.kind_config)
     assert step.control?
+  end
+
+  test "an approval step keeps allow_edit and exposes it through its readers" do
+    step = create(:step, workflow: @workflow, kind: "approval", agent: nil, kind_config: { "allow_edit" => true, "unknown" => 1 })
+
+    assert step.reload.kind_config["allow_edit"]
+    assert_not step.kind_config.key?("unknown")
+    assert_predicate step, :approval_allow_edit?
+    assert_equal 0, step.approval_max_revisions
+    assert_not create(:step, workflow: @workflow, kind: "approval", agent: nil).approval_allow_edit?
+  end
+
+  test "an approval step refuses a non-boolean allow_edit" do
+    step = build(:step, workflow: @workflow, kind: "approval", agent: nil, kind_config: { "allow_edit" => "yes" })
+
+    assert_not step.valid?
+    assert_includes step.errors[:kind_config].join, "allow_edit"
+  end
+
+  test "an approval step refuses max_revisions above zero as not available yet, and out-of-range values" do
+    available = build(:step, workflow: @workflow, kind: "approval", agent: nil, kind_config: { "max_revisions" => 1 })
+    assert_not available.valid?
+    assert_includes available.errors[:kind_config].join, "not available yet"
+
+    [ 6, -1, "2" ].each do |bad|
+      step = build(:step, workflow: @workflow, kind: "approval", agent: nil, kind_config: { "max_revisions" => bad })
+      assert_not step.valid?, bad.inspect
+      assert_includes step.errors[:kind_config].join, "max_revisions"
+    end
   end
 
   test "an approval step refuses a timeout outside 60..518400 seconds" do
