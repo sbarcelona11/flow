@@ -108,4 +108,19 @@ class StepRunResourceTest < ActiveSupport::TestCase
     assert_equal [ "queued", 2, true ], [ job["state"], job["polls"], job["queued"] ]
     assert_equal deadline, job["deadlineAt"].to_time
   end
+
+  test "carries the review decision and the revision link and feedback, and nulls without one" do
+    assert_nil StepRunResource.new(@step_run).to_h["decision"]
+    assert_nil StepRunResource.new(@step_run).to_h["revisionOfStepRunId"]
+
+    earlier = create(:step_run, workflow_run: @run, step: @step_run.step, state: "completed")
+    revised = create(:step_run, workflow_run: @run, step: @step_run.step, state: "running",
+                                decision: "revised", revision_instruction: "Shorter",
+                                revision_of_step_run_id: earlier.id)
+    hash = StepRunResource.new(revised).to_h
+
+    assert_equal "revised", hash["decision"]
+    assert_equal "Shorter", hash["revisionInstruction"]
+    assert_equal earlier.id, hash["revisionOfStepRunId"]
+  end
 end

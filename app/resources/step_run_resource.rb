@@ -6,6 +6,21 @@ class StepRunResource < ApplicationResource
 
   # The workflow version this step launched with — null for a step that has not
   # launched, or that launched before version history existed.
+  typelize "string | null"
+  attribute :decision do |sr|
+    sr.decision
+  end
+
+  typelize "string | null"
+  attribute :revision_instruction do |sr|
+    sr.revision_instruction
+  end
+
+  typelize "number | null"
+  attribute :revision_of_step_run_id do |sr|
+    sr.revision_of_step_run_id
+  end
+
   typelize "number | null"
   attribute :workflow_version_number do |sr|
     sr.workflow_version&.number

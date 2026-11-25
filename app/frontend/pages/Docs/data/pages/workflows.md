@@ -140,6 +140,9 @@ one.
   out the step fails, or is skipped and the run goes on.
 - **Allow the reviewer to edit the text** (off by default) lets the reviewer
   change the text outputs the step is holding before approving.
+- **Another versions the reviewer can request** (0 to 5, default 0, which turns
+  it off) is how many times the reviewer can send the work back. It appears
+  only when the approval follows exactly one agent step.
 
 On the run page the step shows an approval panel. A reviewer chooses
 **Approve** or **Reject** and may add a note. Approving continues the run;
@@ -157,6 +160,19 @@ noted on the step. Each file can be up to 200 KB, and the run page loads at most
 example an image), over that per-page budget or not valid UTF-8 text is not
 offered for editing. An edit is refused if the
 output changed since the reviewer opened it; reload and edit again.
+
+**Request another version.** When the limit is above 0 and revisions are left,
+the approval panel has a **What should change?** box (up to 2,000 characters)
+and a **Request another version** button, with the number of revisions left. The
+step before the approval runs again with the reviewer's feedback added to its
+prompt, and it sees its own previous text and the reviewer's edits. When it
+finishes, the same approval opens again, marked "Revision 1 of 2" and so on.
+The run page labels the re-run as a revision, not a retry. While a new version
+is pending the approval cannot be edited or decided. At the limit the box goes
+away and the reviewer can only approve or reject. If the re-run writes a file
+under a new name, the steps after the approval receive that file beside the
+old ones; a file with the same name replaces the earlier one. Only the run's
+owner or a company admin can request another version.
 
 **Wait.** The run pauses at this step, then continues by itself.
 

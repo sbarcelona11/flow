@@ -28,6 +28,7 @@ import { RunsOnBadge } from 'shared/resources/runners/runnerChoice';
 import { useRunsOnMeta } from 'shared/resources/runners/useRunsOnMeta';
 import {
   editOutputCompanyProjectWorkflowRunPath,
+  reviseStepCompanyProjectWorkflowRunPath,
   exportAllApiV1ProjectWorkflowRunWorkflowRunAssetsPath,
   exportApiV1ProjectWorkflowRunWorkflowRunAssetPath,
   finishApiV1TerminalSessionPath,
@@ -91,12 +92,13 @@ function toBudget(stepRun: StepRun): SessionCardData['budget'] {
 
 /** Sessions inside a run are numbered; their checklist items are the steps. */
 function toCardData(stepRun: StepRun, index: number): SessionCardData {
+  const revisionSuffix = stepRun.revisionOfStepRunId === null ? '' : ' · Revision';
   return {
     id: stepRun.id,
     ordinal:
       stepRun.workflowVersionNumber === null
-        ? `Session ${index + 1}`
-        : `Session ${index + 1} · v${stepRun.workflowVersionNumber}`,
+        ? `Session ${index + 1}${revisionSuffix}`
+        : `Session ${index + 1} · v${stepRun.workflowVersionNumber}${revisionSuffix}`,
     title: stepTitle(stepRun, index),
     state: stepRun.terminalSessionState === 'queued' ? 'queued' : stepRun.state,
     terminalSessionId: stepRun.terminalSessionId,
@@ -636,6 +638,16 @@ const WorkflowRunShowPage = () => {
                     loading={actionLoading}
                     onDecide={(decision, note) => post(`${runPath}/${decision}_step`, { step_run_id: step.id, note })}
                     editableAssets={editableAssets.filter((asset) => asset.stepRunId === step.id)}
+                    revisionsUsed={
+                      sortedSteps.filter((s) => s.stepId === step.stepId && s.decision === 'revised').length
+                    }
+                    onRevise={(instruction, handlers) =>
+                      router.post(
+                        reviseStepCompanyProjectWorkflowRunPath(project.id, run.id),
+                        { step_run_id: step.id, instruction },
+                        { preserveScroll: true, ...handlers },
+                      )
+                    }
                     onSaveEdit={(assetId, content, handlers) =>
                       router.post(
                         editOutputCompanyProjectWorkflowRunPath(project.id, run.id),

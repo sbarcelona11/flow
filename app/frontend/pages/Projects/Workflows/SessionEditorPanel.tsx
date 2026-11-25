@@ -105,15 +105,18 @@ const ACTION_KIND_OPTION: { value: StepKind; label: string } = { value: 'action'
 
 const MAX_HOURS = CONTROL_STEP_MAX_SECONDS / 3600;
 
+const MAX_REVISIONS = 5;
+
 interface ControlSettingsProps {
   step: Pick<Step, 'id' | 'kind' | 'kindConfig'>;
   readOnly: boolean;
   onFieldChange: (field: string, value: unknown) => void;
 }
 
-function ApprovalSettings({ step, readOnly, onFieldChange }: ControlSettingsProps) {
+function ApprovalSettings({ step, readOnly, onFieldChange, canRevise }: ControlSettingsProps & { canRevise: boolean }) {
   const config = step.kindConfig;
   const [hours, setHours] = useState<string | number>((config.timeoutSeconds ?? 0) / 3600);
+  const [revisions, setRevisions] = useState<string | number>(config.maxRevisions ?? 0);
 
   return (
     <>
@@ -165,6 +168,33 @@ function ApprovalSettings({ step, readOnly, onFieldChange }: ControlSettingsProp
         disabled={readOnly}
         onChange={(e) => onFieldChange('kindConfig', { ...config, allowEdit: e.currentTarget.checked })}
       />
+      {canRevise && (
+        <div style={{ marginTop: 10 }}>
+          <label className={classes.fieldLabel} htmlFor={`approval-revisions-${step.id}`}>
+            Another versions the reviewer can request
+          </label>
+          <NumberInput
+            id={`approval-revisions-${step.id}`}
+            value={revisions}
+            min={0}
+            max={MAX_REVISIONS}
+            allowDecimal={false}
+            allowNegative={false}
+            clampBehavior="blur"
+            disabled={readOnly}
+            onChange={(value) => {
+              setRevisions(value);
+              if (typeof value === 'number') {
+                onFieldChange('kindConfig', { ...config, maxRevisions: Math.min(value, MAX_REVISIONS) });
+              }
+            }}
+            styles={SELECT_STYLES}
+          />
+          <div className={classes.consequence}>
+            The reviewer can send the previous step back with feedback, up to this many times. 0 turns it off.
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -873,7 +903,15 @@ export function SessionEditorPanel({
         <div className={classes.edSection}>
           <SectionLabel label={step.kind === 'approval' ? 'Approval' : 'Wait'} icon={<IconShield size={14} />} />
           {step.kind === 'approval' ? (
-            <ApprovalSettings step={step} readOnly={readOnly} onFieldChange={onFieldChange} />
+            <ApprovalSettings
+              step={step}
+              readOnly={readOnly}
+              onFieldChange={onFieldChange}
+              canRevise={
+                step.dependsOnStepIds.length === 1 &&
+                allSteps.some((s) => s.id === step.dependsOnStepIds[0] && s.kind === 'agent')
+              }
+            />
           ) : (
             <WaitSettings step={step} readOnly={readOnly} onFieldChange={onFieldChange} />
           )}

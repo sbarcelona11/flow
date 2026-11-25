@@ -120,6 +120,60 @@ function EditableOutput({
   );
 }
 
+export const MAX_REVISION_INSTRUCTION = 2000;
+
+function RevisionRequest({
+  used,
+  max,
+  locked,
+  onRevise,
+}: {
+  used: number;
+  max: number;
+  locked: boolean;
+  onRevise: (instruction: string, handlers: EditHandlers) => void;
+}) {
+  const [instruction, setInstruction] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const left = max - used;
+
+  const send = () => {
+    setError(null);
+    setSending(true);
+    onRevise(instruction.trim(), {
+      onSuccess: () => setInstruction(''),
+      onError: (errors) => setError(Object.values(errors)[0] ?? 'Could not request another version.'),
+      onFinish: () => setSending(false),
+    });
+  };
+
+  return (
+    <Stack gap="xs">
+      <Textarea
+        label="What should change?"
+        description={`${left} of ${max} revisions left`}
+        value={instruction}
+        onChange={(e) => setInstruction(e.currentTarget.value)}
+        maxLength={MAX_REVISION_INSTRUCTION}
+        disabled={locked}
+        autosize
+        minRows={2}
+      />
+      {error && (
+        <Alert color="red" role="alert" p="xs">
+          {error}
+        </Alert>
+      )}
+      <Group>
+        <Button variant="default" disabled={locked || sending || instruction.trim() === ''} onClick={send}>
+          Request another version
+        </Button>
+      </Group>
+    </Stack>
+  );
+}
+
 interface ApprovalPanelProps {
   step: StepRun;
   now: number;
@@ -129,6 +183,8 @@ interface ApprovalPanelProps {
   onDecide: (decision: 'approve' | 'reject', note: string) => void;
   editableAssets?: EditableAsset[];
   onSaveEdit?: (assetId: number, content: string, handlers: EditHandlers) => void;
+  revisionsUsed?: number;
+  onRevise?: (instruction: string, handlers: EditHandlers) => void;
 }
 
 export function ApprovalPanel({
@@ -140,9 +196,13 @@ export function ApprovalPanel({
   onDecide,
   editableAssets = [],
   onSaveEdit,
+  revisionsUsed = 0,
+  onRevise,
 }: ApprovalPanelProps) {
   const [note, setNote] = useState('');
   const expiry = expiryLabel(step, now);
+  const maxRevisions = step.stepKindConfig.maxRevisions ?? 0;
+  const revisionPending = step.decision === 'revised';
 
   return (
     <Paper component="section" aria-label="Approval needed" withBorder p="md" radius={0}>
@@ -159,19 +219,32 @@ export function ApprovalPanel({
           {step.stepName}
         </Text>
         {step.stepInstructions && <Text size="sm">{step.stepInstructions}</Text>}
+        {maxRevisions > 0 && revisionsUsed > 0 && (
+          <Text size="sm" fw={500}>
+            {`Revision ${revisionsUsed} of ${maxRevisions}`}
+          </Text>
+        )}
+        {revisionPending && (
+          <Text size="sm" c="dimmed">
+            Another version was requested, waiting for it.
+          </Text>
+        )}
         {!canControl && (
           <Text size="sm" c="dimmed">
             {notYoursNote}
           </Text>
         )}
-        {canControl && step.stepKindConfig.allowEdit && onSaveEdit && editableAssets.length > 0 && (
+        {canControl && !revisionPending && step.stepKindConfig.allowEdit && onSaveEdit && editableAssets.length > 0 && (
           <Stack gap="sm">
             {editableAssets.map((asset) => (
               <EditableOutput key={asset.name} asset={asset} locked={loading} onSave={onSaveEdit} />
             ))}
           </Stack>
         )}
-        {canControl && (
+        {canControl && !revisionPending && onRevise && revisionsUsed < maxRevisions && (
+          <RevisionRequest used={revisionsUsed} max={maxRevisions} locked={loading} onRevise={onRevise} />
+        )}
+        {canControl && !revisionPending && (
           <>
             <Textarea
               id="approval-note"

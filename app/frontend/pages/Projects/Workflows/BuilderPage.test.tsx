@@ -1270,6 +1270,56 @@ describe('Projects/Workflows/BuilderPage', () => {
     });
   });
 
+  describe('approval revisions', () => {
+    const stepsWith = (producers: number[]) => [
+      makeStep({ id: 1, name: 'Draft', position: 1 }),
+      makeStep({ id: 3, name: 'Other', position: 2 }),
+      makeStep({
+        id: 2,
+        name: 'Sign off',
+        position: 3,
+        kind: 'approval',
+        dependsOnStepIds: producers,
+        kindConfig: { timeoutSeconds: 86_400, onTimeout: 'fail' },
+      }),
+    ];
+
+    it('offers the revision limit when the approval follows exactly one agent step, and sends it on Save', async () => {
+      const { bodies } = answerSave();
+      renderAuthedPage(<BuilderPage />, { props: projectProps({ steps: stepsWith([1]) }) });
+
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+      const field = screen.getByRole('textbox', { name: 'Another versions the reviewer can request' });
+      await userEvent.clear(field);
+      await userEvent.type(field, '3');
+
+      const aggregate = await save(bodies);
+      const approval = (aggregate.steps as { kindConfig: Record<string, unknown> }[])[2];
+      expect(approval.kindConfig).toMatchObject({ maxRevisions: 3, timeoutSeconds: 86_400 });
+    });
+
+    it('is hidden when the approval has no agent dependency or more than one', async () => {
+      renderAuthedPage(<BuilderPage />, { props: projectProps({ steps: stepsWith([1, 3]) }) });
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+
+      expect(
+        screen.queryByRole('textbox', { name: 'Another versions the reviewer can request' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps the limit within 0 to 5', async () => {
+      renderAuthedPage(<BuilderPage />, { props: projectProps({ steps: stepsWith([1]) }) });
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+
+      const field = screen.getByRole('textbox', { name: 'Another versions the reviewer can request' });
+      await userEvent.clear(field);
+      await userEvent.type(field, '9');
+      await userEvent.tab();
+
+      expect(field).toHaveValue('5');
+    });
+  });
+
   it('a run budget cap set under Base Resources is sent on the aggregate', async () => {
     const { bodies } = answerSave();
     renderAuthedPage(<BuilderPage />, { props: projectProps() });
