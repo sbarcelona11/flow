@@ -193,11 +193,9 @@ module Templates
       end
 
       package
-    rescue ActiveRecord::RecordInvalid => e
-      skip(skipped, identifier, "#{e.class.name.demodulize}: #{e.message}".truncate(300))
-    rescue ActiveRecord::ActiveRecordError
-      raise
     rescue StandardError => e
+      raise if e.is_a?(ActiveRecord::ActiveRecordError) && !e.is_a?(ActiveRecord::RecordInvalid)
+
       skip(skipped, identifier, "#{e.class.name.demodulize}: #{e.message}".truncate(300))
     end
 
