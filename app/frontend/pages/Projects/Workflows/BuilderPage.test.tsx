@@ -1307,6 +1307,56 @@ describe('Projects/Workflows/BuilderPage', () => {
       ).not.toBeInTheDocument();
     });
 
+    it('is hidden when another step also waits on the agent step', async () => {
+      const steps = [...stepsWith([1]), makeStep({ id: 4, name: 'Publish', position: 4, dependsOnStepIds: [1] })];
+      renderAuthedPage(<BuilderPage />, { props: projectProps({ steps }) });
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+
+      expect(
+        screen.queryByRole('textbox', { name: 'Another versions the reviewer can request' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('explains why it is unavailable when the agent step skips on existing outputs', async () => {
+      const steps = stepsWith([1]).map((s) => (s.id === 1 ? { ...s, skipPolicy: 'if_outputs_exist' } : s));
+      renderAuthedPage(<BuilderPage />, { props: projectProps({ steps }) });
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+
+      expect(screen.getByText(/skips itself when its outputs exist/)).toBeInTheDocument();
+      expect(
+        screen.queryByRole('textbox', { name: 'Another versions the reviewer can request' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('sends 0 for a stale limit once the approval no longer qualifies', async () => {
+      const { bodies } = answerSave();
+      const steps = stepsWith([1, 3]).map((s) =>
+        s.id === 2 ? { ...s, kindConfig: { ...s.kindConfig, maxRevisions: 3 } } : s,
+      );
+      renderAuthedPage(<BuilderPage />, { props: projectProps({ steps }) });
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+
+      const aggregate = await save(bodies);
+      expect((aggregate.steps as { kindConfig: Record<string, unknown> }[])[2].kindConfig).toMatchObject({
+        maxRevisions: 0,
+      });
+    });
+
+    it('sends 0 when the field is cleared', async () => {
+      const { bodies } = answerSave();
+      const steps = stepsWith([1]).map((s) =>
+        s.id === 2 ? { ...s, kindConfig: { ...s.kindConfig, maxRevisions: 3 } } : s,
+      );
+      renderAuthedPage(<BuilderPage />, { props: projectProps({ steps }) });
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+      await userEvent.clear(screen.getByRole('textbox', { name: 'Another versions the reviewer can request' }));
+
+      const aggregate = await save(bodies);
+      expect((aggregate.steps as { kindConfig: Record<string, unknown> }[])[2].kindConfig).toMatchObject({
+        maxRevisions: 0,
+      });
+    });
+
     it('keeps the limit within 0 to 5', async () => {
       renderAuthedPage(<BuilderPage />, { props: projectProps({ steps: stepsWith([1]) }) });
       await userEvent.click(screen.getAllByText('Sign off')[0]);

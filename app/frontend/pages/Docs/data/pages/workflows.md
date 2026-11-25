@@ -142,7 +142,9 @@ one.
   change the text outputs the step is holding before approving.
 - **Another versions the reviewer can request** (0 to 5, default 0, which turns
   it off) is how many times the reviewer can send the work back. It appears
-  only when the approval follows exactly one agent step.
+  only when the approval follows exactly one agent step, that agent step has
+  no other step waiting on it, and its skip rule is not "skip if outputs
+  exist"; otherwise Save is refused.
 
 On the run page the step shows an approval panel. A reviewer chooses
 **Approve** or **Reject** and may add a note. Approving continues the run;

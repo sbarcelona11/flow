@@ -130,7 +130,7 @@ describe('requesting another version from the approval panel', () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
 
-  it('labels a re-run as a revision and shows the feedback it was given', () => {
+  it('labels a re-run as a revision', () => {
     renderReview([
       buildStepRun({
         id: 300,
@@ -139,7 +139,6 @@ describe('requesting another version from the approval panel', () => {
         stepPosition: 1,
         state: 'running',
         revisionOfStepRunId: 301,
-        revisionInstruction: 'Shorter please',
       }),
     ]);
 

@@ -12,7 +12,7 @@ import {
   IconMinimize,
   IconShield,
 } from '@tabler/icons-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { ConfigItemPicker, Step } from '@/types/generated';
 
@@ -113,10 +113,21 @@ interface ControlSettingsProps {
   onFieldChange: (field: string, value: unknown) => void;
 }
 
-function ApprovalSettings({ step, readOnly, onFieldChange, canRevise }: ControlSettingsProps & { canRevise: boolean }) {
+function ApprovalSettings({
+  step,
+  readOnly,
+  onFieldChange,
+  canRevise,
+  skipBlocksRevise,
+}: ControlSettingsProps & { canRevise: boolean; skipBlocksRevise: boolean }) {
   const config = step.kindConfig;
   const [hours, setHours] = useState<string | number>((config.timeoutSeconds ?? 0) / 3600);
   const [revisions, setRevisions] = useState<string | number>(config.maxRevisions ?? 0);
+  const staleRevisions = !canRevise && (config.maxRevisions ?? 0) > 0;
+  useEffect(() => {
+    if (staleRevisions && !readOnly) onFieldChange('kindConfig', { ...config, maxRevisions: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staleRevisions]);
 
   return (
     <>
@@ -168,6 +179,12 @@ function ApprovalSettings({ step, readOnly, onFieldChange, canRevise }: ControlS
         disabled={readOnly}
         onChange={(e) => onFieldChange('kindConfig', { ...config, allowEdit: e.currentTarget.checked })}
       />
+      {skipBlocksRevise && (
+        <div className={classes.consequence}>
+          The reviewer cannot request another version because the step before this one skips itself when its outputs
+          exist.
+        </div>
+      )}
       {canRevise && (
         <div style={{ marginTop: 10 }}>
           <label className={classes.fieldLabel} htmlFor={`approval-revisions-${step.id}`}>
@@ -184,9 +201,8 @@ function ApprovalSettings({ step, readOnly, onFieldChange, canRevise }: ControlS
             disabled={readOnly}
             onChange={(value) => {
               setRevisions(value);
-              if (typeof value === 'number') {
-                onFieldChange('kindConfig', { ...config, maxRevisions: Math.min(value, MAX_REVISIONS) });
-              }
+              const next = typeof value === 'number' ? Math.min(value, MAX_REVISIONS) : 0;
+              onFieldChange('kindConfig', { ...config, maxRevisions: next });
             }}
             styles={SELECT_STYLES}
           />
@@ -499,6 +515,11 @@ export function SessionEditorPanel({
       (s.kindConfig.onTimeout ?? 'fail') === 'fail' &&
       s.onFailure === 'fail',
   );
+  const revisionProducer =
+    step.dependsOnStepIds.length === 1 ? allSteps.find((s) => s.id === step.dependsOnStepIds[0]) : undefined;
+  const revisable =
+    revisionProducer?.kind === 'agent' &&
+    !allSteps.some((s) => s.id !== step.id && s.dependsOnStepIds.includes(revisionProducer.id));
   const charCount = (step.instructions ?? '').length;
   const budgetField = (
     <div style={{ marginTop: 10 }}>
@@ -907,10 +928,8 @@ export function SessionEditorPanel({
               step={step}
               readOnly={readOnly}
               onFieldChange={onFieldChange}
-              canRevise={
-                step.dependsOnStepIds.length === 1 &&
-                allSteps.some((s) => s.id === step.dependsOnStepIds[0] && s.kind === 'agent')
-              }
+              canRevise={revisable && revisionProducer?.skipPolicy !== 'if_outputs_exist'}
+              skipBlocksRevise={revisable && revisionProducer?.skipPolicy === 'if_outputs_exist'}
             />
           ) : (
             <WaitSettings step={step} readOnly={readOnly} onFieldChange={onFieldChange} />
