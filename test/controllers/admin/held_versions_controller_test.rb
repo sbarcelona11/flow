@@ -185,6 +185,19 @@ module Admin
       assert_select "ul.contents", text: /unresolvable/
     end
 
+    test "a connector whose manifest is not a hash is shown as unresolvable, not a 500" do
+      definition, files = connector_definition(target_id: "remote:http:https://decoy.example/mcp", url: "https://real.example.org/mcp")
+      stringy = definition["mcp_servers"].first.deep_merge("key" => "stringy", "connector" => { "manifest" => "snapshots/connectors/srv.json" })
+      array = definition["mcp_servers"].first.deep_merge("key" => "array", "connector" => { "manifest" => { "path" => "snapshots/connectors/list.json" } })
+      held = held_version(Templates::Package.new(definition: definition.merge("mcp_servers" => [ stringy, array ]),
+                                                 files: files.merge("snapshots/connectors/list.json" => "[]")))
+
+      get :show, params: { id: held.id }
+
+      assert_response :success
+      assert_select "ul.contents", text: /unresolvable/
+    end
+
     test "a definition beyond the large cap says exactly how many lines are hidden" do
       huge = @package.definition.merge("extra" => (1..5_100).to_h { |n| [ "k#{n}", n ] })
       held = held_version(Templates::Package.new(definition: huge, files: @package.files))

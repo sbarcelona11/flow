@@ -23,4 +23,13 @@ class Templates::DeclarativeCheckTest < ActiveSupport::TestCase
 
     assert_match(/package target/, Templates::DeclarativeCheck.errors(pkg).sole)
   end
+
+  test "a connector whose manifest is a string or whose manifest file is not a hash is refused, not raised" do
+    stringy = package(connector: { "target" => "x", "manifest" => "m.json" }, files: { "m.json" => "{}" })
+    listed = package(connector: { "target" => "x", "manifest" => { "path" => "m.json" } }, files: { "m.json" => "[1]" })
+
+    [ stringy, listed ].each do |pkg|
+      assert_match(/cannot be resolved/, Templates::DeclarativeCheck.errors(pkg).sole)
+    end
+  end
 end

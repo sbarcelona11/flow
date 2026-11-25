@@ -86,7 +86,9 @@ module Admin
     end
 
     def connector_manifests(package)
-      package.section("mcp_servers").filter_map { |entry| entry.dig("connector", "manifest", "path") }
+      package.section("mcp_servers").filter_map do |entry|
+        Templates::DeclarativeCheck.manifest_path(entry["connector"]) if entry.is_a?(Hash)
+      end
     end
 
     def audit!(version, action, comment)

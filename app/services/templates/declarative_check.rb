@@ -36,10 +36,16 @@ module Templates
     end
 
     def resolve_target(package, connector)
-      manifest = JSON.parse(package.file(connector.dig("manifest", "path")).to_s)
+      manifest = JSON.parse(package.file(manifest_path(connector)).to_s)
       MCP::ConnectorManifest.find_target(manifest, connector["target"]) if manifest.is_a?(Hash)
     rescue JSON::ParserError, TypeError
       nil
+    end
+
+    # nil when the entry, the connector or its `manifest` is not a hash: such a connector resolves to nothing.
+    def manifest_path(connector)
+      manifest = connector["manifest"] if connector.is_a?(Hash)
+      manifest["path"] if manifest.is_a?(Hash)
     end
   end
 end
