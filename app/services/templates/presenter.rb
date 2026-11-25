@@ -82,8 +82,8 @@ module Templates
       {
         agents: package.section("agents").pluck("name"),
         skills: package.section("skills").map { |s| { name: Planner.skill_name(package, s), from_registry: s["registry"].present? } },
-        tools: package.section("tools").map { |t| { name: t["platform"] || t["name"], platform: t["platform"].present?, image: t["docker_image"] } },
-        mcp_servers: package.section("mcp_servers").map { |m| { name: m.dig("custom", "name") || m.dig("connector", "name") || m["internal"], connector: m["connector"].present?, built_in: m["internal"].present? } },
+        tools: package.section("tools").map { |t| { name: t["platform"] || t["name"], platform: t["platform"].present?, image: t["docker_image"], command: t["command"] } },
+        mcp_servers: package.section("mcp_servers").map { |m| mcp_server(m) },
         assets: package.section("assets").pluck("name"),
         workflows: package.section("workflows").map { |w| { name: w["name"], steps: w["steps"].pluck("name") } },
         triggers: package.section("triggers").map { |t| t.slice("kind", "workflow", "column", "cron") },
@@ -91,6 +91,13 @@ module Templates
         api_connectors: package.api_connectors.map { |entry| api_connector(entry) },
         modules: package.modules.map { |entry| module_entry(package, entry) }
       }
+    end
+
+    def mcp_server(entry)
+      custom = entry["custom"]
+      target = custom ? [ custom["transport"], custom["url"], custom["command"], *Array(custom["args"]) ] : [ entry.dig("connector", "target") ]
+      { name: custom&.dig("name") || entry.dig("connector", "name") || entry["internal"], connector: entry["connector"].present?,
+        built_in: entry["internal"].present?, target: target.compact_blank.join(" ") }
     end
 
     def api_connector(entry)

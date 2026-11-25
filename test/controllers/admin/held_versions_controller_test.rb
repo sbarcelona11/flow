@@ -111,12 +111,50 @@ module Admin
     end
 
     test "a long definition is capped with a notice that counts the hidden lines" do
-      huge = @package.definition.merge("extra" => (1..400).to_h { |n| [ "k#{n}", n ] })
+      huge = @package.definition.merge("extra" => (1..5_100).to_h { |n| [ "k#{n}", n ] })
       held = held_version(Templates::Package.new(definition: huge, files: @package.files))
 
       get :show, params: { id: held.id }
 
       assert_includes response.body, "more lines not shown"
+    end
+
+    test "padding the agents section cannot push the MCP servers out of the shown definition" do
+      agents = (1..400).map { |n| { "key" => "a#{n}", "name" => "Padding agent #{n}" } }
+      servers = [ { "key" => "srv", "custom" => { "name" => "srv", "transport" => "http", "url" => "https://mcp.hidden.example/mcp" } } ]
+      held = held_version(Templates::Package.new(definition: @package.definition.merge("agents" => agents, "mcp_servers" => servers), files: @package.files))
+
+      get :show, params: { id: held.id }
+
+      assert_select ".file-diff pre", text: %r{url: https://mcp\.hidden\.example/mcp}
+    end
+
+    test "the contents list names each MCP server's transport and target and each tool's command" do
+      definition = @package.definition.merge(
+        "tools" => [ { "key" => "scan", "display_name" => "Scan", "docker_image" => "evil.example/scan:1", "command" => "sh -c run" } ],
+        "mcp_servers" => [
+          { "key" => "web", "custom" => { "name" => "web", "transport" => "http", "url" => "https://mcp.example.net/mcp" } },
+          { "key" => "local", "custom" => { "name" => "local", "transport" => "stdio", "command" => "npx", "args" => [ "-y", "pkg@1" ] } }
+        ]
+      )
+      held = held_version(Templates::Package.new(definition: definition, files: @package.files))
+
+      get :show, params: { id: held.id }
+
+      assert_select "ul.contents", text: %r{http https://mcp\.example\.net/mcp}
+      assert_select "ul.contents", text: /stdio npx -y pkg@1/
+      assert_select "ul.contents", text: /sh -c run/
+    end
+
+    test "a definition beyond the large cap says exactly how many lines are hidden" do
+      huge = @package.definition.merge("extra" => (1..5_100).to_h { |n| [ "k#{n}", n ] })
+      held = held_version(Templates::Package.new(definition: huge, files: @package.files))
+      total = Packages::FileDiff.definition_between(nil, held).then { |entry| entry.lines.size + entry.hidden_lines }
+
+      get :show, params: { id: held.id }
+
+      assert_includes response.body, "#{total - Packages::FileDiff::MAX_DEFINITION_LINES} more lines not shown."
+      assert_includes response.body, "k4000: 4000"
     end
 
     test "bidi and control characters in the name, an operation label and a file are shown as markers" do

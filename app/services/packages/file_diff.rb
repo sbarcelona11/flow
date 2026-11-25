@@ -8,6 +8,7 @@ module Packages
     MAX_FILES = 50
     MAX_LISTED_NAMES = 500
     MAX_LINES = 300
+    MAX_DEFINITION_LINES = 5_000
     FILE_CELL_BUDGET = 1_000_000
     TOTAL_CELL_BUDGET = 4_000_000
 
@@ -44,10 +45,11 @@ module Packages
     end
 
     # The definition is not among the stored files, so it is diffed as a pseudo-file `template.yaml`: pretty-printed with
-    # sorted keys, through the same trimming, line cap and notices as any other file.
+    # sorted keys, through the same trimming and notices as any other file but a far larger line cap: the sections an
+    # administrator must see (mcp_servers, tools, triggers) sort after the ones a partner can pad.
     # @param previous [PackageVersion, nil] nil shows the whole definition as added
     def definition_between(previous, current, budget: Budget.new(TOTAL_CELL_BUDGET))
-      entry(Templates::Package::DEFINITION_FILE, definition_file(previous), definition_file(current), budget)
+      entry(Templates::Package::DEFINITION_FILE, definition_file(previous), definition_file(current), budget, max_lines: MAX_DEFINITION_LINES)
     end
 
     def definition_file(version)
@@ -73,7 +75,7 @@ module Packages
 
     def fingerprint(file) = file && (file["sha256"] || file["base64"])
 
-    def entry(name, old_file, new_file, budget)
+    def entry(name, old_file, new_file, budget, max_lines: MAX_LINES)
       change = old_file.nil? ? "added" : (new_file.nil? ? "removed" : "changed")
       shown = new_file || old_file
       old = decode(old_file)
@@ -81,7 +83,7 @@ module Packages
       return plain(name, change, :unreadable, shown, "unreadable file (stored content is not valid base64)") if old == :bad || new == :bad
       return plain(name, change, :binary, shown, nil, (new || old)) if binary?(old) || binary?(new)
 
-      text_entry(name, change, old, new, budget)
+      text_entry(name, change, old, new, budget, max_lines)
     end
 
     def plain(name, change, kind, stored, note, bytes = nil)
@@ -104,7 +106,7 @@ module Packages
 
     def text_lines(content) = content.nil? ? [] : content.dup.force_encoding(Encoding::UTF_8).lines
 
-    def text_entry(name, change, old, new, budget)
+    def text_entry(name, change, old, new, budget, max_lines)
       old_lines = text_lines(old)
       new_lines = text_lines(new)
       prefix = common_prefix(old_lines, new_lines)
@@ -116,7 +118,7 @@ module Packages
       sha = Digest::SHA256.hexdigest(new || old)
 
       if cells > FILE_CELL_BUDGET
-        return too_large(name, change, old, new, old_lines, new_lines, old_mid, new_mid)
+        return too_large(name, change, [ old, new ], [ old_lines, new_lines ], [ old_mid, new_mid ], max_lines)
       elsif cells > budget.remaining
         note = "not compared (comparison budget used up): #{old_lines.size} lines before, #{new_lines.size} lines after"
         return Entry.new(name: name, change: change, kind: :not_compared, size: size, sha256: sha, lines: [], hidden_lines: 0, note: note)
@@ -124,14 +126,13 @@ module Packages
 
       budget.spend(cells)
       rows = line_diff(old_mid, new_mid).map { |op, line| [ op, display(line) ] }
-      Entry.new(name: name, change: change, kind: :text, size: size, sha256: sha, lines: rows.first(MAX_LINES),
-                hidden_lines: [ rows.size - MAX_LINES, 0 ].max, note: nil)
+      Entry.new(name: name, change: change, kind: :text, size: size, sha256: sha, lines: rows.first(max_lines),
+                hidden_lines: [ rows.size - max_lines, 0 ].max, note: nil)
     end
 
-    def too_large(name, change, old, new, old_lines, new_lines, old_mid, new_mid)
-      half = MAX_LINES / 2
-      old_shown = old_mid.first(half)
-      new_shown = new_mid.first(MAX_LINES - old_shown.size)
+    def too_large(name, change, (old, new), (old_lines, new_lines), (old_mid, new_mid), max_lines)
+      old_shown = old_mid.first(max_lines / 2)
+      new_shown = new_mid.first(max_lines - old_shown.size)
       rows = old_shown.map { |line| [ "-", display(line) ] } + new_shown.map { |line| [ "+", display(line) ] }
       note = "file too large to diff line by line: old #{old_lines.size} lines / sha256 #{old ? Digest::SHA256.hexdigest(old) : 'none'}, " \
              "new #{new_lines.size} lines / sha256 #{new ? Digest::SHA256.hexdigest(new) : 'none'}, " \
