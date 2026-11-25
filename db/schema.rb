@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_25_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_25_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -2591,6 +2591,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_150000) do
   create_table "workflow_run_assets", force: :cascade do |t|
     t.string "content_type"
     t.datetime "created_at", null: false
+    t.datetime "edited_at"
+    t.bigint "edited_by_id"
     t.jsonb "file_data"
     t.integer "file_size"
     t.string "name", null: false
@@ -2600,12 +2602,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_150000) do
     t.datetime "shared_at"
     t.bigint "shared_by_id"
     t.bigint "shared_in_session_id"
+    t.bigint "supersedes_id"
     t.datetime "updated_at", null: false
     t.bigint "workflow_run_id", null: false
     t.index ["produced_by_step_run_id"], name: "index_workflow_run_assets_on_produced_by_step_run_id"
     t.index ["public_token"], name: "index_workflow_run_assets_on_public_token", unique: true, where: "(public_token IS NOT NULL)"
     t.index ["shared_by_id"], name: "index_workflow_run_assets_on_shared_by_id", where: "(shared_by_id IS NOT NULL)"
     t.index ["shared_in_session_id"], name: "index_workflow_run_assets_on_shared_in_session_id", where: "(shared_in_session_id IS NOT NULL)"
+    t.index ["supersedes_id"], name: "index_workflow_run_assets_on_supersedes_id"
     t.index ["workflow_run_id"], name: "index_workflow_run_assets_on_workflow_run_id"
   end
 
@@ -3030,7 +3034,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_150000) do
   add_foreign_key "workflow_resource_links", "workflows", on_delete: :cascade
   add_foreign_key "workflow_run_assets", "step_runs", column: "produced_by_step_run_id", on_delete: :nullify
   add_foreign_key "workflow_run_assets", "terminal_sessions", column: "shared_in_session_id", on_delete: :nullify
+  add_foreign_key "workflow_run_assets", "users", column: "edited_by_id", on_delete: :nullify
   add_foreign_key "workflow_run_assets", "users", column: "shared_by_id", on_delete: :nullify
+  add_foreign_key "workflow_run_assets", "workflow_run_assets", column: "supersedes_id", on_delete: :nullify
   add_foreign_key "workflow_run_assets", "workflow_runs", on_delete: :cascade
   add_foreign_key "workflow_runs", "agent_credentials", column: "failed_agent_credential_id", on_delete: :nullify
   add_foreign_key "workflow_runs", "board_tasks", on_delete: :nullify

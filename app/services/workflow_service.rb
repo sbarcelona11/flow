@@ -258,6 +258,30 @@ class WorkflowService
       result
     end
 
+    EDITABLE_OUTPUT_EXTENSIONS = %w[.md .txt].freeze
+    MAX_EDITED_OUTPUT_BYTES = 200 * 1024
+
+    # A reviewer's edit is a new row beside the original, attributed to the same
+    # producing step run: injection reads the newest row of a name from one producer.
+    def edit_approval_output(step_run:, asset:, user:, content:)
+      run = step_run.workflow_run
+      return { error: "You are not allowed to edit this run's outputs." } unless run.controllable_by?(user)
+
+      error = edit_content_error(asset, content)
+      step_run.with_lock do
+        next { error: "This approval was already resolved." } unless step_run.waiting_input?
+        next { error: "This approval step does not allow editing outputs." } unless step_run.step.approval_allow_edit?
+        next { error: "That file is not an output of a step this approval waits on." } unless editable_source?(step_run, asset)
+        next { error: error } if error
+
+        edited = create_edited_asset(run, asset, user, content)
+        editor = user.name.presence || user.email
+        entry = "Edited #{editor}: #{asset.name}"
+        step_run.update!(step_note: [ step_run.step_note.presence, entry ].compact.join("\n"))
+        { ok: true, asset: edited }
+      end
+    end
+
     # Retrying a step while its run's Temporal workflow execution is still open
     # (e.g. the "Retry" action on a waiting_input step) signals the live
     # execution. Once the execution has closed (the run itself is failed —
@@ -311,6 +335,37 @@ class WorkflowService
     end
 
     private
+
+    def edit_content_error(asset, content)
+      unless EDITABLE_OUTPUT_EXTENSIONS.include?(File.extname(asset.name).downcase)
+        return "Only .md and .txt outputs can be edited."
+      end
+      return "An edit can be at most 200 KB." if content.bytesize > MAX_EDITED_OUTPUT_BYTES
+
+      "The edit is not valid UTF-8 text." unless content.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+    end
+
+    def editable_source?(step_run, asset)
+      producer = asset.produced_by_step_run
+      asset.workflow_run_id == step_run.workflow_run_id && producer.present? &&
+        step_run.step.depends_on_step_ids.include?(producer.step_id)
+    end
+
+    def create_edited_asset(run, original, user, content)
+      content = content.dup.force_encoding(Encoding::UTF_8)
+      step_run = original.produced_by_step_run
+      run.workflow_run_assets.create!(
+        name: original.name,
+        produced_by_step_run: step_run,
+        content_type: original.content_type,
+        file_size: content.bytesize,
+        s3_key: "workflow_runs/#{run.id}/steps/#{step_run.id}/#{original.name}",
+        file: WorkflowRunAssetUploader.upload(StringIO.new(content), :store),
+        edited_by: user,
+        edited_at: Time.current,
+        supersedes: original
+      )
+    end
 
     def retry_step_in_place(run, step_run)
       new_step_run = StepRun.next_attempt!(workflow_run: run, step: step_run.step)

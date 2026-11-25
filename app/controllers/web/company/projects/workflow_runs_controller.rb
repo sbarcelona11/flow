@@ -95,6 +95,14 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     redirect_to company_project_workflow_run_path(current_project, run), alert: alert
   end
 
+  def edit_output
+    run = current_project.workflow_runs.find(params[:id])
+    step_run = run.step_runs.find_by(id: params[:step_run_id])
+    asset = run.workflow_run_assets.find_by(id: params[:asset_id])
+    alert = WorkflowService.edit_approval_output(step_run: step_run, asset: asset, user: current_user, content: params[:content].to_s)[:error] if step_run && asset
+    redirect_to company_project_workflow_run_path(current_project, run), alert: alert
+  end
+
   def retry_step
     run = current_project.workflow_runs.find(params[:id])
     step_run = resolve_step_run(run) || run.latest_failed_step_run

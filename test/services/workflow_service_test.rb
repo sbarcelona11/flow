@@ -756,6 +756,122 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     WorkflowService.notify_container_finished(step_run: step_run)
   end
 
+  # == edit_approval_output ==
+
+  def editable_approval(allow_edit: true, producer_name: "draft.md")
+    producer = create(:step, workflow: @workflow, position: 4)
+    approval = create(:step, workflow: @workflow, position: 5, kind: "approval",
+                             depends_on_step_ids: [ producer.id ],
+                             kind_config: allow_edit ? { "allow_edit" => true } : {})
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
+    producer_run = create(:step_run, workflow_run: run, step: producer, state: "completed")
+    approval_run = create(:step_run, workflow_run: run, step: approval, state: "waiting_input")
+    asset = run.workflow_run_assets.create!(
+      name: producer_name, produced_by_step_run: producer_run, content_type: "text/markdown", file_size: 8,
+      file: WorkflowRunAssetUploader.upload(StringIO.new("original"), :store)
+    )
+    [ run, producer_run, approval_run, asset ]
+  end
+
+  def edit_output(approval_run, asset, content, user: @user)
+    WorkflowService.edit_approval_output(step_run: approval_run, asset: asset, user: user, content: content)
+  end
+
+  test "editing an output adds a new row with the edit trail and leaves the original alone" do
+    run, producer_run, approval_run, asset = editable_approval
+
+    result = edit_output(approval_run, asset, "edited text")
+
+    assert result[:ok]
+    edit = result[:asset]
+    assert_equal [ "draft.md", producer_run.id, @user.id, asset.id ],
+                 [ edit.name, edit.produced_by_step_run_id, edit.edited_by_id, edit.supersedes_id ]
+    assert_not_nil edit.edited_at
+    assert_equal "edited text", edit.file.read
+    assert_equal 11, edit.file_size
+    assert_equal "original", asset.reload.file.read
+    assert_nil asset.edited_by_id
+    assert_equal [ edit.id ], run.workflow_run_assets.latest_per_name.pluck(:id)
+  end
+
+  test "two edits chain through supersedes_id" do
+    _run, _producer_run, approval_run, asset = editable_approval
+
+    first = edit_output(approval_run, asset, "one")[:asset]
+    second = edit_output(approval_run, first, "two")[:asset]
+
+    assert_equal first.id, second.supersedes_id
+    assert_equal "two", second.file.read
+  end
+
+  test "a downstream step's upstream asset query picks the edit over the original" do
+    run, producer_run, approval_run, asset = editable_approval
+    edit = edit_output(approval_run, asset, "edited")[:asset]
+    upstream_ids = [ producer_run.step_id ]
+
+    prior = run.workflow_run_assets
+      .joins("JOIN step_runs ON step_runs.id = workflow_run_assets.produced_by_step_run_id")
+      .where(step_runs: { step_id: upstream_ids }).sort_by(&:id)
+
+    assert_equal edit.id, prior.last.id
+    assert_equal [ edit.id ], run.workflow_run_assets.latest_per_name.pluck(:id)
+  end
+
+  test "an edit appends to the step note instead of overwriting it" do
+    _run, _producer_run, approval_run, asset = editable_approval
+    approval_run.update!(step_note: "Earlier note")
+
+    edit_output(approval_run, asset, "edited")
+
+    assert_equal "Earlier note\nEdited #{@user.name}: draft.md", approval_run.reload.step_note
+  end
+
+  test "an edit is refused once the approval is no longer waiting" do
+    _run, _producer_run, approval_run, asset = editable_approval
+    approval_run.update_columns(state: "completed")
+
+    assert_equal "This approval was already resolved.", edit_output(approval_run, asset, "x")[:error]
+  end
+
+  test "an edit is refused when the step does not allow editing" do
+    _run, _producer_run, approval_run, asset = editable_approval(allow_edit: false)
+
+    assert_match(/does not allow editing/, edit_output(approval_run, asset, "x")[:error])
+  end
+
+  test "an edit is refused for an output that is not from a direct dependency" do
+    run, _producer_run, approval_run, _asset = editable_approval
+    stranger = create(:step_run, workflow_run: run, step: create(:step, workflow: @workflow, position: 9), state: "completed")
+    foreign = run.workflow_run_assets.create!(
+      name: "x.md", produced_by_step_run: stranger, content_type: "text/markdown", file_size: 1,
+      file: WorkflowRunAssetUploader.upload(StringIO.new("x"), :store)
+    )
+
+    assert_match(/not an output of a step this approval waits on/, edit_output(approval_run, foreign, "y")[:error])
+  end
+
+  test "an edit is refused for a file that is not .md or .txt" do
+    _run, _producer_run, approval_run, asset = editable_approval(producer_name: "data.csv")
+
+    assert_match(/Only .md and .txt/, edit_output(approval_run, asset, "a,b")[:error])
+  end
+
+  test "an edit is refused over 200 KB and for invalid UTF-8" do
+    _run, _producer_run, approval_run, asset = editable_approval
+
+    assert_match(/200 KB/, edit_output(approval_run, asset, "a" * ((200 * 1024) + 1))[:error])
+    assert_match(/valid UTF-8/, edit_output(approval_run, asset, "ab\xFF".b)[:error])
+    assert_equal 1, approval_run.workflow_run.workflow_run_assets.count
+  end
+
+  test "an edit is refused for a user who cannot control the run" do
+    _run, _producer_run, approval_run, asset = editable_approval
+    stranger = create(:user, :with_company)
+
+    assert_match(/not allowed/, edit_output(approval_run, asset, "x", user: stranger)[:error])
+    assert_equal 1, approval_run.workflow_run.workflow_run_assets.count
+  end
+
   private
 
   def parked_approval

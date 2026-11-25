@@ -423,6 +423,42 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     end
   end
 
+  test "edit_output saves the reviewer's text as a new output of the producing step" do
+    producer = create(:step, workflow: @workflow, position: 1)
+    approval = create(:step, workflow: @workflow, position: 2, kind: "approval",
+                             depends_on_step_ids: [ producer.id ], kind_config: { "allow_edit" => true })
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
+    producer_run = create(:step_run, workflow_run: run, step: producer, state: "completed")
+    approval_run = create(:step_run, workflow_run: run, step: approval, state: "waiting_input")
+    asset = run.workflow_run_assets.create!(
+      name: "draft.md", produced_by_step_run: producer_run, content_type: "text/markdown", file_size: 3,
+      file: WorkflowRunAssetUploader.upload(StringIO.new("old"), :store)
+    )
+
+    assert_difference("WorkflowRunAsset.count", 1) do
+      post edit_output_company_project_workflow_run_path(@project, run),
+           params: { step_run_id: approval_run.id, asset_id: asset.id, content: "new" }
+    end
+
+    assert_redirected_to company_project_workflow_run_path(@project, run)
+    assert_equal "new", WorkflowRunAsset.order(:id).last.file.read
+  end
+
+  test "edit_output flashes the refusal when the step does not allow editing" do
+    producer = create(:step, workflow: @workflow, position: 1)
+    approval = create(:step, workflow: @workflow, position: 2, kind: "approval", depends_on_step_ids: [ producer.id ])
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
+    producer_run = create(:step_run, workflow_run: run, step: producer, state: "completed")
+    approval_run = create(:step_run, workflow_run: run, step: approval, state: "waiting_input")
+    asset = create(:workflow_run_asset, workflow_run: run, produced_by_step_run: producer_run, name: "draft.md")
+
+    assert_no_difference("WorkflowRunAsset.count") do
+      post edit_output_company_project_workflow_run_path(@project, run),
+           params: { step_run_id: approval_run.id, asset_id: asset.id, content: "new" }
+    end
+
+    assert_match(/does not allow editing/, flash[:alert])
+  end
   private
 
   def run_with_sent_action(outcome: "succeeded", effect: "write", state: :failed, name: "Invoice")
