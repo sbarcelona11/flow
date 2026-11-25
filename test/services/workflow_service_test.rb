@@ -758,9 +758,9 @@ class WorkflowServiceTest < ActiveSupport::TestCase
 
   # == edit_approval_output ==
 
-  def editable_approval(allow_edit: true, producer_name: "draft.md")
-    producer = create(:step, workflow: @workflow, position: 4)
-    approval = create(:step, workflow: @workflow, position: 5, kind: "approval",
+  def editable_approval(allow_edit: true, producer_name: "draft.md", base: 4)
+    producer = create(:step, workflow: @workflow, position: base)
+    approval = create(:step, workflow: @workflow, position: base + 1, kind: "approval",
                              depends_on_step_ids: [ producer.id ],
                              kind_config: allow_edit ? { "allow_edit" => true } : {})
     run = create(:workflow_run, workflow: @workflow, project: @project, user: @user, state: "running")
@@ -804,17 +804,12 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     assert_equal "two", second.file.read
   end
 
-  test "a downstream step's upstream asset query picks the edit over the original" do
+  test "the edit is stored under the producing step run's location like a collected output" do
     run, producer_run, approval_run, asset = editable_approval
+
     edit = edit_output(approval_run, asset, "edited")[:asset]
-    upstream_ids = [ producer_run.step_id ]
 
-    prior = run.workflow_run_assets
-      .joins("JOIN step_runs ON step_runs.id = workflow_run_assets.produced_by_step_run_id")
-      .where(step_runs: { step_id: upstream_ids }).sort_by(&:id)
-
-    assert_equal edit.id, prior.last.id
-    assert_equal [ edit.id ], run.workflow_run_assets.latest_per_name.pluck(:id)
+    assert_match(%r{\Aworkflow_runs/#{run.id}/steps/#{producer_run.id}/}, edit.file.id)
   end
 
   test "an edit appends to the step note instead of overwriting it" do
@@ -824,6 +819,45 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     edit_output(approval_run, asset, "edited")
 
     assert_equal "Earlier note\nEdited #{@user.name}: draft.md", approval_run.reload.step_note
+  end
+
+  test "approving or rejecting after an edit keeps the Edited line in the note" do
+    TemporalService.stubs(:send_signal)
+    { approve: 30, reject: 40 }.each do |decision, base|
+      _run, _producer_run, approval_run, asset = editable_approval(base: base)
+      edit_output(approval_run, asset, "edited")
+
+      WorkflowService.resolve_approval(step_run: approval_run, user: @user, decision: decision, note: "ok")
+
+      note = approval_run.reload.step_note.to_s + approval_run.error_message.to_s
+      assert_includes note, "Edited #{@user.name}: draft.md", decision.to_s
+      assert_includes note, decision == :approve ? "Approved by" : "Rejected by"
+    end
+  end
+
+  test "editing a row that was already superseded is refused and the chain stays linear" do
+    _run, _producer_run, approval_run, asset = editable_approval
+
+    first = edit_output(approval_run, asset, "one")[:asset]
+    stale = edit_output(approval_run, asset, "two")
+
+    assert_match(/changed.*reload/i, stale[:error])
+    assert_equal [ first.id ], WorkflowRunAsset.where(supersedes_id: asset.id).pluck(:id)
+    assert_equal 2, approval_run.workflow_run.workflow_run_assets.count
+  end
+
+  test "an asset of another run is refused" do
+    _run, _producer_run, approval_run, _asset = editable_approval
+    _other_run, _other_producer_run, _other_approval, foreign = editable_approval(base: 20)
+
+    assert_match(/not an output of a step this approval waits on/, edit_output(approval_run, foreign, "x")[:error])
+  end
+
+  test "an asset with no producing step run is refused" do
+    run, _producer_run, approval_run, _asset = editable_approval
+    orphan = create(:workflow_run_asset, workflow_run: run, name: "orphan.md")
+
+    assert_match(/not an output of a step this approval waits on/, edit_output(approval_run, orphan, "x")[:error])
   end
 
   test "an edit is refused once the approval is no longer waiting" do

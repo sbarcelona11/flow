@@ -247,7 +247,7 @@ class WorkflowService
         suffix = note.present? ? ": #{note}" : ""
         approver = user.name.presence || user.email
         if decision == :approve
-          step_run.update!(step_note: "Approved by #{approver}#{suffix}")
+          step_run.update!(step_note: [ step_run.step_note.presence, "Approved by #{approver}#{suffix}" ].compact.join("\n"))
           step_run.mark_completed!
         else
           step_run.mark_failed!("Rejected by #{approver}#{suffix}", error_category: :approval_rejected)
@@ -273,6 +273,7 @@ class WorkflowService
         next { error: "This approval step does not allow editing outputs." } unless step_run.step.approval_allow_edit?
         next { error: "That file is not an output of a step this approval waits on." } unless editable_source?(step_run, asset)
         next { error: error } if error
+        next { error: "This output changed since you opened it. Reload and edit the latest version." } if asset.superseded?
 
         edited = create_edited_asset(run, asset, user, content)
         editor = user.name.presence || user.email
@@ -360,7 +361,7 @@ class WorkflowService
         content_type: original.content_type,
         file_size: content.bytesize,
         s3_key: "workflow_runs/#{run.id}/steps/#{step_run.id}/#{original.name}",
-        file: WorkflowRunAssetUploader.upload(StringIO.new(content), :store),
+        file: StringIO.new(content),
         edited_by: user,
         edited_at: Time.current,
         supersedes: original

@@ -242,6 +242,34 @@ module ContainerStrategies
       assert_includes downloads.first, Shellwords.escape(collect_url), "the farther step's copy is written first"
     end
 
+    test "inject_prior_step_outputs gives the downstream step a reviewer's edit after the original of the same name" do
+      fake = stub_container_runtime(agent_type: "claude_code")
+      Settings.stubs(:container_asset_host).returns(nil)
+
+      workflow = create(:workflow, scope: @project)
+      producer = create(:step, workflow: workflow, position: 1)
+      approval = create(:step, workflow: workflow, position: 2, kind: "approval",
+                               depends_on_step_ids: [ producer.id ], kind_config: { "allow_edit" => true })
+      report = create(:step, workflow: workflow, position: 3, depends_on_step_ids: [ approval.id, producer.id ])
+      workflow_run = create(:workflow_run, workflow: workflow, project: @project, user: @user)
+      session = create(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "claude_code")
+      create(:step_run, workflow_run: workflow_run, step: report, terminal_session: session)
+      producer_run = create(:step_run, workflow_run: workflow_run, step: producer, state: "completed")
+      approval_run = create(:step_run, workflow_run: workflow_run, step: approval, state: "waiting_input")
+      original = workflow_run.workflow_run_assets.create!(
+        name: "draft.md", produced_by_step_run: producer_run, content_type: "text/markdown", file_size: 8,
+        file: WorkflowRunAssetUploader.upload(StringIO.new("original"), :store)
+      )
+      edit = WorkflowService.edit_approval_output(step_run: approval_run, asset: original, user: @user, content: "edited")[:asset]
+
+      build_strategy(session: session).send(:inject_prior_step_outputs, "abc123")
+
+      downloads = fake.execs.map { |c| Array(c).join(" ") }.select { |c| c.include?("curl") }
+      assert_equal 2, downloads.size
+      assert_includes downloads.last, Shellwords.escape(edit.file.url), "the edit is written last, so the step reads it"
+      assert_equal "edited", edit.file.read
+    end
+
     test "inject_prior_step_outputs writes the request body of the webhook that started the run, as the agent" do
       fake = stub_container_runtime(agent_type: "claude_code")
       session, _step_run, _step, workflow_run = create_workflow_step_session
