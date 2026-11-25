@@ -29,6 +29,7 @@ export interface EditableAsset {
 interface EditHandlers {
   onSuccess: () => void;
   onError: (errors: Record<string, string>) => void;
+  onFinish: () => void;
 }
 
 function EditableOutput({
@@ -43,12 +44,15 @@ function EditableOutput({
   const [editing, setEditing] = useState(false);
   const [content, setContent] = useState(asset.content);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const save = () => {
     setError(null);
+    setSaving(true);
     onSave(asset.id, content, {
       onSuccess: () => setEditing(false),
       onError: (errors) => setError(Object.values(errors)[0] ?? 'Could not save the edit.'),
+      onFinish: () => setSaving(false),
     });
   };
 
@@ -103,7 +107,7 @@ function EditableOutput({
             </Alert>
           )}
           <Group>
-            <Button size="compact-sm" disabled={locked} onClick={save}>
+            <Button size="compact-sm" disabled={locked || saving} onClick={save}>
               Save
             </Button>
             <Button size="compact-sm" variant="subtle" disabled={locked} onClick={() => setEditing(false)}>
@@ -163,7 +167,7 @@ export function ApprovalPanel({
         {canControl && step.stepKindConfig.allowEdit && onSaveEdit && editableAssets.length > 0 && (
           <Stack gap="sm">
             {editableAssets.map((asset) => (
-              <EditableOutput key={asset.id} asset={asset} locked={loading} onSave={onSaveEdit} />
+              <EditableOutput key={asset.name} asset={asset} locked={loading} onSave={onSaveEdit} />
             ))}
           </Stack>
         )}

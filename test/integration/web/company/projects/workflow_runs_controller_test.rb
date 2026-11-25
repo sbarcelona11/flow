@@ -469,11 +469,10 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     producer_run = create(:step_run, workflow_run: run, step: producer, state: "completed")
     approval_run = create(:step_run, workflow_run: run, step: approval, state: "waiting_input")
     asset = create(:workflow_run_asset, workflow_run: run, produced_by_step_run: producer_run, name: "draft.md")
-    Bullet.enable = false
 
     post edit_output_company_project_workflow_run_path(@project, run),
          params: { step_run_id: approval_run.id, asset_id: asset.id, content: "new" }
-    follow_redirect!
+    without_sub_steps_bullet { follow_redirect! }
 
     assert_inertia_props { |props| props[:errors][:editOutput].to_s.include?("does not allow editing") }
   end
@@ -487,7 +486,7 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     )
     text_asset(run, producer_run, "chart.png", "x", content_type: "image/png")
 
-    get company_project_workflow_run_path(@project, run)
+    get_run_page(run)
 
     assert_inertia_props do |props|
       rows = props[:editableAssets]
@@ -503,7 +502,7 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     @project.add_collaborator(other)
     sign_in_as(other)
 
-    get company_project_workflow_run_path(@project, run)
+    get_run_page(run)
 
     assert_inertia_props { |props| props[:editableAssets] == [] }
   end
@@ -513,7 +512,7 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     text_asset(run, producer_run, "draft.md", "old")
     approval_run.update!(state: "completed")
 
-    get company_project_workflow_run_path(@project, run)
+    get_run_page(run)
 
     assert_inertia_props { |props| props[:editableAssets] == [] }
   end
@@ -522,21 +521,81 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     run, _approval_run, producer_run = editable_approval_run(allow_edit: false)
     text_asset(run, producer_run, "draft.md", "old")
 
-    get company_project_workflow_run_path(@project, run)
+    get_run_page(run)
 
     assert_inertia_props { |props| props[:editableAssets] == [] }
+  end
+
+  test "show leaves out a file that is not valid UTF-8 instead of failing the page" do
+    run, approval_run, producer_run = editable_approval_run
+    text_asset(run, producer_run, "bad.md", "caf\xE9".b)
+    text_asset(run, producer_run, "good.md", "fine")
+
+    get_run_page(run)
+
+    assert_response :success
+    assert_inertia_props { |props| props[:editableAssets].map { |r| [ r[:stepRunId], r[:name] ] } == [ [ approval_run.id, "good.md" ] ] }
+  end
+
+  test "show sends at most the file count it allows" do
+    run, _approval_run, producer_run = editable_approval_run
+    (Web::Company::Projects::WorkflowRunsController::MAX_EDITABLE_FILES_SENT + 1).times { |i| text_asset(run, producer_run, "f#{i}.md", "x") }
+
+    get_run_page(run)
+
+    assert_inertia_props { |props| props[:editableAssets].size == Web::Company::Projects::WorkflowRunsController::MAX_EDITABLE_FILES_SENT }
+  end
+
+  test "show sends at most the total text budget" do
+    run, _approval_run, producer_run = editable_approval_run
+    each = 190 * 1024
+    ((Web::Company::Projects::WorkflowRunsController::MAX_EDITABLE_BYTES_SENT / each) + 1).times { |i| text_asset(run, producer_run, "f#{i}.md", "a" * each) }
+
+    get_run_page(run)
+
+    assert_inertia_props do |props|
+      sent = props[:editableAssets].sum { |r| r[:content].bytesize }
+      sent.positive? && sent <= Web::Company::Projects::WorkflowRunsController::MAX_EDITABLE_BYTES_SENT &&
+        props[:editableAssets].size == Web::Company::Projects::WorkflowRunsController::MAX_EDITABLE_BYTES_SENT / each
+    end
+  end
+
+  test "show is not hidden by a newer same-name file from a step the approval does not wait on" do
+    run, _approval_run, producer_run = editable_approval_run
+    mine = text_asset(run, producer_run, "draft.md", "mine")
+    other = create(:step, workflow: @workflow, position: 9)
+    other_run = create(:step_run, workflow_run: run, step: other, state: "completed")
+    text_asset(run, other_run, "draft.md", "someone else's")
+
+    get_run_page(run)
+
+    assert_inertia_props { |props| props[:editableAssets].map { |r| [ r[:id], r[:content] ] } == [ [ mine.id, "mine" ] ] }
   end
 
   test "show caps the text it sends at 200 KB per file" do
     run, _approval_run, producer_run = editable_approval_run
     text_asset(run, producer_run, "big.md", "a" * ((200 * 1024) + 1))
 
-    get company_project_workflow_run_path(@project, run)
+    get_run_page(run)
 
     assert_inertia_props { |props| props[:editableAssets].empty? }
   end
 
   private
+
+  # The page's existing `includes(workflow: { steps: :sub_steps })` trips Bullet's
+  # unused-eager-load check as soon as a run has steps; that is not what these
+  # tests exercise, so only this request runs with Bullet off.
+  def without_sub_steps_bullet
+    Bullet.enable = false
+    yield
+  ensure
+    Bullet.enable = true
+  end
+
+  def get_run_page(run)
+    without_sub_steps_bullet { get company_project_workflow_run_path(@project, run) }
+  end
 
   def run_with_sent_action(outcome: "succeeded", effect: "write", state: :failed, name: "Invoice")
     server = create(:mcp_server, :with_tool_schemas, scope: @project, name: "Billing #{name}",
@@ -555,7 +614,6 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
   end
 
   def editable_approval_run(allow_edit: true)
-    Bullet.enable = false # the existing show eager loading of steps' sub_steps trips Bullet once a run has steps
     producer = create(:step, workflow: @workflow, position: 1)
     approval = create(:step, workflow: @workflow, position: 2, kind: "approval", depends_on_step_ids: [ producer.id ],
                              kind_config: allow_edit ? { "allow_edit" => true } : {})

@@ -5,9 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildStepRun } from 'test/factories/stepRun';
 import { buildWorkflowRun } from 'test/factories/workflowRun';
 import { installFakeWebSocket } from 'test/fakeWebSocket';
-import { act, renderAuthedPage, screen, userEvent, within } from 'test/renderPage';
+import { act, renderAuthedPage, renderPage, screen, userEvent, within } from 'test/renderPage';
 
-import type { EditableAsset } from './ControlStepPanels';
+import { ApprovalPanel, type EditableAsset } from './ControlStepPanels';
 import ShowPage from './ShowPage';
 
 const project = { id: 7, name: 'Orbital Migration' };
@@ -111,5 +111,55 @@ describe('approval panel with editable outputs', () => {
     renderReview([draft()], { controllableByViewer: false });
 
     expect(screen.queryByRole('button', { name: 'Edit draft.md' })).not.toBeInTheDocument();
+  });
+
+  describe('while saving', () => {
+    const panel = (asset: EditableAsset, onSaveEdit: React.ComponentProps<typeof ApprovalPanel>['onSaveEdit']) => (
+      <ApprovalPanel
+        step={approval()}
+        now={0}
+        canControl
+        notYoursNote=""
+        loading={false}
+        onDecide={vi.fn()}
+        editableAssets={[asset]}
+        onSaveEdit={onSaveEdit}
+      />
+    );
+
+    it('sends one request however often Save is clicked until the request finishes', async () => {
+      const onSaveEdit = vi.fn();
+      renderPage(panel(draft(), onSaveEdit));
+
+      await userEvent.click(screen.getByRole('button', { name: 'Edit draft.md' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(onSaveEdit).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the typed text and the refusal when the refused edit comes back with a newer file id', async () => {
+      const onSaveEdit = vi.fn();
+      const view = renderPage(panel(draft(), onSaveEdit));
+
+      await userEvent.click(screen.getByRole('button', { name: 'Edit draft.md' }));
+      const box = screen.getByRole('textbox', { name: 'draft.md' });
+      await userEvent.clear(box);
+      await userEvent.type(box, 'My careful rewrite');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+      const handlers = onSaveEdit.mock.calls[0][2];
+      await act(async () => {
+        handlers.onError({
+          editOutput: 'This output changed since you opened it. Reload and edit the latest version.',
+        });
+        handlers.onFinish();
+      });
+
+      view.rerender(panel(draft({ id: 12, content: 'Someone else edited' }), onSaveEdit));
+
+      expect(screen.getByRole('textbox', { name: 'draft.md' })).toHaveValue('My careful rewrite');
+      expect(screen.getByRole('alert')).toHaveTextContent('Reload and edit the latest version.');
+    });
   });
 });

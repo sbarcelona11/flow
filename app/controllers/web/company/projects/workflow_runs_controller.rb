@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::ApplicationController
+  MAX_EDITABLE_FILES_SENT = 20
+  MAX_EDITABLE_BYTES_SENT = 1024 * 1024
+
   # Runs and sessions are one list now — this route only exists so old links and
   # bookmarks land somewhere sensible.
   def index
@@ -144,26 +147,39 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   end
 
   # Asset text goes only to someone who may decide the approval, only while it is
-  # open for editing, and never above the size the edit endpoint accepts.
+  # open for editing, only as valid UTF-8, and within a per-render budget so a
+  # page refresh never reads an unbounded amount of storage.
   def editable_assets_props(run)
     return [] unless run.controllable_by?(current_user)
 
+    budget = { files: MAX_EDITABLE_FILES_SENT, bytes: MAX_EDITABLE_BYTES_SENT }
     run.step_runs.select { |sr| sr.waiting_input? && sr.step&.kind_approval? && sr.step.approval_allow_edit? }.flat_map do |step_run|
-      editable_outputs(run, step_run).map do |asset|
-        original = asset.supersedes
-        {
-          step_run_id: step_run.id, id: asset.id, name: asset.name, content: asset.file.read.force_encoding(Encoding::UTF_8),
-          edited_by: asset.edited_by&.then { |u| u.name.presence || u.email }, edited_at: asset.edited_at,
-          original_url: original && asset.edited_at && original_asset_path(original)
-        }
-      end
+      editable_outputs(run, step_run).filter_map { |asset| editable_asset_row(run, step_run, asset, budget) }
     end
   end
 
+  def editable_asset_row(run, step_run, asset, budget)
+    return if budget[:files] <= 0 || asset.file.size > budget[:bytes]
+
+    content = asset.file.read.to_s.dup.force_encoding(Encoding::UTF_8)
+    return unless content.valid_encoding?
+
+    budget[:files] -= 1
+    budget[:bytes] -= content.bytesize
+    original = asset.supersedes
+    {
+      step_run_id: step_run.id, id: asset.id, name: asset.name, content: content,
+      edited_by: asset.edited_by&.then { |u| u.name.presence || u.email }, edited_at: asset.edited_at,
+      original_url: original && asset.edited_at && original_asset_path(run, original)
+    }
+  end
+
+  # The newest row of each name among what this approval's direct dependencies
+  # produced: a same-name file from any other step must not hide theirs.
   def editable_outputs(run, step_run)
     producer_ids = run.step_runs.select { |sr| step_run.step.depends_on_step_ids.include?(sr.step_id) }.map(&:id)
-    run.workflow_run_assets.latest_per_name.where(produced_by_step_run_id: producer_ids)
-       .includes(:edited_by, :supersedes).select { |asset| editable_text?(asset) }
+    run.workflow_run_assets.where(produced_by_step_run_id: producer_ids).includes(:edited_by, :supersedes)
+       .group_by(&:name).values.map { |rows| rows.max_by(&:id) }.select { |asset| editable_text?(asset) }
   end
 
   def editable_text?(asset)
@@ -171,9 +187,9 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       asset.file.present? && asset.file.size <= WorkflowService::MAX_EDITED_OUTPUT_BYTES
   end
 
-  def original_asset_path(original)
+  def original_asset_path(run, original)
     download_api_v1_project_workflow_run_workflow_run_asset_path(
-      project_id: original.workflow_run.project_id, workflow_run_id: original.workflow_run_id, id: original.id
+      project_id: run.project_id, workflow_run_id: run.id, id: original.id
     )
   end
 
