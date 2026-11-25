@@ -228,6 +228,14 @@ class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
     assert_equal [ "partner/needs-base" ], result.skipped.pluck(:identifier)
   end
 
+  test "a database error while building a package is raised, not recorded as a skip" do
+    publish("needs-base", requires: [ [ api_package("base", namespace: "acme") ] ])
+    PackageVersion.stubs(:public_catalog).raises(ActiveRecord::StatementInvalid, "connection lost")
+
+    assert_raises(ActiveRecord::StatementInvalid) { sync }
+    assert_nil @source.reload.last_commit_sha
+  end
+
   test "more than 200 packages records the error and writes nothing" do
     publish("billing")
     sync
