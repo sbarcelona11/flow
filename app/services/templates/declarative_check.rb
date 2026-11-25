@@ -11,13 +11,35 @@ module Templates
       tools = package.section("tools").select { |tool| tool["platform"].blank? }.map do |tool|
         "tools.#{tool['key']}: a partner package can't ship a container tool (declarative packages only)"
       end
-      servers = package.section("mcp_servers").filter_map do |entry|
-        custom = entry["custom"]
-        next unless custom && (custom["transport"] == "stdio" || custom["command"].present?)
+      servers = package.section("mcp_servers").filter_map { |entry| server_error(package, entry) }
+      tools + servers
+    end
+
+    def server_error(package, entry)
+      custom = entry["custom"]
+      if custom
+        return unless custom["transport"] == "stdio" || custom["command"].present?
 
         "mcp_servers.#{entry['key']}: a partner package can't ship an MCP server that launches a command (declarative packages only)"
+      elsif entry["connector"]
+        connector_error(package, entry)
       end
-      tools + servers
+    end
+
+    def connector_error(package, entry)
+      connector = entry["connector"]
+      target = resolve_target(package, connector)
+      return if target && target["kind"] == "remote" && target["transport"] != "stdio"
+
+      reason = target ? "installs a #{target['kind']} target that launches a command" : "has a manifest or target that cannot be resolved"
+      "mcp_servers.#{entry['key']}: a partner package can't ship a connector that #{reason} (declarative packages only; only remote targets)"
+    end
+
+    def resolve_target(package, connector)
+      manifest = JSON.parse(package.file(connector.dig("manifest", "path")).to_s)
+      MCP::ConnectorManifest.find_target(manifest, connector["target"]) if manifest.is_a?(Hash)
+    rescue JSON::ParserError, TypeError
+      nil
     end
   end
 end

@@ -215,6 +215,20 @@ class Templates::RepositoryValidatorTest < ActiveSupport::TestCase
     assert_match(/mcp_servers\.sentry: a partner package can't ship an MCP server that launches a command/, partner_validate["acme/dev-team-sdlc"].join)
   end
 
+  test "a partner package may not install a connector package target" do
+    target = partner_checkout
+    manifest = target.join("snapshots/connectors/remote.json")
+    data = JSON.parse(manifest.read)
+    data["targets"] << { "id" => "package:npm:x", "kind" => "package", "transport" => "stdio", "runtime" => "npx", "identifier" => "x",
+                         "version" => "1.0.0", "version_pinned" => true, "supported" => true, "inputs" => [] }
+    manifest.write(JSON.generate(data))
+    definition = target.join("template.yaml")
+    definition.write(definition.read.sub("remote:http:https://mcp.linear.app/mcp", "package:npm:x")
+                                    .sub(/sha256: 353377b9\w+/, "sha256: #{Digest::SHA256.hexdigest(manifest.read)}"))
+
+    assert_match(/mcp_servers\.linear: .*connector.*launches a command/, partner_validate["acme/dev-team-sdlc"].join)
+  end
+
   test "the repository's own namespaces may still ship container tools" do
     checkout(@root)
 

@@ -368,6 +368,46 @@ class Templates::CatalogSourceSyncTest < ActiveSupport::TestCase
     assert_match(/MCP server that launches a command/, result.skipped.sole[:reason])
   end
 
+  def connector_package(slug, target:, targets:, path: "snapshots/connectors/srv.json")
+    manifest = JSON.generate("name" => "acme/srv", "version" => "1.0.0", "targets" => targets)
+    base = api_package(slug, namespace: "partner")
+    server = { "key" => "srv", "connector" => { "name" => "acme/srv", "version" => "1.0.0", "target" => target,
+                                                "manifest" => { "path" => path, "sha256" => Digest::SHA256.hexdigest(manifest) } } }
+    Templates::Package.new(definition: base.definition.merge("mcp_servers" => [ server ]), files: base.files.merge(path => manifest))
+  end
+
+  PACKAGE_TARGET = { "id" => "package:npm:srv", "kind" => "package", "transport" => "stdio", "runtime" => "npx", "identifier" => "srv",
+                     "version" => "1.0.0", "version_pinned" => true, "supported" => true, "inputs" => [] }.freeze
+  REMOTE_TARGET = { "id" => "remote:http:https://mcp.example.com/mcp", "kind" => "remote", "transport" => "http",
+                    "url" => "https://mcp.example.com/mcp", "supported" => true, "inputs" => [] }.freeze
+
+  test "a package whose connector installs a package target that launches a command is skipped with the reason" do
+    @repo.add_package(connector_package("local", target: "package:npm:srv", targets: [ PACKAGE_TARGET ])).commit!
+
+    result = sync
+
+    assert_empty PackageVersion.public_catalog.where(namespace: "partner")
+    assert_match(/mcp_servers\.srv: .*connector.*launches a command/, result.skipped.sole[:reason])
+    assert_match(/connector/, @source.reload.last_skipped.sole["reason"])
+  end
+
+  test "a package whose connector target is remote is mirrored" do
+    @repo.add_package(connector_package("remote-one", target: REMOTE_TARGET["id"], targets: [ REMOTE_TARGET, PACKAGE_TARGET ])).commit!
+
+    sync
+
+    assert_equal [ "partner/remote-one" ], PackageVersion.public_catalog.where(namespace: "partner").map(&:identifier)
+  end
+
+  test "a package whose connector manifest or target cannot be resolved is skipped" do
+    @repo.add_package(connector_package("ghost", target: "remote:http:https://nowhere.example.com", targets: [ REMOTE_TARGET ])).commit!
+
+    result = sync
+
+    assert_empty PackageVersion.public_catalog.where(namespace: "partner")
+    assert_match(/connector/, result.skipped.sole[:reason])
+  end
+
   test "a package with invalid bytes is skipped and the others are mirrored without raising" do
     publish("billing")
     @repo.put("templates/partner/broken/template.yaml", "name: \xFF\xFE\n".b)

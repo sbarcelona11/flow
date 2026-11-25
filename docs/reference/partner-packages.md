@@ -123,6 +123,9 @@ A version also has to pass the same validation the install does. A package that 
 skipped (not mirrored). **Declarative only:** a partner package may not ship a container tool
 (a tool with a `docker_image` or `command`) or an MCP server that launches a command
 (`transport: stdio`); it is skipped like any other invalid package. A later phase may allow them.
+A connector (`mcp_servers[].connector`) is accepted only when its manifest target is remote; a connector
+package target (npm, pypi, anything launched through `npx`/`uvx`) is refused for the same reason, as is
+a connector whose manifest or target cannot be resolved.
 
 Flow administrators see the skipped packages and each reason on the source (the last run's, up
 to 50). Partners do not: run `templates:validate` locally to see the same reasons, or ask your
