@@ -162,10 +162,10 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     return if budget[:files] <= 0 || asset.file.size > budget[:bytes]
 
     content = asset.file.read.to_s.dup.force_encoding(Encoding::UTF_8)
-    return unless content.valid_encoding?
-
     budget[:files] -= 1
     budget[:bytes] -= content.bytesize
+    return unless content.valid_encoding?
+
     original = asset.supersedes
     {
       step_run_id: step_run.id, id: asset.id, name: asset.name, content: content,

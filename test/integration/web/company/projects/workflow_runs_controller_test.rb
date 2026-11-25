@@ -537,6 +537,17 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     assert_inertia_props { |props| props[:editableAssets].map { |r| [ r[:stepRunId], r[:name] ] } == [ [ approval_run.id, "good.md" ] ] }
   end
 
+  test "show counts files it reads but discards against the budget" do
+    run, _approval_run, producer_run = editable_approval_run
+    Web::Company::Projects::WorkflowRunsController::MAX_EDITABLE_FILES_SENT.times { |i| text_asset(run, producer_run, "bad#{i}.md", "caf\xE9".b) }
+    text_asset(run, producer_run, "late.md", "fine")
+
+    get_run_page(run)
+
+    assert_response :success
+    assert_inertia_props { |props| props[:editableAssets] == [] }
+  end
+
   test "show sends at most the file count it allows" do
     run, _approval_run, producer_run = editable_approval_run
     (Web::Company::Projects::WorkflowRunsController::MAX_EDITABLE_FILES_SENT + 1).times { |i| text_asset(run, producer_run, "f#{i}.md", "x") }
