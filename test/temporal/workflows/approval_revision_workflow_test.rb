@@ -44,6 +44,18 @@ module Workflows
                    run.inputs(:create_step_run)
     end
 
+    test "a revise signalled to the run is acted on without waiting for a poll to see it" do
+      run = execute(drive: lambda { |driver|
+                      driver.await_timer(1)
+                      driver.signal(:step_revised, 12)
+                    },
+                    answers: { 11 => [ FINISHED ], 12 => [ WAITING ], 800 => [ FINISHED ], 900 => [ WAITING, APPROVED ] })
+
+      assert_equal "completed", run.run_status
+      assert_equal [ 12 ], run.inputs(:start_revision).map { |input| input["approval_step_run_id"] }
+      assert_equal [ 12, 900 ], run.step_runs(:open_approval)
+    end
+
     test "the reopened review gets a fresh timeout and expires like any approval" do
       run = execute(timeout: 60, answers: { 11 => [ FINISHED ], 12 => [ WAITING, REVISED ], 800 => [ FINISHED ], 900 => [ WAITING ] })
 

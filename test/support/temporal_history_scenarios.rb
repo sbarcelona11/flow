@@ -30,7 +30,7 @@ module TemporalHistoryScenarios
     # a reopened approval or a retry, from workflow_create_step_run_activity (900 + call).
     # expire: step run id => the outcome workflow_expire_approval_activity reports.
     def revised_approval(name, answers:, mode: "non_interactive", producer: {}, timeout: 3600, expire: {},
-                         failing: [])
+                         failing: [], drive: nil)
       agent = step(1, 11, auto: mode == "non_interactive").merge("kind" => "agent", "kind_config" => {}).merge(producer)
       approval = control_step(2, 12, "approval",
         { "timeout_seconds" => timeout, "on_timeout" => "fail", "allow_edit" => false, "max_revisions" => 3 }, deps: [ 1 ])
@@ -40,7 +40,7 @@ module TemporalHistoryScenarios
       activities["workflow_start_revision_activity"] = ->(_input, call) { { "step_run_id" => 800 + call } }
       activities["workflow_expire_approval_activity"] = ->(input, _call) { { "outcome" => expire.fetch(input["step_run_id"], "failed") } }
       scenario(name: name, workflow: Workflows::WorkflowExecutionWorkflowV2, input: { "workflow_run_id" => RUN_ID },
-        activities: activities)
+        activities: activities, drive: drive)
     end
 
     def finished_session = { "state" => "finished", "step_state" => "running" }

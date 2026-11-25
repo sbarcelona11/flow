@@ -90,7 +90,7 @@ Patches in use:
 | `mark-policy-skipped-step-runs` | `WorkflowExecutionWorkflow` (and V2) | a step its skip policy skips gets its step run marked `skipped`, with the reason, instead of left `pending` |
 | `team-quota-retry` | `WorkflowExecutionWorkflow` (and V2) | a step of a team's run that stopped on its owner's quota and is set to retry is handed to the team's next member (`workflow_reassign_run_owner_activity`) and retried, instead of failing the run |
 | `team-handoff` | `WorkflowExecutionWorkflow` (and V2) | a step of a team's run that stopped on its owner's quota or login is handed to the team's next member and run again whatever its `on_failure`, without spending a retry; supersedes `team-quota-retry` for new executions |
-| `review-revise` | `WorkflowExecutionWorkflowV2` | a reviewer's "request another version" on an approval: the agent step it reviews runs again on a new attempt (`workflow_start_revision_activity`), then a new review opens. Called only on the revise branch, so the marker is recorded only by executions that reach it |
+| `review-revise` | `WorkflowExecutionWorkflowV2` | a reviewer's "request another version" on an approval: the agent step it reviews runs again on a new attempt (`workflow_start_revision_activity`), then a new review opens. Called where a revise is first seen (the `step_revised` signal, a polled `"decision" => "revised"`, an expiry that reports `"revised"`), so the marker is recorded only by executions that reach one. A revise that reaches an execution recorded without the marker is ignored, as that code ignored it |
 
 ## The replay test
 
@@ -128,8 +128,7 @@ The label says which code recorded the history:
   has an action step.
 - `2026-11-25`: `approval_revised_then_approved` of `WorkflowExecutionWorkflowV2`,
   a revise answered by a new version of the agent step and then an approval, with
-  the `review-revise` marker. The new `"decision"` key in the step status and the
-  `step_revised` signal need no patch: no recorded history holds either.
+  the `review-revise` marker.
 
 ### When you change workflow code
 

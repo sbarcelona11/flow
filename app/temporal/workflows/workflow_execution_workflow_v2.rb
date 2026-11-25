@@ -31,9 +31,11 @@ module Workflows
       @step_decisions[target] = :rejected if target
     end
 
+    # A revise can reach an execution a worker without revisions ran, which left the signal unhandled; on
+    # replay without the marker it must stay ignored.
     workflow_signal
     def step_revised(step_run_id = nil)
-      @step_decisions[step_run_id] = :revised if step_run_id
+      @step_decisions[step_run_id] = :revised if step_run_id && revisions_handled?
     end
 
     private
@@ -84,7 +86,7 @@ module Workflows
       when "failed" then recover_from_step_failure(step_data, step_run_id)
       when "skipped" then :skipped
       when "completed" then :completed
-      when "revised" then revise_approval(step_data, step_run_id)
+      when "revised" then revisions_handled? ? revise_approval(step_data, step_run_id) : :cancelled
       else :cancelled
       end
     end
@@ -102,11 +104,9 @@ module Workflows
 
     # Re-runs the agent step the approval reviews on a new attempt that carries the reviewer's instruction, then
     # opens a new review. A skipped re-run (on_failure: skip) reopens the review on the earlier outputs rather than
-    # passing the step on unreviewed. No history recorded before this branch holds a revise, so a replay without
-    # the marker cannot get here; it returns what that code did with a completed approval.
+    # passing the step on unreviewed. Every way in is gated on the review-revise marker (revisions_handled?), which
+    # code without revisions never recorded.
     def revise_approval(step_data, step_run_id)
-      return :completed unless Temporalio::Workflow.patched("review-revise")
-
       producer = revision_producer(step_data)
       return recover_from_step_failure(step_data, step_run_id) unless producer
 
@@ -339,7 +339,7 @@ module Workflows
         if status["state"] == "cancelled" || status["step_state"] == "cancelled"
           @cancelled = true
           @step_decisions[id.to_i] = :cancelled
-        elsif status["decision"] == "revised" && control_step_run?(id.to_i)
+        elsif status["decision"] == "revised" && control_step_run?(id.to_i) && revisions_handled?
           @step_decisions[id.to_i] ||= :revised
         elsif status["step_state"] == "skipped" && decisions_read_from_step_state?
           # Skip and Approve are written to the step before they are signalled,
@@ -360,6 +360,8 @@ module Workflows
 
     # Code without this patch kept polling past a Skip or Approve whose signal
     # was lost, and its histories must replay that way.
+    def revisions_handled? = Temporalio::Workflow.patched("review-revise")
+
     def decisions_read_from_step_state?
       Temporalio::Workflow.patched("step-state-decides-without-signal")
     end

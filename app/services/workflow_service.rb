@@ -316,8 +316,16 @@ class WorkflowService
     end
 
     def skip_step(step_run:, reason: nil)
-      step_run.mark_skipped!(reason || "Skipped by user")
+      decided = step_run.with_lock do
+        next true if step_run.decision.present?
+
+        step_run.mark_skipped!(reason || "Skipped by user")
+        false
+      end
+      return { ok: false, error: APPROVAL_RESOLVED } if decided
+
       send_signal(step_run.workflow_run, "step_skipped", step_run.id)
+      { ok: true }
     end
 
     def resend_refusal(labels, ending = "Check them, then confirm.")

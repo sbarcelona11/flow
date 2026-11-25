@@ -135,10 +135,8 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   def skip_step
     run = current_project.workflow_runs.find(params[:id])
     current_step = resolve_step_run(run)
-    if current_step
-      WorkflowService.skip_step(step_run: current_step, reason: params[:reason])
-    end
-    redirect_to company_project_workflow_run_path(current_project, run)
+    alert = WorkflowService.skip_step(step_run: current_step, reason: params[:reason]).to_h[:error] if current_step
+    redirect_to company_project_workflow_run_path(current_project, run), alert: alert
   end
 
   private

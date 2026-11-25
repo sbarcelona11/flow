@@ -595,6 +595,18 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     assert_equal "This approval was already resolved.", edit_output(edit_run, asset, "late")[:error]
   end
 
+  test "skipping an approval a reviewer asked to revise is refused" do
+    TemporalService.stubs(:send_signal)
+    _run, approval_run = revisable_approval
+    revise(approval_run, "Shorter")
+    TemporalService.expects(:send_signal).with(anything, "step_skipped", anything).never
+
+    result = WorkflowService.skip_step(step_run: approval_run, reason: "late")
+
+    assert_equal({ ok: false, error: "This approval was already resolved." }, result)
+    assert_equal [ "waiting_input", "revised" ], [ approval_run.reload.state, approval_run.decision ]
+  end
+
   test "someone who may not control the run cannot ask for another version" do
     _run, approval_run = revisable_approval
     stranger = create(:user, company: @company)

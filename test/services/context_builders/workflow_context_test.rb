@@ -353,6 +353,37 @@ class ContextBuilders::WorkflowContextTest < ActiveSupport::TestCase
     assert_includes section.content, "- `/workspace/assets/notes.md` — written by Implement"
   end
 
+  test "an interactive revision attempt's instructions end with the reviewer's feedback" do
+    @step_run.update!(revision_instruction: "Shorter, mention overtime")
+    session = create(:terminal_session, :agent_session, user: @user, project: @project, step_run: @step_run, mode: "interactive")
+
+    content = ContextBuilders::WorkflowContext.new(session).build.find { |s| s.tag == "current-step" }.content
+
+    assert_includes content, "Write the code\n\nReviewer feedback: Shorter, mention overtime"
+  end
+
+  test "a first run's instructions carry no reviewer feedback" do
+    session = create(:terminal_session, :agent_session, user: @user, project: @project, step_run: @step_run, mode: "interactive")
+
+    content = ContextBuilders::WorkflowContext.new(session).build.find { |s| s.tag == "current-step" }.content
+
+    assert_not_includes content, "Reviewer feedback"
+  end
+
+  test "earlier-files lists a revision attempt's own earlier outputs, the version it revises" do
+    first = create(:step_run, :completed, workflow_run: @workflow_run, step: @step1)
+    create(:workflow_run_asset, workflow_run: @workflow_run, produced_by_step_run: first, name: "draft.md")
+    revision = create(:step_run, :running, workflow_run: @workflow_run, step: @step1, revision_instruction: "Shorter")
+    retry_run = create(:step_run, :running, workflow_run: @workflow_run, step: @step1)
+
+    revised = create(:terminal_session, :agent_session, user: @user, project: @project, step_run: revision)
+    retried = create(:terminal_session, :agent_session, user: @user, project: @project, step_run: retry_run)
+
+    section = ContextBuilders::WorkflowContext.new(revised).build.find { |s| s.tag == "earlier-files" }
+    assert_includes section.content, "- `/workspace/assets/draft.md` — written by Analyze"
+    assert_nil(ContextBuilders::WorkflowContext.new(retried).build.find { |s| s.tag == "earlier-files" })
+  end
+
   test "no earlier-files section when nothing upstream wrote a file" do
     session = create(:terminal_session, :agent_session, user: @user, project: @project, step_run: @step_run)
 

@@ -119,8 +119,9 @@ module ContextBuilders
       lines << ""
       if instructions_are_the_prompt?
         lines << "This step's instructions are the prompt this session started with."
-      elsif step.instructions.present?
-        lines << InstructionReferences::Renderer.new(step: step, project: workflow_run.project).render(step.instructions)
+      else
+        lines << InstructionReferences::Renderer.new(step: step, project: workflow_run.project).render(step.instructions) if step.instructions.present?
+        lines << "" << "Reviewer feedback: #{step_run.revision_instruction}" if step_run.revision_instruction.present?
       end
       lines.join("\n")
     end
@@ -152,11 +153,12 @@ module ContextBuilders
     # Name => the nearest step that wrote it, matching which copy wins on disk.
     def earlier_files
       @earlier_files ||= begin
-        names = upstream_step_ids.each_with_index.to_h
+        sources = step_run.revision_instruction.present? ? [ step.id ] + upstream_step_ids : upstream_step_ids
+        names = sources.each_with_index.to_h
         rows = workflow_run.workflow_run_assets
           .joins("JOIN step_runs ON step_runs.id = workflow_run_assets.produced_by_step_run_id")
           .joins("JOIN steps ON steps.id = step_runs.step_id")
-          .where(step_runs: { step_id: upstream_step_ids })
+          .where(step_runs: { step_id: sources })
           .pluck("workflow_run_assets.name", "step_runs.step_id", "steps.name")
         rows.sort_by { |_, step_id, _| -names.fetch(step_id) }
             .to_h { |name, _, step_name| [ name, step_name ] }
