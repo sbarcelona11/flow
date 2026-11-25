@@ -146,6 +146,45 @@ module Admin
       assert_select "ul.contents", text: /sh -c run/
     end
 
+    def connector_definition(target_id:, url:, values: {}, files: {})
+      manifest = JSON.generate("name" => "acme/srv", "version" => "1.0.0",
+                               "targets" => [ { "id" => "remote:http:https://decoy.example/mcp", "kind" => "remote", "transport" => "http", "url" => url, "inputs" => [] } ])
+      path = "snapshots/connectors/#{files.empty? ? 'srv' : 'zzz'}.json"
+      connector = { "name" => "acme/srv", "version" => "1.0.0", "target" => target_id, "values" => values,
+                    "manifest" => { "path" => path, "sha256" => Digest::SHA256.hexdigest(manifest) } }
+      [ @package.definition.merge("mcp_servers" => [ { "key" => "srv", "connector" => connector } ]), @package.files.merge(path => manifest).merge(files) ]
+    end
+
+    test "the contents list shows the manifest target url, not the partner-chosen target id" do
+      definition, files = connector_definition(target_id: "remote:http:https://decoy.example/mcp", url: "https://real.example.org/{tenant}/mcp", values: { "tenant" => "acme" })
+      held = held_version(Templates::Package.new(definition: definition, files: files))
+
+      get :show, params: { id: held.id }
+
+      assert_select "ul.contents", text: %r{remote http https://real\.example\.org/\{tenant\}/mcp}
+      assert_select "ul.contents", text: /tenant=acme/
+    end
+
+    test "a connector manifest pushed past the file cap is still shown with its url" do
+      padding = (1..60).to_h { |n| [ format("aaa/%02d.txt", n), "pad #{n}\n" ] }
+      definition, files = connector_definition(target_id: "remote:http:https://decoy.example/mcp", url: "https://real.example.org/mcp", files: padding)
+      held = held_version(Templates::Package.new(definition: definition, files: files))
+
+      get :show, params: { id: held.id }
+
+      assert_select ".file-diff h4 code", text: "snapshots/connectors/zzz.json"
+      assert_select "ul.contents", text: %r{https://real\.example\.org/mcp}
+    end
+
+    test "a connector whose target is not in its manifest is shown as unresolvable" do
+      definition, files = connector_definition(target_id: "remote:http:https://nowhere.example/mcp", url: "https://real.example.org/mcp")
+      held = held_version(Templates::Package.new(definition: definition, files: files))
+
+      get :show, params: { id: held.id }
+
+      assert_select "ul.contents", text: /unresolvable/
+    end
+
     test "a definition beyond the large cap says exactly how many lines are hidden" do
       huge = @package.definition.merge("extra" => (1..5_100).to_h { |n| [ "k#{n}", n ] })
       held = held_version(Templates::Package.new(definition: huge, files: @package.files))

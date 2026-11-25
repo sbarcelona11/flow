@@ -81,8 +81,12 @@ module Admin
       budget = Packages::FileDiff::Budget.new(Packages::FileDiff::TOTAL_CELL_BUDGET)
       Entry.new(version: version, permissions: permissions, previous: previous,
                 definition: Packages::FileDiff.definition_between(previous, version, budget: budget),
-                contents: Templates::Presenter.contents(package), runs_third_party_images: Templates::Presenter.runs_third_party_images?(package),
-                files: Packages::FileDiff.between(previous, version, budget: budget))
+                contents: Templates::Presenter.review_contents(package), runs_third_party_images: Templates::Presenter.runs_third_party_images?(package),
+                files: Packages::FileDiff.between(previous, version, budget: budget, pinned: connector_manifests(package)))
+    end
+
+    def connector_manifests(package)
+      package.section("mcp_servers").filter_map { |entry| entry.dig("connector", "manifest", "path") }
     end
 
     def audit!(version, action, comment)

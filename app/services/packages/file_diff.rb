@@ -36,10 +36,12 @@ module Packages
     end
 
     # @param previous [PackageVersion, nil] nil shows every file as added
-    def between(previous, current, budget: Budget.new(TOTAL_CELL_BUDGET))
+    # @param pinned [Array<String>] file names always shown in full, ahead of the cap (files the definition points at)
+    def between(previous, current, budget: Budget.new(TOTAL_CELL_BUDGET), pinned: [])
       before = previous ? previous.files : {}
       after = current.files
       names = differing_names(previous, current)
+      names = (names & pinned).first(MAX_FILES) + (names - pinned)
       entries = names.first(MAX_FILES).map { |name| entry(name, before[name], after[name], budget) }
       Result.new(entries: entries, hidden_files: [ names.size - MAX_FILES, 0 ].max, hidden_names: names.drop(MAX_FILES).first(MAX_LISTED_NAMES))
     end

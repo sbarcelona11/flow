@@ -47,7 +47,7 @@
         <li>Tools: <%= safe_join(contents[:tools].map { |tool| tool[:image] || tool[:command] ? tag.span(safe_join([ tag.code(visible(tool[:name])), " (", *[ ("image " if tool[:image]), (tag.code(visible(tool[:image])) if tool[:image]), (", " if tool[:image] && tool[:command]), ("command " if tool[:command]), (tag.code(visible(tool[:command])) if tool[:command]) ].compact, ")" ])) : tag.code(visible(tool[:name])) }, ", ") %></li>
       <% end %>
       <% if contents[:mcp_servers].any? %>
-        <li>MCP servers: <%= safe_join(contents[:mcp_servers].map { |server| server[:target].present? ? tag.span(safe_join([ tag.code(visible(server[:name])), " (", tag.code(visible(server[:target])), ")" ])) : tag.code(visible(server[:name])) }, ", ") %></li>
+        <li>MCP servers: <%= safe_join(contents[:mcp_servers].map { |server| server[:target].present? ? tag.span(safe_join([ tag.code(visible(server[:name])), " (", tag.code(visible(server[:target])), (server[:values].present? ? safe_join([ ", values ", tag.code(visible(server[:values])) ]) : nil), ")" ].compact)) : tag.code(visible(server[:name])) }, ", ") %></li>
       <% end %>
       <% if contents[:agents].any? %><li>Agents: <%= safe_join(contents[:agents].map { |name| tag.code(visible(name)) }, ", ") %></li><% end %>
       <% contents[:workflows].each do |workflow| %>

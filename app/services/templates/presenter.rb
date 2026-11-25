@@ -82,8 +82,8 @@ module Templates
       {
         agents: package.section("agents").pluck("name"),
         skills: package.section("skills").map { |s| { name: Planner.skill_name(package, s), from_registry: s["registry"].present? } },
-        tools: package.section("tools").map { |t| { name: t["platform"] || t["name"], platform: t["platform"].present?, image: t["docker_image"], command: t["command"] } },
-        mcp_servers: package.section("mcp_servers").map { |m| mcp_server(m) },
+        tools: package.section("tools").map { |t| { name: t["platform"] || t["name"], platform: t["platform"].present?, image: t["docker_image"] } },
+        mcp_servers: package.section("mcp_servers").map { |m| { name: m.dig("custom", "name") || m.dig("connector", "name") || m["internal"], connector: m["connector"].present?, built_in: m["internal"].present? } },
         assets: package.section("assets").pluck("name"),
         workflows: package.section("workflows").map { |w| { name: w["name"], steps: w["steps"].pluck("name") } },
         triggers: package.section("triggers").map { |t| t.slice("kind", "workflow", "column", "cron") },
@@ -93,11 +93,27 @@ module Templates
       }
     end
 
-    def mcp_server(entry)
+    # For the administrator reviewing a held version only: where each tool and MCP server really points. Never part of
+    # `detail`, and headers and env are left out everywhere.
+    def review_contents(package)
+      base = contents(package)
+      base.merge(
+        tools: base[:tools].zip(package.section("tools")).map { |tool, entry| tool.merge(command: entry["command"]) },
+        mcp_servers: base[:mcp_servers].zip(package.section("mcp_servers")).map { |server, entry| server.merge(review_target(package, entry)) }
+      )
+    end
+
+    def review_target(package, entry)
       custom = entry["custom"]
-      target = custom ? [ custom["transport"], custom["url"], custom["command"], *Array(custom["args"]) ] : [ entry.dig("connector", "target") ]
-      { name: custom&.dig("name") || entry.dig("connector", "name") || entry["internal"], connector: entry["connector"].present?,
-        built_in: entry["internal"].present?, target: target.compact_blank.join(" ") }
+      return { target: [ custom["transport"], custom["url"], custom["command"], *Array(custom["args"]) ].compact_blank.join(" ") } if custom
+      return {} unless entry["connector"]
+
+      connector = entry["connector"]
+      target = DeclarativeCheck.resolve_target(package, connector)
+      values = connector["values"].to_h.map { |key, value| "#{key}=#{value}" }.join(", ")
+      return { target: "connector target #{connector['target']} unresolvable", values: values } unless target
+
+      { target: [ target["kind"], target["transport"], target["url"] ].compact_blank.join(" "), values: values }
     end
 
     def api_connector(entry)
