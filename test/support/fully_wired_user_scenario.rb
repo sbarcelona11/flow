@@ -83,7 +83,9 @@ class FullyWiredUserScenario
     run = create(:workflow_run, :completed, workflow: workflow, project: @project, user: @user)
     create(:workflow_run, :failed, workflow: workflow, project: @project, user: @heir,
                                    failed_agent_credential: @credential)
-    create(:workflow_run_asset, workflow_run: run, shared_by: @user)
+    original = create(:workflow_run_asset, workflow_run: run, shared_by: @user)
+    create(:workflow_run_asset, workflow_run: run, name: original.name, supersedes: original,
+                                edited_by: @user, edited_at: Time.current)
     create(:terminal_session, :agent_session, user: @user, project: @project, state: "finished")
     build_github_identity
 

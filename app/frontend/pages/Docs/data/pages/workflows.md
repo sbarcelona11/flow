@@ -148,12 +148,14 @@ even in a non-interactive run. Once someone has decided, a second decision is
 refused. Agents cannot approve it through the `approve_step_run` tool.
 
 **Editing before approving.** When **Allow the reviewer to edit the text** is on,
-the approval panel lists the step's earlier output files that end in `.md` or
-`.txt`, and the reviewer can open one, change it and save it. Approving then
+the approval panel lists the output files, ending in `.md` or `.txt`, of the
+steps this approval waits on, and the reviewer (the run's owner or a company
+admin) can open one, change it and save it. Approving then
 sends the edited text to the next steps; the original is kept and the edit is
 noted on the step. Each file can be up to 200 KB, and the run page loads at most
-20 files and 1 MB of text at a time, so a larger or other kind of file (for
-example an image) is shown but can't be edited. An edit is refused if the
+20 files and 1 MB of text at a time. A file that is larger, of another kind (for
+example an image), over that per-page budget or not valid UTF-8 text is not
+offered for editing. An edit is refused if the
 output changed since the reviewer opened it; reload and edit again.
 
 **Wait.** The run pauses at this step, then continues by itself.
