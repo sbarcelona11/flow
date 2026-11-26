@@ -577,6 +577,7 @@ scope module: :web, defaults: { format: :html } do
   # registration, then the SAME consent flow as #authorize. The mcp_server_id
   # sources the discovered DCR client; the callback stays the shared oauth_callback.
   post "oauth/mcp/:mcp_server_id/connect", to: "oauth#mcp_connect", as: :oauth_mcp_connect
+  post "oauth/api_connectors/:api_connector_id/connect", to: "oauth#api_connector_connect", as: :oauth_api_connector_connect
   # Links (a reconnect email, a page from before connect became a POST) land on
   # the server's page instead: a GET must not start anything.
   get "oauth/mcp/:mcp_server_id/connect", to: "oauth#mcp_connect_page"
@@ -797,6 +798,7 @@ scope module: :web, defaults: { format: :html } do
             get :review
             post :approve
             post :reject
+            post :oauth_test
           end
           resources :api_operations, only: %i[create update destroy] do
             post :test_call, on: :member

@@ -47,6 +47,8 @@ class ApiConnector < ApplicationRecord
     ""
   end
 
+  def connectable? = !archived? && reviewed? && !rejected? && !package_revoked?
+
   def oauth_identity = Packages::ConnectorRules.oauth_identity(auth_type, auth_config, base_url)
 
   def self.ransackable_attributes(_auth_object = nil)

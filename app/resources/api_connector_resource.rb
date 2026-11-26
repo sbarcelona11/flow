@@ -40,6 +40,11 @@ class ApiConnectorResource < ApplicationResource
     (params[:operation_counts] || {}).fetch(connector.id) { connector.api_operations.size }
   end
 
+  typelize "{ state: 'connected' | 'not_connected' | 'expired' | 'error', flow: 'authorization_code' | 'client_credentials', connectedBy: { id: number | null, name: string } | null, connectedAt: string | null, expiresAt: string | null, lastError: string | null } | null"
+  attribute :oauth_connection do |connector|
+    Rest::OauthTokens.status(connector)
+  end
+
   typelize :string
   attribute :review_digest do |connector|
     Authoring::Review.digest_for(connector)

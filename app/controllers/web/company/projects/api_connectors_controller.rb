@@ -7,7 +7,11 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
   rate_limit to: 60, within: 1.minute, only: :review, by: -> { current_user.id },
              with: -> { render json: { error: "Too many requests. Try again in a minute." }, status: :too_many_requests }
 
+  rate_limit to: 10, within: 1.minute, only: :oauth_test, by: -> { current_user.id },
+             with: -> { render json: { error: "Too many tests. Try again in a minute." }, status: :too_many_requests }
+
   CONFIG_ITEM_NAMES_LIMIT = 500
+  FORCE_NEW_TOKEN = 100.years
   REVIEW_LIST_LIMIT = 200
 
   class BadRequest < StandardError; end
@@ -121,6 +125,17 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
     render json: review_payload(project_connectors.find(connector.id))
   end
 
+  def oauth_test
+    connector = find_connector
+    raise BadRequest, "This connector does not use OAuth2." unless connector.auth_type == "oauth2"
+    raise BadRequest, "Use Connect for this connector." unless Rest::OauthSettings.new(connector).flow == "client_credentials"
+
+    Rest::OauthTokens.access_token(connector, skew: FORCE_NEW_TOKEN)
+    render json: { ok: true, expires_at: Rest::OauthTokens.status(connector)[:expires_at] }
+  rescue Rest::OauthTokens::TokenUnavailable, Rest::OauthTokens::NotConnected => e
+    render json: { ok: false, error: e.message }
+  end
+
   private
 
   def operation_digests
@@ -174,7 +189,8 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
       project: project_props,
       api_connector: connector && ApiConnectorResource.new(connector).to_h,
       operations: connector ? connector.api_operations.order(:name).map { |o| ApiOperationResource.new(o).to_h } : [],
-      config_item_names: ConfigItem.visible_for_project(current_project).pluck(:name)
+      config_item_names: ConfigItem.visible_for_project(current_project).pluck(:name),
+      oauth_redirect_uri: Oauth::Callback.redirect_uri
     }
   end
 

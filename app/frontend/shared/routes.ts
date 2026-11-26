@@ -1752,6 +1752,11 @@ export function oauthMCPConnectPath(mcp_server_id: ScalarType, options?: object)
   return "/" + "oauth" + "/" + "mcp" + "/" + mcp_server_id + "/" + "connect" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["mcp_server_id","format"]);
 }
 
+/** /oauth/api_connectors/:api_connector_id/connect(.:format) */
+export function oauthApiConnectorConnectPath(api_connector_id: ScalarType, options?: object): string {
+  return "/" + "oauth" + "/" + "api_connectors" + "/" + api_connector_id + "/" + "connect" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["api_connector_id","format"]);
+}
+
 /** /company/switch(.:format) */
 export function companySwitchPath(options?: object): string {
   return "/" + "company" + "/" + "switch" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
@@ -2400,6 +2405,11 @@ export function approveCompanyProjectApiConnectorPath(project_id: ScalarType, id
 /** /company/projects/:project_id/api_connectors/:id/reject(.:format) */
 export function rejectCompanyProjectApiConnectorPath(project_id: ScalarType, id: ScalarType, options?: object): string {
   return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "api_connectors" + "/" + id + "/" + "reject" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","id","format"]);
+}
+
+/** /company/projects/:project_id/api_connectors/:id/oauth_test(.:format) */
+export function oauthTestCompanyProjectApiConnectorPath(project_id: ScalarType, id: ScalarType, options?: object): string {
+  return "/" + "company" + "/" + "projects" + "/" + project_id + "/" + "api_connectors" + "/" + id + "/" + "oauth_test" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","id","format"]);
 }
 
 /** /company/projects/:project_id/api_connectors/:api_connector_id/api_operations/:id/test_call(.:format) */

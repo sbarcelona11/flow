@@ -19,6 +19,9 @@
 class Web::OauthController < Web::ApplicationController
   IMPERSONATION_ALERT = "This account cannot be connected while impersonating."
   MCP_NOT_REVIEWED_ALERT = "Approve this server before connecting it or loading its tools."
+  CONNECTOR_NOT_CONNECTABLE_ALERT = "This connector can't be connected until it is approved and active."
+  CONNECTOR_SETTINGS_CHANGED_ALERT = "This connector's sign-in settings changed while you were connecting. Connect again."
+  CONNECTOR_AUTHORIZE_PARAMS = %w[response_type client_id redirect_uri scope state code_challenge code_challenge_method].freeze
 
   before_action :require_auth, except: :client_metadata
   # The OAuth return must land here even for super-admins (who are otherwise
@@ -105,6 +108,8 @@ class Web::OauthController < Web::ApplicationController
     unless consumed["user_id"] == current_user.id
       return redirect_to(return_to, alert: "Authorization did not match your session")
     end
+
+    return connector_callback(payload, consumed, return_to) if payload["resource_kind"] == "api_connector"
 
     provider = payload["provider"].to_s
     # A connect started before the impersonation began must not store the credential either.
@@ -254,7 +259,82 @@ class Web::OauthController < Web::ApplicationController
     redirect_to safe_return_to(params[:return_to]), alert: e.user_message
   end
 
+  # POST /oauth/api_connectors/:api_connector_id/connect (return_to)
+  # Sends a project's REST connector (authorization-code flow) to its provider's consent page.
+  def api_connector_connect
+    connector = ApiConnector.find_by(id: params[:api_connector_id])
+    project = connector && resolve_owner(connector.scope_type, connector.scope_id)
+    return redirect_to(root_path, alert: "Not permitted") unless project && may_connect_connector?(connector, project)
+
+    return_to = safe_return_to(params[:return_to])
+    return redirect_to(return_to, alert: CONNECTOR_NOT_CONNECTABLE_ALERT) unless connector.connectable?
+
+    settings = Rest::OauthSettings.new(connector)
+    unless connector.auth_type == "oauth2" && settings.flow == "authorization_code"
+      return redirect_to(return_to, alert: "This connector does not sign in with Connect.")
+    end
+    unless UrlSafetyValidator.errors_for(settings.authorization_url, require_https: true).empty?
+      return redirect_to(return_to, alert: "This connector's authorization URL is not allowed.")
+    end
+
+    spec = settings.client_spec
+    code_verifier = SecureRandom.urlsafe_base64(64)
+    code_challenge = Base64.urlsafe_encode64(Digest::SHA256.digest(code_verifier), padding: false)
+    state = Oauth::State.encode(
+      owner_type: "Project", owner_id: project.id, user_id: current_user.id,
+      provider: OauthCredential::CONNECTOR_PROVIDER, return_to: return_to, code_verifier: code_verifier,
+      resource_kind: "api_connector", resource_id: connector.id,
+      context: { "identity" => settings.identity_digest }
+    )
+    extra = settings.extra_authorize_params.stringify_keys.except(*CONNECTOR_AUTHORIZE_PARAMS)
+
+    redirect_to authorize_url(settings.authorization_url,
+                              extra.merge("response_type" => "code", "client_id" => spec.client_id,
+                                          "redirect_uri" => redirect_uri, "scope" => settings.scope_param,
+                                          "state" => state, "code_challenge" => code_challenge,
+                                          "code_challenge_method" => "S256")),
+                allow_other_host: true
+  rescue Rest::OauthSettings::MissingClient => e
+    redirect_to safe_return_to(params[:return_to]), alert: e.message
+  end
+
   private
+
+  def connector_callback(payload, consumed, return_to)
+    project = resolve_owner(payload["owner_type"], payload["owner_id"])
+    connector = project && ApiConnector.find_by(id: payload["resource_id"], scope_type: "Project", scope_id: project.id)
+    return redirect_to(root_path, alert: "Not permitted") unless connector && may_connect_connector?(connector, project)
+    return redirect_to(return_to, alert: CONNECTOR_NOT_CONNECTABLE_ALERT) unless connector.connectable?
+
+    settings = Rest::OauthSettings.new(connector)
+    unless connector.auth_type == "oauth2" && settings.flow == "authorization_code" &&
+           ActiveSupport::SecurityUtils.secure_compare(settings.identity_digest, payload.dig("context", "identity").to_s)
+      return redirect_to(return_to, alert: CONNECTOR_SETTINGS_CHANGED_ALERT)
+    end
+    unless connector_issuer_matches?(settings, params[:iss])
+      return redirect_to(return_to, alert: "The authorization came back from a different server. Connect again.")
+    end
+    return redirect_to(return_to, alert: "Failed to complete connection") if params[:code].blank?
+
+    Rest::OauthTokens.exchange_code!(connector, code: params[:code].to_s, code_verifier: consumed["code_verifier"],
+                                                connected_by: current_user)
+    redirect_to return_to, notice: "Connected"
+  rescue Oauth::TokenExchangeError, Rest::OauthSettings::MissingClient, Encryptable::DecryptionError, ActiveRecord::RecordInvalid => e
+    Rails.logger.warn("[Oauth] connector token exchange failed: #{e.class}")
+    redirect_to return_to, alert: "Failed to complete connection"
+  end
+
+  def may_connect_connector?(connector, project)
+    context = ProjectContext.new(current_user, {}, project: project)
+    Web::Company::Projects::ApiConnectorsPolicy.new(context, connector).update? ||
+      Web::Company::Projects::IntegrationsPolicy.new(context, project).create?
+  end
+
+  def connector_issuer_matches?(settings, iss)
+    return true if iss.blank?
+
+    [ settings.authorization_url, settings.token_url ].any? { |url| MCPServer.origin_of(iss) == MCPServer.origin_of(url) }
+  end
 
   # No GitHub or GitLab credential is stored for a person during an impersonation: it
   # decides what agents may do as them (docs/design/github-user-identity.md §4.2).

@@ -15,6 +15,8 @@ require "test_helper"
 # Depends on Builder A's OauthClient/OauthCredential models + migrations and the
 # oauth_key/sentry_oauth Settings keys.
 class Web::OauthControllerTest < ActionDispatch::IntegrationTest
+  include SecretLeakAssertions
+
   TOKEN_ENDPOINT = "https://sentry.io/oauth/token/"
   AUTHORIZE_HOST = "sentry.io"
 
@@ -911,5 +913,316 @@ class Web::OauthControllerTest < ActionDispatch::IntegrationTest
 
     assert_redirected_to "/profile/connections"
     assert_match(/while impersonating/, flash[:alert])
+  end
+
+  # --- REST connector (authorization code) -----------------------------------
+
+  CONNECTOR_TOKEN_URL = "https://auth.example.com/oauth/token"
+  CONNECTOR_AUTHORIZE_URL = "https://auth.example.com/oauth/authorize"
+  CONNECTOR_CLIENT_SECRET = "pxk_live_7Hq2ZtR9mWb4Nc8VxL1aPe6Ks3Dy5Fg0Ju"
+  CONNECTOR_CODE = "authcode_Zm4Qw8Lp2Xc6Vb0Nt3Hy7Ja9Ud5Se1Kf"
+
+  def connector_provider
+    @connector_provider ||= FakeOauth2Provider.new(token_url: CONNECTOR_TOKEN_URL, authorization_url: CONNECTOR_AUTHORIZE_URL).install!
+  end
+
+  def create_connector_items
+    create(:config_item, name: "CRM_CLIENT_ID", value: "crm-cid", scope: @project)
+    create(:config_item, :secret, name: "CRM_CLIENT_SECRET", value: CONNECTOR_CLIENT_SECRET, scope: @project)
+  end
+
+  def build_connector(*traits, items: true, **overrides)
+    create_connector_items if items
+    config = { "flow" => "authorization_code", "token_url" => CONNECTOR_TOKEN_URL, "authorization_url" => CONNECTOR_AUTHORIZE_URL,
+               "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET", "scopes" => %w[read write],
+               "extra_authorize_params" => { "audience" => "crm" } }
+    create(:api_connector, *traits, scope: @project, auth_type: "oauth2", base_url: "https://api.example.com/v1",
+                                    auth_config: config, **overrides)
+  end
+
+  def connect_connector(connector, return_to: "/company/projects")
+    post oauth_api_connector_connect_path(api_connector_id: connector.id), params: { return_to: return_to }
+  end
+
+  def connector_state(location = response.location)
+    query_params(location)["state"]
+  end
+
+  def sign_in_collaborator(role)
+    user = create(:user, :onboarding_completed, company: @company, membership_role: role, password: AuthHelper::TEST_PASSWORD)
+    @project.add_collaborator(user)
+    delete logout_path
+    sign_in_as(user)
+    user
+  end
+
+  test "connector connect redirects to consent with PKCE, scopes and extra params" do
+    connector = build_connector
+    connector.update_column(:auth_config, connector.auth_config.merge("extra_authorize_params" => { "audience" => "crm", "state" => "evil", "scope" => "evil" }))
+
+    connect_connector(connector)
+
+    assert_response :redirect
+    q = connector_provider.authorize_params(response.location)
+    assert_equal "auth.example.com", URI(response.location).host
+    assert_equal "code", q["response_type"]
+    assert_equal "crm-cid", q["client_id"]
+    assert_equal Oauth::Callback.redirect_uri, q["redirect_uri"]
+    assert_equal "read write", q["scope"]
+    assert_equal "S256", q["code_challenge_method"]
+    assert q["code_challenge"].present?
+    assert_equal "crm", q["audience"]
+    assert_not_equal "evil", q["state"]
+    refute_includes response.location, CONNECTOR_CLIENT_SECRET
+
+    payload = Oauth::State.decode(q["state"])
+    assert_equal %w[Project api_connector api_connector], [ payload["owner_type"], payload["provider"], payload["resource_kind"] ]
+    assert_equal [ @project.id, connector.id, @user.id ], payload.values_at("owner_id", "resource_id", "user_id")
+    assert_equal Rest::OauthSettings.new(connector).identity_digest, payload.dig("context", "identity")
+    assert_equal "/company/projects", payload["return_to"]
+    assert_nil payload["code_verifier"]
+  end
+
+  test "connector connect sanitizes an open-redirect return_to" do
+    connector = build_connector
+
+    connect_connector(connector, return_to: "//evil.com/steal")
+
+    assert_equal "/", Oauth::State.decode(connector_state)["return_to"]
+  end
+
+  test "a reader of the project may not connect" do
+    connector = build_connector
+    sign_in_collaborator("viewer")
+
+    connect_connector(connector)
+
+    assert_redirected_to root_path
+    assert_equal "Not permitted", flash[:alert]
+  end
+
+  test "someone outside the project may not connect" do
+    connector = build_connector
+    delete logout_path
+    sign_in_as(create(:user, :onboarding_completed, company: create(:company), password: AuthHelper::TEST_PASSWORD))
+
+    connect_connector(connector)
+
+    assert_redirected_to root_path
+    assert_equal "Not permitted", flash[:alert]
+  end
+
+  test "an integrations manager may connect" do
+    connector = build_connector
+    sign_in_collaborator("employee")
+
+    connect_connector(connector)
+
+    assert_equal "auth.example.com", URI(response.location).host
+  end
+
+  test "an unreviewed or archived connector can't be connected" do
+    [ build_connector(:proposed, name: "unreviewed"), build_connector(items: false, name: "archived", archived_at: Time.current) ].each do |connector|
+      connect_connector(connector)
+
+      assert_redirected_to "/company/projects"
+      assert_match(/approved/, flash[:alert])
+    end
+  end
+
+  test "a connector that does not use the authorization-code flow can't be connected" do
+    connector = build_connector
+    connector.update!(auth_config: connector.auth_config.merge("flow" => "client_credentials").except("authorization_url", "extra_authorize_params"))
+
+    connect_connector(connector)
+
+    assert_redirected_to "/company/projects"
+    assert_equal "This connector does not sign in with Connect.", flash[:alert]
+  end
+
+  test "a missing client id item blocks connect with its message" do
+    connector = build_connector(items: false)
+
+    connect_connector(connector)
+
+    assert_redirected_to "/company/projects"
+    assert_equal "Add a value to CRM_CLIENT_ID in Secrets & Variables before connecting #{connector.name}.", flash[:alert]
+  end
+
+  test "an unsafe authorization URL is refused" do
+    connector = build_connector
+    connector.update_column(:auth_config, connector.auth_config.merge("authorization_url" => "http://169.254.169.254/authorize"))
+
+    connect_connector(connector)
+
+    assert_redirected_to "/company/projects"
+    assert_equal "This connector's authorization URL is not allowed.", flash[:alert]
+  end
+
+  test "the callback stores a project credential for the connector" do
+    connector = build_connector
+    connect_connector(connector)
+    challenge = query_params(response.location)["code_challenge"]
+    connector_provider.issue(access_token: "at-1", refresh_token: "rt-1", scope: "read write")
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: connector_state }
+
+    assert_redirected_to "/company/projects"
+    assert_equal "Connected", flash[:notice]
+    credential = OauthCredential.current_for_connector(connector)
+    assert_equal [ @project, connector, @user ], [ credential.owner, credential.api_connector, credential.connected_by ]
+    assert_equal "authorization_code", credential.grant_type
+    assert_equal [ "at-1", "rt-1", "https://api.example.com" ], [ credential.access_token, credential.refresh_token, credential.resource ]
+    request = connector_provider.token_requests.sole
+    assert_equal [ "authorization_code", CONNECTOR_CODE, Oauth::Callback.redirect_uri ],
+                 request[:params].values_at("grant_type", "code", "redirect_uri")
+    assert_equal challenge, Base64.urlsafe_encode64(Digest::SHA256.digest(request[:params]["code_verifier"]), padding: false)
+  end
+
+  test "a replayed state is refused" do
+    connector = build_connector
+    connect_connector(connector)
+    state = connector_state
+    connector_provider.issue(access_token: "at-1", refresh_token: "rt-1")
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+
+    assert_equal "This authorization link was already used", flash[:alert]
+    assert_equal 1, connector_provider.token_requests.size
+  end
+
+  test "a state started by another user is refused" do
+    connector = build_connector
+    connect_connector(connector)
+    state = connector_state
+    sign_in_collaborator("employee")
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+
+    assert_equal "Authorization did not match your session", flash[:alert]
+    assert_empty connector_provider.token_requests
+  end
+
+  test "a user who lost write access during the flow is refused" do
+    connector = build_connector
+    member = sign_in_collaborator("employee")
+    connect_connector(connector)
+    state = connector_state
+    member.company_memberships.find_by!(company: @company).update!(role: "viewer")
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+
+    assert_equal "Not permitted", flash[:alert]
+    assert_empty connector_provider.token_requests
+    assert_nil OauthCredential.current_for_connector(connector)
+  end
+
+  test "a connector archived mid-flow is refused" do
+    connector = build_connector
+    connect_connector(connector)
+    state = connector_state
+    connector.archive!
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+
+    assert_match(/approved/, flash[:alert])
+    assert_empty connector_provider.token_requests
+  end
+
+  test "settings changed mid-flow are refused" do
+    connector = build_connector
+    connect_connector(connector)
+    state = connector_state
+    connector.update!(auth_config: connector.auth_config.merge("scopes" => %w[admin]))
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+
+    assert_equal "This connector's sign-in settings changed while you were connecting. Connect again.", flash[:alert]
+    assert_empty connector_provider.token_requests
+    assert_nil OauthCredential.current_for_connector(connector)
+  end
+
+  test "an iss from another origin is refused" do
+    connector = build_connector
+    connect_connector(connector)
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: connector_state, iss: "https://evil.example.com" }
+
+    assert_equal "The authorization came back from a different server. Connect again.", flash[:alert]
+    assert_empty connector_provider.token_requests
+  end
+
+  test "an iss from the authorization server's origin is accepted" do
+    connector = build_connector
+    connect_connector(connector)
+    connector_provider.issue(access_token: "at-1", refresh_token: "rt-1")
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: connector_state, iss: "https://auth.example.com" }
+
+    assert_equal "Connected", flash[:notice]
+  end
+
+  test "no iss is accepted" do
+    connector = build_connector
+    connect_connector(connector)
+    connector_provider.issue(access_token: "at-1", refresh_token: "rt-1")
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: connector_state }
+
+    assert_equal "Connected", flash[:notice]
+  end
+
+  test "a provider with no refresh token still connects" do
+    connector = build_connector
+    connect_connector(connector)
+    connector_provider.issue(access_token: "at-1", refresh_token: nil, expires_in: 3600)
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: connector_state }
+
+    credential = OauthCredential.current_for_connector(connector)
+    assert_equal "Connected", flash[:notice]
+    assert credential.active?
+    assert_nil credential.refresh_token
+  end
+
+  test "a cancelled consent returns to the page and keeps the state usable" do
+    connector = build_connector
+    connect_connector(connector)
+    state = connector_state
+    connector_provider.issue(access_token: "at-1", refresh_token: "rt-1")
+
+    get oauth_callback_path, params: { error: "access_denied", state: state }
+    assert_equal "Connection was cancelled", flash[:alert]
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+    assert_equal "Connected", flash[:notice]
+  end
+
+  test "a callback without a code connects nothing" do
+    connector = build_connector
+    connect_connector(connector)
+
+    get oauth_callback_path, params: { state: connector_state }
+
+    assert_equal "Failed to complete connection", flash[:alert]
+    assert_empty connector_provider.token_requests
+  end
+
+  test "a failed exchange logs no code or secret" do
+    connector = build_connector
+    connect_connector(connector)
+    state = connector_state
+    connector_provider.reject_next(status: 400, body: "bad #{CONNECTOR_CLIENT_SECRET} #{CONNECTOR_CODE}")
+    io = StringIO.new
+    Rails.logger.broadcast_to(ActiveSupport::Logger.new(io, level: :debug))
+
+    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+
+    assert_equal "Failed to complete connection", flash[:alert]
+    assert_nil OauthCredential.current_for_connector(connector)
+    assert_no_secret io.string, CONNECTOR_CLIENT_SECRET
+    assert_no_secret io.string, CONNECTOR_CODE
+    assert_no_secret flash[:alert].to_s, CONNECTOR_CODE
   end
 end

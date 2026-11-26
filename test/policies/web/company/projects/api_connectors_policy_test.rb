@@ -40,6 +40,12 @@ module Web
           assert policy.show?
           (ACTIONS - %i[index? show?]).each { |action| assert_not policy.public_send(action) }
         end
+
+        test "oauth_test follows the write rule" do
+          assert policy_for(@owner).oauth_test?
+          assert_not policy_for(@viewer).oauth_test?
+          assert_not policy_for(@outsider).oauth_test?
+        end
       end
     end
   end

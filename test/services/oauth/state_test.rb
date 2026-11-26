@@ -127,4 +127,17 @@ class Oauth::StateTest < ActiveSupport::TestCase
     assert Oauth::State.decode(state)
     assert Oauth::State.consume(nonce), "nonce survives repeated decode calls"
   end
+
+  test "an MCP state keeps its exact payload keys" do
+    payload = Oauth::State.decode(encode(provider: "mcp:mcp.example.com", resource: "https://mcp.example.com/v1", oauth_client_id: 1))
+
+    assert_equal %w[mcp_server_id nonce oauth_client_id owner_id owner_type provider resource return_to user_id], payload.keys.sort
+  end
+
+  test "resource_kind and resource_id round-trip" do
+    payload = Oauth::State.decode(encode(provider: "api_connector", resource_kind: "api_connector", resource_id: 5,
+                                         context: { "identity" => "abc" }))
+
+    assert_equal [ "api_connector", 5, { "identity" => "abc" } ], payload.values_at("resource_kind", "resource_id", "context")
+  end
 end

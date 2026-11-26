@@ -12,6 +12,7 @@ module Web
         def update? = project_writable?
         def archive? = project_writable?
         def unarchive? = project_writable?
+        def oauth_test? = project_writable?
         def review? = project_accessible?
         def approve? = review_policy.approve?
         def reject? = review_policy.reject?

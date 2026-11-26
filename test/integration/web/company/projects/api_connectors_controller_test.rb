@@ -187,4 +187,114 @@ class Web::Company::Projects::ApiConnectorsControllerTest < ActionDispatch::Inte
     assert_equal false, connector.reload.enabled # rubocop:disable Minitest/RefuteFalse
     assert_nil connector.reviewed_at
   end
+
+  OAUTH_TOKEN_URL = "https://auth.example.com/oauth/token"
+  OAUTH_CLIENT_SECRET = "pxk_live_7Hq2ZtR9mWb4Nc8VxL1aPe6Ks3Dy5Fg0Ju"
+
+  def oauth_connector(flow: "client_credentials", **attributes)
+    resolve_hosts_publicly!
+    create(:config_item, name: "CRM_CLIENT_ID", value: "crm-cid", scope: @project)
+    create(:config_item, :secret, name: "CRM_CLIENT_SECRET", value: OAUTH_CLIENT_SECRET, scope: @project)
+    config = { "flow" => flow, "token_url" => OAUTH_TOKEN_URL, "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET" }
+    config["authorization_url"] = "https://auth.example.com/oauth/authorize" if flow == "authorization_code"
+    create(:api_connector, scope: @project, auth_type: "oauth2", base_url: "https://api.example.com/v1", auth_config: config, **attributes)
+  end
+
+  test "oauth_test gets a client-credentials token and returns no token" do
+    provider = FakeOauth2Provider.new(token_url: OAUTH_TOKEN_URL).install!
+    provider.issue(access_token: "at-secret-token-1", expires_in: 3600)
+    connector = oauth_connector
+
+    freeze_time do
+      enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json }
+
+      assert_response :ok
+      assert response.parsed_body["ok"]
+      assert_equal 1.hour.from_now.iso8601, Time.zone.parse(response.parsed_body["expires_at"]).iso8601
+    end
+    assert_not_includes response.body, "at-secret-token-1"
+    assert_equal "client_credentials", provider.token_requests.sole[:grant_type]
+  end
+
+  test "oauth_test asks the provider again even when a token is stored" do
+    provider = FakeOauth2Provider.new(token_url: OAUTH_TOKEN_URL).install!
+    provider.issue(access_token: "at-1")
+    provider.issue(access_token: "at-2")
+    connector = oauth_connector
+
+    2.times { enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json } }
+
+    assert_equal 2, provider.token_requests.size
+  end
+
+  test "oauth_test reports a provider refusal without echoing its body" do
+    provider = FakeOauth2Provider.new(token_url: OAUTH_TOKEN_URL).install!
+    provider.reject_next(status: 401, body: "denied for #{OAUTH_CLIENT_SECRET}")
+    connector = oauth_connector
+
+    enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json }
+
+    assert_response :ok
+    refute response.parsed_body["ok"]
+    assert response.parsed_body["error"].present?
+    assert_not_includes response.body, OAUTH_CLIENT_SECRET
+  end
+
+  test "oauth_test tells an authorization-code connector to use Connect" do
+    connector = oauth_connector(flow: "authorization_code")
+
+    enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json }
+
+    assert_response :unprocessable_content
+    assert_equal "Use Connect for this connector.", response.parsed_body["error"]
+  end
+
+  test "oauth_test refuses a connector that does not use oauth2" do
+    connector = create(:api_connector, :bearer, scope: @project)
+
+    enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json }
+
+    assert_response :unprocessable_content
+  end
+
+  test "a viewer cannot run oauth_test" do
+    provider = FakeOauth2Provider.new(token_url: OAUTH_TOKEN_URL).install!
+    connector = oauth_connector
+    viewer = create(:user, :onboarding_completed, company: @company, membership_role: :viewer, password: AuthHelper::TEST_PASSWORD)
+    @project.add_collaborator(viewer)
+    sign_in_as(viewer)
+
+    enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json }
+
+    assert_empty provider.token_requests
+    assert_not response.successful?
+  end
+
+  test "the edit page shows the connection status and the redirect URI" do
+    connector = oauth_connector(flow: "authorization_code")
+    cred = OauthCredential.new(owner: @project, api_connector: connector, provider: OauthCredential::CONNECTOR_PROVIDER,
+                               resource: "https://api.example.com", status: :active, expires_at: 1.hour.from_now,
+                               connected_by: @user)
+    cred.access_token = "at-secret-token-1"
+    cred.refresh_token = "rt-secret-token-1"
+    cred.save!
+
+    enabled { get edit_company_project_api_connector_path(@project, connector) }
+
+    assert_inertia_props do |props|
+      status = props[:apiConnector][:oauthConnection].to_h.with_indifferent_access
+      props[:oauthRedirectUri] == Oauth::Callback.redirect_uri && status[:state] == "connected" &&
+        status[:flow] == "authorization_code" && status[:connectedBy][:name] == @user.name
+    end
+    assert_not_includes response.body, "at-secret-token-1"
+    assert_not_includes response.body, "rt-secret-token-1"
+  end
+
+  test "a connector that is not oauth2 has no connection status" do
+    connector = create(:api_connector, :bearer, scope: @project)
+
+    enabled { get edit_company_project_api_connector_path(@project, connector) }
+
+    assert_inertia_props { |props| props[:apiConnector].key?(:oauthConnection) && props[:apiConnector][:oauthConnection].nil? }
+  end
 end
