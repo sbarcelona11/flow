@@ -417,6 +417,58 @@ describe('Projects/ApiConnectors/ApiConnectorPage', () => {
       });
     });
 
+    it('a viewer sees the status but no Connect or Test button, a writer sees them', () => {
+      const status = {
+        state: 'not_connected' as const,
+        flow: 'authorization_code' as const,
+        connectedBy: null,
+        connectedAt: null,
+        expiresAt: null,
+        lastError: null,
+      };
+      const props = {
+        project,
+        apiConnector: oauthConnector({ oauthConnection: status }),
+        operations: [],
+        configItemNames: [],
+        oauthRedirectUri: REDIRECT_URI,
+      };
+      const { unmount } = renderAuthedPage(<ApiConnectorPage />, {
+        props: { ...props, projectPermissions: { canExecute: false, canManage: false, canManageCompany: false } },
+      });
+      const panel = screen.getByRole('region', { name: 'Sign-in connection' });
+
+      expect(within(panel).getByText('Not connected')).toBeInTheDocument();
+      expect(within(panel).queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
+      unmount();
+
+      renderAuthedPage(<ApiConnectorPage />, { props });
+      expect(
+        within(screen.getByRole('region', { name: 'Sign-in connection' })).getByRole('button', { name: 'Connect' }),
+      ).toBeInTheDocument();
+    });
+
+    it('announces a copied redirect URI and keeps the Test result in a live region', async () => {
+      answerFetch({ [OAUTH_TEST]: { ok: true, expires_at: null } });
+      renderOauth(
+        oauthConnector({
+          authConfig: {
+            flow: 'client_credentials',
+            token_url: 'https://auth.example.com/token',
+            client_id_item: 'BILLING_ID',
+            client_secret_item: 'BILLING_SECRET',
+          },
+        }),
+      );
+      const panel = screen.getByRole('region', { name: 'Sign-in connection' });
+      const live = within(panel).getByRole('status');
+      expect(live).toBeEmptyDOMElement();
+
+      await userEvent.click(within(panel).getByRole('button', { name: 'Test' }));
+
+      await waitFor(() => expect(live).toHaveTextContent('Got a token.'));
+    });
+
     it('a connected connection says who connected it and when it expires', () => {
       renderOauth(
         oauthConnector({

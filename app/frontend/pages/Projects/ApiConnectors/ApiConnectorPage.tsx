@@ -120,6 +120,7 @@ const ApiConnectorPage = () => {
               status={apiConnector.oauthConnection}
               redirectUri={oauthRedirectUri}
               returnTo={editCompanyProjectApiConnectorPath(project.id, apiConnector.id)}
+              canAct={canExecute}
             />
           </Box>
         )}

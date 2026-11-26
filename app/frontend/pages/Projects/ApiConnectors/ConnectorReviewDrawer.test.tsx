@@ -311,6 +311,8 @@ describe('Projects/ApiConnectors/ConnectorReviewDrawer', () => {
         scopes: ['invoices.read', 'invoices.write'],
         client_id_item: 'BILLING_ID',
         client_secret_item: 'BILLING_SECRET',
+        token_auth: 'basic',
+        extra_authorize_params: { access_type: 'offline' },
       },
     });
     answerFetch({
@@ -352,6 +354,8 @@ describe('Projects/ApiConnectors/ConnectorReviewDrawer', () => {
     expect(within(drawer).getByText('Token URL: https://auth.example.com/token')).toBeInTheDocument();
     expect(within(drawer).getByText('Authorization URL: https://auth.example.com/authorize')).toBeInTheDocument();
     expect(within(drawer).getByText('Scopes: invoices.read, invoices.write')).toBeInTheDocument();
+    expect(within(drawer).getByText('Client sent with the token request: As HTTP Basic')).toBeInTheDocument();
+    expect(within(drawer).getByText('Extra sign-in parameters: access_type=offline')).toBeInTheDocument();
     expect(
       within(drawer).getByText(
         'Follows pages by cursor: sends it in cursor, reads the next one from meta.next, takes the list from data, at most 5 pages',

@@ -102,6 +102,17 @@ function oauthLines(connector: ApiConnector): string[] {
   const authorizationUrl = authText(connector, 'authorization_url', 300);
   if (authorizationUrl) lines.push(`Authorization URL: ${authorizationUrl}`);
   const names = Array.isArray(scopes) ? scopes.map((scope) => plainLine(String(scope), 200)) : [];
+  const { token_auth: tokenAuth, extra_authorize_params: extra } = connector.authConfig;
+  if (tokenAuth === 'basic' || tokenAuth === 'body')
+    lines.push(
+      `Client sent with the token request: ${tokenAuth === 'basic' ? 'As HTTP Basic' : 'In the request body'}`,
+    );
+  if (extra && typeof extra === 'object' && !Array.isArray(extra) && Object.keys(extra).length > 0) {
+    const pairs = Object.entries(extra).map(
+      ([name, value]) => `${plainLine(name, 64)}=${plainLine(String(value), 200)}`,
+    );
+    lines.push(`Extra sign-in parameters: ${pairs.join(', ')}`);
+  }
   lines.push(names.length > 0 ? `Scopes: ${names.join(', ')}` : 'Scopes: none');
   return lines;
 }

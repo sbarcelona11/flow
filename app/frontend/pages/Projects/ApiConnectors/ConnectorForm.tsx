@@ -164,7 +164,7 @@ export function ConnectorForm({
           data={AUTH_TYPES.map((value) => ({ value, label: AUTH_LABELS[value] }))}
           value={authType}
           onChange={(value) => value && setAuthType(value as AuthType)}
-          error={errors.authConfig}
+          error={authType === 'oauth2' ? undefined : errors.authConfig}
           allowDeselect={false}
           disabled={readOnly}
         />
@@ -207,6 +207,7 @@ export function ConnectorForm({
             itemNoun="Config Item"
             redirectUri={oauthRedirectUri}
             disabled={readOnly}
+            error={errors.authConfig}
           />
         )}
         {authType !== 'none' && (

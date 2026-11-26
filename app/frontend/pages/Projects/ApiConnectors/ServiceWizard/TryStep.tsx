@@ -94,6 +94,7 @@ export function TryStep({
           status={null}
           redirectUri={oauth.redirectUri}
           returnTo={oauth.returnTo}
+          canAct
         />
       )}
       {operations.length === 0 ? (
