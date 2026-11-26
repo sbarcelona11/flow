@@ -13,7 +13,6 @@ FactoryBot.define do
       credential.refresh_token ||= "rt-#{SecureRandom.hex(6)}"
     end
 
-    # A user's own GitHub connection (docs/design/github-user-identity.md §3.3).
     trait :for_connector do
       api_connector
       owner { api_connector.scope }
@@ -21,6 +20,7 @@ FactoryBot.define do
       provider { OauthCredential::CONNECTOR_PROVIDER }
     end
 
+    # A user's own GitHub connection (docs/design/github-user-identity.md §3.3).
     trait :github_user do
       provider { "github" }
       metadata { { "github_user" => { "id" => 123, "login" => "octo-user", "name" => "Octo User",

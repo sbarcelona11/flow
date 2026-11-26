@@ -49,9 +49,9 @@ class OauthCredential < ApplicationRecord
   # --- Scopes ---
   scope :for_owner,      ->(owner) { where(owner: owner) }
   scope :for_mcp_server, ->(server) { where(mcp_server_id: server.id) }
+  scope :for_api_connector, ->(connector) { where(api_connector_id: connector.id) }
   # A person's own GitHub connection (their user-to-server grant). A person has at most
   # one live one; a reconnect updates it, a revoked one stays until they disconnect.
-  scope :for_api_connector, ->(connector) { where(api_connector_id: connector.id) }
   scope :github_connections_of, ->(user) { for_owner(user).where(provider: GITHUB_PROVIDER) }
   # GitHub says an account's login can change but its numeric id cannot, so the webhook
   # for a revoked authorization finds credentials by the id stored in `metadata`.
@@ -199,14 +199,14 @@ class OauthCredential < ApplicationRecord
     cred
   end
 
-  # The credential a server uses for `owner`: the newest live one issued for the
-  # server's current origin. Every reader — token injection, the session-start
-  # preflight and refresh, the status badge — picks through here.
   def self.current_for_connector(connector)
     for_api_connector(connector).for_owner(connector.scope).where.not(status: :revoked)
                                 .order(updated_at: :desc).first
   end
 
+  # The credential a server uses for `owner`: the newest live one issued for the
+  # server's current origin. Every reader — token injection, the session-start
+  # preflight and refresh, the status badge — picks through here.
   def self.current_for(server:, owner:)
     return nil if owner.nil?
 
