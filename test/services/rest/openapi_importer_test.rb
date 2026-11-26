@@ -330,7 +330,9 @@ module Rest
                      { auth_type: "api_key_query", header_name: nil, query_param: "api_key" },
                      { auth_type: "basic", header_name: nil, query_param: nil } ], result.auth_suggestions
       assert(result.warnings.any? { |w| w.include?("oauth") && w.include?("no OAuth flow") })
+      assert(result.warnings.none? { |w| w.include?("not supported yet") && w.include?("oauth") })
       assert(result.warnings.any? { |w| w.include?("Set the sign-in URLs of oidc by hand.") })
+      assert(result.warnings.none? { |w| w.include?("oidc") && w.include?("not supported yet") })
       assert(result.warnings.any? { |w| w.include?("cookieKey") })
       assert_equal [ "bearer", "api_key_header", "api_key_query", "basic" ], result.as_json["auth_suggestions"].pluck("auth_type")
     end
@@ -526,6 +528,20 @@ module Rest
       %w[gone moved private].each { |name| assert_includes result.warnings, "Set the sign-in URLs of #{name} by hand." }
     end
 
+    test "the same discovery URL spends the discovery cap once" do
+      resolve_hosts_publicly!
+      stub_request(:get, "https://id.example.com/missing").to_return(status: 404)
+      stub_request(:get, "https://id.example.com/ok").to_return(status: 200, body: { "authorization_endpoint" => "https://id.example.com/a",
+                                                                                   "token_endpoint" => "https://id.example.com/t" }.to_json)
+      schemes = %w[a b c].to_h { |n| [ n, { "type" => "openIdConnect", "openIdConnectUrl" => "https://id.example.com/missing" } ] }
+      schemes["d"] = { "type" => "openIdConnect", "openIdConnectUrl" => "https://id.example.com/ok" }
+
+      result = oauth_document(schemes)
+
+      assert_equal 1, result.auth_suggestions.size
+      assert_requested(:get, "https://id.example.com/missing", times: 1)
+    end
+
     test "a discovery document with a private endpoint is not suggested" do
       resolve_hosts_publicly!
       stub_request(:get, "https://id.example.com/d").to_return(status: 200, body: { "authorization_endpoint" => "https://id.example.com/a",
@@ -581,7 +597,8 @@ module Rest
 
       suggestion = pagination_of(query: %w[cursor], schema: schema)
 
-      assert_empty Packages::PaginationRules.errors(suggestion, effect: "read") if suggestion
+      assert_equal({ "kind" => "cursor", "cursor_param" => "cursor", "next_cursor_path" => "nextCursor" }, suggestion)
+      assert_empty Packages::PaginationRules.errors(suggestion, effect: "read")
     end
 
     test "a POST never gets a pagination suggestion" do

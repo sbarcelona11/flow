@@ -25,6 +25,7 @@ module Rest
     MAX_PLACEHOLDERS = 20
     HINT_KEYS = 20
     MAX_DISCOVERIES = 3
+    MAX_SCOPE_KEYS = 200
     OAUTH_FLOWS = { "authorizationcode" => "authorization_code", "clientcredentials" => "client_credentials" }.freeze
     CURSOR_PARAMS = %w[cursor page_token pageToken after starting_after].freeze
     NEXT_CURSOR_KEYS = %w[next_cursor nextCursor next_page_token nextPageToken].freeze
@@ -263,7 +264,7 @@ module Rest
           note("The security scheme #{name} uses the #{label_text(flow_name, 30)} OAuth flow, which is not supported.")
         elsif flow.is_a?(Hash)
           supported = true
-          suggest_oauth_flow(suggestions, name, kind, flow["tokenUrl"], flow["authorizationUrl"], flow["scopes"].is_a?(Hash) ? flow["scopes"].keys : [])
+          suggest_oauth_flow(suggestions, name, kind, flow["tokenUrl"], flow["authorizationUrl"], flow["scopes"].is_a?(Hash) ? flow["scopes"].first(MAX_SCOPE_KEYS).map(&:first) : [])
         end
       end
       note("The security scheme #{name} has no OAuth flow that is supported; set up authentication by hand.") unless supported
@@ -279,14 +280,18 @@ module Rest
     end
 
     def discover(url)
-      return nil if @discoveries.to_i >= MAX_DISCOVERIES
       return nil if url.blank? || !url.is_a?(String) || Packages::ConnectorRules.oauth_url_errors(url, allow_query: true).any?
 
-      @discoveries = @discoveries.to_i + 1
-      document = self.class.from_discovery(url)
-      document.is_a?(Hash) ? document : nil
-    rescue ImportError
-      nil
+      @discovered ||= {}
+      return @discovered[url] if @discovered.key?(url)
+      return nil if @discovered.size >= MAX_DISCOVERIES
+
+      document = begin
+        self.class.from_discovery(url)
+      rescue ImportError
+        nil
+      end
+      @discovered[url] = document.is_a?(Hash) ? document : nil
     end
 
     def suggest_oauth_flow(suggestions, name, kind, token_url, authorization_url, scope_names)
@@ -419,7 +424,7 @@ module Rest
         { "kind" => "page", "page_param" => "page" }.merge(size ? { "size_param" => size, "size" => PAGE_SIZE } : {})
       elsif queries.include?("offset") && queries.include?("limit")
         { "kind" => "offset", "offset_param" => "offset", "limit_param" => "limit", "limit" => PAGE_SIZE }
-      elsif response.is_a?(Hash) && deref(response["headers"]).is_a?(Hash) && deref(response["headers"]).keys.any? { |key| key.to_s.casecmp?("link") }
+      elsif response.is_a?(Hash) && deref(response["headers"]).is_a?(Hash) && deref(response["headers"]).keys.first(HINT_KEYS).any? { |key| key.to_s.casecmp?("link") }
         { "kind" => "link_header" }
       end
     end
