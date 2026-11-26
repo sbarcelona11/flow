@@ -99,7 +99,11 @@ module Agents
       # Off by default in 3.0.0, pinned so a flipped default cannot move the chat onto
       # the alternate screen, where the tmux scrollback and the stored log replay would
       # hold a single frame (Codex flipped its own in 0.157).
-      "chat.startFullscreen" => false
+      "chat.startFullscreen" => false,
+      # Code-to-Spec analysis (`c2s_*` tools plus local code indexing) was opt-in in 3.0.0;
+      # from 3.5.0 it is on unless set to false wherever Kiro's server-side rollout reaches
+      # the account, which would change automatic runs without a changelog entry.
+      "chat.enableC2s" => false
     }.freeze
 
     # Kiro's current engine, the default since CLI 3.0. The flag still outranks a saved
@@ -208,6 +212,7 @@ module Agents
     SOCIAL_REFRESH_URL = "https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken"
     OIDC_HOST_TEMPLATE = "https://oidc.%<region>s.amazonaws.com/token"
     SOCIAL_KEY_MARKER = ":social:"
+    ODIC_KEY_MARKER = ":odic:"
     REGISTRATION_KEY_MARKER = "device-registration"
 
     # The CLI stores its token snake_case (measured on a live credential) but answers
@@ -285,6 +290,18 @@ module Agents
     # was the one shipped runtime whose token simply died an hour after login.
     def credential_lifecycle
       { expiry: :token, refresh: :server, rotation: :rotating, nominal_ttl: 1.hour }.freeze
+    end
+
+    # Rotation is a property of the login family, not of the runtime. A Builder ID / IAM
+    # Identity Center login (`kirocli:odic:token`) refreshes through AWS SSO OIDC
+    # CreateToken, which leaves the refresh token as it was: measured, one
+    # refresh token served three refreshes from two holders. A social login refreshes
+    # through Kiro's own endpoint and was not measured, so it, and any login whose
+    # family cannot be read, stays :rotating. The row key is used for this refresh
+    # family decision only, never for validity (see the note at SOCIAL_REFRESH_URL).
+    def rotation_for(config = nil)
+      key = auth_rows(decoded_state(config))[:key].to_s
+      key.include?(ODIC_KEY_MARKER) ? :static : credential_lifecycle[:rotation]
     end
 
     def auth_watch_path
@@ -450,6 +467,12 @@ module Agents
     # `--effort` (2.6 and later) takes low|medium|high|xhigh|max. Which of them a model
     # has is the model's: on 2.34.0 claude-sonnet-4.6 has no xhigh, and `auto` and the
     # Haiku models none. A level the model does not take is a warning, not an error.
+    # Resume: the history loads in a new container (measured 2026-11-20; the account
+    # was out of quota, so recall itself was not shown).
+    def conversation_paths = %w[.kiro/sessions .kiro/session-index]
+    def conversation_id_command = "ls -td .kiro/sessions/*/sess_*/ 2>/dev/null | head -1 | xargs -r basename"
+    def resume_arguments(id) = "--resume-id #{id}"
+
     def session_command(mode:, model: nil, effort: nil)
       flags = [ "--trust-all-tools", "--trust-workspace" ]
       flags << "--model #{Shellwords.shellescape(model)}" if model.present?
@@ -524,16 +547,18 @@ module Agents
     # sessions will actually accept; the API answers for a credential that has no
     # capture yet. The CLI's JSON is snake_case and the API's camelCase — #model_entry
     # reads both.
+    #
+    # The CLI's list carries no reasoning effort; the API's does, per model, so the API is
+    # asked for the levels either way, and a model it does not answer for gets none listed
+    # (nil: the registry's rule stands in).
     def fetch_available_models(credentials, credential: nil)
-      cached = Array(credential&.metadata&.dig(MODELS_METADATA_KEY))
-      return cached.filter_map { |model| model_entry(model) } if cached.present?
+      body = api_call(credentials, LIST_MODELS_TARGET) || {}
+      api_models = Array(body["models"]).select { |model| model.is_a?(Hash) }
+      levels = api_models.to_h { |model| [ model_id_of(model), catalogue_effort_levels(model) ] }
 
-      body = api_call(credentials, LIST_MODELS_TARGET)
-      return [] if body.blank?
-
-      models = Array(body["models"])
-      models = [ body["defaultModel"] ].compact if models.empty?
-      models.filter_map { |model| model_entry(model) }
+      models = Array(credential&.metadata&.dig(MODELS_METADATA_KEY)).presence || api_models.presence ||
+               [ body["defaultModel"] ].compact
+      models.filter_map { |model| model_entry(model)&.merge(reasoning_effort_levels: levels[model_id_of(model)]) }
     end
 
     # Facts worth keeping on the credential that a container is the cheapest place to
@@ -790,8 +815,6 @@ module Agents
     # vendor's collector.
     def default_env_vars(session, callbacks:)
       {
-        "MITM_LOG_PATH" => "/var/log/mitm/http.log",
-        "MITM_TRACKED_DOMAINS" => mitm_tracked_domains.join(","),
         # Opens 127.0.0.1:MCP_FORWARD_PORT onto the platform's MCP service, which is
         # what makes the loopback URL in mcp.json resolve. See #loopback_url.
         "MCP_FORWARD_PORT" => MCP_FORWARD_PORT.to_s,
@@ -812,8 +835,17 @@ module Agents
       }
     end
 
+    # Kiro's own hosts only. Everything the agent does against AWS goes through the same
+    # proxy, so tracking `amazonaws.com` logs the bodies of the `aws` CLI's answers and of
+    # image layers pulled from S3 too, which can pass the 1 GB a stored log may hold.
     def mitm_tracked_domains
-      %w[amazonaws.com kiro.dev]
+      %w[kiro.dev]
+    end
+
+    # What #collect_usage reads: the credits on each model response, and the turn
+    # summaries older CLIs post to `/agents/activity`.
+    def mitm_logged_bodies
+      %w[response:kiro.dev/v1/responses request:kiro.dev/agents/activity]
     end
 
     def session_log_paths
@@ -1367,6 +1399,23 @@ module Agents
     # Context window: a number from the CLI, a nested limits object from the API.
     def context_window_of(model)
       model["context_window_tokens"] || model.dig("tokenLimits", "maxInputTokens")
+    end
+
+    # The API lists the request fields a model takes beyond the prompt as a JSON schema;
+    # an effort is the `effort` enum in it (`output_config.effort` for the Claude models,
+    # `reasoning.effort` for GPT and Grok). A model with no such schema takes none.
+    def catalogue_effort_levels(model)
+      schema = model["additionalModelRequestFieldsSchema"]
+      return [] unless schema.is_a?(Hash)
+
+      Array(schema_effort_enum(schema))
+    end
+
+    def schema_effort_enum(node)
+      return nil unless node.is_a?(Hash)
+      return node.dig("effort", "enum") if node.dig("effort", "enum").is_a?(Array)
+
+      node.each_value.lazy.filter_map { |child| schema_effort_enum(child) }.first
     end
 
     def model_entry(model)

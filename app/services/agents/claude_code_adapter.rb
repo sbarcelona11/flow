@@ -529,14 +529,22 @@ module Agents
         # Main config (includes primaryApiKey for API-key path users)
         config_path => generate_config(credentials, workflow_config).to_json,
         # Settings with permissions and optional model override
-        "#{home_dir}/.claude/settings.json" => generate_settings(mcp_names, model: model, bedrock: bedrock).to_json
+        "#{home_dir}/.claude/settings.json" =>
+          generate_settings(mcp_names, model: model, bedrock: bedrock, mode: workflow_config[:mode]).to_json
       }
-      files.merge!(aws_config_file(bedrock)) if bedrock
+      files.merge!(aws_config_file(bedrock, aws_oidc_config: workflow_config[:aws_oidc_config])) if bedrock
 
       files.merge!(credential_files(credentials))
 
       files
     end
+
+    def writes_aws_config?(credentials)
+      bedrock = bedrock_block(credentials)
+      bedrock.present? && aws_config_file(bedrock).any?
+    end
+
+    def sets_aws_env?(credentials) = bedrock_block(credentials).present?
 
     # Only the token files: where the rotating tokens live, and the ones a mid-session
     # delivery may replace. .claude.json holds the API-key path and the per-project
@@ -851,7 +859,7 @@ module Agents
     # The native Bedrock setup wizard lists profiles by scanning the process HOME for
     # [profile ...] sections and IGNORES AWS_CONFIG_FILE, so this has to land at the
     # literal $HOME/.aws/config or the profile is silently absent from the picker.
-    def aws_config_file(bedrock)
+    def aws_config_file(bedrock, aws_oidc_config: nil)
       profile = bedrock["profile"]
       return {} if profile.blank?
 
@@ -879,6 +887,7 @@ module Agents
       lines << "region = #{bedrock['region']}"
       sections << lines.join("\n")
 
+      sections << aws_oidc_config.chomp if aws_oidc_config.present?
       { "#{home_dir}/.aws/config" => "#{sections.join("\n\n")}\n" }
     end
 
@@ -886,6 +895,12 @@ module Agents
     # Both modes use full Claude TUI to preserve streamed terminal UX.
     # `--effort` takes low|medium|high|xhigh|max; on a model without xhigh or max the CLI
     # steps down to the nearest level it has (checked on 2.1.310).
+    # Resume, measured 2026-11-20 (research/technical-session-restore-and-sharing-research-2026-11-19.md
+    # §3.3): the transcripts alone bring a conversation back in a new container.
+    def conversation_paths = %w[.claude/projects]
+    def conversation_id_command = "ls -t .claude/projects/*/*.jsonl 2>/dev/null | head -1 | xargs -r basename | sed 's/[.]jsonl$//'"
+    def resume_arguments(id) = "--resume #{id}"
+
     def session_command(mode:, model: nil, effort: nil)
       parts = [ "claude" ]
       parts += [ "--model", Shellwords.shellescape(model) ] if model
@@ -1062,19 +1077,19 @@ module Agents
       { status: "unavailable" }
     end
 
+    # platform.claude.com is where the CLI renews its own OAuth grant. Without it the log
+    # showed inference traffic only, and the question the 2026-09-05 incident left open —
+    # whether a container rotated the grant out from under us or it simply aged out — had
+    # no data anywhere. The endpoint, status and timing are the whole point.
+    def mitm_tracked_domains
+      %w[api.anthropic.com platform.claude.com console.anthropic.com]
+    end
+
     # Default environment variables for Claude Code runtime. `callbacks` are the
     # session's callback addresses (ContainerRuntime::CallbackUrls); without an
     # OTLP endpoint (a runner session) the CLI's telemetry stays off.
     def default_env_vars(session, callbacks:)
       {
-        # MITM proxy — intercept Anthropic API traffic
-        "MITM_LOG_PATH" => "/var/log/mitm/http.log",
-        # platform.claude.com is where the CLI renews its own OAuth grant. Without it the
-        # log showed inference traffic only, and the question the 2026-09-05 incident left
-        # open — whether a container rotated the grant out from under us or it simply aged
-        # out — had no data anywhere. Bodies for that host are dropped by the logger; the
-        # endpoint, status and timing are the whole point.
-        "MITM_TRACKED_DOMAINS" => "api.anthropic.com,platform.claude.com,console.anthropic.com",
         # OTLP telemetry
         **telemetry_env(session, callbacks[:otel]),
         # MCP server startup timeout (ms). Default 90s — stdio servers need time for pipx/npx cold start.
@@ -1091,7 +1106,7 @@ module Agents
     # OTLP telemetry, to the session's collector: the metrics Flow's usage comes from, and
     # for a session with full telemetry (TerminalSession#full_telemetry?) every other signal
     # and content switch the CLI has (docs/design/agent-telemetry.md). None for a session
-    # without a collector (a runner session: there is no OTLP route through its proxy yet).
+    # without a collector (none today).
     def telemetry_env(session, endpoint)
       return {} if endpoint.nil?
 
@@ -1318,8 +1333,18 @@ module Agents
       (data["data"] || []).filter_map do |m|
         next unless m["id"].to_s.include?("claude")
 
-        { model_id: m["id"], display_name: m["display_name"] || m["id"], description: "#{m["max_input_tokens"]} max input tokens" }
+        { model_id: m["id"], display_name: m["display_name"] || m["id"], description: "#{m["max_input_tokens"]} max input tokens",
+          reasoning_effort_levels: catalogue_effort_levels(m.dig("capabilities", "effort")) }
       end
+    end
+
+    # The catalogue's `capabilities.effort`: whether the model takes an effort at all, then
+    # one `{ "supported" => … }` entry per level. Nil when the entry does not say.
+    def catalogue_effort_levels(effort)
+      return nil unless effort.is_a?(Hash)
+      return [] unless effort["supported"]
+
+      effort.filter_map { |level, entry| level if entry.is_a?(Hash) && entry["supported"] }
     end
 
     # Build normalized events from OTLP payload (same format as Cursor API events).
@@ -1449,8 +1474,9 @@ module Agents
     # nobody to answer a permission prompt. "auto" and "dontAsk" both still block
     # or deny tools that need a scope grant (e.g. DesignSync — "Permission to use
     # DesignSync has been denied because Claude Code is running in don't ask mode").
-    # bypassPermissions never prompts/denies; the startup warning is pre-accepted
-    # via skipDangerousModePermissionPrompt (see generate_settings).
+    # bypassPermissions skips almost every prompt (the exceptions are denied in automatic
+    # runs, see generate_settings); the startup warning is pre-accepted via
+    # skipDangerousModePermissionPrompt.
     PERMISSION_DEFAULT_MODE = "bypassPermissions"
 
     # Claude Code treats availableModels as an allowlist and, for anything outside it,
@@ -1468,7 +1494,7 @@ module Agents
       available + [ model ]
     end
 
-    def generate_settings(mcp_server_names = [], model: nil, bedrock: nil)
+    def generate_settings(mcp_server_names = [], model: nil, bedrock: nil, mode: nil)
       settings = {
         "permissions" => {
           "defaultMode" => PERMISSION_DEFAULT_MODE,
@@ -1502,6 +1528,16 @@ module Agents
         }
       }
       settings["model"] = model if model.present?
+      # On a subscription Claude Code writes its prompt cache with a 1-hour TTL, billed at
+      # 2x input against 1.25x for 5 minutes. A cache read restarts the timer, and an
+      # automatic session's requests start seconds apart, so 5 minutes keeps it warm for
+      # less; only a tool call running past five minutes (waiting on CI) pays one rewrite.
+      # Interactive sessions keep the 1-hour default: a person pauses between turns.
+      settings["promptCacheTtl"] = "5m" if mode.to_s == "non_interactive"
+      # Since 2.1.326 some tool calls ask for approval even under bypassPermissions (a
+      # dangerous rm, an MCP sign-in), and an automatic step has nobody to answer; deny
+      # them at once so the turn goes on. An interactive session has a person to ask.
+      settings["permissions"]["denyInsteadOfPrompting"] = true if mode.to_s == "non_interactive"
 
       if bedrock
         settings["env"] = settings["env"].merge(bedrock_settings_env(bedrock))

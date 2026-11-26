@@ -80,12 +80,39 @@ class Web::SessionsControllerTest < ActionDispatch::IntegrationTest
     assert inertia.props[:errors].present?, "the refusal has to say something"
   end
 
-  test "a refused password for an address no workspace claims goes back to the start" do
+  test "a refused password for an address no workspace claims stays on the password step" do
     post login_path, params: {
       user: { email: "nobody@unclaimed-#{SecureRandom.hex(3)}.test", password: "wrong_password" }
     }
 
+    assert_response :success
+    assert_equal "credentials", inertia.props[:step]
+    assert_nil inertia.props[:companyName]
+    assert inertia.props[:errors].present?, "the refusal has to say something"
+  end
+
+  test "a refused password for something that is not an address goes back to the start" do
+    post login_path, params: { user: { email: "not-an-address", password: "wrong_password" } }
+
     assert_redirected_to login_path
+  end
+
+  # The invitation signs a member in by itself, so the first time they meet the
+  # address step is after signing out. Their domain belongs to no workspace, and
+  # that step used to send them to create one instead of asking for a password.
+  test "a member invited from a domain no workspace claims signs back in with their password" do
+    member = create(:user, :onboarding_completed, company: @company, membership_role: "viewer",
+                           email: "guest@unclaimed-#{SecureRandom.hex(3)}.test", password: AuthHelper::TEST_PASSWORD)
+
+    post login_identify_path, params: { email: member.email }
+
+    assert_equal "credentials", inertia.props[:step]
+    assert_includes inertia.props[:methods], "password"
+
+    post login_path, params: { user: { email: member.email, password: AuthHelper::TEST_PASSWORD } }
+
+    assert_redirected_to company_projects_path
+    assert_equal member, UserSession.live.sole.user
   end
 
   test "destroy signs out and redirects to login" do
@@ -139,7 +166,7 @@ class Web::SessionsControllerTest < ActionDispatch::IntegrationTest
     assert membership.invited?
 
     # No session was established.
-    get company_projects_path
+    get "/company/projects"
     assert_redirected_to login_path
   end
 
@@ -252,7 +279,7 @@ class Web::SessionsControllerTest < ActionDispatch::IntegrationTest
     # Inertia XHR we must reply 409 + X-Inertia-Location so the client performs a
     # full-page visit. A plain redirect_to would return non-Inertia HTML, which
     # Inertia dumps into its error modal (admin page in a box over a dark backdrop).
-    get company_projects_path, headers: { "X-Inertia" => "true" }
+    get "/company/projects", headers: { "X-Inertia" => "true" }
 
     assert_response :conflict
     assert_equal admin_root_path, response.headers["X-Inertia-Location"]
@@ -262,7 +289,7 @@ class Web::SessionsControllerTest < ActionDispatch::IntegrationTest
     super_admin = create(:user, :super_admin, :onboarding_completed, password: AuthHelper::TEST_PASSWORD)
     sign_in_as(super_admin)
 
-    get company_projects_path
+    get "/company/projects"
 
     assert_redirected_to admin_root_path
   end

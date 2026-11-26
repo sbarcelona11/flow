@@ -122,6 +122,22 @@ class Versions::WorkflowSnapshotTest < ActiveSupport::TestCase
     end
   end
 
+  # Task #324: Cursor CLI stopped taking a level, and versions saved before keep one.
+  test "a level the step's runtime no longer takes comes back as none on revert" do
+    Versions.save!(@workflow, actor: @actor) do
+      @build.update!(required_agent_runtime: "cursor_cli", preferred_model: "composer-2.5")
+    end
+    v1 = @workflow.latest_version
+    steps = v1.snapshot["steps"]
+    EntityVersion.where(id: v1.id)
+                 .update_all(snapshot: v1.snapshot.merge("steps" => [ steps.first.merge("reasoning_effort" => "low"), *steps.drop(1) ]))
+    Versions.save!(@workflow, actor: @actor) { @build.update!(preferred_model: "claude-opus-5-5-low") }
+
+    Versions.revert!(@workflow, to: v1.reload, actor: @actor)
+
+    assert_equal [ "composer-2.5", nil ], [ @build.reload.preferred_model, @build.reasoning_effort ]
+  end
+
   # A key a snapshot lacks is a column added after that version was saved, so the
   # revert gives it the column's default rather than keeping the row's current value.
   test "reverting to a snapshot without a column restores that column's default" do
@@ -171,6 +187,31 @@ class Versions::WorkflowSnapshotTest < ActiveSupport::TestCase
 
     assert_empty @workflow.reload.base_repository_ids
     assert_empty @build.reload.config_item_ids
+  end
+
+  test "AWS roles are recorded, named and restored like the other resource lists" do
+    role = create(:aws_oidc_role, name: "prod-diag",
+                                  integration: create(:integration, :aws_oidc, company: @company, project: @project))
+    Versions.save!(@workflow, actor: @actor) do
+      @workflow.merge_config!("base_aws_oidc_role_ids" => [ role.id ])
+      @build.update!(aws_oidc_role_ids: [ role.id ])
+    end
+    with_role = @workflow.latest_version
+
+    assert_equal [ role.id ], with_role.snapshot.dig("config", "base_aws_oidc_role_ids")
+    assert_equal [ role.id ], with_role.snapshot["steps"].first["aws_oidc_role_ids"]
+    assert_equal({ "prod-diag" => false },
+                 Versions::ReferenceNames.for_snapshots([ with_role.snapshot ], workflow: @workflow)
+                   .fetch("AwsOidcRole").values.to_h { |ref| [ ref[:name], ref[:archived] ] })
+
+    Versions.save!(@workflow, actor: @actor) do
+      @workflow.merge_config!("base_aws_oidc_role_ids" => [])
+      @build.update!(aws_oidc_role_ids: [])
+    end
+    Versions.revert!(@workflow, to: with_role, actor: @actor)
+
+    assert_equal [ role.id ], @workflow.reload.base_aws_oidc_role_ids
+    assert_equal [ role.id ], @build.reload.aws_oidc_role_ids
   end
 
   test "revert restores a dependency chain whatever order the steps were saved in" do

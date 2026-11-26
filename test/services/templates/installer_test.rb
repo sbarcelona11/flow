@@ -187,7 +187,7 @@ class Templates::InstallerTest < ActiveSupport::TestCase
     assert_equal servers.map(&:id).sort, items.keys.sort
     items.each_value do |item|
       assert_equal "pending", item.status
-      assert_equal "/company/projects/#{project.id}/mcp_servers?review=#{item.detail['server_id']}", item.detail["review_path"]
+      assert_equal "/company/#{project.company.slug}/projects/#{project.id}/mcp_servers?review=#{item.detail['server_id']}", item.detail["review_path"]
     end
     assert_not_requested :any, /.*/
   end

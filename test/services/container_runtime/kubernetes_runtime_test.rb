@@ -39,6 +39,15 @@ module ContainerRuntime
 
 
 
+    test "an API timeout, overload or dropped connection is transient; a refusal or a bug is not" do
+      assert @runtime.transient_error?(Kubeclient::HttpError.new(nil, "Timed out connecting to server", nil))
+      assert @runtime.transient_error?(Kubeclient::HttpError.new(503, "unavailable", nil))
+      assert @runtime.transient_error?(Errno::ECONNREFUSED.new)
+      assert_not @runtime.transient_error?(Kubeclient::HttpError.new(403, "forbidden", nil))
+      assert_not @runtime.transient_error?(Kubeclient::ResourceNotFoundError.new(404, "gone", nil))
+      assert_not @runtime.transient_error?(NoMethodError.new("undefined method"))
+    end
+
     test "pull_image raises when image blank" do
       assert_raises(ArgumentError) { @runtime.pull_image("") }
       assert_raises(ArgumentError) { @runtime.pull_image(nil) }
@@ -201,6 +210,16 @@ module ContainerRuntime
       end
       ExecWebsocket.stub(:connect, cancelled_in_close) do
         assert_raises(Temporalio::Error::CanceledError) { @runtime.exec(handle, [ "true" ]) }
+      end
+    end
+
+    test "write_file lets the activity's cancellation through instead of moving on to the next file" do
+      cancelled = ->(_url, **_options, &_block) { raise Temporalio::Error::CanceledError, "Activity canceled" }
+
+      with_exec_server(->(_command, _stdin) { [ "", "", 0 ] }) do
+        ExecWebsocket.stub(:connect, cancelled) do
+          assert_raises(Temporalio::Error::CanceledError) { @runtime.write_file(exec_handle, "/tmp/file.txt", "hello") }
+        end
       end
     end
 

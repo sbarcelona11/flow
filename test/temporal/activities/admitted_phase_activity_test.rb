@@ -91,6 +91,16 @@ class AdmittedPhaseActivityTest < ActiveSupport::TestCase
     assert_equal TemporalExceptions::BENIGN, error.category
   end
 
+  test "a login refused by the re-check before the phase is raised as an expected error" do
+    credential = create(:agent_credential, :errored, user: @session.user)
+    SessionService.stubs(:revalidate_admission!).raises(AgentCredential::PreflightError.new(credential))
+
+    error = assert_raises(Temporalio::Error::ApplicationError) { exec_phase }
+
+    assert error.non_retryable
+    assert_equal TemporalExceptions::BENIGN, error.category
+  end
+
   test "a phase that breaks after a stop was requested is filed with the stop" do
     admission = @admission
     stub_exec do
@@ -195,6 +205,22 @@ class AdmittedPhaseActivityTest < ActiveSupport::TestCase
     assert_equal 1, SessionAdmission.occupied.count
   end
 
+  test "a cleanup that cannot reach the cluster comes back pending, a refused one still fails" do
+    runtime = ContainerRuntime::KubernetesRuntime.new
+    ContainerRuntime.stubs(:build).returns(runtime)
+    @admission.update!(runtime_kind: runtime.class.name)
+    runtime.stubs(:session_absent?).raises(Kubeclient::HttpError.new(nil, "Timed out connecting to server", nil))
+
+    result = cleanup
+
+    assert result[:cleanup_pending], "an API timeout says nothing about the workload; the workflow retries"
+    assert_nil @admission.reload.released_at
+
+    runtime.stubs(:session_absent?).raises(Kubeclient::HttpError.new(403, "forbidden", nil))
+    error = assert_raises(Temporalio::Error::ApplicationError) { cleanup }
+    assert_match(/forbidden/, error.message)
+  end
+
   test "a session that finished settles its own state while the runtime is still going away" do
     strategy = mock("strategy")
     @session.stubs(:strategy).returns(strategy)
@@ -222,7 +248,7 @@ class AdmittedPhaseActivityTest < ActiveSupport::TestCase
     @admission.stubs(:terminal_session).returns(@session)
     strategy.stubs(:before_cleanup).returns({})
     @runtime.stubs(:session_absent?).returns(true)
-    @session.update!(state: "running", finishing_at: Time.current)
+    put_session_in_state!(@session, "running", finishing_at: Time.current)
 
     @activity.run(Hashie::Mash.new(phase: "cleanup", admission_id: @admission.id,
       error: "Session admission is closed"))
@@ -239,7 +265,7 @@ class AdmittedPhaseActivityTest < ActiveSupport::TestCase
     @admission.stubs(:terminal_session).returns(@session)
     strategy.stubs(:before_cleanup).returns({})
     @runtime.stubs(:session_absent?).returns(true)
-    @session.update!(state: "running", finishing_at: Time.current, ready_at: 1.minute.ago)
+    put_session_in_state!(@session, "running", finishing_at: Time.current, ready_at: 1.minute.ago)
 
     @activity.run(Hashie::Mash.new(phase: "cleanup", admission_id: @admission.id))
 
@@ -253,7 +279,7 @@ class AdmittedPhaseActivityTest < ActiveSupport::TestCase
     @admission.stubs(:terminal_session).returns(@session)
     strategy.stubs(:before_cleanup).returns({})
     @runtime.stubs(:session_absent?).returns(true)
-    @session.update!(state: "running", finishing_at: Time.current)
+    put_session_in_state!(@session, "running", finishing_at: Time.current)
 
     @activity.run(Hashie::Mash.new(phase: "cleanup", admission_id: @admission.id,
       error: "Agent image could not be pulled"))
@@ -271,7 +297,7 @@ class AdmittedPhaseActivityTest < ActiveSupport::TestCase
     @admission.stubs(:terminal_session).returns(@session)
     strategy.stubs(:before_cleanup).returns({})
     @runtime.stubs(:session_absent?).returns(false, true)
-    @session.update!(state: "running", finishing_at: Time.current, ready_at: 1.minute.ago)
+    put_session_in_state!(@session, "running", finishing_at: Time.current, ready_at: 1.minute.ago)
   end
 
   test "a session finished with a real error is cleaned up as a failure" do
@@ -291,6 +317,109 @@ class AdmittedPhaseActivityTest < ActiveSupport::TestCase
                                    error: TerminalSession::GENERIC_ERROR_MESSAGES.first))
 
     assert_equal "finished", @session.reload.state
+  end
+
+  # == suspend (Sessions::Suspension) ==
+
+  include CheckpointStorageHelper
+  include ActionMailer::TestHelper
+
+  # The strategy is where the checkpoint is taken; here it is a stand-in that records
+  # what it was asked and, when asked to suspend, leaves a checkpoint as the real one does.
+  def stub_suspendable_cleanup(take_checkpoint: true)
+    use_checkpoint_storage
+    put_session_in_state!(@session, "ready", session_type: "agent_session", mode: "interactive")
+    asked = []
+    session = @session
+    helper = self
+    strategy = Object.new
+    strategy.define_singleton_method(:before_cleanup) do |**state|
+      asked << state[:suspend]
+      helper.create_checkpoint(session) if state[:suspend] && take_checkpoint
+      {}
+    end
+    @session.stubs(:strategy).returns(strategy)
+    SessionAdmission.stubs(:find).with(@admission.id).returns(@admission)
+    @admission.stubs(:terminal_session).returns(@session)
+    @runtime.stubs(:session_absent?).returns(false, true)
+    @runtime.stubs(:cleanup_session)
+    asked
+  end
+
+  test "an interactive session that reaches its limit is suspended, not finished" do
+    asked = stub_suspendable_cleanup
+    @session.update!(ready_at: (Sessions::Suspension::TIME_LIMIT - 1.minute).ago)
+
+    freeze_time do
+      cleanup
+
+      @session.reload
+      assert_equal [ true ], asked
+      assert_equal "suspended", @session.state
+      assert_equal 30.days.from_now, @session.restore_expires_at
+    end
+    assert @admission.reload.released_at, "a suspended session holds no slot"
+  ensure
+    restore_checkpoint_storage
+  end
+
+  # On Kubernetes the Pod outlives the first pass, and the workflow repeats cleanup until it is gone.
+  test "a cleanup repeated until the container is gone suspends the session once" do
+    stub_suspendable_cleanup
+    @runtime.stubs(:session_absent?).returns(false, false, true)
+    @session.update!(ready_at: (Sessions::Suspension::TIME_LIMIT - 1.minute).ago)
+
+    assert_enqueued_emails 1 do
+      assert cleanup[:cleanup_pending]
+      suspended_at = @session.reload.suspended_at
+
+      travel 1.minute do
+        cleanup
+      end
+
+      assert_equal "suspended", @session.reload.state
+      assert_equal suspended_at, @session.suspended_at
+    end
+    assert @admission.reload.released_at
+  ensure
+    restore_checkpoint_storage
+  end
+
+  test "a session its owner suspended is suspended" do
+    stub_suspendable_cleanup
+    @session.update!(ready_at: 1.hour.ago, finishing_at: Time.current,
+                     metadata: { Sessions::Suspension::REQUESTED_KEY => Time.current.iso8601 })
+
+    cleanup
+
+    assert_equal "suspended", @session.reload.state
+  ensure
+    restore_checkpoint_storage
+  end
+
+  test "a checkpoint that could not be taken ends the session as usual" do
+    asked = stub_suspendable_cleanup(take_checkpoint: false)
+    @session.update!(ready_at: Sessions::Suspension::TIME_LIMIT.ago)
+
+    cleanup
+
+    assert_equal [ true ], asked
+    assert_equal "finished", @session.reload.state
+    assert_nil @session.suspended_at
+  ensure
+    restore_checkpoint_storage
+  end
+
+  test "a session finished well inside its limit is not suspended" do
+    asked = stub_suspendable_cleanup
+    @session.update!(ready_at: 1.hour.ago, finishing_at: Time.current)
+
+    cleanup
+
+    assert_equal [ nil ], asked
+    assert_equal "finished", @session.reload.state
+  ensure
+    restore_checkpoint_storage
   end
 
   test "output collection does not repeat when cleanup is retried" do

@@ -43,6 +43,34 @@ module Api
         assert_response :success
       end
 
+      test "create refuses a runner of another project with 403 (DESIGN.md 12.4 step 13)" do
+        create(:agent_credential, user: @user, company: @company, agent_type: "claude_code")
+        other_project = create(:project, company: @company, owner: @user)
+        runner = create(:runner, :project_runner, company: @company, project: other_project, created_by: @user)
+
+        with_feature(:external_runners, true, company: @company) do
+          post :create, params: { terminal_session: { session_type: "agent_session", agent_type: "claude_code",
+                                                      project_id: @project.id, mode: "non_interactive",
+                                                      initial_prompt: "go", runner_id: runner.id } }
+        end
+
+        assert_response :forbidden
+        assert_equal "Runner #{runner.id} is not available to project #{@project.name}.", response.parsed_body["error"]
+        assert_equal 0, TerminalSession.count
+      end
+
+      test "create answers a runner refused for another reason with 422" do
+        create(:agent_credential, user: @user, company: @company, agent_type: "claude_code")
+        runner = create(:runner, company: @company, created_by: @user)
+
+        post :create, params: { terminal_session: { session_type: "agent_session", agent_type: "claude_code",
+                                                    project_id: @project.id, mode: "non_interactive",
+                                                    initial_prompt: "go", runner_id: runner.id } }
+
+        assert_response :unprocessable_entity
+        assert_equal [ "External runners are not enabled for this company." ], response.parsed_body["errors"]
+      end
+
       test "create returns created session" do
         mock_temporal_start
         SessionService.stubs(:create_and_start).returns(
@@ -100,20 +128,20 @@ module Api
       end
 
       # session_type is the caller's choice here, so workflow_step grants no exemption.
-      test "create refuses a level the runtime and model do not take, whatever the session type" do
+      test "create refuses a level the runtime does not take, whatever the session type" do
         create(:agent_credential, user: @user, company: @company, agent_type: "gemini_cli")
 
         %w[agent_session workflow_step].each do |session_type|
           assert_no_difference -> { TerminalSession.count } do
             post :create, body: {
               terminalSession: { sessionType: session_type, agentType: "gemini_cli", projectId: @project.id,
-                                 requestedModel: "gemini-2.5-pro", reasoningEffort: "low" }
+                                 requestedModel: "gemini-3-pro", reasoningEffort: "medium" }
             }.to_json, as: :json
           end
 
           assert_response :unprocessable_entity
           assert_includes JSON.parse(response.body)["errors"],
-                          "Reasoning effort is not available for gemini_cli with model gemini-2.5-pro"
+                          "Reasoning effort medium is not available for gemini_cli with model gemini-3-pro (choose one of: low, high)"
         end
       end
 
@@ -154,7 +182,7 @@ module Api
 
       test "finish returns session json" do
         ts = create(:terminal_session, :running, user: @user, project: @project)
-        SessionService.stubs(:finish)
+        Sessions::Lifecycle.stubs(:finish)
 
         post :finish, params: { id: ts.id }
 

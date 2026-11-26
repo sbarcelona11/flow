@@ -5,6 +5,7 @@ import type { Connector, MCPServer, Project } from '@/types/generated';
 import { useFeatureFlag } from 'shared/lib/hooks/useFeatureFlag';
 import { ConnectorsTabs } from 'shared/resources/connectors/ConnectorsTabs';
 import { McpServersContent } from 'shared/resources/mcp-servers/McpServersContent';
+import { companyProjectConnectorsPath, companyProjectMCPServersPath } from 'shared/routes';
 
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
 
@@ -48,12 +49,12 @@ const McpServersPage = () => {
         openReviewId={openReviewId}
         projectId={project.id}
         configItemNames={configItemNames}
-        basePath={`/company/projects/${project.id}/mcp_servers`}
+        basePath={companyProjectMCPServersPath(project.id)}
         title="Connectors"
         subtitle="MCP servers this project can use — installed from the public catalog or added by hand."
         connectors={connectors}
         connectorQuery={connectorQuery}
-        connectorsPath={`/company/projects/${project.id}/connectors`}
+        connectorsPath={companyProjectConnectorsPath(project.id)}
         catalogSyncedAt={catalogSyncedAt}
       />
     </>

@@ -442,6 +442,29 @@ module Agents
       assert_equal({ "cc-plugin-privacy@builtin" => false }, settings["enabledPlugins"])
     end
 
+    test "an automatic session caches its prompt for five minutes, an interactive one keeps the default" do
+      settings_for = lambda do |workflow_config|
+        files = @adapter.config_files({ "primaryApiKey" => "sk" }, workflow_config)
+        JSON.parse(files["/home/claude/.claude/settings.json"])
+      end
+
+      assert_equal "5m", settings_for.call({ mode: "non_interactive" })["promptCacheTtl"]
+      refute settings_for.call({ mode: "interactive" }).key?("promptCacheTtl")
+      refute settings_for.call({}).key?("promptCacheTtl")
+    end
+
+    test "an automatic session denies a permission prompt, an interactive one leaves it to the person" do
+      permissions_for = lambda do |workflow_config|
+        files = @adapter.config_files({ "primaryApiKey" => "sk" }, workflow_config)
+        JSON.parse(files["/home/claude/.claude/settings.json"])["permissions"]
+      end
+
+      assert_equal true, permissions_for.call({ mode: "non_interactive" })["denyInsteadOfPrompting"] # rubocop:disable Minitest/AssertTruthy
+      assert_equal "bypassPermissions", permissions_for.call({ mode: "non_interactive" })["defaultMode"]
+      refute permissions_for.call({ mode: "interactive" }).key?("denyInsteadOfPrompting")
+      refute permissions_for.call({}).key?("denyInsteadOfPrompting")
+    end
+
     test "settings let Claude Code follow the terminal's light or dark theme" do
       files = @adapter.config_files({ "primaryApiKey" => "sk" }, { mode: "interactive" })
       settings = JSON.parse(files["/home/claude/.claude/settings.json"])
@@ -553,16 +576,16 @@ module Agents
 
     # == Env ==
 
-    test "default_env_vars includes MITM and OTLP settings" do
+    test "default_env_vars includes OTLP settings, and the proxy logs Anthropic's hosts without bodies" do
       Settings.stubs(:otel).returns(OpenStruct.new(endpoint: "http://otel:4318"))
 
       env = @adapter.default_env_vars(@session, callbacks: hosted_callbacks)
 
-      assert_equal "/var/log/mitm/http.log", env["MITM_LOG_PATH"]
       # The OAuth host is tracked alongside the inference host: without it the log says
       # nothing about when this credential was renewed or by whom.
       assert_equal "api.anthropic.com,platform.claude.com,console.anthropic.com",
-                   env["MITM_TRACKED_DOMAINS"]
+                   @adapter.mitm_env["MITM_TRACKED_DOMAINS"]
+      assert_equal "none", @adapter.mitm_env["MITM_LOG_BODIES"]
       assert_includes env["OTEL_RESOURCE_ATTRIBUTES"], @session.route_token
       assert_equal "90000", env["MCP_TIMEOUT"]
     end
@@ -573,10 +596,23 @@ module Agents
       assert_equal "1", env["CLAUDE_CODE_ENABLE_TELEMETRY"]
       assert_equal "http://collector:4318", env["OTEL_EXPORTER_OTLP_ENDPOINT"]
 
-      # A runner session: its callback proxy has no OTLP route yet.
+      # A session whose runtime answers no OTLP endpoint.
       env = @adapter.default_env_vars(@session, callbacks: callbacks.merge(otel: nil))
       assert_empty env.keys.grep(/\AOTEL_|TELEMETRY/)
       assert_equal "90000", env["MCP_TIMEOUT"]
+    end
+
+    test "a runner session exports its usage to the OTLP route of its callback proxy" do
+      runner = create(:runner, :manual)
+      environment = create(:runner_environment, runner: runner)
+      session = create(:runner_session, environment: environment)
+      callbacks = ContainerRuntime::RunnerRuntime.new.callback_urls(session)
+
+      env = @adapter.default_env_vars(session, callbacks: callbacks)
+
+      assert_equal "1", env["CLAUDE_CODE_ENABLE_TELEMETRY"]
+      assert_equal "http://127.0.0.1:#{Runners::Proxy.port(session)}/otel", env["OTEL_EXPORTER_OTLP_ENDPOINT"]
+      assert_includes env["OTEL_RESOURCE_ATTRIBUTES"], session.route_token
     end
 
     test "default_env_vars turns on every signal and every content switch for a session with full telemetry" do
@@ -694,6 +730,22 @@ module Agents
       assert_equal "claude-opus-4-8", result[:models].first[:model_id]
       assert_equal "sk-key", captured[:req]["x-api-key"]
       assert_nil captured[:req]["authorization"]
+    end
+
+    # Task #324: the catalogue says per model which effort levels it takes, and the CLI
+    # lowers or drops any other one silently.
+    test "fetch_available_models_with_source reads each model's effort levels from the catalogue" do
+      supported = ->(*levels) { %w[low medium high xhigh max].to_h { |level| [ level, { "supported" => levels.include?(level) } ] } }
+      stub_models_response([
+        { "id" => "claude-sonnet-4-6", "capabilities" => { "effort" => { "supported" => true, **supported.(*%w[low medium high max]) } } },
+        { "id" => "claude-haiku-4-5-20251001", "capabilities" => { "effort" => { "supported" => false, **supported.() } } },
+        { "id" => "claude-opus-5-5" }
+      ])
+
+      models = @adapter.fetch_available_models_with_source({ "primaryApiKey" => "sk-key" })[:models]
+
+      assert_equal({ "claude-sonnet-4-6" => %w[low medium high max], "claude-haiku-4-5-20251001" => [], "claude-opus-5-5" => nil },
+                   models.to_h { |m| [ m[:model_id], m[:reasoning_effort_levels] ] })
     end
 
     test "fetch_available_models_with_source uses OAuth bearer when only claudeAiOauth present" do
@@ -1868,7 +1920,7 @@ module Agents
       incoming = CredentialCapture.from_files({ PLATFORM_CREDS_PATH => rotated_file }, adapter: @adapter)
 
       travel_to Time.zone.at(1_790_660_000) do
-        merged = @adapter.merge_container_credentials(current, incoming)
+        merged = @adapter.merge_container_credentials(current, incoming, credential_id: 42)
 
         assert_equal "sk-ant-oat01-rotated", merged.dig("platformOauth", "accessToken")
         assert_equal current["platformProfile"], merged["platformProfile"]

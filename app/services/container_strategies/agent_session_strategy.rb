@@ -19,15 +19,35 @@ module ContainerStrategies
     # agent runs.
     PROMPT_PATH = "/tmp/.aixle-prompt"
 
+    # The script an automatic session's agent pane runs instead of its shell (see
+    # #launch_as_pane_process).
+    LAUNCH_PATH = "/tmp/.aixle-launch"
+
     # Raised by an adapter's #credential_preflight when the credential written
     # to the container fails launch-time verification (see BaseAdapter).
     class ProvisioningError < StandardError
       attr_reader :code, :details
 
-      def initialize(code, details)
+      def initialize(code, details, message: nil)
         @code = code
         @details = details
-        super("Credential preflight failed: #{code}")
+        super(message || "Credential preflight failed: #{code}")
+      end
+    end
+
+    # A repository attached to the session did not clone. Without its checkout the
+    # agent has no git credential helper either, so it would fail later on its own,
+    # with the reason only in its log: the session stops here, git's error on it.
+    class RepositoryCloneError < ProvisioningError
+      def initialize(failed)
+        summary = failed.map { |f| "#{f['full_name']}: #{last_lines(f['error'])}" }.join("; ")
+        super("repository_clone_failed", { repositories: failed }, message: "Repository did not clone. #{summary}")
+      end
+
+      private
+
+      def last_lines(error)
+        error.to_s.lines.map(&:strip).reject(&:empty?).last(2).join(" ")
       end
     end
 
@@ -39,12 +59,16 @@ module ContainerStrategies
     # `create_container` has 600 s because a runner pulls the image in it
     # (ContainerRuntime::RunnerRuntime, `container.start`); on hosted it is only
     # a larger timeout (DESIGN.md §12.3).
+    SIGNAL_TIMEOUT = 82_800
+
+    # `cleanup` may take a suspended session's checkpoint (Sessions::Checkpoint), whose
+    # archive goes up from the container: its own budget, not the 120 s the logs need.
     def phase_config(phase)
       case phase
       when :pull_image  then { timeout: 600 }
       when :create_container then { timeout: 600 }
-      when :exec        then { timeout: 600, await_signal: :container_finished, signal_timeout: 82_800 }
-      when :cleanup     then { timeout: 120, always: true, retry: { max_attempts: 2, interval: 5 } }
+      when :exec        then { timeout: 600, await_signal: :container_finished, signal_timeout: SIGNAL_TIMEOUT }
+      when :cleanup     then { timeout: cleanup_timeout, always: true, retry: { max_attempts: 2, interval: 5 } }
       else                   { timeout: 300 }
       end
     end
@@ -118,6 +142,11 @@ module ContainerStrategies
         initial_write_error = e
       end
       run_credential_preflight!(adapter, container, cid, initial_write_error: initial_write_error) if credential.present?
+      failed_repos = Array(session.reload.metadata&.dig("failed_repos"))
+      raise RepositoryCloneError.new(failed_repos) if failed_repos.any?
+      if session.restored_from_session_id
+        Sessions::Restore.new(session: session, container: container, runtime: runtime, adapter: adapter).call
+      end
       {}
     rescue Encryptable::DecryptionError => e
       # The agent's own login is unreadable: signing in again stores a readable one.
@@ -141,7 +170,10 @@ module ContainerStrategies
 
     # == before_cleanup(container_id:, **) → { logs_count:, outputs_count: } ==
 
-    def before_cleanup(container_id: nil, **)
+    # `suspend:` is the cleanup activity's decision (Sessions::Suspension.due?). A suspended
+    # session keeps its outputs in the checkpoint instead of turning them into assets; if
+    # the checkpoint cannot be taken it ends like any other session.
+    def before_cleanup(container_id: nil, suspend: false, **)
       return {} if container_id.blank?
 
       container = resolve_container(container_id)
@@ -150,7 +182,8 @@ module ContainerStrategies
 
       logs_count, log_contents = collect_logs(container, session, agent_service)
       terminal = collect_terminal_output(container, session)
-      outputs = collect_outputs(container, session)
+      checkpoint = suspend && take_checkpoint(container, session, agent_service.adapter)
+      outputs = checkpoint ? Collection.none : collect_outputs(container, session)
       logs_count += terminal.count
       outputs_count = outputs.count
       report_uncollected_whole(session, terminal.uncollected + outputs.uncollected)
@@ -173,6 +206,16 @@ module ContainerStrategies
     protected
 
     def session_type = "agent_session"
+
+    def cleanup_timeout = Sessions::Checkpoint::CLEANUP_TIMEOUT
+
+    def take_checkpoint(container, session, adapter)
+      Sessions::Checkpoint.new(session: session, container: container, runtime: runtime, adapter: adapter).call
+    rescue StandardError => e
+      Rails.logger.error("[AgentSession] session=#{session.id} checkpoint failed: #{e.class}: #{e.message}")
+      session.update_columns(metadata: session.metadata.to_h.merge(Sessions::Suspension::ERROR_KEY => e.message.truncate(500)))
+      nil
+    end
 
     def ttyd_command
       "bash"
@@ -284,21 +327,42 @@ module ContainerStrategies
       raise ProvisioningError.new(result[:error_code], details)
     end
 
+    # An interactive session's CLI is typed into the pane's shell, which its person can
+    # start it again from. An automatic session's CLI becomes the pane's own process
+    # instead, so that its exit is tmux's to report (Sessions::Checks::AgentExited).
     def launch_agent_in_tmux(container)
       session = TerminalSession.find(input[:session_id])
-      agent_service = AgentCredentialsService.for(input[:agent_type])
-      cmd = agent_service.adapter.session_command(mode: session.mode, model: resolve_model(session),
-                                                  effort: session.reasoning_effort)
+      adapter = AgentCredentialsService.for(input[:agent_type]).adapter
+      cmd = Sessions::Restore.launch_command(session, adapter, mode: session.mode,
+                                             model: resolve_model(session), effort: session.reasoning_effort)
 
-      tmux_cmd = if session.mode == "non_interactive" && session.initial_prompt.present?
-        write_prompt!(container, agent_prompt(session), agent_service.adapter.container_uid)
-        "#{cmd} \"$(cat #{PROMPT_PATH})\""
+      if session.mode == "non_interactive"
+        if session.initial_prompt.present?
+          write_prompt!(container, agent_prompt(session), adapter.container_uid)
+          cmd = "#{cmd} #{adapter.prompt_argument("\"$(cat #{PROMPT_PATH})\"")}"
+        end
+        launch_as_pane_process(container, cmd, adapter.container_uid)
       else
-        cmd
+        send_tmux_command(container, cmd)
+      end
+      Rails.logger.info("[AgentSession] Launched agent in tmux: #{cmd}")
+    end
+
+    # The pane's shell is replaced by the CLI (`respawn-pane -k`), and the pane is kept
+    # once the CLI exits (`remain-on-exit`), with what it printed and its exit status. The
+    # CLI starts from an interactive bash that execs into the launch script, so it gets
+    # the environment a command typed into the pane would, ~/.bashrc included (Cursor CLI
+    # is on the PATH only through it). The pane's pipe to /tmp/terminal_output.log
+    # survives the respawn.
+    def launch_as_pane_process(container, cmd, uid)
+      unless runtime.write_file(container, LAUNCH_PATH, "#{cmd}\n", mode: 0o700, uid: uid, gid: uid)
+        raise "Could not write the session's launch script into the container"
       end
 
-      send_tmux_command(container, tmux_cmd)
-      Rails.logger.info("[AgentSession] Launched agent in tmux: #{cmd}")
+      script = "for i in $(seq 1 30); do tmux has-session -t agent 2>/dev/null && break; sleep 0.2; done; " \
+               "tmux set-option -w -t agent remain-on-exit on \\; " \
+               "respawn-pane -k -t agent #{Shellwords.shellescape("bash -ic 'exec bash #{LAUNCH_PATH}'")}"
+      runtime.exec(container, [ "sh", "-c", script ])
     end
 
     def agent_prompt(session)
@@ -377,11 +441,14 @@ module ContainerStrategies
       end
 
       [ result.count, result.contents ]
+    rescue StandardError => e
+      Rails.logger.error("[AgentSession] session=#{session.id} log collection failed: #{e.class}: #{e.message}")
+      [ 0, {} ]
     end
 
     # → ContainerStrategies::Collection
     def collect_outputs(container, session)
-      output_dir = "/workspace/outputs"
+      output_dir = Asset::OUTPUT_DIR
 
       # Recurse: agents organize outputs into subdirs (e.g. outputs/presentation/index.html).
       # A -maxdepth 1 scan would silently miss all of them. The relative path (not the bare
@@ -397,7 +464,7 @@ module ContainerStrategies
       files = result[0].join.split("\n").reject(&:blank?)
       return Collection.none if files.empty?
 
-      scope_type, scope_id = resolve_output_scope(session)
+      resolve_output_scope(session)
       count = 0
       uncollected = []
 
@@ -418,15 +485,8 @@ module ContainerStrategies
         tmpfile.binmode
         tmpfile.write(content)
         tmpfile.rewind
-        tmpfile.define_singleton_method(:original_filename) { filename }
 
-        asset = Asset.create!(
-          name: relative, folder: "session-#{session.id}",
-          scope_type: scope_type, scope_id: scope_id,
-          created_by: session.user, terminal_session: session,
-          status: "pending_review"
-        )
-        AssetVersion.create!(asset: asset, uploaded_by: session.user, source: :session, file: tmpfile)
+        Sessions::OutputAssets.create!(session, relative, tmpfile)
         count += 1
       rescue StandardError => e
         Rails.logger.warn("[AgentSession] Failed to collect output #{file_path}: #{e.message}")
@@ -440,20 +500,7 @@ module ContainerStrategies
       Collection.none
     end
 
-    # Output scope follows the session's project; project-less sessions fall
-    # back to the user's first active membership's company. A user with zero
-    # active memberships has no valid scope — raise (collect_outputs logs and
-    # skips) instead of creating assets with a nil scope_id.
-    def resolve_output_scope(session)
-      return [ "Project", session.project_id ] if session.project.present?
-
-      company_id = session.user.company_memberships.active.default_order.pick(:company_id)
-      if company_id.nil?
-        raise "cannot resolve output scope: user #{session.user_id} has no active membership (session #{session.id})"
-      end
-
-      [ "Company", company_id ]
-    end
+    def resolve_output_scope(session) = Sessions::OutputAssets.scope_for(session)
 
     # What the cleanup's own reads could not collect whole (a runner session's
     # file or output over 1 MiB, where the platform's storage cannot sign an
@@ -510,7 +557,8 @@ module ContainerStrategies
       credential.with_lock do
         current = credential.config_data
         # Read out of the container, so rotations only (BaseAdapter#merge_container_credentials).
-        merged = adapter.merge_container_credentials(current, credential.without_retired_grants(config_data))
+        merged = adapter.merge_container_credentials(current, credential.without_retired_grants(config_data),
+                                                credential_id: credential.id)
         next if merged == current
 
         AgentCredential.from_artifacts(session.user_id, SessionCompany.company_id_for(session), input[:agent_type], merged)

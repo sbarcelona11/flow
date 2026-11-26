@@ -1,11 +1,12 @@
 import { arrayMove } from '@dnd-kit/sortable';
 import { Head, router, usePage } from '@inertiajs/react';
-import { Alert, Button, Group, Loader, Modal, SegmentedControl, Text, TextInput, Tooltip } from '@mantine/core';
+import { Alert, Badge, Button, Group, Loader, Modal, SegmentedControl, Text, TextInput, Tooltip } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconArrowLeft, IconDeviceFloppy, IconInfoCircle, IconPlayerPlay } from '@tabler/icons-react';
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 
 import type {
+  AwsOidcRolePicker,
   ConfigItemPicker,
   MCPServerPicker,
   ModuleBlock,
@@ -29,8 +30,8 @@ import { renameOutputReferences } from 'shared/lib/references';
 import type { ToolGroup } from 'shared/lib/toolPicker';
 import { useUnsavedChanges } from 'shared/lib/unsaved-changes/useUnsavedChanges';
 import type { TrackerOption } from 'shared/resources/triggers/trackerTrigger';
-import type { ChatProviderOption } from 'shared/resources/triggers/types';
-import { companyProjectAutomationsPath } from 'shared/routes';
+import type { ChatProviderOption, TriggerRepository } from 'shared/resources/triggers/types';
+import { companyProjectAutomationsPath, companyProjectsPath, companyProjectWorkflowsPath } from 'shared/routes';
 import { UnsavedChangesNotice } from 'shared/ui/UnsavedChangesNotice';
 
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
@@ -54,6 +55,8 @@ import { ungroup as ungroupSteps } from './builderDraft';
 import classes from './BuilderPage.module.css';
 import { useCanvasAnnouncer } from './canvas/useCanvasAnnouncer';
 import { type IssueFix, isPlainSpecName, sessionLabel, type WorkflowIssue } from './dataFlow';
+import { DraftActions } from './DraftActions';
+import { EditInDraftButton, SaveToLiveModal } from './LiveDraftControls';
 import { availableInputs, buildReferenceCatalog } from './referenceCatalog';
 import { SessionTreeNav } from './SessionTreeNav';
 import type { Selection } from './SessionTreeNav';
@@ -64,6 +67,8 @@ import { useActionTargets } from './useActionTargets';
 import { isCompositeBlock, useBlocks } from './useBlocks';
 import { useCompositeInsertion } from './useCompositeInsertion';
 import { dataFlowKey, useWorkflowIssues } from './useWorkflowIssues';
+import { type DraftOf, type OpenDraft, useLeaveTo } from './workflowDraft';
+import { DraftOfBanner, OpenDraftBanner } from './WorkflowDraftBanners';
 
 const WorkflowCanvas = lazy(() => import('./canvas/WorkflowCanvas'));
 
@@ -91,6 +96,8 @@ interface Props {
   assets?: AssetPickerItem[];
   repositories?: Picker[];
   configItems?: ConfigItemPicker[];
+  /** Roles of the project's AWS integration; empty without one. */
+  awsOidcRoles?: AwsOidcRolePicker[];
   agentModels?: AgentModelsEntry[];
   runners?: RunnerSummary[];
   readOnly: boolean;
@@ -98,9 +105,15 @@ interface Props {
   defaultAgentRuntime?: string | null;
   boardColumns?: { id: number; name: string; boundWorkflowName?: string | null }[];
   trackers?: TrackerOption[];
+  // Not `repositories`: that deferred prop is the step pickers' list.
+  triggerRepositories?: TriggerRepository[];
   chatProviders?: ChatProviderOption[];
   /** Data-flow issues of the saved workflow; absent from a server that predates the check. */
   issues?: WorkflowIssue[];
+  draft?: OpenDraft | null;
+  draftOf?: DraftOf | null;
+  /** Enabled triggers and bound board columns that start this workflow. */
+  activeTriggerCount?: number;
 }
 
 interface AggregateResponse {
@@ -125,6 +138,7 @@ const BuilderPage = () => {
     assets: rawAssets,
     repositories: rawRepositories,
     configItems: rawConfigItems,
+    awsOidcRoles: rawAwsOidcRoles,
     agentModels: rawAgentModels,
     runners: rawRunners,
     readOnly,
@@ -132,8 +146,12 @@ const BuilderPage = () => {
     defaultAgentRuntime,
     boardColumns,
     trackers,
+    triggerRepositories,
     chatProviders,
     issues: initialIssues,
+    draft: openDraft = null,
+    draftOf = null,
+    activeTriggerCount = 0,
   } = usePage<{ props: Props }>().props as unknown as Props;
   const { canExecute } = useProjectPermissions();
 
@@ -146,6 +164,7 @@ const BuilderPage = () => {
   const assets = useMemo(() => rawAssets ?? [], [rawAssets]);
   const configItems = useMemo(() => rawConfigItems ?? [], [rawConfigItems]);
   const repositories = rawRepositories ?? [];
+  const awsOidcRoles = rawAwsOidcRoles ?? [];
   const agentModels = rawAgentModels ?? [];
   const runners = rawRunners ?? [];
   const catalogLoading = [rawAssets, rawMcpServers, rawTools, rawSkills, rawConfigItems].some((p) => p === undefined);
@@ -153,8 +172,8 @@ const BuilderPage = () => {
   const projectId = project?.id ?? null;
   const archived = initialWorkflow.archivedAt != null;
   const backPath = projectId
-    ? `/company/projects/${projectId}/workflows${archived ? '?view=archived' : ''}`
-    : '/company/projects';
+    ? companyProjectWorkflowsPath(projectId, archived ? { view: 'archived' } : undefined)
+    : companyProjectsPath();
 
   const [workflow, setWorkflow] = useState(initialWorkflow);
   const [steps, setSteps] = useState(initialSteps);
@@ -163,13 +182,15 @@ const BuilderPage = () => {
   const [saving, setSaving] = useState(false);
   // The Trackers and Triggers pages link straight to a workflow's triggers.
   const [activeTab, setActiveTab] = useState<string>(() =>
-    new URLSearchParams(window.location.search).get('tab') === 'triggers' ? 'triggers' : 'sessions',
+    !draftOf && new URLSearchParams(window.location.search).get('tab') === 'triggers' ? 'triggers' : 'sessions',
   );
   const [selection, setSelection] = useState<Selection | null>(() =>
     initialSteps.length > 0 ? { mode: 'session', sessionId: initialSteps[0].id } : null,
   );
   const [deleteStepConfirm, setDeleteStepConfirm] = useState<number | null>(null);
   const [runModalOpen, setRunModalOpen] = useState(false);
+  const [savePromptOpen, setSavePromptOpen] = useState(false);
+  const { leaving, leaveTo } = useLeaveTo();
 
   const canvasEnabled = useFeatureFlag('automationsCanvas');
   const [view, setView] = useState<'list' | 'canvas'>(() =>
@@ -479,7 +500,7 @@ const BuilderPage = () => {
       setSaving(false);
     }
   }, [projectId, workflow, sortedSteps, replaceIssues]);
-  useUnsavedChanges({ dirty, saving, onSave: save });
+  useUnsavedChanges({ dirty, saving: saving || leaving, onSave: save });
 
   // A moved step is already saved as a new version on the server; the builder takes that answer as it takes a Save.
   const stepUpgrade = useMemo(
@@ -563,6 +584,8 @@ const BuilderPage = () => {
                 : 'This is a company-level workflow. Copy it to your project to customize.'}
           </Alert>
         )}
+        {project && draftOf && <DraftOfBanner projectId={project.id} draftOf={draftOf} />}
+        {project && openDraft && <OpenDraftBanner projectId={project.id} workflowId={workflow.id} draft={openDraft} />}
 
         {/* ===== HEADER (AC3) ===== */}
         <div className={classes.builderHeader}>
@@ -617,13 +640,16 @@ const BuilderPage = () => {
                 onReverted={() => router.visit(window.location.pathname, { preserveState: false })}
               />
             )}
+            {project && !readOnly && !draftOf && !openDraft && (
+              <EditInDraftButton projectId={project.id} workflowId={workflow.id} dirty={dirty} onLeave={leaveTo} />
+            )}
             {project && !readOnly && (
               <Button
                 size="compact-sm"
                 leftSection={<IconDeviceFloppy size={14} />}
                 disabled={!dirty}
                 loading={saving}
-                onClick={() => void save()}
+                onClick={() => (activeTriggerCount > 0 ? setSavePromptOpen(true) : void save())}
               >
                 Save
               </Button>
@@ -658,9 +684,12 @@ const BuilderPage = () => {
                     transition: 'background 0.12s, border-color 0.12s',
                   }}
                 >
-                  <IconPlayerPlay size={12} /> Run
+                  <IconPlayerPlay size={12} /> {draftOf ? 'Test run' : 'Run'}
                 </button>
               </Tooltip>
+            )}
+            {project && !readOnly && draftOf && (
+              <DraftActions projectId={project.id} draftOf={draftOf} dirty={dirty} onLeave={leaveTo} />
             )}
           </div>
 
@@ -707,6 +736,11 @@ const BuilderPage = () => {
                 >
                   {workflow.scopeIndicator}
                 </span>
+                {draftOf && (
+                  <Badge color="yellow" variant="light" size="sm" style={{ flexShrink: 0 }}>
+                    Draft
+                  </Badge>
+                )}
               </div>
               {/* Row 3: editable description */}
               {readOnly ? (
@@ -731,16 +765,18 @@ const BuilderPage = () => {
 
         {/* ===== TAB BAR (AC4) ===== */}
         <div className={classes.builderTabBar}>
-          {(['sessions', 'triggers', 'base-resources'] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              className={`${classes.builderTab} ${activeTab === tab ? classes.builderTabActive : ''}`}
-              onClick={() => setActiveTab(tab)}
-            >
-              {tab === 'sessions' ? 'Sessions' : tab === 'triggers' ? 'Triggers' : 'Base Resources'}
-            </button>
-          ))}
+          {(['sessions', 'triggers', 'base-resources'] as const)
+            .filter((tab) => !(draftOf && tab === 'triggers'))
+            .map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                className={`${classes.builderTab} ${activeTab === tab ? classes.builderTabActive : ''}`}
+                onClick={() => setActiveTab(tab)}
+              >
+                {tab === 'sessions' ? 'Sessions' : tab === 'triggers' ? 'Triggers' : 'Base Resources'}
+              </button>
+            ))}
         </div>
 
         {/* ===== TAB CONTENT ===== */}
@@ -829,6 +865,7 @@ const BuilderPage = () => {
                     assets={assets}
                     repositories={repositories}
                     configItems={configItems}
+                    awsOidcRoles={awsOidcRoles}
                     agentModels={agentModels}
                     readOnly={readOnly}
                     references={references}
@@ -865,6 +902,7 @@ const BuilderPage = () => {
               workflowId={workflow.id}
               columns={boardColumns ?? []}
               trackers={trackers ?? []}
+              repositories={triggerRepositories ?? []}
               chatProviders={chatProviders ?? []}
               readOnly={readOnly}
             />
@@ -881,6 +919,7 @@ const BuilderPage = () => {
               assets={assets}
               repositories={repositories}
               configItems={configItems}
+              awsOidcRoles={awsOidcRoles}
               runners={runners}
               readOnly={readOnly}
               onWorkflowChange={updateWorkflowField}
@@ -915,13 +954,30 @@ const BuilderPage = () => {
       </Modal>
 
       {project && (
+        <SaveToLiveModal
+          opened={savePromptOpen}
+          onClose={() => setSavePromptOpen(false)}
+          projectId={project.id}
+          workflowId={workflow.id}
+          triggerCount={activeTriggerCount}
+          hasDraft={openDraft !== null}
+          aggregate={() => aggregatePayload(workflow, sortedSteps)}
+          onSaveToLive={() => {
+            setSavePromptOpen(false);
+            void save();
+          }}
+          onLeave={leaveTo}
+        />
+      )}
+
+      {project && (
         <RunWorkflowDrawer
           opened={runModalOpen}
           onClose={() => setRunModalOpen(false)}
           workflows={[
             {
               id: workflow.id,
-              name: workflow.name,
+              name: draftOf ? `${workflow.name} (draft)` : workflow.name,
               runnerId: workflow.runnerId ?? null,
               steps: steps.map((s) => ({
                 id: s.id,

@@ -13,7 +13,7 @@ class Web::Company::MembershipsControllerTest < ActionDispatch::IntegrationTest
                                                 accepted_at: 1.day.ago,
                                                 onboarding_state: "completed",
                                                 onboarding_completed_at: Time.current,
-                                                position: "dev", preferred_agent_language: "en")
+                                                position: "engineering", preferred_agent_language: "en")
     sign_in_as(@user)
   end
 
@@ -61,7 +61,7 @@ class Web::Company::MembershipsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to login_path
     assert @membership_a.reload.revoked?
 
-    get company_projects_path
+    get company_projects_path(company_slug: @membership_a.company.slug)
     assert_redirected_to login_path
   end
 

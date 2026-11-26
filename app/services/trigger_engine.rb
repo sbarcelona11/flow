@@ -230,6 +230,9 @@ class TriggerEngine
         elsif cooling_down?(trigger_binding, dispatch)
           dispatch.update!(status: "skipped", detail: { "reason" => "cooldown" })
           decided = "skipped"
+        elsif PullRequests::TriggerSupport.run_in_progress?(trigger_binding, event)
+          dispatch.update!(status: "skipped", detail: { "reason" => PullRequests::TriggerSupport::SKIP_IN_PROGRESS })
+          decided = "skipped"
         else
           subject = block_given? ? yield : task     # resolve (and maybe create) inside the lock
           result = WorkflowService.enqueue(
@@ -237,14 +240,16 @@ class TriggerEngine
             task: subject, mode: :non_interactive, runner_id: runner_id, team: team,
             input_asset_ids: input_asset_ids_for(event, project),
             shared_context: Chat.run_context(event).merge(
-              Trackers::TriggerSupport.run_context(event), Webhooks::TriggerSupport.run_context(event)
+              Trackers::TriggerSupport.run_context(event), PullRequests::TriggerSupport.run_context(event),
+              Webhooks::TriggerSupport.run_context(event)
             )
           )
           started = result.try(:persisted?)
           dispatch.update!(
             workflow_run_id: result.try(:id),
             status: started ? "started" : "skipped",
-            detail: started ? {} : { "reason" => skip_reason(result) }
+            # A follow-up run keeps what it follows up (PullRequests::FollowUpRun).
+            detail: started ? dispatch.detail.to_h.except("reason") : { "reason" => skip_reason(result) }
           )
           decided = started ? "dispatched" : "skipped"
           WorkflowService.dispatch_or_leave_to_relay(result) if started
@@ -285,10 +290,29 @@ class TriggerEngine
       # A card assigned to a team records the team, and its run goes to the member
       # picked at launch; the event's actor then only owns a run nobody could take.
       team = event.data["team_id"] && event.project&.project_teams&.find_by(id: event.data["team_id"])
-      [ fire_workflow(
+      run = fire_workflow(
         workflow: workflow, project: event.project, task: task,
         actor: actor, event: event, source: source, team: team, **picked
-      ) ].compact
+      )
+      comment_on_refused_column_launch(event, task, workflow, run) if source == "column_workflow_binding"
+      [ run ].compact
+    end
+
+    # A column trigger has no chat thread or tracker issue to report a refusal
+    # to, so without this the card just sits in the column. A replayed event
+    # returns nil from fire_workflow and posts nothing a second time.
+    def comment_on_refused_column_launch(event, task, workflow, run)
+      return if run.nil? || run.persisted?
+
+      column = BoardColumn.find_by(id: event.data["column_id"])&.name || task.board_column&.name
+      reason = run.errors.map { |error| error.message.chomp(".") }.to_sentence.presence || "the workflow did not start"
+      hint = " Turn on auto-run for those steps, or make the trigger manual." if run.errors.include?(:mode)
+      task.task_comments.create!(
+        author_type: :system,
+        body: "The \"#{column}\" column trigger did not start workflow \"#{workflow.name}\": #{reason}.#{hint}"
+      )
+    rescue StandardError => e
+      Rails.logger.warn("[TriggerEngine] refusal comment for event ##{event.id} not posted: #{e.message}")
     end
 
     # cooldown_seconds: at most one run per window per binding. The binding's row
@@ -361,17 +385,24 @@ class TriggerEngine
     end
 
     # Resolve the board task a binding's run should be about, per subject_policy.
+    # A tracker issue or a pull request carries its own link to a task.
     def resolve_subject(binding:, event:, fallback_task:)
-      tracker = Trackers::TriggerSupport.event?(event)
+      support = external_subject_support(event)
       case binding.subject_policy.to_s
       when "existing_task"
-        (tracker && Trackers::TriggerSupport.linked_task(binding, event)) || event.board_task || fallback_task
+        support&.linked_task(binding, event) || event.board_task || fallback_task
       when "create_task" then create_subject_task(binding, event)
       when "find_or_create_task"
-        return create_subject_task(binding, event) unless tracker
+        return create_subject_task(binding, event) unless support
 
-        Trackers::TriggerSupport.find_or_create_task(binding, event) { create_subject_task(binding, event) }
+        support.find_or_create_task(binding, event) { create_subject_task(binding, event) }
       else nil # none → task-less, project-level run
+      end
+    end
+
+    def external_subject_support(event)
+      if Trackers::TriggerSupport.event?(event) then Trackers::TriggerSupport
+      elsif PullRequests::TriggerSupport.event?(event) then PullRequests::TriggerSupport
       end
     end
 
@@ -379,15 +410,15 @@ class TriggerEngine
       column = binding.subject_column
       return nil if column.nil?
 
-      tracker = Trackers::TriggerSupport.event?(event)
-      template = binding.subject_title_template.presence || (Trackers::TriggerSupport::DEFAULT_TITLE if tracker)
+      support = external_subject_support(event)
+      template = binding.subject_title_template.presence || support&.const_get(:DEFAULT_TITLE)
       # Create directly (not via TaskService) so we don't re-enter check_auto_trigger.
       task = column.board.board_tasks.create!(
         board_column: column,
         title: render_title(template, event, binding.event_type),
-        description: tracker ? Trackers::TriggerSupport.task_body(event) : render_subject_body(event, binding.event_type)
+        description: support ? support.task_body(event) : render_subject_body(event, binding.event_type)
       )
-      Trackers::TriggerSupport.link!(task, binding, event) if tracker
+      support&.link!(task, binding, event)
       task
     rescue ActiveRecord::RecordInvalid => e
       Rails.logger.error("[TriggerEngine] create_task failed for binding ##{binding.id}: #{e.message}")

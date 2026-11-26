@@ -372,7 +372,7 @@ class Web::Company::Projects::ModuleDefinitionsControllerTest < ActionDispatch::
     reset!
 
     with_feature(:workflow_action_steps, true) do
-      post approve_company_project_module_definition_path(@project, definition),
+      post approve_company_project_module_definition_path(@project, definition, company_slug: @project.company.slug),
            params: { expected_digest: Authoring::Review.digest_for(definition) },
            headers: { "Authorization" => "Bearer #{SecureRandom.hex(16)}" }, as: :json
     end

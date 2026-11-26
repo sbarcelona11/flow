@@ -122,21 +122,26 @@ module Agents
       { "version" => 1, "hooks" => hooks }
     end
 
+    # Resume, measured 2026-11-20: the chat store is keyed by a hash of /workspace, the
+    # same in every container.
+    def conversation_paths = %w[.cursor/chats]
+    def conversation_id_command = "ls -td .cursor/chats/*/*/ 2>/dev/null | head -1 | xargs -r basename"
+    def resume_arguments(id) = "--resume=#{id}"
+
     # Session command: agent --force (interactive), agent --force -p (non-interactive)
     # --force: auto-approve all tools unless explicitly denied (yolo mode)
     # --disable-auto-update (hidden): every chat otherwise starts a background download of
     # the newest release (~180 MB) two seconds in, replacing the version the image pins.
     # The prompt is appended by AgentSessionStrategy, read from its prompt file.
     #
-    # Cursor has no effort flag: a parameterized model takes it as a bracket override,
-    # `--model 'claude-opus-4-8[effort=high]'`. With no model there is nothing to
-    # attach it to, and a model that already carries overrides keeps its own.
+    # No effort: Cursor takes it as part of the model id (`claude-opus-5-5-high`), which is
+    # what the model list offers. A bracket override is accepted only as a model's complete
+    # variant string (`claude-opus-5-5[context=300k,effort=low,fast=false]`); a partial one
+    # such as `composer-2.5[effort=low]` makes the CLI exit with "Cannot use this model"
+    # (task #324, measured on 2026.11.19-f005e9d).
     def session_command(mode:, model: nil, effort: nil)
       command = "agent --force --disable-auto-update"
-      return command unless model
-
-      model = "#{model}[effort=#{effort}]" if effort.present? && !model.include?("[")
-      "#{command} --model #{Shellwords.shellescape(model)}"
+      model ? "#{command} --model #{Shellwords.shellescape(model)}" : command
     end
 
     # Context file: /workspace/AGENTS.md (auto-read by Cursor at startup, no git required)
@@ -218,6 +223,29 @@ module Agents
       []
     end
 
+    # Plan-usage windows read from Cursor's dashboard `usage-summary` endpoint —
+    # the same source the IDE's own usage view reads. Cursor has no rolling
+    # windows like Claude's five-hour bucket: an account carries one allowance per
+    # billing period, split across the "Cursor Models" / "Other Models" pools and
+    # an optional on-demand pool, so each pool is a window.
+    #
+    # The stored access token (a JWT) is all the endpoint needs: its `sub` claim
+    # is the cookie subject, so nothing extra is configured.
+    def fetch_subscription_usage(credentials)
+      token = credentials["accessToken"].presence
+      return nil if token.blank?
+
+      summary = Cursor::Api.usage_summary(access_token: token)
+      { status: "ok", windows: usage_windows(summary), extra_usage: cursor_extra_usage(summary) }
+    rescue Cursor::Api::UnauthorizedError
+      { status: "unauthorized" }
+    rescue Cursor::Api::HTTPError => e
+      e.status == 429 ? { status: "rate_limited" } : { status: "unavailable" }
+    rescue Cursor::Api::ApiError => e
+      Rails.logger.warn("[CursorCliAdapter] subscription usage fetch failed: #{e.class}: #{e.message}")
+      { status: "unavailable" }
+    end
+
     # Exchange the stored refresh token for a fresh session token.
     #
     # The response carries `access_token` and `id_token` and NO new refresh token, and
@@ -250,19 +278,17 @@ module Agents
       { status: :refreshed, detail: nil }
     end
 
-    # Env vars for MITM proxy and http2-logger configuration.
-    # MITM_TRACKED_DOMAINS limits mitm_logger.py to cursor.sh traffic only.
-    # http2-logger.js uses MITM_LOG_PATH to write AgentService/Run timestamps.
+    # cursor.com as well as cursor.sh: Cursor has been moving off the .sh domain (the
+    # installer already lives on cursor.com), and our own server-side refresh has been
+    # answered with a 404 HTML page since 2026-09-05 — which host the CLI actually talks
+    # to is exactly what the log has to show. #collect_usage reads only the timing and
+    # request ids of AgentService/Run, so no body is kept.
+    def mitm_tracked_domains
+      %w[cursor.sh cursor.com]
+    end
+
     def default_env_vars(session, callbacks:)
-      {
-        **otlp_hook_env(session, callbacks[:otel]),
-        "MITM_LOG_PATH" => "/var/log/mitm/http.log",
-        # cursor.com as well as cursor.sh: the filter is a suffix match, Cursor has been
-        # moving off the .sh domain (the installer already lives on cursor.com), and our
-        # own server-side refresh has been answered with a 404 HTML page since 2026-09-05
-        # — which host the CLI actually talks to is exactly what the log has to show.
-        "MITM_TRACKED_DOMAINS" => "cursor.sh,cursor.com"
-      }
+      otlp_hook_env(session, callbacks[:otel])
     end
 
     # Log files to collect from container after session ends
@@ -316,6 +342,125 @@ module Agents
     end
 
     private
+
+    # The pools in a usage-summary body. `plan` is the account's own allowance; a
+    # team-limited account reports the member's included allowance as `overall`,
+    # so a disabled `plan` falls back to it. The Cursor Models / Other Models
+    # split windows appear only when the vendor reports their percentages — a
+    # team-seat `overall` pool has only used/limit, and painting that ratio onto
+    # the two split windows would show three identical rows.
+    def usage_windows(summary)
+      individual = summary["individualUsage"].is_a?(Hash) ? summary["individualUsage"] : {}
+      end_ms = cursor_epoch_ms(summary["billingCycleEnd"])
+      resets_at = cursor_epoch_ms_to_iso(end_ms)
+      duration = cursor_window_minutes(cursor_epoch_ms(summary["billingCycleStart"]), end_ms)
+
+      plan = cursor_prefer_enabled_pool(individual["plan"], individual["overall"])
+
+      [
+        cursor_pool_window("cursor_plan", cursor_total_utilization(plan), resets_at, duration),
+        cursor_pool_window("cursor_models", cursor_percent(plan, "autoPercentUsed"), resets_at, duration),
+        cursor_pool_window("cursor_other_models", cursor_percent(plan, "apiPercentUsed"), resets_at, duration)
+      ].compact
+    end
+
+    def cursor_pool_window(key, utilization, resets_at, duration)
+      return nil if utilization.nil?
+
+      { key: key, utilization: utilization, resets_at: resets_at, window_duration_mins: duration }
+    end
+
+    # The plan's overall utilization: its reported percentage, else its raw
+    # used/limit ratio (a team-seat account reports only used/limit/remaining).
+    def cursor_total_utilization(pool)
+      return nil unless pool.is_a?(Hash)
+
+      (cursor_number(pool["totalPercentUsed"]) || cursor_ratio(pool))&.clamp(0.0, 100.0)
+    end
+
+    # A pool's own percentage field, with no used/limit fallback: the Cursor
+    # Models and Other Models split windows exist only when the vendor reports
+    # them.
+    def cursor_percent(pool, percent_key)
+      return nil unless pool.is_a?(Hash)
+
+      cursor_number(pool[percent_key])&.clamp(0.0, 100.0)
+    end
+
+    # On-demand is spend on top of the plan, so it maps to extra_usage (as Codex's
+    # spend_control and Claude's extra_usage do), not to a window: a nearly-spent
+    # on-demand cap must not read as an exhausted plan to QuotaHold or the picker.
+    def cursor_extra_usage(summary)
+      individual = summary["individualUsage"].is_a?(Hash) ? summary["individualUsage"] : {}
+      on_demand = individual["onDemand"]
+      return nil unless on_demand.is_a?(Hash) && on_demand["enabled"] == true
+
+      {
+        enabled: true,
+        utilization: cursor_on_demand_utilization(on_demand),
+        monthly_limit: cursor_number(on_demand["limit"]),
+        used_credits: cursor_number(on_demand["used"])
+      }
+    end
+
+    # On-demand bills against its own cap; its raw allowance avoids the rounding
+    # its reported percentage can carry.
+    def cursor_on_demand_utilization(on_demand)
+      (cursor_ratio(on_demand) || cursor_number(on_demand["totalPercentUsed"]))&.clamp(0.0, 100.0)
+    end
+
+    def cursor_ratio(pool)
+      used = cursor_number(pool["used"])
+      limit = cursor_number(pool["limit"])
+      used && limit && limit.positive? ? (used / limit * 100.0) : nil
+    end
+
+    def cursor_number(value)
+      return nil if value.nil?
+
+      number = Float(value)
+      number.finite? ? number : nil
+    rescue ArgumentError, TypeError
+      nil
+    end
+
+    def cursor_prefer_enabled_pool(primary, fallback)
+      return fallback if primary.is_a?(Hash) && primary["enabled"] == false && fallback.is_a?(Hash) && fallback["enabled"] == true
+
+      primary.is_a?(Hash) ? primary : fallback
+    end
+
+    # Cursor's billing-cycle bounds arrive as ISO 8601 strings from the dashboard
+    # (`"2026-11-01T00:00:00.000Z"`); older endpoints reported epoch seconds or
+    # milliseconds. Answer epoch milliseconds for either shape.
+    def cursor_epoch_ms(value)
+      return nil if value.blank?
+
+      if value.is_a?(Numeric)
+        value > 1e12 ? value.to_f : value.to_f * 1000
+      elsif (text = value.to_s).match?(/\A\d+\z/)
+        numeric = text.to_f
+        numeric > 1e12 ? numeric : numeric * 1000
+      else
+        (Time.iso8601(value.to_s).to_f * 1000).round
+      end
+    rescue ArgumentError, TypeError
+      nil
+    end
+
+    def cursor_epoch_ms_to_iso(value)
+      return nil if value.nil?
+
+      Time.at(value / 1000.0).utc.iso8601
+    rescue StandardError
+      nil
+    end
+
+    def cursor_window_minutes(start_ms, end_ms)
+      return nil if start_ms.nil? || end_ms.nil? || end_ms <= start_ms
+
+      ((end_ms - start_ms) / 60_000.0).round
+    end
 
     def request_models(access_token)
       uri = URI(CURSOR_MODELS_URL)

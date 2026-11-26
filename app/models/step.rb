@@ -38,6 +38,8 @@ class Step < ApplicationRecord
 
   belongs_to :workflow
   belongs_to :agent, optional: true
+  # On a draft's step: the step of the original workflow it was copied from.
+  belongs_to :origin_step, class_name: "Step", optional: true
 
   has_many :step_runs, dependent: :destroy
   has_many :sub_steps, -> { order(:position) }, dependent: :destroy
@@ -187,7 +189,7 @@ class Step < ApplicationRecord
 
   STEP_RESOURCES = {
     tool_ids: :tools, skill_ids: :skills, mcp_server_ids: :mcp_servers,
-    asset_ids: :assets, repository_ids: :repositories
+    asset_ids: :assets, repository_ids: :repositories, aws_oidc_role_ids: :aws_oidc_roles
   }.freeze
 
   def resource_ids_belong_to_project

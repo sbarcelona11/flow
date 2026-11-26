@@ -40,6 +40,11 @@ module Api
         # unpersisted session raises on its Global ID, so the client would get a 500
         # where it should get the errors it can act on.
         unless session.persisted?
+          # A runner of another project or company: refused as forbidden (DESIGN.md §12.4 step 13).
+          if session.errors.of_kind?(:base, :not_available)
+            return render json: { error: session.errors.full_messages.to_sentence }, status: :forbidden
+          end
+
           return render json: { errors: session.errors.full_messages }, status: :unprocessable_entity
         end
 
@@ -75,16 +80,42 @@ module Api
       # @summary Finish an active terminal session
       def finish
         session = current_user.terminal_sessions.find(params[:id])
-        SessionService.finish(session: session)
+        Sessions::Lifecycle.finish(session)
         render json: TerminalSessionResource.new(session, params: { viewer: current_user }).to_h
       rescue TerminalSession::InvalidStateError => e
         render json: { error: e.message }, status: :bad_request
       end
 
+      # @summary Suspend an interactive session, keeping its files and conversation for Restore
+      def suspend
+        session = current_user.terminal_sessions.find(params[:id])
+        Sessions::Lifecycle.suspend(session)
+        render json: TerminalSessionResource.new(session.reload, params: { viewer: current_user }).to_h
+      rescue TerminalSession::InvalidStateError => e
+        render json: { error: e.message }, status: :bad_request
+      end
+
+      # @summary Start a session that continues a suspended one
+      def restore
+        session = current_user.terminal_sessions.find(params[:id])
+        restored = SessionService.restore(session: session, user: current_user)
+        unless restored.persisted?
+          return render json: { errors: restored.errors.full_messages }, status: :unprocessable_entity
+        end
+
+        render json: TerminalSessionResource.new(restored, params: { viewer: current_user }).to_h, status: :created
+      rescue TerminalSession::InvalidStateError => e
+        render json: { error: e.message }, status: :bad_request
+      rescue Oauth::PreflightError, CloudAuth::PreflightError => e
+        render json: { error: e.message, reauth_required: e.connections }, status: :unprocessable_entity
+      rescue SessionService::UnsafeMcpUrlError, AgentCredential::PreflightError, SessionAdmissionService::Stopped => e
+        render json: { error: e.message }, status: :unprocessable_entity
+      end
+
       # @summary Throw away an authentication session so a fresh one can start
       def reset
         session = current_user.terminal_sessions.auth_sessions.find(params[:id])
-        SessionService.reset_auth(session: session)
+        Sessions::Lifecycle.reset_auth(session)
         render json: TerminalSessionResource.new(session.reload, params: { viewer: current_user }).to_h
       end
 
@@ -96,7 +127,7 @@ module Api
       # @summary Stream a finished session's captured terminal log (raw ANSI bytes)
       def terminal_log
         session = find_readable_session(params[:id])
-        return head :not_found unless session.concluded?
+        return head :not_found unless session.concluded? || session.suspended? || session.restored?
 
         log = session.session_logs.find_by(name: "terminal_output.log")
         return head :not_found unless log&.file

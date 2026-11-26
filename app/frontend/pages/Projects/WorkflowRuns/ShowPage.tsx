@@ -1,4 +1,4 @@
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { Alert, Anchor, Button, Group, Loader, Modal, Stack, Text, Textarea, TextInput } from '@mantine/core';
 import {
   IconAlertTriangle,
@@ -24,14 +24,18 @@ import { useElapsedTimer } from 'shared/lib/hooks/useElapsedTimer';
 import { useInertiaCableStream } from 'shared/lib/hooks/useInertiaCableStream';
 import { runOwnerLabel } from 'shared/lib/runOwner';
 import { costColor, formatCost, formatDuration, formatFileSize, formatTokens } from 'shared/lib/sessionFormat';
+import { restoreDaysLeft, restoreSession } from 'shared/lib/sessionRestore';
 import { RunsOnBadge } from 'shared/resources/runners/runnerChoice';
 import { useRunsOnMeta } from 'shared/resources/runners/useRunsOnMeta';
 import {
+  companyProjectPath,
+  companyProjectTaskPath,
   editOutputCompanyProjectWorkflowRunPath,
   reviseStepCompanyProjectWorkflowRunPath,
   exportAllApiV1ProjectWorkflowRunWorkflowRunAssetsPath,
   exportApiV1ProjectWorkflowRunWorkflowRunAssetPath,
   finishApiV1TerminalSessionPath,
+  suspendApiV1TerminalSessionPath,
   shareApiV1ProjectWorkflowRunWorkflowRunAssetPath,
 } from 'shared/routes';
 import { ResendConfirmModal } from 'shared/ui/ResendConfirmModal';
@@ -90,15 +94,20 @@ function toBudget(stepRun: StepRun): SessionCardData['budget'] {
   };
 }
 
+/** A draft numbers its versions on its own, so its v2 is not the live workflow's v2. */
+function versionLabel(number: number, draftTest: boolean) {
+  return draftTest ? `draft v${number}` : `v${number}`;
+}
+
 /** Sessions inside a run are numbered; their checklist items are the steps. */
-function toCardData(stepRun: StepRun, index: number): SessionCardData {
+function toCardData(stepRun: StepRun, index: number, draftTest: boolean): SessionCardData {
   const revisionSuffix = stepRun.revisionOfStepRunId === null ? '' : ' · Revision';
   return {
     id: stepRun.id,
     ordinal:
       stepRun.workflowVersionNumber === null
         ? `Session ${index + 1}${revisionSuffix}`
-        : `Session ${index + 1} · v${stepRun.workflowVersionNumber}${revisionSuffix}`,
+        : `Session ${index + 1} · ${versionLabel(stepRun.workflowVersionNumber, draftTest)}${revisionSuffix}`,
     title: stepTitle(stepRun, index),
     state: stepRun.terminalSessionState === 'queued' ? 'queued' : stepRun.state,
     terminalSessionId: stepRun.terminalSessionId,
@@ -215,7 +224,7 @@ const WorkflowRunShowPage = () => {
 
   useInertiaCableStream(cableStream, { only: ['run', 'assets'], enabled: !isTerminal });
 
-  const basePath = `/company/projects/${project.id}`;
+  const basePath = companyProjectPath(project.id);
   const workflowName = run.workflowName ?? 'Workflow run';
   const runPath = `${basePath}/workflow_runs/${run.id}`;
 
@@ -238,6 +247,8 @@ const WorkflowRunShowPage = () => {
   const skipLabel = SKIP_LABELS[skipKind];
 
   const failedSteps = useMemo(() => sortedSteps.filter((s) => s.state === 'failed'), [sortedSteps]);
+  // The run waits on a suspended step until someone restores its session, or skips it.
+  const suspendedSteps = useMemo(() => sortedSteps.filter((s) => s.state === 'suspended'), [sortedSteps]);
   const failedStep = failedSteps[0] ?? null;
   const skippedCount = sortedSteps.filter((s) => s.state === 'skipped').length;
 
@@ -274,6 +285,28 @@ const WorkflowRunShowPage = () => {
       setActionLoading(false);
     }
   }, []);
+
+  const handleSuspendSession = useCallback(async (sessionId: number) => {
+    setActionLoading(true);
+    try {
+      const suspended = await apiMutate(
+        suspendApiV1TerminalSessionPath(sessionId),
+        { method: 'POST' },
+        'The session could not be suspended',
+      );
+      if (suspended) router.reload({ only: ['run'] });
+    } finally {
+      setActionLoading(false);
+    }
+  }, []);
+
+  const handleRestoreStep = useCallback(
+    async (sessionId: number) => {
+      setActionLoading(true);
+      if (!(await restoreSession(sessionId, () => runPath))) setActionLoading(false);
+    },
+    [runPath],
+  );
 
   const handlePromote = useCallback(async () => {
     if (!promoteOpen) return;
@@ -332,7 +365,12 @@ const WorkflowRunShowPage = () => {
         ]
       : []),
     ...(run.workflowVersionNumbers.length > 0
-      ? [{ label: 'Workflow version', value: run.workflowVersionNumbers.map((n) => `v${n}`).join(' → ') }]
+      ? [
+          {
+            label: run.draftTest ? 'Draft version' : 'Workflow version',
+            value: run.workflowVersionNumbers.map((n) => versionLabel(n, run.draftTest)).join(' → '),
+          },
+        ]
       : []),
     run.state === 'failed' && failedStep
       ? {
@@ -370,10 +408,14 @@ const WorkflowRunShowPage = () => {
       <SessionCard
         key={entry.step.id}
         runsOn={<RunsOnBadge runner={run.runner} runnerId={run.runnerId} projectId={project.id} />}
-        data={toCardData(entry.step, entry.index)}
+        data={toCardData(entry.step, entry.index, run.draftTest)}
         live={isActive && liveStepIds.has(entry.step.id)}
         defaultOpen={isActive ? liveStepIds.has(entry.step.id) : isTerminal || entry.step.state === 'failed'}
         sessionHref={entry.step.terminalSessionId ? `${basePath}/sessions/${entry.step.terminalSessionId}` : null}
+        earlierSessions={entry.step.sessionIds
+          .filter((id) => id !== entry.step.terminalSessionId)
+          .reverse()
+          .map((id) => ({ id, href: `${basePath}/sessions/${id}` }))}
       />
     ),
   );
@@ -493,7 +535,12 @@ const WorkflowRunShowPage = () => {
           agentType={run.agentType}
           userName={runOwnerLabel(run.teamName, run.userName)}
           mode={run.mode}
-          extraMeta={[...chatOriginMeta(run.chatOrigin), ...runsOnMeta]}
+          extraMeta={[
+            ...taskMeta(run.task, project.id),
+            ...draftTestMeta(run.draftTest),
+            ...chatOriginMeta(run.chatOrigin),
+            ...runsOnMeta,
+          ]}
           stats={stats}
           formatTokenValue={formatTokens}
           actions={
@@ -531,13 +578,13 @@ const WorkflowRunShowPage = () => {
           <Alert
             icon={<IconAlertTriangle size={16} />}
             color="yellow"
-            title="The workflow was saved while this run was in progress"
+            title={`The ${run.draftTest ? 'draft' : 'workflow'} was saved while this run was in progress`}
             radius={0}
           >
             <Text size="sm">
               Its sessions launched with different versions (
-              {run.workflowVersionNumbers.map((n) => `v${n}`).join(' → ')}): each session ran the version saved when it
-              started. Each session card names its version.
+              {run.workflowVersionNumbers.map((n) => versionLabel(n, run.draftTest)).join(' → ')}): each session ran the
+              version saved when it started. Each session card names its version.
             </Text>
           </Alert>
         )}
@@ -716,6 +763,15 @@ const WorkflowRunShowPage = () => {
                           </Button>
                         </>
                       )}
+                      {step.suspendable && step.state !== 'waiting_input' && (
+                        <Button
+                          variant="default"
+                          loading={actionLoading}
+                          onClick={() => handleSuspendSession(step.terminalSessionId!)}
+                        >
+                          Suspend
+                        </Button>
+                      )}
                       {canControl && canFinishSession(step) && step.state !== 'waiting_input' && (
                         <Button loading={actionLoading} onClick={() => handleFinishSession(step.terminalSessionId!)}>
                           Finish session
@@ -723,6 +779,31 @@ const WorkflowRunShowPage = () => {
                       )}
                     </div>
                   ))}
+
+              {isActive &&
+                suspendedSteps.map((step) => {
+                  const days = restoreDaysLeft(step.restoreExpiresAt);
+                  return (
+                    <div className={classes.actionBar} key={step.id}>
+                      <span className={classes.actionBarText}>
+                        &quot;{step.stepName ?? 'This session'}&quot; is suspended
+                        {days === null ? '' : ` · ${days} ${days === 1 ? 'day' : 'days'} left to restore`}. The run
+                        continues once it is restored and finished.
+                      </span>
+                      {step.restorable && (
+                        <Button loading={actionLoading} onClick={() => handleRestoreStep(step.terminalSessionId!)}>
+                          Restore
+                        </Button>
+                      )}
+                      {canControl && (
+                        <Button variant="subtle" color="gray" onClick={() => setSkipStepId(step.id)}>
+                          Skip
+                        </Button>
+                      )}
+                      {!step.restorable && !canControl && <span className={classes.actionBarText}>{notYoursNote}</span>}
+                    </div>
+                  );
+                })}
 
               {!isActive &&
                 failedSteps.map((step) => (
@@ -826,6 +907,24 @@ const WorkflowRunShowPage = () => {
 setPageLayout(WorkflowRunShowPage, persistentProjectLayoutNoPadding);
 
 export default WorkflowRunShowPage;
+
+function taskMeta(task: WorkflowRun['task'], projectId: number) {
+  if (!task) return [];
+  return [
+    {
+      label: 'Task',
+      value: (
+        <Anchor component={Link} href={companyProjectTaskPath(projectId, task.number)} size="xs">
+          #{task.number} {task.title}
+        </Anchor>
+      ),
+    },
+  ];
+}
+
+function draftTestMeta(draftTest: boolean) {
+  return draftTest ? [{ label: 'Runs', value: 'the draft — a test run' }] : [];
+}
 
 // Where a chat-started run's request came from: the messenger, the conversation,
 // who asked, and a link back to their message when the messenger has one.

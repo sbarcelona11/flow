@@ -22,6 +22,8 @@ import {
 import { modals } from '@mantine/modals';
 import { notifications } from '@mantine/notifications';
 import {
+  IconAdjustments,
+  IconBrandAws,
   IconBuildingCommunity,
   IconCheck,
   IconChevronDown,
@@ -34,6 +36,8 @@ import {
   IconLayoutKanban,
   IconLink,
   IconPencil,
+  IconPlugConnected,
+  IconPlugConnectedX,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -59,6 +63,8 @@ import { ResourceCount, ResourceTableShell, ResourceTh } from 'shared/ui/Resourc
 import { StatusBadge } from 'shared/ui/StatusBadge';
 
 import { AtlassianConnectModal, type AtlassianConnectionState } from './AtlassianConnectModal';
+import { awsOidcSummary, confirmAwsOidcDisconnect, connectAwsOidc, type AwsOidcProps } from './awsOidcActions';
+import { AwsOidcDialog } from './AwsOidcDialog';
 import { AzureDevopsConnectModal, type AzureDevopsProps, type AzureSignIn } from './AzureDevopsConnectModal';
 import { BitbucketConnectModal, type BitbucketProps } from './BitbucketConnectModal';
 import { ChatConnectModal, type ChatProvider, type ChatScope } from './ChatConnectModal';
@@ -66,14 +72,23 @@ import { GithubConnectModal, type GithubProps } from './GithubConnectModal';
 import { GithubProjectsModal } from './GithubProjectsModal';
 import { GitlabGroupModal } from './GitlabGroupModal';
 import { GitlabTrackersModal } from './GitlabTrackersModal';
+import {
+  confirmInsightsDisconnect,
+  type InsightsProps,
+  insightsProjectSummary,
+  rotateInsightsSecret,
+} from './insightsActions';
+import { InsightsConnectModal, InsightsProjectModal } from './InsightsModals';
 import { JiraConnectModal, JiraProjectsModal, type JiraProps, JiraWebhookModal } from './JiraConnectModal';
 import { LinearConnectModal, type LinearProps, LinearTeamsModal } from './LinearConnectModal';
 import { TeamsApprovalModal } from './TeamsApprovalModal';
 import { YoutrackConnectModal, type YoutrackProps } from './YoutrackConnectModal';
 
+export type { AwsOidcProps } from './awsOidcActions';
 export type { AzureDevopsProps } from './AzureDevopsConnectModal';
 export type { BitbucketProps } from './BitbucketConnectModal';
 export type { GithubProps } from './GithubConnectModal';
+export type { InsightsProps } from './insightsActions';
 export type { JiraProps } from './JiraConnectModal';
 export type { LinearProps } from './LinearConnectModal';
 export type { YoutrackProps } from './YoutrackConnectModal';
@@ -114,6 +129,10 @@ interface IntegrationsContentProps {
   slack?: SlackProps;
   // Absent on the company page.
   teams?: TeamsProps;
+  // Absent on the company page. `enabled: false` is a deployment Insights has not registered.
+  insights?: InsightsProps;
+  // Absent on the company page.
+  awsOidc?: AwsOidcProps;
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -127,6 +146,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   jira: 'Jira',
   linear: 'Linear',
   youtrack: 'YouTrack',
+  insights: 'Aixle Insights',
+  aws_oidc: 'AWS',
 };
 
 const CHAT_PROVIDERS = ['slack', 'teams'];
@@ -180,6 +201,8 @@ export const IntegrationsContent = ({
   youtrack,
   slack,
   teams,
+  insights,
+  awsOidc,
 }: IntegrationsContentProps) => {
   const { canExecute, canManageCompany } = useProjectPermissions();
   const isProjectContext = basePath.includes('projects');
@@ -249,6 +272,18 @@ export const IntegrationsContent = ({
 
   const [youtrackOpen, setYoutrackOpen] = useState(false);
   const youtrackAvailable = isProjectContext && !!youtrack?.enabled;
+
+  // One Insights connection per company: offered until there is one, managed from its row after.
+  const [insightsConnectOpen, setInsightsConnectOpen] = useState(false);
+  const [insightsProjectOpen, setInsightsProjectOpen] = useState(false);
+  const insightsAvailable = isProjectContext && !!insights?.enabled && !!insights.canConnect && !insights.connection;
+
+  // One AWS OIDC connection per project: offered until there is one, managed from its row after.
+  const [awsOidcOpen, setAwsOidcOpen] = useState(false);
+  const awsOidcAvailable = isProjectContext && projectId !== undefined && !!awsOidc?.canManage && !awsOidc.connection;
+  const handleConnectAwsOidc = useCallback(() => {
+    if (projectId !== undefined) connectAwsOidc(projectId, () => setAwsOidcOpen(true));
+  }, [projectId]);
 
   // The Atlassian and Linear apps' callbacks land here with the connection still to finish.
   useEffect(() => {
@@ -655,6 +690,19 @@ export const IntegrationsContent = ({
                     Microsoft Teams
                   </Menu.Item>
                 )}
+                {insightsAvailable && (
+                  <Menu.Item
+                    leftSection={<IntegrationLogo provider="insights" />}
+                    onClick={() => setInsightsConnectOpen(true)}
+                  >
+                    Aixle Insights
+                  </Menu.Item>
+                )}
+                {awsOidcAvailable && (
+                  <Menu.Item leftSection={<IconBrandAws size={16} />} onClick={handleConnectAwsOidc}>
+                    AWS
+                  </Menu.Item>
+                )}
               </Menu.Dropdown>
             </Menu>
           )
@@ -786,6 +834,20 @@ export const IntegrationsContent = ({
                         Microsoft Teams
                       </Button>
                     )}
+                    {insightsAvailable && (
+                      <Button
+                        variant="outline"
+                        leftSection={<IntegrationLogo provider="insights" />}
+                        onClick={() => setInsightsConnectOpen(true)}
+                      >
+                        Aixle Insights
+                      </Button>
+                    )}
+                    {awsOidcAvailable && (
+                      <Button variant="outline" leftSection={<IconBrandAws size={16} />} onClick={handleConnectAwsOidc}>
+                        AWS
+                      </Button>
+                    )}
                   </Group>
                 )
               }
@@ -831,7 +893,9 @@ export const IntegrationsContent = ({
                           <IntegrationLogo
                             provider={integration.provider}
                             size={18}
-                            fallback={<IconLink size={18} />}
+                            fallback={
+                              integration.provider === 'aws_oidc' ? <IconBrandAws size={18} /> : <IconLink size={18} />
+                            }
                           />
                         </Box>
                         <Box style={{ minWidth: 0 }}>
@@ -867,6 +931,16 @@ export const IntegrationsContent = ({
                                     integration.teamsApprovedBy ?? 'an administrator'
                                   } · files ${integration.teamsFileAccess ? 'on' : 'off'}`
                                 : 'Waiting for a Microsoft 365 administrator to approve'}
+                            </Text>
+                          )}
+                          {integration.provider === 'insights' && insights && (
+                            <Text fz={11} c="dimmed" truncate maw={260}>
+                              {insightsProjectSummary(insights)}
+                            </Text>
+                          )}
+                          {integration.provider === 'aws_oidc' && awsOidc?.connection && (
+                            <Text fz={11} c="dimmed" truncate maw={260}>
+                              {awsOidcSummary(awsOidc.connection)}
                             </Text>
                           )}
                           {/* Which Azure project this connection is pinned to, and
@@ -1066,6 +1140,95 @@ export const IntegrationsContent = ({
                               Channels
                             </Button>
                           )}
+                        {integration.provider === 'insights' && insights && projectId != null && (
+                          <>
+                            <Button
+                              aria-label="Aixle Insights for this project"
+                              size="compact-xs"
+                              variant="light"
+                              leftSection={<IconAdjustments size={12} />}
+                              onClick={() => setInsightsProjectOpen(true)}
+                            >
+                              This project
+                            </Button>
+                            {insights.canConnect && integration.status === 'error' && (
+                              <Tooltip label="Enter a new pairing code">
+                                <ActionIcon
+                                  aria-label="Enter a new Insights pairing code"
+                                  variant="subtle"
+                                  size="sm"
+                                  onClick={() => setInsightsConnectOpen(true)}
+                                >
+                                  <IconPlugConnected size={16} />
+                                </ActionIcon>
+                              </Tooltip>
+                            )}
+                            {insights.canConnect && integration.status !== 'error' && (
+                              <Tooltip label="Rotate secret">
+                                <ActionIcon
+                                  aria-label="Rotate the Insights secret"
+                                  variant="subtle"
+                                  size="sm"
+                                  onClick={() => rotateInsightsSecret(projectId)}
+                                >
+                                  <IconKey size={16} />
+                                </ActionIcon>
+                              </Tooltip>
+                            )}
+                            {insights.canConnect && (
+                              <Tooltip label="Disconnect">
+                                <ActionIcon
+                                  aria-label="Disconnect Aixle Insights"
+                                  variant="subtle"
+                                  size="sm"
+                                  color="red"
+                                  onClick={() =>
+                                    confirmInsightsDisconnect(projectId, insights.connection?.organizationName)
+                                  }
+                                >
+                                  <IconTrash size={16} />
+                                </ActionIcon>
+                              </Tooltip>
+                            )}
+                          </>
+                        )}
+                        {integration.provider === 'aws_oidc' && awsOidc?.connection && projectId != null && (
+                          <>
+                            <Button
+                              aria-label="Manage AWS"
+                              size="compact-xs"
+                              variant="light"
+                              leftSection={<IconSettings size={12} />}
+                              onClick={() => setAwsOidcOpen(true)}
+                            >
+                              Manage
+                            </Button>
+                            {awsOidc.canManage && awsOidc.connection.status === 'active' && (
+                              <Tooltip label="Disconnect">
+                                <ActionIcon
+                                  aria-label="Disconnect AWS"
+                                  variant="subtle"
+                                  size="sm"
+                                  onClick={() => confirmAwsOidcDisconnect(projectId)}
+                                >
+                                  <IconPlugConnectedX size={16} />
+                                </ActionIcon>
+                              </Tooltip>
+                            )}
+                            {awsOidc.canManage && awsOidc.connection.status !== 'active' && (
+                              <Tooltip label="Reconnect">
+                                <ActionIcon
+                                  aria-label="Reconnect AWS"
+                                  variant="subtle"
+                                  size="sm"
+                                  onClick={() => connectAwsOidc(projectId)}
+                                >
+                                  <IconPlugConnected size={16} />
+                                </ActionIcon>
+                              </Tooltip>
+                            )}
+                          </>
+                        )}
                         {integration.provider === 'github' && canExecute && !readOnly && (
                           <Tooltip label="Test connection">
                             <ActionIcon
@@ -1376,7 +1539,7 @@ export const IntegrationsContent = ({
                             </ActionIcon>
                           </Tooltip>
                         )}
-                        {canExecute && (!readOnly || canManageCompany) && (
+                        {integration.provider !== 'insights' && canExecute && (!readOnly || canManageCompany) && (
                           <Tooltip label="Remove">
                             <ActionIcon
                               aria-label="Remove"
@@ -1501,6 +1664,31 @@ export const IntegrationsContent = ({
           opened={channelsOpen}
           onClose={() => setChannelsOpen(false)}
           canEdit={canExecute}
+        />
+      )}
+
+      {insights?.enabled && projectId !== undefined && (
+        <>
+          <InsightsConnectModal
+            opened={insightsConnectOpen}
+            onClose={() => setInsightsConnectOpen(false)}
+            projectId={projectId}
+          />
+          <InsightsProjectModal
+            opened={insightsProjectOpen}
+            onClose={() => setInsightsProjectOpen(false)}
+            projectId={projectId}
+            insights={insights}
+          />
+        </>
+      )}
+
+      {awsOidc && projectId !== undefined && (
+        <AwsOidcDialog
+          opened={awsOidcOpen}
+          onClose={() => setAwsOidcOpen(false)}
+          projectId={projectId}
+          awsOidc={awsOidc}
         />
       )}
 

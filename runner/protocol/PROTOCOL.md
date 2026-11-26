@@ -3,7 +3,9 @@
 The wire contract between `aixle-runner` and the platform's runner gateway. This document
 describes protocol `1` as the gateway implements it today, and nothing it does not implement
 yet. Later endpoints and ops each add their own section here, with their fixtures, in the task
-that builds them (§8).
+that builds them (§9). §8 is the exception to "the gateway": it is the relay tunnel, served by the
+platform's `runner-relay` service, not by the gateway. Its frame protocol is as the Go package
+`runner/protocol/tunnel` implements it for both of its ends.
 
 - **This document is the source of truth for the wire.** The design and its rationale are in
   `docs/design/agent-runtimes/DESIGN.md` §6 and §9. Where the two say the same thing, this
@@ -31,6 +33,12 @@ that builds them (§8).
   `2026-10-31T14:00:00Z`.
 - **No cookie session and no CSRF token.** The gateway sets no cookie.
 - A path the gateway does not serve answers `404`.
+- **A connection that stops answering is dropped, not reused.** A network that drops packets
+  leaves the runner's open connection without a close. The runner pings an HTTP/2 connection
+  that has been silent for 15 s and closes it when the ping is not answered within 10 s, and
+  closes its idle connections after a request got no answer, so the retry dials a new one. After
+  the network is back, the next poll, heartbeat or token request reaches the gateway within about
+  a minute.
 
 Every request carries these three headers, except a request to the release endpoints (§5.6,
 §5.7), which takes none of them:
@@ -108,7 +116,11 @@ the platform endpoint's own, not a refusal):
 | `runner_revoked` | 401 | all | The token is valid, but its runner is revoked or deleted. |
 | `credential_reuse_detected` | 401 | `token` | A spent refresh token was presented again, and it was not a retry after a lost response. Its whole family is now revoked (§4). |
 | `runners_disabled` | 403 | all | External runners are turned off for the runner's company. The credentials stay valid. |
-| `not_found` | 404 | `ops/:id/result`, releases | The op does not exist, or belongs to another machine; or the platform pins no such release (§5.6, §5.7). |
+| `not_found` | 404 | `ops/:id/result`, releases, `tunnel-ticket` | The op does not exist, or belongs to another machine; or the platform pins no such release (§5.6, §5.7); or the platform does not offer the interactive tunnel (§5.11). |
+| `no_session` | 409 | `tunnel-ticket` | The machine holds no session, so it opens no tunnel (§5.11). |
+| `invalid_ticket` | 401 | the tunnel upgrade (§8.11) | The ticket is missing, malformed, forged or expired. The relay serves it, not the gateway. |
+| `ticket_replayed` | 403 | the tunnel upgrade (§8.11) | The ticket was used already. |
+| `unavailable` | 503 | the tunnel upgrade (§8.11) | The relay cannot take connections now: it is restarting, or its Redis is down. |
 | `route_not_allowed` | 404 | `proxy` | The route, its method or the path below it is not on the proxy's allow-list (§5.8). |
 | `session_not_on_environment` | 403 | `proxy` | The request carries no key of the session that holds this machine now: the key is missing or wrong, it is another session's, or the machine holds no session (§5.8). |
 | `upstream_unavailable` | 502 | `proxy` | The platform's endpoint for the route did not answer (§5.8). |
@@ -156,6 +168,10 @@ then gets the refusal, not the ops (§5.4).
 | `400` without the JSON refusal shape | A bug in the runner, which sent a body that is not valid JSON: it reports it and does not resend the same body. |
 | `422 invalid_registration` | Reports the problem with its configuration. The registration token is not spent, so `configure` can be run again with the same token once the input is fixed. |
 | `404 not_found` from a result | Drops that result: the op is not this machine's. |
+| `409 no_session` from `tunnel-ticket` | Opens no tunnel, and asks again when the machine holds a session (§5.11). |
+| `404 not_found` from `tunnel-ticket` | The platform stopped offering the tunnel: backs off and retries. |
+| `401 invalid_ticket`, `403 ticket_replayed` from the tunnel upgrade | Mints a new ticket and retries once, then backs off (§8.11). |
+| `503 unavailable` from the tunnel upgrade | Backs off and retries (§8.11). |
 | A refusal of the proxy route (§5.8) | Passes it on to the agent as it is, with its `X-Aixle-Runner-Refusal` header, after the one refresh and retry of an `invalid_token`. The agent's own client decides what to do. |
 
 "Backs off" means retrying with increasing delays, with jitter, so that a fleet of machines does
@@ -223,6 +239,7 @@ A runner keeps its tokens in a file only its own user can read, and never logs t
 | `POST /runner/v1/token` | refresh | `200` with a token pair |
 | `POST /runner/v1/check-in` | access | `200` with the environment, the config and, maybe, `update` |
 | `POST /runner/v1/heartbeat` | access | `204` |
+| `POST /runner/v1/tunnel-ticket` | access | `200` with a ticket for the tunnel, or `409 no_session` |
 | `GET /runner/v1/ops` | access | `200` with up to 20 ops |
 | `POST /runner/v1/ops/:id/result` | access | `200` with the op's state |
 | `GET /runner/v1/releases/:version/:os-:arch` | none | `302` to the binary, with its pinned SHA-256 |
@@ -292,7 +309,7 @@ Fixtures: `register/` (`below_min_version`, `no_auto_update` among them), `heade
 
 `aixle-runner unregister`: the machine leaves its runner. No body. `204 No Content` with an empty
 body. The machine's environment is marked gone and every token of the machine is revoked, so its
-next request is `invalid_token`. A session that runs on the machine is not waited for (§8): the
+next request is `invalid_token`. A session that runs on the machine is not waited for (§9): the
 platform enqueues none of its ops from then on.
 
 Fixtures: `unregister/`.
@@ -560,13 +577,12 @@ as for every endpoint (§3). When it cannot reach the gateway at all, it answers
    | `azure-git-credentials` | `POST` | none | git credentials for Azure DevOps | `X-Session-Id` and `X-Azure-Git-Key` |
    | `cloud-credentials` | `POST` | none | cloud credentials | `X-Session-Id` and `X-Cloud-Key` |
    | `assets` | `GET`, `HEAD` | `store/…`, with no empty, `.` or `..` segment, and none with a `/` or `\` once decoded | stored files | none |
-
-   There is no OTLP route in protocol 1 yet: a runner session gets no telemetry endpoint.
+   | `otel` | `POST` | `v1/…`, with the same segment rules | the OTLP collector (`otlp-ingest`): usage and telemetry exports | none; `UsageStatisticsService` finds the session by the token in the batch's resource attributes and drops the batch unless its `terminal_session_key` matches (`UsageStatistics::SessionKey`) |
 2. **The session.** The request must carry the route's key of the session that holds this
    machine now; anything else is `403 session_not_on_environment`. So a session key copied out of
    a machine is useless anywhere but through that machine's credential, and only while its
    session runs there. Stored files carry no key, on the internal address either, so `assets`
-   needs only a session on the machine.
+   and `otel` need only a session on the machine.
 3. **No body schema.** The body is the agent's, forwarded unchanged, so the gateway does not check
    it, and `schemas/v1/` has no schema for this route.
 
@@ -598,6 +614,10 @@ check-in refreshes what the platform records about it.
 | `os` | string | Optional, at most 255 characters, e.g. `linux`. Absent leaves the recorded value as it is; any other value, `null` included, is refused with `invalid_check_in`. |
 | `arch` | string | Optional, at most 255 characters, e.g. `amd64`. As `os`. |
 | `facts` | object | Optional. What the machine reports about itself, e.g. `{"docker": "27.2.0"}`. It replaces the recorded facts. `null` is refused with `invalid_check_in`. |
+
+A `facts.preflight_error` (a string) says the machine can no longer run sessions, for example that
+the Docker daemon is not reachable. The platform moves the machine to `failed` with that text in its
+reason; a later check-in without it does not return the machine, only Return to service does.
 
 Other fields are ignored. The `X-Aixle-Runner-Version` and `X-Aixle-Runner-Protocol` of the request
 are recorded as the machine's runner and protocol versions, **over** the ones it registered with.
@@ -634,6 +654,13 @@ the machines first.
   largest object the platform takes for an op's output or file (§6.5). It is for the runner's log:
   each upload slot of an op carries its own `max_bytes`, which is what binds. A runner ignores a
   `config` key it does not know.
+- `config.tunnel` is there only when the platform offers the interactive tunnel (§5.11, §8). It is an
+  object: `mode` says when the runner connects, and `path` is the path of the WebSocket on the gateway's
+  host. `"mode": "session"` is the only mode of protocol 1: the runner connects while its machine
+  holds a session and closes the connection when the session is gone (§8.11). A runner that does not
+  know the mode, or finds no `tunnel`, opens no tunnel. A `path` that does not start with
+  `/runner/v1/` is ignored in favour of `/runner/v1/tunnel`. The runner reads it at its check-in, so a
+  platform that turns the tunnel on reaches a machine when the runner next starts.
 - `update` is there under the rule of the `GET ops` answer without ops (§5.4), read after the
   report is recorded: the machine holds no session, the request's version is below
   `recommended_version`, the binary for the machine's `os` and `arch` is pinned, and neither the
@@ -651,7 +678,7 @@ Its own refusals: `422 invalid_check_in`, and `400 runner_version_unsupported`.
 
 Schema: [`schemas/v1/check_in.request.json`](schemas/v1/check_in.request.json).
 
-Fixtures: `check_in/`.
+Fixtures: `check_in/` (`tunnel_config.json` for `config.tunnel`).
 
 ### 5.10 `POST /runner/v1/heartbeat`
 
@@ -678,6 +705,45 @@ it makes anyway. The platform counts a machine as heard for 90 seconds after its
 Its own refusals: none. It answers the common refusals of §3.
 
 Fixtures: `heartbeat/`.
+
+### 5.11 `POST /runner/v1/tunnel-ticket`
+
+The host runner of a machine asking for the ticket it opens the interactive tunnel with (§8). The ticket
+is a short-lived credential for the platform's `runner-relay` service, so that the access token never
+reaches the relay and the throttles of §2 count each ticket request. Authenticated with the
+environment's access token. The request has no body, and the gateway does not read one.
+
+`200 OK`, with `Cache-Control: no-store`:
+
+```json
+{ "ticket": "artun_eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ2IjoxLC4uLn0.q1w2e3...", "expires_at": "2026-11-20T15:01:00Z" }
+```
+
+- `ticket` is a bearer credential: the runner presents it once, as `Authorization: Bearer <ticket>`, on the
+  tunnel's upgrade (§8.11), and never logs it. **A runner treats it as opaque**: it does not parse it and
+  does not depend on its format. The platform makes it `artun_` followed by a standard compact JWT
+  (RFC 7519), signed with HS256 under a key that the gateway and the relay share and no runner has. The
+  `artun_` prefix is for secret scanners. The claims are a JSON object,
+  `{"v":1,"e":<environment id>,"r":<runner id>,"s":<session id>,"jti":"<unique id>","exp":<unix seconds>}`.
+  Only the platform and the relay read them, and a runner never believes itself about which session it holds.
+- `expires_at` is 60 seconds after the ticket was minted. The relay refuses a ticket past it, with 5
+  seconds of tolerance for clocks, and a second use of the same ticket.
+
+**The checks** are the common ones of §3. A platform that has no relay configured (no ticket key) then
+answers `404 not_found`. Whether it mints a ticket does not depend on its check-in telling runners to connect
+(§5.9): a platform can answer tickets before it turns the tunnel on for its runners, and a runner asks only after
+its check-in said so; a machine that holds no session answers `409 no_session`, so an idle
+machine opens no connection. The session in the claim is the one that holds the machine when the ticket is
+minted.
+
+**What the runner does.** It asks only when its check-in said the tunnel is on (§5.9) and its machine holds a
+session, and asks again for each connection, a reconnect included: a ticket is used once. A `409
+no_session` is not an error: the runner asks again when the machine holds a session. Any other refusal is
+the common table's (§3).
+
+Its own refusals: `409 no_session`, and `404 not_found` for a platform that does not offer the tunnel.
+
+Fixtures: `tunnel_ticket/`.
 
 ## 6. Ops
 
@@ -839,6 +905,7 @@ Payload:
 | `mounts` | array | Optional, default `[]`. Each entry is one of the two below. |
 | `network` | string | Optional: `bridge` (the default) or `host`. |
 | `proxy_port` | integer | Required, from `1024` to `65535`: the session's port of the callback proxy on `127.0.0.1` (§5.8). The sidecar listens on it in the session's network namespace, or with `network: host` the host runner on the machine. |
+| `tunnel` | object | Optional: `{"ports": {"tty": <integer>, "view": <integer>, "fs": <integer>, "upload": <integer>, "ide": <integer>}}`, the five ports of the session's interactive surfaces, each from `1024` to `65535`, which the tunnel (§5.11) reaches and serves for this session alone. On the bridge network they are the image's own ports (`7681`, `7682`, `4040`, `4041`, `8443`). With `network: host` they are five consecutive ports of the machine, `base + (session id mod 1000) × 8 + 0…4` (`base` is `30000` by default, a deployment setting), and `env` carries the image's port variables set from them (`TTYD_PORT`, `VIEW_PORT`, `WATCHER_PORT`, `UPLOAD_PORT`, `VSCODE_PORT`), but only once the platform has turned the tunnel on for the machine (the check-in's `config.tunnel`, §5.11). A runner that does not know the field ignores it. |
 | `pid` | string | Optional: `private` (the default) or `host`. |
 | `resources` | object | Optional: `{"cpus": <number>, "memory_bytes": <integer>, "pids_limit": <integer>}`, each optional and not negative. An absent or `0` field sets no limit. `memory_bytes` also caps swap. |
 | `privilege_escalation` | boolean | Optional, default `false`. `false` starts the container with `no-new-privileges`, as the hosted pod is started for a runtime that needs no `sudo`. |
@@ -881,6 +948,8 @@ Results:
 | A workspace or cache volume with the environment's name exists without its label | `error` | | `volume_not_owned`; the message names the volume. No container is created. |
 | The daemon refused to mount the host runner's binary or socket into the sidecar because it does not see this machine's files ("bind source path does not exist"): a remote `DOCKER_HOST`, or a daemon that runs elsewhere | `error` | | `docker_files_not_visible`; the message names the paths and the cause. Nothing is left. |
 | With `network: host`, the session's `proxy_port` is in use on the machine | `error` | | `proxy_port_in_use`. Nothing is created. |
+| With `network: host` and the tunnel on, one of the session's five `tunnel.ports` is in use on the machine | `error` | | `ports_in_use`; the message names the ports. Checked before the pull, so nothing is created. |
+| With the tunnel on, the five `tunnel.ports` did not all answer within 30 seconds, or the container stopped meanwhile | `error` | | `container_start_failed`; the message names the ports that did not answer. The container, the sidecar and the relay are removed (§8.12). |
 | The relay or the sidecar could not be started for another reason | `error` | | `proxy_start_failed`, with the cause. Nothing is left. |
 | The daemon refused to create or start the container | `error` | | `container_start_failed`, with the daemon's words. The proxy sidecar is removed with it. A container that was created but did not start is removed, under the removal's own timeout of 30 seconds, not the op's. A removal that fails or times out is logged and named in the message, and the answer stays `container_start_failed`: the session's cleanup sends `env.reset`, which removes what is left. |
 | The payload is not the one above | `error` | | `invalid_payload` |
@@ -888,6 +957,19 @@ Results:
 ```json
 { "status": "ok", "data": { "container_id": "4f1c…", "name": "aixle-aixle-r7-1f2e3d4c-123" } }
 ```
+
+**The tunnel's ports** (§8.12). With the tunnel on for this machine (the check-in's `config.tunnel`, §5.9) and `tunnel`
+in the payload, the runner:
+
+- checks the five ports with `network: host`, before it pulls or creates anything, by binding each on the machine's
+  interfaces: one that cannot be bound is `ports_in_use`;
+- on the bridge network, starts the sidecar with a second socket and the five ports (§8.12);
+- labels the agent container `aixle.com/tunnel-ports` with the five ports, so that a restarted runner serves them again;
+- waits for the five ports to answer, with the dial the tunnel's streams use, for up to 30 seconds (a hosted session waits
+  for its ports the same way), and only then answers `ok`, so the platform's `ready` means the terminal can open;
+- serves exactly these five ports for exactly this session from then on, until `container.stop` or `env.reset`.
+
+With the tunnel off the field is ignored and nothing about the container changes.
 
 #### `container.stop`
 
@@ -1205,18 +1287,305 @@ Fixtures: `ops/exec_upload.json`, `ops/exec_upload_failed.json`, `ops/read_file_
   `register` (§5.1) and at `check-in` (§5.9), which it makes when it starts, never in the middle of
   a session. A runner below `recommended_version` is offered the update while it is idle (§5.4).
 
-## 8. Not in protocol 1 yet
+## 8. The relay tunnel
+
+The interactive tunnel carries a browser's connections to the ports of a session container through
+one WebSocket per machine, which the runner opens to the platform's `runner-relay` service. The
+connection is multiplexed: many streams, one binary message per frame. This section is the
+frame protocol, as the Go package [`tunnel/`](tunnel/) implements it for both ends, the relay and
+the runner, so that there is one implementation of it. It describes what the package does and
+nothing it does not.
+
+§8.1 to §8.10 are the frames. The ticket that authorizes the connection is §5.11, and the upgrade that
+opens it, the refusals of the relay and when the runner connects are §8.11. Not built yet, and so not part
+of this section: the browser's path through the relay, and the runner's dialers, which reach a session's
+ports. Until they exist the runner answers every `OPEN` with `RESET refused` (§8.4). The package works
+over any connection that carries messages (`tunnel.Conn`), and `tunnel.NewWSConn` adapts a
+[`coder/websocket`](https://github.com/coder/websocket) connection to it.
+
+### 8.1 Frames
+
+```
+frame = type (1 byte) | stream id (4 bytes) | payload
+```
+
+All integers are big-endian. One frame is one message. Stream id `0` is the connection. The relay
+is the end that opens streams: it assigns their ids (§8.4). The runner is the end that accepts them.
+
+| Type | Code | Stream id | Sent by | Payload | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `HELLO` | `0x01` | 0 | both, once, the relay first | JSON object | Version and limits (§8.3) |
+| `OPEN` | `0x02` | ≥ 1 | relay | JSON `{"session_id":123,"port":7681}` | Open a stream: dial `port` of the session |
+| `OPEN_OK` | `0x03` | ≥ 1 | runner | none | The dial succeeded; `DATA` may flow both ways |
+| `DATA` | `0x04` | ≥ 1 | both | 1 to `max_frame` bytes | Stream bytes |
+| `WINDOW` | `0x05` | ≥ 1 | both | `u32`, bytes | The sender of this frame may receive that many more `DATA` bytes |
+| `CLOSE` | `0x06` | ≥ 1 | both | none | Half-close: this end will send no more `DATA` |
+| `RESET` | `0x07` | ≥ 1 | both | `u8` code, then optional UTF-8 text | Abort the stream in both directions at once |
+| `PING` | `0x08` | 0 | both | 8 bytes | Heartbeat |
+| `PONG` | `0x09` | 0 | both | the same 8 bytes | Heartbeat answer |
+| `GOAWAY` | `0x0A` | 0 | relay | none | No new streams; finish the open ones and reconnect |
+
+### 8.2 Encoding and refusals
+
+- `HELLO` and `OPEN` payloads are JSON objects. The encoder writes the keys in the order of §8.1 and §8.3,
+  with no whitespace, so that a fixture is byte-exact. The decoder accepts any key order and ignores unknown keys.
+- `WINDOW` is a `u32`. `PING` and `PONG` are 8 bytes, and the `PONG` echoes the `PING`. The relay's `PING` carries a
+  counter that starts at 1; a receiver does not check the value.
+- `RESET` is a code byte and then text of at most 256 bytes. A sender cuts a longer text on a character
+  boundary. A receiver that gets a longer one ignores the text and keeps the code. The text is for logs only.
+- A zero-length `DATA` frame is dropped. `OPEN_OK`, `CLOSE` and `GOAWAY` carry no payload.
+
+A receiver closes the connection with `1002` (protocol error) for each of these:
+
+- a message shorter than 5 bytes;
+- an unknown frame type;
+- a `HELLO`, `PING`, `PONG` or `GOAWAY` with a stream id other than 0, or a stream frame with stream id 0;
+- a payload that does not fit its type (a `WINDOW` that is not 4 bytes, a `PING` or `PONG` that is not 8,
+  a `RESET` without a code, a payload on `OPEN_OK`, `CLOSE` or `GOAWAY`, a `HELLO` or `OPEN` that is not a
+  JSON object with its required fields);
+- a `HELLO` after the handshake, an `OPEN` from the runner, an `OPEN_OK` from the relay, a `GOAWAY` from the runner;
+- a frame for a stream id that was never opened;
+- on the runner, an `OPEN` whose id is not above the last one it received.
+
+A `DATA` frame over the negotiated `max_frame` closes the connection with `1009`.
+
+### 8.3 `HELLO` and negotiation
+
+The relay sends first, as the first message of the connection:
+
+```json
+{"v":1,"max_frame":32768,"max_streams":64,"window":262144,"ping_interval":20,"session_id":123}
+```
+
+`session_id` is the session the machine holds, or `null`. The runner answers with its own limits, each at or
+below the relay's:
+
+```json
+{"v":1,"max_frame":32768,"max_streams":64,"window":262144,"runner_version":"1.4.0"}
+```
+
+Either end may add `"features"`, an array of strings after the other keys (§8.9).
+
+- The connection uses the **minimum of each limit**. `ping_interval`, in seconds, is the relay's. A `Config.PingInterval` that is not a whole number of seconds is refused by `Handshake` before anything is sent, so both ends count the same interval.
+- A first message that is not a `HELLO`, or a `v` that the receiver does not speak (`1` only), closes with `1002`.
+- A value that makes the connection unusable closes with `1002`, whether it is the peer's own or the result of the
+  minimum: `max_frame` under 1024 or over 65536, `window` under `max_frame`, `max_streams` of 0, `ping_interval` of 0.
+  A `HELLO` without `v`, `max_frame`, `max_streams` or `window` is the same.
+
+Defaults of both ends: `max_frame` 32768, `max_streams` 64, `window` 262144, `ping_interval` 20.
+
+### 8.4 Streams
+
+- **Ids.** The relay assigns them, from 1, one higher each time. An id is never reused on a connection. The
+  high bit is reserved for a runner-initiated stream, which version 1 does not have.
+- **Open.** The relay sends `OPEN` and waits. The runner checks the session and the port (the package hands both to the caller of `Accept`), dials, and answers
+  `OPEN_OK` or `RESET` with `refused`, `dial_failed` or `timeout`. `DATA` before `OPEN_OK` is a protocol error of the
+  stream (`RESET protocol`). A relay that gets no answer in 10 seconds sends `RESET timeout` and gives the stream up.
+- **Half-close.** `CLOSE` ends one direction, as a TCP FIN. The other end may keep sending. `DATA` after the peer's `CLOSE`,
+  and a second `CLOSE`, are protocol errors of the stream (`RESET protocol`).
+- **Finished.** A stream is finished when both ends have sent `CLOSE`, or after any `RESET`. Frames for the id of a finished stream that
+  arrive later were in flight, and are dropped: they are not errors.
+- **Closing a stream** (`Stream.Close`) is a full close, as `net.Conn`'s is: it sends `CLOSE` and, if the peer has not sent
+  `CLOSE`, `RESET cancelled`.
+
+**Reset codes**, the first payload byte of `RESET`:
+
+| Code | Name | Meaning |
+| --- | --- | --- |
+| 1 | `cancelled` | The browser went away, or the opener gave up |
+| 2 | `refused` | Not this session or not one of the ports, or the stream cap |
+| 3 | `dial_failed` | The runner could not connect to the port |
+| 4 | `timeout` | No `OPEN_OK` in 10 seconds |
+| 5 | `session_changed` | The machine's session changed |
+| 6 | `revoked` | The machine or the session was revoked |
+| 7 | `flow_violation` | `DATA` or `WINDOW` beyond the window (§8.6) |
+| 8 | `protocol` | The stream broke §8.4 |
+| 9 | `internal` | An error on the runner's side of the stream |
+| 10 | `shutdown` | The end that sent it is closing |
+
+### 8.5 Limits
+
+| Limit | Value | When exceeded |
+| --- | --- | --- |
+| Frame payload | `max_frame`, 32768 by default, between 1024 and 65536 | Close `1009` |
+| Streams per connection | `max_streams`, 64 by default | The relay does not send the `OPEN` (`Open` returns `ErrStreamLimit`). A runner answers an `OPEN` above its limit with `RESET refused`, and the stream never reaches `Accept` |
+| Stream window | `window`, 262144 by default | `RESET flow_violation` |
+| Time to `OPEN_OK` | 10 s | `RESET timeout` |
+| Drain after `GOAWAY` | 30 s | The relay closes the connection |
+
+A stream that is reset or finished frees its slot at once.
+
+### 8.6 Flow control and fairness
+
+Credit-based, per stream and per direction. There is no window for the connection.
+
+- Each end starts with `window` bytes of credit for the other. A sender has at most that many `DATA` bytes
+  unacknowledged on a stream, so a receiver buffers at most `window` bytes for it. `DATA` beyond the credit resets the
+  stream with `flow_violation`, and the bytes are dropped.
+- The receiver sends `WINDOW` with the bytes it has handed to its reader, once at least half the window is owed.
+- A `WINDOW` that would make the sender's credit larger than `window` resets the stream with `flow_violation`.
+- A sender with no credit waits, and the wait reaches the connection on its own side. A stalled stream stalls only itself.
+- The bound for a connection is `max_streams × window` of buffered data in each direction: 16 MiB at the defaults.
+- **Fairness.** Each end writes with one goroutine that takes control frames first, in the order they were queued, and then
+  one `DATA` frame of at most `max_frame` bytes from the next stream in turn. A control frame therefore waits for one
+  `DATA` frame at most, and a stream with data waits for one frame of every other stream with data.
+
+### 8.7 What happens to open streams
+
+| Event | Streams |
+| --- | --- |
+| The local side closes a stream | `CLOSE`, and `RESET cancelled` if the peer has not sent `CLOSE` (§8.4) |
+| `RESET` from the peer | That stream ends; a reader gets the code, and bytes not read yet are dropped |
+| A protocol error on the connection (§8.2) | The connection closes with `1002` or `1009`; every stream ends with `protocol` |
+| The local end closes the session | Every stream ends with `shutdown` |
+| The connection is lost, closed by the peer, or closed after a heartbeat timeout or the drain | Every stream ends with the connection's error; nothing resumes |
+
+A stream's `Read` after the peer's `CLOSE` returns the buffered data and then end of file.
+
+### 8.8 Heartbeat, `GOAWAY`, close
+
+- The relay sends `PING` every `ping_interval`, and the runner answers `PONG`. The runner sends its own `PING` when it has heard
+  nothing for more than one interval. Either end that has received no frame of any kind for three intervals closes the
+  connection with `1000`. Pings are frames of this protocol, not WebSocket control frames, because intermediaries answer those.
+- `GOAWAY` from the relay: no new stream is opened (a relay's `Open` returns `ErrGoAway`, a runner's `Accept` returns it once
+  no `OPEN` is waiting, and an `OPEN` that still arrives is answered `RESET refused`). The open streams go on. The relay closes the
+  connection with `1000` when the last stream has ended and everything queued was written, or 30 seconds after the `GOAWAY`.
+- `GOAWAY` followed by a close: with no open stream the relay's `1000` close comes right behind the `GOAWAY`, so a runner can
+  read both before it asks. A runner's `Accept` still returns `ErrGoAway` then, not a closed session: a `GOAWAY` that was
+  received is never hidden by a `1000` close from the relay. A close without a prior `GOAWAY`, a close with another code, a
+  heartbeat timeout and a local `Close` are not drains, and keep their own errors.
+- Control frames that wait for the writer are capped at 4096. Past the cap a `PONG` answering a `PING`, and a `RESET refused` answering an
+  `OPEN` that is over the stream cap or after `GOAWAY`, are dropped, not queued: a peer that does not read cannot grow this end's memory.
+  The connection is not closed. A dropped refusal leaves the opener to its open timeout.
+
+Close codes of the WebSocket:
+
+| Code | Meaning |
+| --- | --- |
+| 1000 | Normal: a local close, a heartbeat timeout, the end of a drain |
+| 1001 | Going away: the relay is shutting down, and closed what its drain left |
+| 1002 | Protocol error (§8.2, §8.3) |
+| 1009 | A frame over `max_frame` |
+| 1013 | Try again: the relay is full |
+| 4000 | `replaced`: a newer connection of the same machine |
+| 4001 | `revoked`: the machine no longer holds a session, or is revoked |
+| 4002 | `ticket`: the ticket was refused |
+
+The package defines all of them; it sends `1000`, `1002` and `1009`. The others belong to the service that accepts
+the connection. The relay sends `4000` and `1001` (§8.11), and `4001` in two cases: on the `machine_revoked` signal, and
+when a reconcile pass finds that the platform no longer confirms the machine (a `false` from `checks`). `4002` is reserved
+for a ticket the relay can only judge after the upgrade. A runner that receives any close code reconnects as §8.11 says.
+
+### 8.9 Evolution inside version 1
+
+Unknown JSON fields are ignored. A frame type added later is sent only when both `HELLO`s list its name in `features`; the
+package keeps the names both ends list (`Limits.Features`) and defines no type that needs one. An unknown type that arrives
+without that closes with `1002`. Anything that changes the meaning of an existing frame or limit is protocol version 2 (§7).
+
+### 8.10 Fixtures
+
+[`fixtures/v1/tunnel/`](fixtures/v1/tunnel/) holds frame sequences, byte-exact, in the text format of
+[`fixtures/README.md`](fixtures/README.md) (`*.frames`, not JSON). There is a file for each frame type and one for each
+scenario of this section. The package's tests run each file twice, with the package as the relay and as the runner, and fail if a
+frame type or a scenario has no file.
+
+### 8.11 The upgrade, the ticket and when the runner connects
+
+**The upgrade.** The runner opens `GET <path>` on the gateway's host, where `<path>` is `config.tunnel.path` of its
+check-in (§5.9), `/runner/v1/tunnel` by default. The ingress routes that one path to the `runner-relay` service and
+every other `/runner/v1/` path to the gateway, so the runner's only destination is still the platform's host.
+It is a WebSocket upgrade over HTTP/1.1, with these headers:
+
+| Header | Value | Refused with |
+| --- | --- | --- |
+| `Sec-WebSocket-Protocol` | `aixle-runner-relay.v1`, the subprotocol of this protocol | `400 unsupported_protocol` |
+| `X-Aixle-Runner-Protocol` | `1`, as everywhere (§1) | `400 unsupported_protocol` |
+| `X-Aixle-Runner-Version` | The runner's own version, strict SemVer 2.0 (§1) | `400 invalid_runner_version` |
+| `Authorization` | `Bearer <ticket>`, the ticket of §5.11, never in the URL | `401 invalid_ticket`, `403 ticket_replayed` |
+
+**The relay checks, in this order**, and the first failure answers, in the JSON shape of §3: the protocol header and the
+subprotocol, the version, then the ticket (its signature, the claims' version, and `exp` with 5 seconds of tolerance),
+then that the ticket was not used before. A ticket's id is recorded for 90 seconds when it is first used, so a second use
+of it is `403 ticket_replayed`, even where the first connection has ended. The relay answers `503 unavailable` (with
+`Retry-After`) while it cannot record the id or is draining, and accepts no connection then.
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 400 | `unsupported_protocol` | The protocol header is not `1`, or the subprotocol is not offered. |
+| 400 | `invalid_runner_version` | `X-Aixle-Runner-Version` is missing or not a semantic version. |
+| 401 | `invalid_ticket` | The ticket is missing, malformed, forged, of another version, or expired. One answer for every case, so a probe cannot tell them apart. |
+| 403 | `ticket_replayed` | The ticket was used already. |
+| 503 | `unavailable` | The relay cannot take connections now. |
+
+On success the relay answers `101` with the subprotocol, and sends `HELLO` first (§8.3). Its `session_id` is the session
+in the ticket's claims, never one the runner said. The connection then runs by §8.1 to §8.10.
+
+**One connection per machine.** A second connection of the same machine replaces the first: the relay closes the older one with
+code `4000` (§8.8). It does that once the newer one has completed its `HELLO`, so a connection that fails its handshake never
+replaces a working one. A runner that sees `4000` is not told to stay away: it backs off like for any lost connection.
+
+**What the runner does.**
+
+- It connects while its machine holds a session (the check-in's `config.tunnel.mode` is `session`), and not otherwise: an idle
+  machine holds no connection. It closes the connection when the session's container is gone.
+- For each connection it asks for a ticket (§5.11), opens the upgrade and completes the `HELLO`. It never logs the ticket.
+- **A refused ticket** (`401 invalid_ticket` or `403 ticket_replayed`) is met with a new ticket and one retry; a second
+  refusal is a failure.
+- **A failure** (a network error, `503`, a refusal of the ticket request that the table of §3 says to wait out, a
+  connection that ended) is retried with backoff, 1 s growing to 30 s with jitter, as the long-poll's is. The backoff starts
+  over once a connection has held for 30 seconds.
+- **After `GOAWAY`** (§8.8) the runner reconnects at once, after up to 2 seconds of jitter, and the old connection drains
+  until it closes. A `GOAWAY` is not a failure and does not grow the backoff.
+- **`400 unsupported_protocol`** or `400 invalid_runner_version` from the upgrade means the relay and this runner do not
+  speak the same protocol: the tunnel stays off until the runner is updated and restarted. Nothing else of the runner stops.
+- The tunnel is not a liveness signal. Losing it changes nothing about the machine, its session or the grace period; a
+  session with a down tunnel has no terminal, and has not failed (§5.10 is the liveness).
+
+### 8.12 Reaching the ports: what the runner serves for an `OPEN`
+
+The runner serves exactly the five ports of the session its own `container.start` created (§6.2), and nothing else. The
+relay's `HELLO` and `OPEN` are not believed about which session the machine holds: the grant comes from the op the
+platform sent.
+
+- **An `OPEN` for another session, or for a port that is not one of the five, is `RESET refused`.** So is every `OPEN`
+  while no session is granted (before `container.start` finished, after `container.stop`, after `env.reset`).
+- **A port that does not answer** within 8 seconds is `RESET dial_failed`. The relay turns that into a `502` for the
+  browser; ttyd's own client and the page's frame retry.
+- **A grant that is taken away** (`container.stop`, `env.scrub`, `env.reset`, or a new session's `container.start`) resets
+  every open stream of that session with `session_changed`, before the container goes (§8.7).
+- **After a restart of the runner** the grant is read back from the agent container's `aixle.com/tunnel-ports` label, so a
+  running session's terminal comes back with the runner.
+
+**How the runner reaches the ports.** One way per kind of session network:
+
+- **`network: host`.** The runner dials `127.0.0.1:<port>` itself. The five ports are the machine's own, chosen by the platform
+  (`tunnel.ports`), and checked free before the container starts (`ports_in_use`).
+- **The bridge network.** Through the session's proxy sidecar, which owns the session's network namespace. The sidecar listens on a
+  second Unix socket, `dial.sock`, in a directory of the runner's state directory (`<state>/tunnel/<session>`, mode 0777 below
+  the 0700 state directory) that is mounted read-write into the sidecar at `/run/aixle-dial`. The sidecar's command line
+  carries `--dial-socket /run/aixle-dial/dial.sock --dial-ports <p,p,p,p,p>`, from `container.start`'s `tunnel.ports`, and
+  the sidecar refuses any other port. The directory is not mounted into the agent container. For each stream the runner
+  connects to the socket and the two speak one short exchange before the bytes flow:
+
+  ```text
+  runner  → sidecar   "<port>\n"
+  sidecar → runner    "OK\n"             the sidecar dialed 127.0.0.1:<port>; bytes follow, both ways
+                      "ERR <reason>\n"   the port is not one of the five, or it did not answer; the sidecar closes
+  ```
+
+  Each line is at most 256 bytes. This keeps rootless Docker working, where a container's address is not reachable from the
+  machine, and puts no credential in the sidecar.
+
+## 9. Not in protocol 1 yet
 
 Each of these is designed in DESIGN.md §6 and comes with its own section and fixtures:
 
-- An OTLP route of the callback proxy (§5.8): a runner session gets no telemetry endpoint until it
-  comes.
 - The running-session summary in the heartbeat's body (DESIGN.md §6.7, §15 task 11): the heartbeat
   has no body in protocol 1, and a later release can add the field, which is not a breaking change.
 - `POST /runner/v1/sessions/:id/log` and live-log chunks: not built (Alex, 2026-11-11). A runner
   session's terminal is read as a hosted one's, through `exec` and `tmux capture-pane`, which is
-  one `exec` op (§6.3); the live view of a runner session comes with the interactive tunnel
-  (DESIGN.md §15 task 16). The `local` log driver and the follow of the container's log are not
+  one `exec` op (§6.3); the live view of a runner session comes with the interactive tunnel's browser
+  path (DESIGN.md §15 task 16; the tunnel's frames are §8). The `local` log driver and the follow of the container's log are not
   built either.
 - `POST /runner/v1/sessions/:id/events`: later.
 - A result whose encoded body is over the gateway's 2 MiB cap is still answered

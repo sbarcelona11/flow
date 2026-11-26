@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Web::Company::Projects::IntegrationsController < Web::Company::Projects::ApplicationController
+  AWS_OIDC_ACTIVITY_LIMIT = 20
+
   PROVIDER_ASSOCIATIONS = {
     azure_devops_installation: :azure_devops?,
     bitbucket_installation: :bitbucket?,
@@ -8,7 +10,8 @@ class Web::Company::Projects::IntegrationsController < Web::Company::Projects::A
   }.freeze
 
   def index
-    integrations = Integration.visible_for_project(current_project).includes(:connected_by).order(created_at: :desc).to_a
+    integrations = Integration.visible_for_project(current_project)
+                              .includes(:connected_by).order(created_at: :desc).to_a
     preload_provider_associations(integrations)
 
     render inertia: "Projects/Integrations/IntegrationsPage", props: {
@@ -22,7 +25,9 @@ class Web::Company::Projects::IntegrationsController < Web::Company::Projects::A
       linear: { oauth_enabled: Linear::AppConfig.oauth_enabled? },
       youtrack: { enabled: true, marketplace_url: Youtrack::Config::MARKETPLACE_URL },
       slack: { enabled: Slack::Oauth.enabled? },
-      teams: { enabled: Teams::Config.enabled? }
+      teams: { enabled: Teams::Config.enabled? },
+      insights: insights_props,
+      aws_oidc: aws_oidc_props
     }
   end
 
@@ -77,6 +82,11 @@ class Web::Company::Projects::IntegrationsController < Web::Company::Projects::A
   # own, so a company admin removes it from any of them.
   def destroy
     integration = Integration.visible_for_project(current_project).find(params[:id])
+    # Insights forgets a connection only after revoking it there (InsightsController#disconnect).
+    if integration.insights?
+      return redirect_to company_project_integrations_path(current_project),
+                         alert: "Disconnect Aixle Insights with its own Disconnect action"
+    end
     if integration.project_id.nil? && !current_project_membership&.admin?
       return redirect_to company_project_integrations_path(current_project),
                          alert: "Only a company admin can remove a company-wide integration"
@@ -372,6 +382,81 @@ class Web::Company::Projects::IntegrationsController < Web::Company::Projects::A
   end
 
   private
+
+  # Everything the AWS OIDC dialog needs to generate a trust policy and show what used it
+  # (docs/design/aws-oidc-integration.md §8). Nothing in it is a secret.
+  def aws_oidc_props
+    connection = Integration.find_by(project: current_project, provider: "aws_oidc")
+    {
+      can_manage: Web::Company::Projects::AwsOidcPolicy.new(policy_context, current_project).manage?,
+      connection: connection && aws_oidc_connection_props(connection)
+    }
+  end
+
+  def aws_oidc_connection_props(connection)
+    {
+      id: connection.id,
+      status: connection.status,
+      issuer_url: AwsOidc::Issuer.url(connection),
+      audience: AwsOidc::Token::AUDIENCE,
+      verify_subject: AwsOidc::Subject.for_verify(connection),
+      roles: connection.aws_oidc_roles.order(:name).map do |role|
+        role.slice(:id, :name, :role_arn, :region, :session_duration_seconds).merge(account_id: role.account_id)
+      end,
+      workflows: current_project.workflows.active.not_drafts.order(:name).map { |w| w.slice(:id, :name) },
+      activity: aws_oidc_activity
+    }
+  end
+
+  def aws_oidc_activity
+    AwsOidcCredentialIssuance.where(project: current_project)
+                             .includes(:user, step_run: [ :step, { workflow_run: :workflow } ])
+                             .order(created_at: :desc).limit(AWS_OIDC_ACTIVITY_LIMIT).map do |issuance|
+      step_run = issuance.step_run
+      {
+        id: issuance.id, created_at: issuance.created_at.iso8601, role_name: issuance.role_name,
+        subject: issuance.subject, user_name: issuance.user&.name,
+        workflow_name: step_run&.workflow_run&.workflow&.name, step_name: step_run&.step&.name,
+        workflow_run_id: step_run&.workflow_run_id
+      }
+    end
+  end
+
+  # The company's Aixle Insights connection is a row of the list; this is what its actions
+  # (Web::Company::Projects::InsightsController) need: the connection, never its secret, and
+  # this project's switch and mapping.
+  def insights_props
+    return { enabled: false } unless Insights::Config.enabled?
+
+    connection = Integration.find_by(company_id: current_project.company_id, project_id: nil, provider: "insights")
+    policy = Web::Company::Projects::InsightsPolicy.new(policy_context, current_project)
+    settings = current_project.insights_settings
+    {
+      enabled: true,
+      connection: connection && {
+        status: connection.status,
+        organization_name: connection.credentials_data_for_display["organization_name"],
+        connected_at: connection.created_at.iso8601
+      },
+      project: { export: settings["export"], insights_project_id: settings["project_id"] },
+      can_connect: policy.connect?,
+      can_manage: policy.update?,
+      delivery: insights_delivery
+    }
+  end
+
+  # What of this project is still on its way to Insights, and why the last batch that did
+  # not arrive did not.
+  def insights_delivery
+    batches = current_project.insights_otlp_batches
+    pending = batches.where(state: "pending")
+    {
+      pending: pending.count,
+      oldest_pending_at: pending.minimum(:created_at)&.iso8601,
+      failed: batches.where(state: "failed").count,
+      last_error: batches.where.not(last_error: nil).order(updated_at: :desc).pick(:last_error)
+    }
+  end
 
   # A Slack or Teams connection serves the whole company unless it is asked for
   # this project only.

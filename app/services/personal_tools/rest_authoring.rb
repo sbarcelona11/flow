@@ -46,11 +46,11 @@ module PersonalTools
     end
 
     def connector_review_url(project, connector)
-      url_helpers.review_company_project_api_connector_url(project, connector, **URL_OPTIONS.call)
+      url_helpers.review_company_project_api_connector_url(project, connector, company_slug: project.company.slug, **URL_OPTIONS.call)
     end
 
     def blocks_review_url(project)
-      url_helpers.company_project_module_definitions_url(project, **URL_OPTIONS.call)
+      url_helpers.company_project_module_definitions_url(project, company_slug: project.company.slug, **URL_OPTIONS.call)
     end
 
     def hash_param(key)

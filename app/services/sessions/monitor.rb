@@ -22,13 +22,14 @@ module Sessions
   # that cannot use a pass's minute-old view (the token-refresh sweep, decision 12 of #211).
   class Monitor
     # The order is the order of precedence: a session that spent its cap ends first, then one
-    # that cannot go on (quota, a dialog nobody will answer) is failed before anything waits
-    # on it, a refused login is paused before a turn end is reminded, and silence is judged
-    # last, once nothing else has taken the session over on this pass.
+    # that cannot go on (quota, a dialog nobody will answer, a CLI that exited) is failed
+    # before anything waits on it, a refused login is paused before a turn end is reminded,
+    # and silence is judged last, once nothing else has taken the session over on this pass.
     CHECKS = [
       Checks::BudgetCap,
       Checks::QuotaError,
       Checks::BlockingPrompt,
+      Checks::AgentExited,
       Checks::AuthPause,
       Checks::TurnEnd,
       Checks::NoOutput
@@ -39,7 +40,7 @@ module Sessions
     # The sessions any check can apply to; each check narrows them in its applies_to?.
     def self.candidates
       TerminalSession
-        .where(state: Checks::Base::ACTIVE_STATES).workflow_steps
+        .container_up.workflow_steps
         .where.not(container_id: [ nil, "" ])
         .includes(step_run: :workflow_run)
     end

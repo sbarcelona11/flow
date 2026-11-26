@@ -75,6 +75,7 @@ import {
   apiV1ProjectColumnsPath,
   apiV1ProjectColumnPath,
   reorderApiV1ProjectColumnsPath,
+  companyProjectBoardPath,
 } from 'shared/routes';
 import { PageHeader } from 'shared/ui/PageHeader';
 
@@ -86,6 +87,7 @@ import { BoardColumn } from './BoardColumn';
 import styles from './BoardPage.module.css';
 import { BoardPresetPicker } from './BoardPresetPicker';
 import { BoardSettingsDialog } from './BoardSettingsDialog';
+import { normalizeTask } from './normalizeTask';
 import { SelectionBar } from './SelectionBar';
 import { TagFilterCombobox } from './TagFilterCombobox';
 import { TaskCardUI } from './TaskCardUI';
@@ -170,21 +172,6 @@ const EMPTY_TASK_FORM: TaskFormValues = {
   boardColumnId: '',
 };
 
-function normalizeTask(t: Task): Task {
-  return {
-    ...t,
-    title: t.title ?? '',
-    tags: t.tags ?? [],
-    archived: t.archived ?? false,
-    pendingGates: t.pendingGates ?? [],
-    ciGates: t.ciGates ?? [],
-    recentWorkflowRuns: t.recentWorkflowRuns ?? [],
-    assetsCount: t.assetsCount ?? 0,
-    childrenCount: t.childrenCount ?? 0,
-    commentsCount: t.commentsCount ?? 0,
-  };
-}
-
 // Mirrors BoardTask::PAGE_SIZE. Only used when the prop is missing (a partial reload of a page
 // rendered before the prop existed) — the server's value wins.
 const DEFAULT_TASKS_PAGE_SIZE = 25;
@@ -234,6 +221,8 @@ const BoardPage = () => {
   const {
     tasks: localTasks,
     setTasks: setLocalTasks,
+    pinMove,
+    settleMove,
     counts: columnCounts,
     hasMore: columnHasMore,
     loading: columnLoading,
@@ -267,7 +256,7 @@ const BoardPage = () => {
     setLocalTasks((prev) => prev.map((t) => (t.id === nextTask.id ? nextTask : t)));
   }, [selectedTaskProp, setLocalTasks]);
 
-  const boardUrl = `/company/projects/${project.id}/board`;
+  const boardUrl = companyProjectBoardPath(project.id);
 
   // Agents change cards in quick bursts, one request per change, and every open board reloads on
   // each: a burst is folded into one reload, and a steady stream still reloads every few seconds.
@@ -514,6 +503,8 @@ const BoardPage = () => {
     setTasks: setLocalTasks,
     columns: localColumns,
     setColumns: setLocalColumns,
+    pinMove,
+    settleMove,
   });
 
   const openCreateForColumn = (columnId: number) => {
@@ -612,6 +603,10 @@ const BoardPage = () => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable)
         return;
+      // An open dialog owns the keyboard even when focus is not in a field: it falls to the body when
+      // the button it was on unmounts (the tag editor's "+ Add"), and the rest of a tag typed into a
+      // task's edit would otherwise open Create task over it.
+      if ((e.key === 'n' || e.key === '/') && document.querySelector('[role="dialog"][aria-modal="true"]')) return;
 
       if (e.key === 'n' && !e.ctrlKey && !e.metaKey) {
         if (!canExecute) return;

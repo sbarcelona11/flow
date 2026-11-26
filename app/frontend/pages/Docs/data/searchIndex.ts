@@ -46,7 +46,7 @@ export const SEARCH_INDEX: SearchResult[] = [
     slug: 'session-queues',
     title: 'Session queues',
     section: 'Using Flow',
-    desc: 'Why a session says Queued, every combination of project limit and installation ceiling, how a reservation differs from a cap, and what clearing a limit does.',
+    desc: 'Why a session says Queued, how workers are shared between projects, reserving workers to prioritise a project and what that costs, and what clearing a reservation does.',
   },
   {
     slug: 'plans-and-limits',
@@ -64,7 +64,7 @@ export const SEARCH_INDEX: SearchResult[] = [
     slug: 'sessions-and-runs',
     title: 'Sessions & Runs',
     section: 'Using Flow',
-    desc: 'The unified list of runs and agent sessions, the live step terminal, approve, retry, skip and cancel, and reviewing what a run produced.',
+    desc: 'The unified list of runs and agent sessions, suspending an interactive session and restoring it within 30 days, the live step terminal, approve, retry, skip and cancel, and reviewing what a run produced.',
   },
   {
     slug: 'assets',
@@ -281,6 +281,12 @@ export const SEARCH_INDEX: SearchResult[] = [
     title: 'Coder',
     section: 'User guide',
     desc: 'Connect a Coder deployment so agents can allocate remote workspaces, run commands there and release them; locks, health checks and dead-workspace cleanup.',
+  },
+  {
+    slug: 'aws',
+    title: 'AWS',
+    section: 'User guide',
+    desc: 'Let workflow steps assume an IAM role in your AWS account with no access key: a walkthrough from connecting to a first run (console, CLI and Terraform), the trust and permission policies, Verify, what a step sees, subjects and troubleshooting.',
   },
   {
     slug: 'configuration',

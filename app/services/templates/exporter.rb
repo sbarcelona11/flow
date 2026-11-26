@@ -118,7 +118,7 @@ module Templates
     # ---- workflows --------------------------------------------------------
 
     def workflows_scope
-      scope = @project.workflows.active.order(:id)
+      scope = @project.workflows.active.not_drafts.order(:id)
       @workflow_ids ? scope.where(id: @workflow_ids) : scope
     end
 
@@ -169,6 +169,7 @@ module Templates
 
     def export_steps(workflow)
       steps = workflow.steps.not_deleted.includes(:resource_links).order(:position).to_a
+      note_aws_oidc_roles(workflow, steps)
       step_keys = steps.to_h { |step| [ step.id, key_for("steps:#{workflow.id}", step.id, step.name) ] }
       steps.map do |step|
         where = "workflow #{workflow.name} step #{step.name}"
@@ -228,6 +229,15 @@ module Templates
           nil
         end
       end
+    end
+
+    # A role's ARN names one customer's AWS account, so a package carries no roles
+    # at all, not even by name.
+    def note_aws_oidc_roles(workflow, steps)
+      return if workflow.base_aws_oidc_role_ids.empty? && steps.all? { |step| step.aws_oidc_role_ids.empty? }
+
+      @notes << "Workflow #{workflow.name} uses AWS roles, which are not exported: attach the installing " \
+                "project's own roles after installing it."
     end
 
     # References name rows by id; a package names them by key, which the
@@ -671,13 +681,16 @@ module Templates
                 "filter_predicate" => filter.presence, "cooldown_seconds" => binding.cooldown_seconds,
                 "status_reporting" => binding.status_reporting.to_s }
       entry["chat_provider"] = binding.chat_provider if kind == "chat"
-      entry["event_type"] = binding.event_type if %w[event tracker].include?(kind)
-      # A tracker is this project's, so the exported trigger listens to any
-      # tracker of the installing project; status names differ between trackers.
-      entry["aixle_changes"] = binding.aixle_changes.to_s if kind == "tracker"
+      entry["event_type"] = binding.event_type if %w[event tracker pull_request].include?(kind)
+      # A tracker or repository is this project's, so the exported trigger listens
+      # to any of the installing project's; status names differ between trackers.
+      entry["aixle_changes"] = binding.aixle_changes.to_s if %w[tracker pull_request].include?(kind)
       entry["copy_attachments"] = true if kind == "tracker" && binding.copy_attachments
       if kind == "tracker" && binding.project_tracker_id
         @notes << "Tracker trigger #{binding.name || binding.id}: exported for any tracker of the installing project."
+      end
+      if kind == "pull_request" && binding.repository_id
+        @notes << "Pull request trigger #{binding.name || binding.id}: exported for any repository of the installing project."
       end
       entry["cron"] = binding.schedule_config["cron"] if kind == "schedule"
       entry["timezone"] = binding.schedule_config["timezone"].presence if kind == "schedule"

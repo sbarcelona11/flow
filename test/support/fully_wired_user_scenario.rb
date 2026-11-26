@@ -24,6 +24,7 @@ class FullyWiredUserScenario
     build_board
     build_workflow
     build_company_records
+    build_aws_oidc
     self
   end
 
@@ -53,6 +54,15 @@ class FullyWiredUserScenario
     ChatIdentity.create!(provider: "slack", workspace_id: "T1", external_user_id: "U1", user: @user,
                          proof: "slack_sign_in", linked_at: Time.current)
     YoutrackPairing.start!(instance_url: "https://acme.youtrack.cloud", project: @project, user: @user)
+    build_mcp_app
+  end
+
+  def build_mcp_app
+    client = MCPAuth::Client.new(client_id: "aocl_wired", kind: "dcr", name: "Wired", host: nil,
+                                 redirect_uris: [ "http://localhost/cb" ])
+    grant, = MCPAuthGrant.authorize!(user: @user, client: client, redirect_uri: "http://localhost/cb",
+                                     code_challenge: "c" * 43, resource: nil, scope: "mcp", proof_provider_ids: [])
+    MCPAuthToken.issue!(grant, "access")
   end
 
   def build_board
@@ -88,6 +98,7 @@ class FullyWiredUserScenario
                                 edited_by: @user, edited_at: Time.current)
     create(:terminal_session, :agent_session, user: @user, project: @project, state: "finished")
     build_github_identity
+    build_pull_request_operation
 
     create(:catalog_source, created_by: @user)
     asset = create(:asset, scope: @project, created_by: @user, shared_by: @user)
@@ -105,6 +116,25 @@ class FullyWiredUserScenario
     UserTokenIssuance.create!(terminal_session: own_session, company: @company, project: @project,
                               acting_for_user: @heir, session_user: @user, tool_name: "github_user_token_for",
                               provider: "github", token: "ghu_heir", target_login: "acme")
+  end
+
+  # An AWS role the user added and an exchange made for them in someone else's session: both
+  # outlive the user with the reference cleared.
+  def build_aws_oidc
+    integration = create(:integration, :aws_oidc, company: @company, project: @project)
+    role = create(:aws_oidc_role, integration: integration, created_by: @user)
+    session = create(:terminal_session, :agent_session, user: @heir, project: @project, state: "finished")
+    AwsOidcCredentialIssuance.create!(aws_oidc_role: role, project: @project, terminal_session: session, user: @user,
+                                      role_name: role.name, role_arn: role.role_arn, subject: "workflow:1:step:1",
+                                      jti: SecureRandom.uuid, access_key_id: "ASIAWIRED", expires_at: 1.hour.from_now,
+                                      secrets: { secret_access_key: "s", session_token: "t" })
+  end
+
+  # A pull-request write made as the user: the ledger row outlives them with the actor cleared.
+  def build_pull_request_operation
+    repository = create(:repository, scope: @project)
+    PullRequestOperation.create!(integration: repository.integration, repository: repository, operation: "create",
+                                 operation_key: "wired-1", request_digest: "digest", acting_user: @user)
   end
 
   def build_company_records

@@ -1,6 +1,18 @@
 # Agents act as the user on GitHub
 
-**Task:** #214 · **Status:** proposal, revised after review · **Date:** 2026-11-11
+**Task:** #214 · **Status:** Built 2026-11-12 (#710) · **Date:** 2026-11-11
+
+**Where the build departs from the proposal:**
+
+- The registry entry (§4.1) has no `settings_key:` and no string `after_connect:`. It
+  takes `oauth_app: -> { app_from_settings(:github) }`, `owner_types: %w[User]` and
+  `after_connect: ->(credential) { Github::UserConnection.record_identity!(credential) }`
+  (`app/services/oauth/providers.rb`).
+- A failed identity lookup after connecting (§4.1) does not destroy the new credential:
+  a reconnect would lose a working connection. `record_identity!` clears the stored
+  identity and raises, the callback shows "Failed to complete connection", and
+  `identity_for` fetches the identity again on next use.
+- The page is `pages/Profile/Connections.tsx`, not `ConnectionsPage.tsx` (step 6).
 
 **Revision 3 (2026-11-11).** Alex's second review rejected D13: `TerminalSession`
 gets no `attr_readonly :user_id`, and nothing else enforces "set once". The design
@@ -64,6 +76,15 @@ and Railway. The connect flow is the existing `Web::OauthController#authorize` /
 
 GitLab, Bitbucket and Azure DevOps later become further registry entries with their
 own `provider` value. The consent table (§3.1) carries `provider` for the same reason.
+
+**The pull-request write tools use the consent too.** `pull_request_create`,
+`pull_request_update`, `pull_request_add_comment`, `pull_request_review` and
+`pull_request_merge` take an optional `user_id`. With it they run the steps of §4.3
+(membership, connection, consent, fresh token, issuance record) for that member,
+limited to the repository of the call, and make the one call with the member's token, so
+the pull request, comment, review or merge is theirs. The token stays on the server. The
+consent is "in my tasks" when the member is the session's user, otherwise "in tasks that
+aren't mine", as for `github_user_token_for`. See `bitbucket-integration.md` §4.12.
 Nothing in this design is GitHub-specific above the provider entry, the
 `Github::UserTokenService` adapter and the two tools.
 
@@ -415,8 +436,9 @@ below run in order, and the first failure answers with an `error(...)`:
    error: "<name>'s GitHub connection needs to be renewed under Profile → Connected
    accounts."
 7. **Mint the tokens.** Call `Github::UserTokenService#scoped_token` once per owner
-   group. A 404 marks the credential `error` through `mark_refresh_error!`, which
-   sends the existing email, and gives the reconnect error. A 422 gives "GitHub refused
+   group. A 404 counts as one refresh failure (`mark_refresh_error!`; the third
+   consecutive failure marks the credential `error` and sends the existing email) and
+   gives the reconnect error. A 422 gives "GitHub refused
    access to <owner>/<repos> for <login>: the user or the App has no access there."
 8. **Record and arm.** Write one `UserTokenIssuance` row per token, then
    `Sessions::SecretRegistry.publish!(session)`. If arming fails, the tool refuses,
@@ -630,10 +652,15 @@ in adapter contract tests.
   expiration is on under **Optional Features → User-to-server token expiration → Opt-in**.
   The installation check is a separate opt-in (`GITHUB_APP_VERIFY_INSTALLATION_OWNER`,
   off by default): the client credentials alone enable only connecting accounts. With
-  the check on, "Request user authorization (OAuth) during installation" is on, and
-  `/company/integrations/github_setup` must be the **first** Redirect URI, because GitHub
-  then makes the Setup URL unavailable and sends installs to the first one. Staging and
-  aixle.com leave the check off, so installing through the Setup URL keeps working.
+  the check on, `/company/integrations/github_setup` must be one of the Redirect URIs.
+  *Changed 2026-11-25:* GitHub sends no `code` when an existing installation is
+  configured (`setup_action=update`), even with "Request user authorization (OAuth)
+  during installation" on, so a second company could never connect an organization
+  that already had the App. The setup callback now sends a person who arrives without
+  a code through GitHub's authorization of the App (redirect back to
+  `/company/integrations/github_setup`, installation id in the signed state) and checks
+  the code it returns. "Request user authorization (OAuth) during installation" is no
+  longer needed. Staging and aixle.com leave the check off.
 - **R4. Refresh-token rotation.** GitHub refresh tokens are single use. `RefreshLease`
   and the "only mark an error if the stored refresh token was the one sent" rule in
   `refresh_leased!` already handle concurrent refreshes.
@@ -680,6 +707,23 @@ in adapter contract tests.
 | D14 | The tools read the session's user through one private helper, `InternalTools::Base#session_user`, so a search for it finds every reader. Readers outside the tools (container strategies, `SessionService`, resources) keep reading `session.user` directly. | Accepted in Alex's second review, 2026-11-11 |
 | D15 | `workflow_run.user` readers that describe the run, not a session (`WorkflowService` retry and run activity, `Chat::StatusCard`, `PersonalTools::Base`), stay on it. | Accepted in Alex's second review, 2026-11-11 |
 
+### Current client only, and a failed connect stores nothing (#275)
+
+Two rules apply to every provider with a person's own connection (GitHub, GitLab, Bitbucket),
+and they supersede anything above that says otherwise:
+
+- **Only the current client's credentials count.** "Current" is the `OauthClient` with the
+  issuer and client id the deployment is configured with now (`Oauth::Providers.current_client_ref`).
+  `OauthCredential.on_other_client` / `#on_other_client?` own the rule. A credential of another
+  client is not listed, not handed out by the `*_user_token` tools, and not refreshed by the sweep
+  or `Oauth::TokenService.fresh`: it lapses. Disconnect still deletes all of the person's
+  credentials for the provider, and revokes at the provider only those of the current client.
+- **A failed connect stores nothing.** The `after_connect` hook and `record_identity!` are
+  replaced by a `fetch_identity:` hook, called with the new access token before anything is
+  stored. If it fails, the person sees "Failed to complete connection", no credential is created,
+  and on a reconnect the previous credential and its identity are untouched. On success the
+  token and the identity are stored in one save (`upsert_from_token!(identity:)`).
+
 ## 9. Deferred questions
 
 - **Revoking issued tokens when a session ends** (`DELETE /applications/{client_id}/token`).
@@ -690,8 +734,9 @@ in adapter contract tests.
 - **Notifying a user when the any-user tool takes their token.** Not asked for.
 - **Routing the user's token through the git credential helper and `gh` wrapper**
   (§2.2), so that agents need no token in context. This is a later opt-in.
-- **GitLab, Bitbucket and Azure DevOps providers.** Out of scope here. GitLab is done:
-  see [gitlab-user-identity.md](./gitlab-user-identity.md). Bitbucket and Azure DevOps
-  need a registry entry, an adapter and a tool pair each.
+- **GitLab, Bitbucket and Azure DevOps providers.** Out of scope here. GitLab and
+  Bitbucket are done: see [gitlab-user-identity.md](./gitlab-user-identity.md) and
+  [bitbucket-user-identity.md](./bitbucket-user-identity.md). Azure DevOps
+  needs a registry entry, an adapter and a tool pair.
 - **Moving this project's workflows from `ALEX_GITHUB_TOKEN` to the tools.** This
   follows after release (task: out of scope).

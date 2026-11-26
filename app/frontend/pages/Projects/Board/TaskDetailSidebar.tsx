@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import {
   ActionIcon,
   Badge,
@@ -20,14 +20,17 @@ import {
   Tooltip,
   UnstyledButton,
 } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import {
   IconAlertCircle,
   IconArchive,
   IconArchiveOff,
   IconArrowsMaximize,
   IconArrowsMinimize,
+  IconArrowUpRight,
   IconBolt,
   IconChartBar,
+  IconCheck,
   IconCircleCheck,
   IconClock,
   IconCloudUpload,
@@ -50,7 +53,7 @@ import {
   IconWorldOff,
   IconX,
 } from '@tabler/icons-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Markdown from 'react-markdown';
 import {
   Bar,
@@ -71,8 +74,9 @@ import type TaskComment from 'types/generated/TaskComment';
 import type TaskStatistics from 'types/generated/TaskStatistics';
 import type TaskWorkflowRun from 'types/generated/TaskWorkflowRun';
 
-import { apiMutate } from 'shared/lib/apiFetch';
+import { ApiError, apiMutate, apiRequest } from 'shared/lib/apiFetch';
 import { formatDateTime, formatDateTimeShort } from 'shared/lib/formatDate';
+import { useLocalStorage } from 'shared/lib/hooks/useLocalStorage';
 import { useUnsavedChanges } from 'shared/lib/unsaved-changes/useUnsavedChanges';
 import { AssetPreviewModal } from 'shared/resources/assets/AssetPreviewModal';
 import { taskAssetToPreviewItem } from 'shared/resources/assets/previewItem';
@@ -88,11 +92,12 @@ import {
   moveApiV1ProjectTaskPath,
   archiveApiV1ProjectTaskPath,
   unarchiveApiV1ProjectTaskPath,
+  companyProjectTaskPath,
 } from 'shared/routes';
 import { CHART_SERIES } from 'shared/theme/chartPalette';
+import { FileDropZone } from 'shared/ui/FileDropZone';
 import { MarkdownLink } from 'shared/ui/MarkdownLink';
 
-import { ActivityAvatar } from './ActivityAvatar';
 import {
   assigneeFields,
   assigneeKey,
@@ -101,13 +106,14 @@ import {
   taskAssignee,
   type BoardTeam,
 } from './assignee';
-import { formatCostCents, formatDuration, formatRelativeTime, formatTokens } from './boardFormat';
+import { formatCostCents, formatDuration, formatTokens } from './boardFormat';
 import styles from './BoardPage.module.css';
 import { canEditComment } from './canEditComment';
 import { gateCiStatus, gateDetail, gateLink, gateTooltip } from './gates';
 import { GATE_CHIP_WIDTH, GateStatusChip } from './GateStatusChip';
 import { InlineTagsEditor } from './InlineTagsEditor';
 import { LatestRunTile } from './LatestRunTile';
+import { TaskActivityEntry } from './TaskActivityEntry';
 import { TaskDetailSkeleton } from './TaskDetailSkeleton';
 import { WORKFLOW_ACTIVE_STATES } from './taskRuns';
 import { TaskRunsPanel } from './TaskRunsPanel';
@@ -133,6 +139,68 @@ const AUTHOR_TYPES = [
 // Gate states that still hold the column auto-trigger or still need a person — the only ones worth
 // offering a delete button for.
 const GATE_UNRESOLVED_STATUSES = new Set(['pending', 'stale']);
+
+const DRAWER_SIZE = 620;
+// Expanding must never narrow the drawer — a plain 50vw did, on any screen under 1240px wide.
+const DRAWER_SIZE_WIDE = 'clamp(620px, 90vw, 1200px)';
+
+interface TaskDraft {
+  title: string;
+  description: string;
+  taskType: Task['taskType'];
+  priority: string | null;
+  assigneeKey: string | null;
+  parentTaskId: string | null;
+  tags: string[];
+}
+
+function draftFromTask(task: Task): TaskDraft {
+  return {
+    title: task.title,
+    description: task.description ?? '',
+    taskType: task.taskType,
+    priority: task.priority,
+    assigneeKey: assigneeKey(taskAssignee(task)),
+    parentTaskId: task.parentTaskId ? String(task.parentTaskId) : null,
+    tags: task.tags ?? [],
+  };
+}
+
+/** Only the fields the draft changed, in the shape of the PATCH body. Empty when nothing changed. */
+function changedFields(task: Task, draft: TaskDraft): Record<string, unknown> {
+  const saved = draftFromTask(task);
+  const changes: Record<string, unknown> = {};
+  if (draft.title.trim() !== saved.title) changes.title = draft.title.trim();
+  if (draft.description !== saved.description) changes.description = draft.description;
+  if (draft.taskType !== saved.taskType) changes.taskType = draft.taskType;
+  if (draft.priority !== saved.priority) changes.priority = draft.priority;
+  if (draft.assigneeKey !== saved.assigneeKey)
+    Object.assign(changes, assigneeFields(parseAssigneeKey(draft.assigneeKey)));
+  if (draft.parentTaskId !== saved.parentTaskId) changes.parentTaskId = draft.parentTaskId;
+  if (draft.tags.join('\n') !== saved.tags.join('\n')) changes.tags = draft.tags;
+  return changes;
+}
+
+const TASK_TYPE_OPTIONS = [
+  { value: 'not_specified', label: 'Not specified' },
+  { value: 'epic', label: 'Epic' },
+  { value: 'story', label: 'Story' },
+  { value: 'bug', label: 'Bug' },
+];
+
+const PRIORITY_OPTIONS = [
+  { value: '', label: 'None' },
+  { value: 'critical', label: 'Critical' },
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+];
+
+function fitToContent(textarea: HTMLTextAreaElement | null) {
+  if (!textarea) return;
+  textarea.style.height = 'auto';
+  textarea.style.height = `${textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight}px`;
+}
 
 const CHART_COLORS = CHART_SERIES;
 const CHART_TOOLTIP_STYLE: React.CSSProperties = {
@@ -171,15 +239,52 @@ async function deleteTaskComment(projectId: number, taskId: number, commentId: n
   return deleted;
 }
 
-async function uploadTaskAsset(projectId: number, taskId: number, file: File) {
+const ASSET_UPLOAD_CONCURRENCY = 3;
+const LISTED_UPLOAD_FAILURES = 5;
+
+/** Resolves with why the file was refused, or null once it is attached. */
+async function postTaskAsset(projectId: number, taskId: number, file: File): Promise<string | null> {
   const formData = new FormData();
   formData.append('task_asset[name]', file.name);
   formData.append('task_asset[file]', file);
-  const saved = await apiMutate(apiV1ProjectTaskAssetsPath(projectId, taskId), {
-    method: 'POST',
-    body: formData,
-  });
-  if (saved) router.reload({ only: ['task_assets', 'task_activities'] });
+  try {
+    await apiRequest(apiV1ProjectTaskAssetsPath(projectId, taskId), { method: 'POST', body: formData });
+    return null;
+  } catch (error) {
+    return error instanceof ApiError ? error.message : 'The upload failed';
+  }
+}
+
+async function uploadTaskAssets(projectId: number, taskId: number, files: File[], onProgress: (done: number) => void) {
+  let next = 0;
+  let done = 0;
+  const failures: string[] = [];
+  const worker = async () => {
+    while (next < files.length) {
+      const file = files[next++];
+      const reason = await postTaskAsset(projectId, taskId, file);
+      if (reason) failures.push(`${file.name}: ${reason}`);
+      done += 1;
+      onProgress(done);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(ASSET_UPLOAD_CONCURRENCY, files.length) }, worker));
+  if (failures.length > 0) {
+    const hidden = failures.length - LISTED_UPLOAD_FAILURES;
+    notifications.show({
+      color: 'red',
+      title: files.length > 1 ? `${failures.length} of ${files.length} files failed to upload` : undefined,
+      message: (
+        <>
+          {failures.slice(0, LISTED_UPLOAD_FAILURES).map((failure, index) => (
+            <div key={`${index}:${failure}`}>{failure}</div>
+          ))}
+          {hidden > 0 && <div>and {hidden} more</div>}
+        </>
+      ),
+    });
+  }
+  router.reload({ only: ['task_assets', 'task_activities'] });
 }
 
 async function deleteTaskAsset(projectId: number, taskId: number, assetId: number) {
@@ -220,6 +325,7 @@ export function TaskDetailSidebar({
   stats,
   canExecute,
   currentUserId,
+  variant = 'drawer',
 }: {
   task: Task | null;
   /** A task number whose props are still in flight — draws the skeleton until it resolves. */
@@ -230,7 +336,8 @@ export function TaskDetailSidebar({
   epics: Array<{ id: number; number: number; title: string }>;
   /** Every tag on the board, offered as autocomplete when tagging this task. */
   knownTags: string[];
-  onClose: () => void;
+  /** Closes the drawer. The page variant has nothing to close. */
+  onClose?: () => void;
   onDelete: (taskId: number) => void;
   /** Opens a task by its board number — the board may hold no card for it (an unloaded child or parent). */
   onOpenTaskNumber: (taskNumber: number) => void;
@@ -246,9 +353,15 @@ export function TaskDetailSidebar({
   canExecute: boolean;
   /** The signed-in user, so a comment's own-author edit window can be gated client-side. */
   currentUserId: number;
+  /** `page` is the task's own page: no drawer chrome, and the properties sit beside the description. */
+  variant?: 'drawer' | 'page';
 }) {
   const [tab, setTab] = useState<string | null>('details');
-  const [editingTitle, setEditingTitle] = useState(false);
+  const [edits, setEdits] = useState<Partial<TaskDraft> | null>(null);
+  // Only the fields the person changed are kept; the rest follow the task, so a change made
+  // elsewhere during the edit (an agent adding a tag) shows in the form and Save does not undo it.
+  const draft = task && edits ? { ...draftFromTask(task), ...edits } : null;
+  const [savingTask, setSavingTask] = useState(false);
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const previewItems = useMemo(
     () =>
@@ -269,13 +382,10 @@ export function TaskDetailSidebar({
     [previewItems],
   );
   const closePreview = useCallback(() => setPreviewKey(null), []);
-  const [titleValue, setTitleValue] = useState('');
   const [pendingTitle, setPendingTitle] = useState<string | null>(null);
-  const [editingDesc, setEditingDesc] = useState(false);
-  const [descValue, setDescValue] = useState('');
   const [pendingDesc, setPendingDesc] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
-  const [wide, setWide] = useState(false);
+  const [wide, setWide] = useLocalStorage('board:taskDetail:wide', false);
   const [commentBody, setCommentBody] = useState('');
   const [commentTags, setCommentTags] = useState<string[]>([]);
   const [submittingComment, setSubmittingComment] = useState(false);
@@ -290,16 +400,19 @@ export function TaskDetailSidebar({
   const [archiving, setArchiving] = useState(false);
   const [deletingGateId, setDeletingGateId] = useState<number | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [assetUploadTotal, setAssetUploadTotal] = useState(0);
+  const [assetUploadDone, setAssetUploadDone] = useState(0);
+  const isUploadingAssets = assetUploadTotal > 0;
 
-  // Only comment drafts are at stake: the title and description save on blur, which a click on
-  // the X or the overlay triggers before the close, and Escape in them means "cancel this edit".
+  // Comment drafts and the card's edit-mode draft are at stake; nothing in edit mode saves before Save.
   const editedComment = comments.find((c) => c.id === editingCommentId);
   const requestClose = useUnsavedChanges({
     opened: !!task,
     dirty:
-      commentBody.trim() !== '' || (editedComment !== undefined && editingCommentBody.trim() !== editedComment.body),
-    saving: submittingComment || savingCommentEdit,
+      commentBody.trim() !== '' ||
+      (editedComment !== undefined && editingCommentBody.trim() !== editedComment.body) ||
+      (task != null && draft !== null && Object.keys(changedFields(task, draft)).length > 0),
+    saving: submittingComment || savingCommentEdit || savingTask,
     onClose,
   });
 
@@ -371,11 +484,8 @@ export function TaskDetailSidebar({
 
   useEffect(() => {
     if (task) {
-      setTitleValue(task.title);
-      setDescValue(task.description ?? '');
       setTab('details');
-      setEditingTitle(false);
-      setEditingDesc(false);
+      setEdits(null);
       setDeleteConfirm(false);
       setCommentBody('');
       setCommentTags([]);
@@ -384,54 +494,36 @@ export function TaskDetailSidebar({
     }
   }, [task?.id]);
 
-  const saveTitle = async () => {
-    if (!task || titleValue.trim() === task.title) {
-      setEditingTitle(false);
+  const startEdit = () => setEdits({});
+
+  const cancelEdit = () => setEdits(null);
+
+  const patchDraft = (changes: Partial<TaskDraft>) => setEdits((e) => (e ? { ...e, ...changes } : e));
+
+  const saveEdit = async () => {
+    if (!task || !draft || savingTask) return;
+    const changes = changedFields(task, draft);
+    if (Object.keys(changes).length === 0) {
+      setEdits(null);
       return;
     }
-    const saved = titleValue.trim();
-    setPendingTitle(saved);
-    setEditingTitle(false);
+    setSavingTask(true);
     const ok = await apiMutate(apiV1ProjectTaskPath(projectId, task.id), {
       method: 'PATCH',
       headers: jsonHeaders,
-      body: JSON.stringify({ boardTask: { title: saved } }),
+      body: JSON.stringify({ boardTask: changes }),
     });
-    // On success the cable refreshes selectedTask, and the effect above clears pendingTitle.
-    if (!ok) setPendingTitle(null);
+    setSavingTask(false);
+    if (!ok) return;
+    // On success the cable refreshes selectedTask, and the effect above clears the pending values.
+    if (typeof changes.title === 'string') setPendingTitle(changes.title);
+    if (typeof changes.description === 'string') setPendingDesc(changes.description);
+    setEdits(null);
+    router.reload({ only: ['selected_task', 'task_activities'] });
   };
 
-  const saveDescription = async () => {
-    setEditingDesc(false);
-    if (!task || descValue === (task.description ?? '')) return;
-    const saved = descValue;
-    setPendingDesc(saved);
-    const ok = await apiMutate(apiV1ProjectTaskPath(projectId, task.id), {
-      method: 'PATCH',
-      headers: jsonHeaders,
-      body: JSON.stringify({ boardTask: { description: saved } }),
-    });
-    if (!ok) setPendingDesc(null);
-  };
-
-  const saveField = async (field: string, value: string | string[] | null) => {
-    if (!task) return;
-    await apiMutate(apiV1ProjectTaskPath(projectId, task.id), {
-      method: 'PATCH',
-      headers: jsonHeaders,
-      body: JSON.stringify({ boardTask: { [field]: value } }),
-    });
-    router.reload({ only: ['selected_task'] });
-  };
-
-  const saveAssignee = async (key: string | null) => {
-    if (!task) return;
-    await apiMutate(apiV1ProjectTaskPath(projectId, task.id), {
-      method: 'PATCH',
-      headers: jsonHeaders,
-      body: JSON.stringify({ boardTask: assigneeFields(parseAssigneeKey(key)) }),
-    });
-    router.reload({ only: ['selected_task'] });
+  const cancelOnEscape = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') cancelEdit();
   };
 
   const startEditComment = (c: TaskComment) => {
@@ -520,14 +612,18 @@ export function TaskDetailSidebar({
     [projectId, task],
   );
 
-  const handleUploadAsset = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (!file || !task) return;
-      await uploadTaskAsset(projectId, task.id, file);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+  const handleAssetFiles = useCallback(
+    async (files: File[]) => {
+      if (!task || files.length === 0 || assetUploadTotal > 0) return;
+      setAssetUploadDone(0);
+      setAssetUploadTotal(files.length);
+      try {
+        await uploadTaskAssets(projectId, task.id, files, setAssetUploadDone);
+      } finally {
+        setAssetUploadTotal(0);
+      }
     },
-    [projectId, task],
+    [projectId, task, assetUploadTotal],
   );
 
   const handleDeleteAsset = useCallback(
@@ -557,9 +653,9 @@ export function TaskDetailSidebar({
     return (
       <Drawer
         opened
-        onClose={onClose}
+        onClose={requestClose}
         position="right"
-        size={wide ? '50vw' : 620}
+        size={wide ? DRAWER_SIZE_WIDE : DRAWER_SIZE}
         withCloseButton={false}
         padding={0}
         styles={{
@@ -567,7 +663,7 @@ export function TaskDetailSidebar({
           body: { flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' },
         }}
       >
-        <TaskDetailSkeleton onClose={onClose} />
+        <TaskDetailSkeleton onClose={requestClose} />
       </Drawer>
     );
   }
@@ -583,21 +679,530 @@ export function TaskDetailSidebar({
   const hasRuns = (workflowRuns ?? []).length > 0;
   const showRuns = !!columnWorkflowBinding || hasRuns;
   const assetsCount = (taskAssets ?? []).length || task.assetsCount || 0;
+  const taskPagePath = companyProjectTaskPath(projectId, task.number);
 
-  return (
-    <Drawer
-      opened={!!task}
-      onClose={requestClose}
-      position="right"
-      size={wide ? '50vw' : 620}
-      withCloseButton={false}
-      padding={0}
-      styles={{
-        content: { display: 'flex', flexDirection: 'column', overflow: 'hidden' },
-        body: { flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' },
-      }}
-    >
-      {/* Panel bar — icon actions only, no title here */}
+  const headerSection = (
+    <Box style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
+      {draft ? (
+        <textarea
+          ref={fitToContent}
+          className={styles.ptTitle}
+          aria-label="Title"
+          // The drawer reads Escape on the window before this field does; the attribute keeps it to
+          // cancelling the edit, instead of also asking to discard the draft the cancel just dropped.
+          data-mantine-stop-propagation
+          value={draft.title}
+          rows={1}
+          onChange={(e) => {
+            patchDraft({ title: e.currentTarget.value });
+            fitToContent(e.currentTarget);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.preventDefault();
+            cancelOnEscape(e);
+          }}
+          autoFocus
+        />
+      ) : (
+        <Box style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+          <div className={styles.ptTitle} style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+            {pendingTitle ?? task.title}
+          </div>
+          <CopyButton value={String(task.number)}>
+            {({ copied, copy }) => (
+              <Tooltip label={copied ? 'Copied' : 'Copy number'} withArrow>
+                <Text c="dimmed" style={{ flexShrink: 0, whiteSpace: 'nowrap', cursor: 'pointer' }} onClick={copy}>
+                  #{task.number}
+                </Text>
+              </Tooltip>
+            )}
+          </CopyButton>
+        </Box>
+      )}
+
+      {canExecute && (
+        <Group gap="xs">
+          {draft ? (
+            <>
+              <Button size="xs" onClick={saveEdit} loading={savingTask} disabled={draft.title.trim() === ''}>
+                Save
+              </Button>
+              <Button size="xs" variant="default" onClick={cancelEdit} disabled={savingTask}>
+                Cancel
+              </Button>
+            </>
+          ) : (
+            <Button size="xs" variant="default" onClick={startEdit}>
+              Edit
+            </Button>
+          )}
+        </Group>
+      )}
+
+      {/* Status chips: type, priority, workflow */}
+      <Box style={{ display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
+        {task.taskType && task.taskType !== 'not_specified' && (
+          <Box
+            style={{
+              fontSize: 10,
+              fontWeight: 600,
+              letterSpacing: '0.05em',
+              textTransform: 'uppercase',
+              padding: '2px 8px',
+              borderRadius: 4,
+              border: '1px solid rgba(209,207,205,0.12)',
+              background: 'rgba(209,207,205,0.05)',
+              color: 'var(--mantine-color-dimmed)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+            }}
+          >
+            {task.taskType.replace('_', ' ')}
+          </Box>
+        )}
+        {task.priority && (
+          <Box
+            style={{
+              fontSize: 10,
+              fontWeight: 600,
+              letterSpacing: '0.05em',
+              textTransform: 'uppercase',
+              padding: '2px 8px',
+              borderRadius: 4,
+              border: '1px solid rgba(209,207,205,0.12)',
+              background: 'rgba(209,207,205,0.05)',
+              color: 'var(--mantine-color-dimmed)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+            }}
+          >
+            {task.priority}
+          </Box>
+        )}
+        {columnWorkflowBinding && (
+          <Box
+            style={{
+              fontSize: 10,
+              fontWeight: 600,
+              padding: '2px 8px',
+              borderRadius: 4,
+              border: '1px solid var(--mantine-color-brand-light-hover)',
+              background: 'var(--mantine-color-brand-light)',
+              color: 'var(--app-primary-strong)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+            }}
+          >
+            <IconBolt size={11} />
+            {columnWorkflowBinding.workflowName}
+          </Box>
+        )}
+      </Box>
+    </Box>
+  );
+
+  const propertiesSection = (
+    <Box style={{ marginBottom: 20 }}>
+      {/* sec-label */}
+      <Box
+        style={{
+          fontSize: 12,
+          fontWeight: 600,
+          letterSpacing: '0.04em',
+          textTransform: 'uppercase',
+          color: 'var(--mantine-color-dimmed)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          paddingBottom: 10,
+          borderBottom: '1px solid var(--app-border-default)',
+          marginBottom: 14,
+        }}
+      >
+        <IconListDetails size={14} color="var(--app-primary-strong)" />
+        Properties
+      </Box>
+
+      {/* props grid */}
+      <Box
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '92px 1fr',
+          gap: '10px 12px',
+          padding: '4px 0 14px',
+          alignItems: 'center',
+        }}
+      >
+        <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
+          Column
+        </Text>
+        <Select
+          data={columns.map((c) => ({ value: String(c.id), label: c.name }))}
+          value={String(task.boardColumnId)}
+          onChange={(v) => {
+            if (v && v !== String(task.boardColumnId)) moveToColumn(v);
+          }}
+          aria-label="Column"
+          size="xs"
+          variant="unstyled"
+          styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
+          disabled={!canExecute}
+        />
+
+        <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
+          Type
+        </Text>
+        {draft ? (
+          <Select
+            data={TASK_TYPE_OPTIONS}
+            value={draft.taskType}
+            onChange={(v) => v && patchDraft({ taskType: v as TaskDraft['taskType'] })}
+            aria-label="Type"
+            size="xs"
+            variant="unstyled"
+            styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
+          />
+        ) : (
+          <Text size="sm">{TASK_TYPE_OPTIONS.find((o) => o.value === task.taskType)?.label ?? task.taskType}</Text>
+        )}
+
+        <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
+          Priority
+        </Text>
+        {draft ? (
+          <Select
+            data={PRIORITY_OPTIONS}
+            value={draft.priority ?? ''}
+            onChange={(v) => patchDraft({ priority: v || null })}
+            aria-label="Priority"
+            clearable
+            size="xs"
+            variant="unstyled"
+            styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
+          />
+        ) : (
+          <Text size="sm">{PRIORITY_OPTIONS.find((o) => o.value === (task.priority ?? ''))?.label}</Text>
+        )}
+
+        <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
+          Assignee
+        </Text>
+        {draft ? (
+          <Select
+            data={assigneeSelectData(members, teams)}
+            value={draft.assigneeKey}
+            onChange={(v) => patchDraft({ assigneeKey: v })}
+            aria-label="Assignee"
+            clearable
+            searchable
+            size="xs"
+            variant="unstyled"
+            styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
+          />
+        ) : (
+          <Text size="sm">{task.assigneeTeamName ?? task.assigneeName ?? 'Unassigned'}</Text>
+        )}
+
+        {/* Parent epic — for non-epic tasks */}
+        {task.taskType !== 'epic' && parentEpicOptions.length > 0 && (
+          <>
+            <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
+              Parent Epic
+            </Text>
+            {draft ? (
+              <Select
+                data={parentEpicOptions}
+                value={draft.parentTaskId}
+                onChange={(v) => patchDraft({ parentTaskId: v })}
+                aria-label="Parent Epic"
+                clearable
+                searchable
+                size="xs"
+                variant="unstyled"
+                styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
+              />
+            ) : (
+              <Text size="sm">
+                {parentEpicOptions.find((o) => o.value === String(task.parentTaskId ?? ''))?.label ?? 'None'}
+              </Text>
+            )}
+          </>
+        )}
+
+        <Text size="xs" c="dimmed" style={{ alignSelf: 'flex-start', paddingTop: 5 }}>
+          Tags
+        </Text>
+        <InlineTagsEditor
+          tags={draft ? draft.tags : (task.tags ?? [])}
+          onChange={(tags) => patchDraft({ tags })}
+          disabled={!draft}
+          suggestions={knownTags}
+        />
+
+        <Text size="xs" c="dimmed">
+          Created
+        </Text>
+        <Text size="xs" c="dimmed">
+          {formatDateTime(task.createdAt)}
+        </Text>
+      </Box>
+    </Box>
+  );
+
+  const mainSections = (
+    <>
+      <Box style={{ marginBottom: 18 }}>
+        {draft ? (
+          <textarea
+            ref={fitToContent}
+            className={styles.ptDesc}
+            aria-label="Description"
+            data-mantine-stop-propagation
+            value={draft.description}
+            rows={3}
+            onChange={(e) => {
+              patchDraft({ description: e.currentTarget.value });
+              fitToContent(e.currentTarget);
+            }}
+            onKeyDown={cancelOnEscape}
+          />
+        ) : (
+          <div
+            className={styles.ptDesc}
+            style={{
+              color:
+                (pendingDesc ?? task.description) ? 'var(--mantine-color-dimmed)' : 'var(--mantine-color-placeholder)',
+            }}
+          >
+            {(pendingDesc ?? task.description) ? (
+              <Box className={styles.commentMd}>
+                <Markdown remarkPlugins={[remarkGfm]} components={{ a: MarkdownLink }}>
+                  {pendingDesc ?? task.description ?? ''}
+                </Markdown>
+              </Box>
+            ) : (
+              <span style={{ color: 'var(--mantine-color-placeholder)', fontStyle: 'italic' }}>No description</span>
+            )}
+          </div>
+        )}
+      </Box>
+
+      {/* Latest run summary (AC-19) — whenever the task has runs, bound column or not */}
+      {hasRuns && (
+        <LatestRunTile run={(workflowRuns ?? [])[0]} projectId={projectId} onViewRuns={() => setTab('runs')} />
+      )}
+
+      {/* Child tasks — for epics */}
+      {task.taskType === 'epic' && (
+        <Box>
+          <Group justify="space-between" mb={4}>
+            <Text size="xs" c="dimmed" fw={600} tt="uppercase">
+              Child Tasks ({childTasks.length})
+            </Text>
+          </Group>
+          {childTasks.length === 0 ? (
+            <Text size="xs" c="dimmed">
+              No child tasks yet
+            </Text>
+          ) : (
+            <Stack gap={2}>
+              {childTasks.map((child) => (
+                <UnstyledButton
+                  key={child.id}
+                  onClick={() => onOpenTaskNumber(child.number)}
+                  px={6}
+                  py={4}
+                  style={{
+                    borderRadius: 4,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    transition: 'background 0.1s',
+                  }}
+                  className={styles.childTaskRow}
+                >
+                  <Badge
+                    size="xs"
+                    variant="filled"
+                    style={{
+                      backgroundColor: TASK_TYPE_COLORS[child.taskType] ?? 'var(--app-text-tertiary)',
+                      color: 'var(--app-on-primary)',
+                      fontSize: 10,
+                      fontWeight: 600,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {child.taskType.replace('_', ' ')}
+                  </Badge>
+                  <Text size="xs" c="brand" style={{ flex: 1 }} lineClamp={1}>
+                    {child.title}
+                  </Text>
+                </UnstyledButton>
+              ))}
+            </Stack>
+          )}
+        </Box>
+      )}
+
+      {/* Parent epic link — for non-epic tasks with parent */}
+      {task.taskType !== 'epic' && task.parentTaskId && (
+        <Box>
+          <Text size="xs" c="dimmed" fw={600} tt="uppercase" mb={4}>
+            Parent Epic
+          </Text>
+          {parentLinkNumber ? (
+            <UnstyledButton onClick={() => onOpenTaskNumber(parentLinkNumber)}>
+              <Text
+                size="sm"
+                c="brand"
+                style={{ textDecoration: 'none' }}
+                onMouseEnter={(e: React.MouseEvent<HTMLElement>) => {
+                  e.currentTarget.style.textDecoration = 'underline';
+                }}
+                onMouseLeave={(e: React.MouseEvent<HTMLElement>) => {
+                  e.currentTarget.style.textDecoration = 'none';
+                }}
+              >
+                {parentTaskTitle}
+              </Text>
+            </UnstyledButton>
+          ) : (
+            // Archived (or otherwise not-loaded) epic: still name it, but there is no
+            // board card to open, so it is plain text rather than a dead link.
+            <Text size="sm">{parentTaskTitle ?? `#${task.parentTaskNumber}`}</Text>
+          )}
+        </Box>
+      )}
+
+      {task.trackerIssues && task.trackerIssues.length > 0 && (
+        <Box>
+          <Group gap={6} mb={4}>
+            <ThemeIcon size={18} variant="light" color="blue" radius="xl">
+              <IconTicket size={12} />
+            </ThemeIcon>
+            <Text size="xs" c="dimmed" fw={600} tt="uppercase">
+              Tracker issues ({task.trackerIssues.length})
+            </Text>
+          </Group>
+          <Stack gap={4}>
+            {task.trackerIssues.map((issue) => {
+              const label = `${TRACKER_LABELS[issue.provider] ?? issue.provider} · ${issue.key}`;
+              return issue.url ? (
+                <Text
+                  key={`${issue.provider}:${issue.key}`}
+                  component="a"
+                  href={issue.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  size="sm"
+                >
+                  {label}
+                </Text>
+              ) : (
+                <Text key={`${issue.provider}:${issue.key}`} size="sm">
+                  {label}
+                </Text>
+              );
+            })}
+          </Stack>
+        </Box>
+      )}
+
+      {/* CI gates — pending, passed, failed and stale. A stale gate is the case this panel exists
+              for: its webhook never arrived, reconciliation could not get a verdict either, and it is
+              now waiting on a person rather than on CI. */}
+      {gatesForPanel.length > 0 && (
+        <Box>
+          <Group gap={6} mb={4}>
+            <ThemeIcon size={18} variant="light" color={hasStaleGate ? 'orange' : 'yellow'} radius="xl">
+              {hasStaleGate ? <IconAlertCircle size={12} /> : <IconHourglass size={12} />}
+            </ThemeIcon>
+            <Text size="xs" c="dimmed" fw={600} tt="uppercase">
+              CI Gates ({gatesForPanel.length})
+            </Text>
+          </Group>
+          <Stack gap={4}>
+            {gatesForPanel.map((wait) => {
+              const kind = gateCiStatus(wait);
+              const link = gateLink(wait);
+              const detail = gateDetail(wait);
+
+              return (
+                // One line per gate, stale ones included: why reconciliation gave up is prose,
+                // so it lives in the chip's tooltip rather than as a second line under the row.
+                <Group key={wait.id} gap={8} align="center" wrap="nowrap">
+                  {/* A floor, not a fixed width: every state word fits inside it so the links
+                          still align, but a chip that ever outgrew it would widen the column
+                          rather than have its label clipped by the badge's ellipsis. */}
+                  <Box miw={GATE_CHIP_WIDTH} style={{ flexShrink: 0 }}>
+                    <GateStatusChip status={kind} tooltip={gateTooltip(wait)} />
+                  </Box>
+                  {link ? (
+                    <Text
+                      component="a"
+                      href={link.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      size="xs"
+                      c="brand"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        flex: 1,
+                        minWidth: 0,
+                        textDecoration: 'none',
+                      }}
+                    >
+                      <IconLink size={10} style={{ flexShrink: 0 }} />
+                      <Box
+                        component="span"
+                        style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        {link.label}
+                      </Box>
+                    </Text>
+                  ) : (
+                    // A gate whose metadata carries no linkable reference still has to say what
+                    // it is waiting on, and the chip only carries the state.
+                    <Text size="xs" c="dimmed" style={{ flex: 1, minWidth: 0 }} lineClamp={1}>
+                      {wait.gateType.replace(/_/g, ' ')}
+                    </Text>
+                  )}
+                  {/* Age, TTL and an unusual conclusion — what the chip cannot say on its own:
+                          "waiting" reads very differently at two minutes and at eleven hours. */}
+                  {detail && (
+                    <Text size="xs" c="dimmed" style={{ fontSize: 11, flexShrink: 0 }}>
+                      {detail}
+                    </Text>
+                  )}
+                  {canExecute && GATE_UNRESOLVED_STATUSES.has(kind) && (
+                    <ActionIcon
+                      size="xs"
+                      variant="subtle"
+                      color="gray"
+                      aria-label={`Delete gate ${wait.id}`}
+                      onClick={() => handleDeleteGate(wait.id)}
+                      loading={deletingGateId === wait.id}
+                    >
+                      <IconX size={12} />
+                    </ActionIcon>
+                  )}
+                </Group>
+              );
+            })}
+          </Stack>
+        </Box>
+      )}
+    </>
+  );
+
+  const body = (
+    <>
+      {/* Panel bar — icon actions on both sides; the drawer shows the title between them */}
       <Box
         style={{
           display: 'flex',
@@ -608,10 +1213,41 @@ export function TaskDetailSidebar({
           flexShrink: 0,
         }}
       >
-        <ActionIcon variant="subtle" size="sm" title={wide ? 'Collapse' : 'Expand'} onClick={() => setWide(!wide)}>
-          {wide ? <IconArrowsMinimize size={16} /> : <IconArrowsMaximize size={16} />}
-        </ActionIcon>
-        <Box style={{ flex: 1 }} />
+        {variant === 'drawer' && (
+          <>
+            <ActionIcon variant="subtle" size="sm" title={wide ? 'Collapse' : 'Expand'} onClick={() => setWide(!wide)}>
+              {wide ? <IconArrowsMinimize size={16} /> : <IconArrowsMaximize size={16} />}
+            </ActionIcon>
+            <Tooltip label="Open as page" withArrow>
+              <ActionIcon component={Link} href={taskPagePath} variant="subtle" size="sm" aria-label="Open as page">
+                <IconArrowUpRight size={16} />
+              </ActionIcon>
+            </Tooltip>
+          </>
+        )}
+        <CopyButton value={`${window.location.origin}${taskPagePath}`}>
+          {({ copied, copy }) => (
+            <Tooltip label={copied ? 'Link copied' : 'Copy link'} withArrow>
+              <ActionIcon variant="subtle" size="sm" aria-label="Copy link to task" onClick={copy}>
+                {copied ? <IconCheck size={16} /> : <IconLink size={16} />}
+              </ActionIcon>
+            </Tooltip>
+          )}
+        </CopyButton>
+        {variant === 'drawer' && task ? (
+          <Text
+            size="sm"
+            fw={600}
+            truncate="end"
+            title={pendingTitle ?? task.title}
+            data-testid="panel-bar-title"
+            style={{ flex: 1, minWidth: 0, padding: '0 8px' }}
+          >
+            {pendingTitle ?? task.title}
+          </Text>
+        ) : (
+          <Box style={{ flex: 1 }} />
+        )}
         {canExecute && canTriggerWorkflow && (
           <Button
             size="compact-sm"
@@ -660,10 +1296,14 @@ export function TaskDetailSidebar({
             <IconTrash size={16} />
           </ActionIcon>
         )}
-        <ActionIcon variant="subtle" size="sm" title="Close" onClick={requestClose}>
-          <IconX size={16} />
-        </ActionIcon>
+        {variant === 'drawer' && (
+          <ActionIcon variant="subtle" size="sm" title="Close" onClick={requestClose}>
+            <IconX size={16} />
+          </ActionIcon>
+        )}
       </Box>
+
+      {variant === 'page' && <Box style={{ padding: '20px 20px 0' }}>{headerSection}</Box>}
 
       <Tabs
         value={tab}
@@ -687,519 +1327,18 @@ export function TaskDetailSidebar({
 
         {/* Details — fully editable fields */}
         <Tabs.Panel value="details" style={{ flex: 1, overflow: 'auto', padding: 20 }}>
-          {/* Panel header: title, chips */}
-          <Box style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
-            {/* Editable title */}
-            {editingTitle ? (
-              <textarea
-                className={styles.ptTitle}
-                value={titleValue}
-                rows={1}
-                onChange={(e) => {
-                  setTitleValue(e.currentTarget.value);
-                  e.currentTarget.style.height = 'auto';
-                  e.currentTarget.style.height = e.currentTarget.scrollHeight + 'px';
-                }}
-                onBlur={saveTitle}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    saveTitle();
-                  }
-                  if (e.key === 'Escape') {
-                    setTitleValue(task.title);
-                    setEditingTitle(false);
-                  }
-                }}
-                autoFocus
-              />
-            ) : (
-              // The `#id` is a sibling of the editable title div, never a child of it: putting it
-              // inside would make it part of the text saveTitle reads and persists.
-              <Box style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                <div
-                  className={styles.ptTitle}
-                  onClick={() => canExecute && setEditingTitle(true)}
-                  style={{ cursor: canExecute ? 'text' : 'default', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
-                >
-                  {pendingTitle ?? task.title}
-                </div>
-                <CopyButton value={String(task.number)}>
-                  {({ copied, copy }) => (
-                    <Tooltip label={copied ? 'Copied' : 'Copy number'} withArrow>
-                      <Text
-                        c="dimmed"
-                        style={{ flexShrink: 0, whiteSpace: 'nowrap', cursor: 'pointer' }}
-                        onClick={copy}
-                      >
-                        #{task.number}
-                      </Text>
-                    </Tooltip>
-                  )}
-                </CopyButton>
-              </Box>
-            )}
+          {variant === 'drawer' && headerSection}
 
-            {/* Status chips: type, priority, workflow */}
-            <Box style={{ display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
-              {task.taskType && task.taskType !== 'not_specified' && (
-                <Box
-                  style={{
-                    fontSize: 10,
-                    fontWeight: 600,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                    padding: '2px 8px',
-                    borderRadius: 4,
-                    border: '1px solid rgba(209,207,205,0.12)',
-                    background: 'rgba(209,207,205,0.05)',
-                    color: 'var(--mantine-color-dimmed)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                  }}
-                >
-                  {task.taskType.replace('_', ' ')}
-                </Box>
-              )}
-              {task.priority && (
-                <Box
-                  style={{
-                    fontSize: 10,
-                    fontWeight: 600,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                    padding: '2px 8px',
-                    borderRadius: 4,
-                    border: '1px solid rgba(209,207,205,0.12)',
-                    background: 'rgba(209,207,205,0.05)',
-                    color: 'var(--mantine-color-dimmed)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                  }}
-                >
-                  {task.priority}
-                </Box>
-              )}
-              {columnWorkflowBinding && (
-                <Box
-                  style={{
-                    fontSize: 10,
-                    fontWeight: 600,
-                    padding: '2px 8px',
-                    borderRadius: 4,
-                    border: '1px solid var(--mantine-color-brand-light-hover)',
-                    background: 'var(--mantine-color-brand-light)',
-                    color: 'var(--app-primary-strong)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                  }}
-                >
-                  <IconBolt size={11} />
-                  {columnWorkflowBinding.workflowName}
-                </Box>
-              )}
+          {variant === 'page' ? (
+            <Box className={styles.taskPageColumns}>
+              <Box style={{ minWidth: 0 }}>{mainSections}</Box>
+              <Box component="aside">{propertiesSection}</Box>
             </Box>
-          </Box>
-
-          {/* Properties */}
-          <Box style={{ marginBottom: 20 }}>
-            {/* sec-label */}
-            <Box
-              style={{
-                fontSize: 12,
-                fontWeight: 600,
-                letterSpacing: '0.04em',
-                textTransform: 'uppercase',
-                color: 'var(--mantine-color-dimmed)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                paddingBottom: 10,
-                borderBottom: '1px solid var(--app-border-default)',
-                marginBottom: 14,
-              }}
-            >
-              <IconListDetails size={14} color="var(--app-primary-strong)" />
-              Properties
-            </Box>
-
-            {/* props grid */}
-            <Box
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '92px 1fr',
-                gap: '10px 12px',
-                padding: '4px 0 14px',
-                alignItems: 'center',
-              }}
-            >
-              <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
-                Column
-              </Text>
-              <Select
-                data={columns.map((c) => ({ value: String(c.id), label: c.name }))}
-                value={String(task.boardColumnId)}
-                onChange={(v) => {
-                  if (v && v !== String(task.boardColumnId)) moveToColumn(v);
-                }}
-                aria-label="Column"
-                size="xs"
-                variant="unstyled"
-                styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
-                disabled={!canExecute}
-              />
-
-              <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
-                Type
-              </Text>
-              <Select
-                data={[
-                  { value: 'not_specified', label: 'Not specified' },
-                  { value: 'epic', label: 'Epic' },
-                  { value: 'story', label: 'Story' },
-                  { value: 'bug', label: 'Bug' },
-                ]}
-                value={task.taskType}
-                onChange={(v) => saveField('taskType', v)}
-                size="xs"
-                variant="unstyled"
-                styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
-                disabled={!canExecute}
-              />
-
-              <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
-                Priority
-              </Text>
-              <Select
-                data={[
-                  { value: '', label: 'None' },
-                  { value: 'critical', label: 'Critical' },
-                  { value: 'high', label: 'High' },
-                  { value: 'medium', label: 'Medium' },
-                  { value: 'low', label: 'Low' },
-                ]}
-                value={task.priority ?? ''}
-                onChange={(v) => saveField('priority', v || null)}
-                clearable
-                size="xs"
-                variant="unstyled"
-                styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
-                disabled={!canExecute}
-              />
-
-              <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
-                Assignee
-              </Text>
-              <Select
-                data={assigneeSelectData(members, teams)}
-                value={assigneeKey(taskAssignee(task))}
-                onChange={saveAssignee}
-                aria-label="Assignee"
-                clearable
-                searchable
-                size="xs"
-                variant="unstyled"
-                styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
-                disabled={!canExecute}
-              />
-
-              {/* Parent epic — for non-epic tasks */}
-              {task.taskType !== 'epic' && parentEpicOptions.length > 0 && (
-                <>
-                  <Text size="xs" c="dimmed" style={{ lineHeight: '24px' }}>
-                    Parent Epic
-                  </Text>
-                  <Select
-                    data={parentEpicOptions}
-                    value={task.parentTaskId ? String(task.parentTaskId) : null}
-                    onChange={(v) => saveField('parentTaskId', v)}
-                    aria-label="Parent Epic"
-                    clearable
-                    searchable
-                    size="xs"
-                    variant="unstyled"
-                    styles={{ input: { fontSize: 13, padding: '6px 9px', marginLeft: -9 } }}
-                    disabled={!canExecute}
-                  />
-                </>
-              )}
-
-              <Text size="xs" c="dimmed" style={{ alignSelf: 'flex-start', paddingTop: 5 }}>
-                Tags
-              </Text>
-              <InlineTagsEditor
-                tags={task.tags ?? []}
-                onChange={(tags) => saveField('tags', tags)}
-                disabled={!canExecute}
-                suggestions={knownTags}
-              />
-
-              <Text size="xs" c="dimmed">
-                Created
-              </Text>
-              <Text size="xs" c="dimmed">
-                {formatDateTime(task.createdAt)}
-              </Text>
-            </Box>
-          </Box>
-
-          <Box style={{ marginBottom: 18 }}>
-            {/* Editable description */}
-            {editingDesc ? (
-              <textarea
-                className={styles.ptDesc}
-                value={descValue}
-                rows={3}
-                autoFocus
-                onChange={(e) => setDescValue(e.currentTarget.value)}
-                onBlur={saveDescription}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setDescValue(task.description ?? '');
-                    setEditingDesc(false);
-                  }
-                }}
-              />
-            ) : (
-              <div
-                className={styles.ptDesc}
-                onClick={() => {
-                  if (!canExecute) return;
-                  setDescValue(task.description ?? '');
-                  setEditingDesc(true);
-                }}
-                style={{
-                  cursor: canExecute ? 'text' : 'default',
-                  color:
-                    (pendingDesc ?? task.description)
-                      ? 'var(--mantine-color-dimmed)'
-                      : 'var(--mantine-color-placeholder)',
-                }}
-              >
-                {(pendingDesc ?? task.description) ? (
-                  <Box className={styles.commentMd}>
-                    <Markdown remarkPlugins={[remarkGfm]} components={{ a: MarkdownLink }}>
-                      {pendingDesc ?? task.description ?? ''}
-                    </Markdown>
-                  </Box>
-                ) : (
-                  <span style={{ color: 'var(--mantine-color-placeholder)', fontStyle: 'italic' }}>
-                    Click to add description…
-                  </span>
-                )}
-              </div>
-            )}
-          </Box>
-
-          {/* Latest run summary (AC-19) — whenever the task has runs, bound column or not */}
-          {hasRuns && (
-            <LatestRunTile run={(workflowRuns ?? [])[0]} projectId={projectId} onViewRuns={() => setTab('runs')} />
-          )}
-
-          {/* Child tasks — for epics */}
-          {task.taskType === 'epic' && (
-            <Box>
-              <Group justify="space-between" mb={4}>
-                <Text size="xs" c="dimmed" fw={600} tt="uppercase">
-                  Child Tasks ({childTasks.length})
-                </Text>
-              </Group>
-              {childTasks.length === 0 ? (
-                <Text size="xs" c="dimmed">
-                  No child tasks yet
-                </Text>
-              ) : (
-                <Stack gap={2}>
-                  {childTasks.map((child) => (
-                    <UnstyledButton
-                      key={child.id}
-                      onClick={() => onOpenTaskNumber(child.number)}
-                      px={6}
-                      py={4}
-                      style={{
-                        borderRadius: 4,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        transition: 'background 0.1s',
-                      }}
-                      className={styles.childTaskRow}
-                    >
-                      <Badge
-                        size="xs"
-                        variant="filled"
-                        style={{
-                          backgroundColor: TASK_TYPE_COLORS[child.taskType] ?? 'var(--app-text-tertiary)',
-                          color: 'var(--app-on-primary)',
-                          fontSize: 10,
-                          fontWeight: 600,
-                          flexShrink: 0,
-                        }}
-                      >
-                        {child.taskType.replace('_', ' ')}
-                      </Badge>
-                      <Text size="xs" c="brand" style={{ flex: 1 }} lineClamp={1}>
-                        {child.title}
-                      </Text>
-                    </UnstyledButton>
-                  ))}
-                </Stack>
-              )}
-            </Box>
-          )}
-
-          {/* Parent epic link — for non-epic tasks with parent */}
-          {task.taskType !== 'epic' && task.parentTaskId && (
-            <Box>
-              <Text size="xs" c="dimmed" fw={600} tt="uppercase" mb={4}>
-                Parent Epic
-              </Text>
-              {parentLinkNumber ? (
-                <UnstyledButton onClick={() => onOpenTaskNumber(parentLinkNumber)}>
-                  <Text
-                    size="sm"
-                    c="brand"
-                    style={{ textDecoration: 'none' }}
-                    onMouseEnter={(e: React.MouseEvent<HTMLElement>) => {
-                      e.currentTarget.style.textDecoration = 'underline';
-                    }}
-                    onMouseLeave={(e: React.MouseEvent<HTMLElement>) => {
-                      e.currentTarget.style.textDecoration = 'none';
-                    }}
-                  >
-                    {parentTaskTitle}
-                  </Text>
-                </UnstyledButton>
-              ) : (
-                // Archived (or otherwise not-loaded) epic: still name it, but there is no
-                // board card to open, so it is plain text rather than a dead link.
-                <Text size="sm">{parentTaskTitle ?? `#${task.parentTaskNumber}`}</Text>
-              )}
-            </Box>
-          )}
-
-          {task.trackerIssues && task.trackerIssues.length > 0 && (
-            <Box>
-              <Group gap={6} mb={4}>
-                <ThemeIcon size={18} variant="light" color="blue" radius="xl">
-                  <IconTicket size={12} />
-                </ThemeIcon>
-                <Text size="xs" c="dimmed" fw={600} tt="uppercase">
-                  Tracker issues ({task.trackerIssues.length})
-                </Text>
-              </Group>
-              <Stack gap={4}>
-                {task.trackerIssues.map((issue) => {
-                  const label = `${TRACKER_LABELS[issue.provider] ?? issue.provider} · ${issue.key}`;
-                  return issue.url ? (
-                    <Text
-                      key={`${issue.provider}:${issue.key}`}
-                      component="a"
-                      href={issue.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      size="sm"
-                    >
-                      {label}
-                    </Text>
-                  ) : (
-                    <Text key={`${issue.provider}:${issue.key}`} size="sm">
-                      {label}
-                    </Text>
-                  );
-                })}
-              </Stack>
-            </Box>
-          )}
-
-          {/* CI gates — pending, passed, failed and stale. A stale gate is the case this panel exists
-              for: its webhook never arrived, reconciliation could not get a verdict either, and it is
-              now waiting on a person rather than on CI. */}
-          {gatesForPanel.length > 0 && (
-            <Box>
-              <Group gap={6} mb={4}>
-                <ThemeIcon size={18} variant="light" color={hasStaleGate ? 'orange' : 'yellow'} radius="xl">
-                  {hasStaleGate ? <IconAlertCircle size={12} /> : <IconHourglass size={12} />}
-                </ThemeIcon>
-                <Text size="xs" c="dimmed" fw={600} tt="uppercase">
-                  CI Gates ({gatesForPanel.length})
-                </Text>
-              </Group>
-              <Stack gap={4}>
-                {gatesForPanel.map((wait) => {
-                  const kind = gateCiStatus(wait);
-                  const link = gateLink(wait);
-                  const detail = gateDetail(wait);
-
-                  return (
-                    // One line per gate, stale ones included: why reconciliation gave up is prose,
-                    // so it lives in the chip's tooltip rather than as a second line under the row.
-                    <Group key={wait.id} gap={8} align="center" wrap="nowrap">
-                      {/* A floor, not a fixed width: every state word fits inside it so the links
-                          still align, but a chip that ever outgrew it would widen the column
-                          rather than have its label clipped by the badge's ellipsis. */}
-                      <Box miw={GATE_CHIP_WIDTH} style={{ flexShrink: 0 }}>
-                        <GateStatusChip status={kind} tooltip={gateTooltip(wait)} />
-                      </Box>
-                      {link ? (
-                        <Text
-                          component="a"
-                          href={link.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          size="xs"
-                          c="brand"
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            flex: 1,
-                            minWidth: 0,
-                            textDecoration: 'none',
-                          }}
-                        >
-                          <IconLink size={10} style={{ flexShrink: 0 }} />
-                          <Box
-                            component="span"
-                            style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                          >
-                            {link.label}
-                          </Box>
-                        </Text>
-                      ) : (
-                        // A gate whose metadata carries no linkable reference still has to say what
-                        // it is waiting on, and the chip only carries the state.
-                        <Text size="xs" c="dimmed" style={{ flex: 1, minWidth: 0 }} lineClamp={1}>
-                          {wait.gateType.replace(/_/g, ' ')}
-                        </Text>
-                      )}
-                      {/* Age, TTL and an unusual conclusion — what the chip cannot say on its own:
-                          "waiting" reads very differently at two minutes and at eleven hours. */}
-                      {detail && (
-                        <Text size="xs" c="dimmed" style={{ fontSize: 11, flexShrink: 0 }}>
-                          {detail}
-                        </Text>
-                      )}
-                      {canExecute && GATE_UNRESOLVED_STATUSES.has(kind) && (
-                        <ActionIcon
-                          size="xs"
-                          variant="subtle"
-                          color="gray"
-                          aria-label={`Delete gate ${wait.id}`}
-                          onClick={() => handleDeleteGate(wait.id)}
-                          loading={deletingGateId === wait.id}
-                        >
-                          <IconX size={12} />
-                        </ActionIcon>
-                      )}
-                    </Group>
-                  );
-                })}
-              </Stack>
-            </Box>
+          ) : (
+            <>
+              {propertiesSection}
+              {mainSections}
+            </>
           )}
         </Tabs.Panel>
 
@@ -1603,7 +1742,6 @@ export function TaskDetailSidebar({
 
         {/* Assets — with upload and delete */}
         <Tabs.Panel value="assets" style={{ flex: 1, overflow: 'auto', padding: 20 }}>
-          {/* Assets header: sec-label + upload button */}
           <Box
             style={{
               display: 'flex',
@@ -1627,28 +1765,21 @@ export function TaskDetailSidebar({
               <IconCloudUpload size={14} color="var(--app-primary-strong)" />
               Assets
             </Box>
-            {canExecute && (
-              <>
-                <input ref={fileInputRef} type="file" hidden onChange={handleUploadAsset} />
-                <Button
-                  size="compact-sm"
-                  leftSection={<IconCloudUpload size={13} />}
-                  onClick={() => fileInputRef.current?.click()}
-                  styles={{
-                    root: {
-                      background: 'transparent',
-                      border: '1px solid var(--app-primary)',
-                      color: 'var(--app-primary-strong)',
-                      fontWeight: 600,
-                      fontSize: 13,
-                    },
-                  }}
-                >
-                  Upload new
-                </Button>
-              </>
-            )}
           </Box>
+
+          {canExecute && (
+            <Box mb="md">
+              <FileDropZone
+                onFiles={handleAssetFiles}
+                disabled={isUploadingAssets}
+                hint={
+                  isUploadingAssets
+                    ? `Uploading ${assetUploadDone} of ${assetUploadTotal}`
+                    : 'Max file size: 1 GB · Multiple files supported'
+                }
+              />
+            </Box>
+          )}
 
           {/* Asset list */}
           {(taskAssets ?? []).length === 0 ? (
@@ -1814,28 +1945,7 @@ export function TaskDetailSidebar({
             </Text>
           ) : (
             (activities ?? []).map((a) => (
-              <Box
-                key={a.id}
-                style={{
-                  display: 'flex',
-                  gap: 10,
-                  padding: '12px 0',
-                  borderBottom: '1px solid rgba(41,39,38,0.6)',
-                }}
-              >
-                <ActivityAvatar actorType={a.actorType} actorName={a.actorName} />
-                <Box style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--mantine-color-text)' }}>
-                    <strong>{a.actorName}</strong>{' '}
-                    {a.description.startsWith(a.actorName)
-                      ? a.description.slice(a.actorName.length).trim()
-                      : a.description}
-                  </Text>
-                  <Text style={{ fontSize: 11, color: 'var(--mantine-color-placeholder)', marginTop: 2 }}>
-                    {formatRelativeTime(a.createdAt)}
-                  </Text>
-                </Box>
-              </Box>
+              <TaskActivityEntry key={a.id} activity={a} projectId={projectId} taskId={task.id} />
             ))
           )}
         </Tabs.Panel>
@@ -2173,6 +2283,25 @@ export function TaskDetailSidebar({
         onClose={closePreview}
       />
       {resendConfirmModal}
+    </>
+  );
+
+  if (variant === 'page') return <Box className={styles.taskPage}>{body}</Box>;
+
+  return (
+    <Drawer
+      opened={!!task}
+      onClose={requestClose}
+      position="right"
+      size={wide ? DRAWER_SIZE_WIDE : DRAWER_SIZE}
+      withCloseButton={false}
+      padding={0}
+      styles={{
+        content: { display: 'flex', flexDirection: 'column', overflow: 'hidden' },
+        body: { flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' },
+      }}
+    >
+      {body}
     </Drawer>
   );
 }

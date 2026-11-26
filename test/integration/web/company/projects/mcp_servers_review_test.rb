@@ -229,7 +229,7 @@ class Web::Company::Projects::MCPServersReviewTest < ActionDispatch::Integration
   test "a request with only a bearer token is refused by authentication" do
     reset!
 
-    post approve_company_project_mcp_server_path(@project, @server), params: { expected_digest: digest },
+    post approve_company_project_mcp_server_path(@project, @server, company_slug: @project.company.slug), params: { expected_digest: digest },
                                                                      headers: { "Authorization" => "Bearer #{SecureRandom.hex(16)}" }, as: :json
 
     assert_redirected_to login_path

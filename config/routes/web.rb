@@ -11,12 +11,23 @@ mount ActionCable.server => "/cable"
 # rather than a user session — see CloudAuth::SessionKey.
 post "/cloud/aws/credentials", to: "cloud_credentials#create"
 
+# The OpenID Connect issuer of each AWS OIDC integration (docs/design/aws-oidc-integration.md §5.1),
+# fetched by AWS STS without credentials.
+get "/oidc/:issuer_key/.well-known/openid-configuration", to: "aws_oidc/issuer#discovery", format: false,
+                                                        as: :aws_oidc_discovery
+get "/oidc/:issuer_key/jwks", to: "aws_oidc/issuer#jwks", format: false, as: :aws_oidc_jwks
+
 # Git credential vending for Azure DevOps repositories, posted to by the
 # in-container `git-credential-aixle-azure` helper. Authenticated by a derived
 # per-session key (AzureDevops::GitSessionKey), NOT by the session's mcp_key —
 # see the controller for why. Not an MCP tool and not in any tool list.
 post "/azure/git/credentials", to: "azure_git_credentials#create"
 post "/agents/git/credentials", to: "git_credentials#create"
+
+# A session archive an agent container puts or fetches where the storage cannot sign
+# its own URLs (Uploads::ContainerTransfer). Authenticated by the token in the query.
+put "/agents/storage", to: "container_storage#update"
+get "/agents/storage", to: "container_storage#show"
 
 # Credential write-back from agent containers: the in-container watcher posts an auth
 # file here as soon as the CLI rotates it, so a container that dies without cleanup no
@@ -192,11 +203,18 @@ namespace :api, defaults: { format: :json } do
     namespace :internal do
       get "ws_auth", to: "ws_auth#show"
       post "usage_statistics", to: "usage_statistics#create"
+      # The runner-relay service's short calls (docs/design/agent-runtimes/runner-relay.md §8.2).
+      namespace :runner_relay do
+        resources :holders, only: :show, param: :route_token
+        resources :checks, only: :create
+      end
     end
 
     resources :terminal_sessions, only: %i[show create destroy] do
       member do
         post :finish
+        post :suspend
+        post :restore
         post :reset
         get :terminal_log
       end
@@ -214,7 +232,7 @@ namespace :api, defaults: { format: :json } do
       end
     end
 
-    namespace :company do
+    scope "company/:company_slug", module: :company, as: :company do
       resources :assets, only: %i[create update destroy] do
         member do
           get :download
@@ -281,6 +299,10 @@ namespace :api, defaults: { format: :json } do
               post :check
             end
             resources :step_upgrades, only: %i[create]
+            resource :draft, only: %i[create destroy] do
+              get :changes
+              post :apply
+            end
           end
         end
 
@@ -327,7 +349,7 @@ namespace :api, defaults: { format: :json } do
               end
               resources :gates, only: %i[destroy]
               resources :transitions, only: %i[index]
-              resources :activities, only: %i[index]
+              resources :activities, only: %i[index show]
               resource :statistics, only: %i[show]
             end
           end
@@ -428,6 +450,15 @@ scope module: :web, defaults: { format: :html } do
   get "docs/*slug", to: "docs#show", as: :docs_page, constraints: { slug: /[^\/]+/ }
   get "changelog", to: "changelog#show", as: :changelog
 
+  # The admin's dashboard for a dashboard viewer, who is not a superadmin
+  # (docs/design/tenant-usage-report.md §7.2).
+  resource :dashboard, only: %i[show] do
+    get :waits, to: "dashboard_companies#waits"
+    resources :companies, only: %i[show], controller: "dashboard_companies" do
+      get :hours, on: :member
+    end
+  end
+
   # What Flow does, what a queue costs and the ROI model the sales team
   # quotes. Public: the signup form links to it, and its reader has no
   # account yet.
@@ -438,6 +469,8 @@ scope module: :web, defaults: { format: :html } do
   get "templates", to: "templates#index", as: :templates
   get "templates/:namespace/:slug", to: "templates#show", as: :template,
                                     constraints: { namespace: /[a-z0-9-]+/, slug: /[a-z0-9-]+/ }
+  get "templates/:namespace/:slug/install", to: "templates#install", as: :install_template,
+                                            constraints: { namespace: /[a-z0-9-]+/, slug: /[a-z0-9-]+/ }
 
   get "login", to: "sessions#new", as: :login
   post "login", to: "sessions#create"
@@ -502,7 +535,11 @@ scope module: :web, defaults: { format: :html } do
     resources :connections, only: %i[index destroy], param: :provider do
       resources :act_as_consents, only: :update, param: :project_id
     end
+    # Apps connected to the personal MCP through OAuth (MCPAuthGrant).
+    resources :mcp_apps, only: :destroy
   end
+  get "mcp-oauth/authorize", to: "mcp_authorizations#new", as: :mcp_oauth_authorize
+  post "mcp-oauth/authorize", to: "mcp_authorizations#create"
   resources :sign_in_methods, only: %i[create destroy], path: "profile/sign_in_methods"
   patch "profile/password", to: "passwords#update", as: :profile_password
   # The confirmation link a stranger is emailed: opening it is the proof of
@@ -513,10 +550,11 @@ scope module: :web, defaults: { format: :html } do
   resource :onboarding, only: %i[show update], controller: "onboarding"
 
   # The organization-visible member profile. Company-scoped like everything
-  # under /company, but deliberately short and person-shaped: it is linked
-  # from every place a colleague's name appears, and "/company/users/12"
-  # would read as an admin screen rather than as that person's page.
-  get "user/:id", to: "company/users#show", as: :user, constraints: { id: /\d+/ }
+  # under /company, but person-shaped: it is linked from every place a
+  # colleague's name appears, and "/company/<slug>/users/12" would read as an
+  # admin screen rather than as that person's page.
+  get "company/:company_slug/user/:id", to: "company/users#show", as: :user, constraints: { id: /\d+/ }
+  get "user/:id", to: "unscoped_company_paths#show", constraints: { id: /\d+/ }
 
   # Slack OAuth callback — one deployment-wide redirect URI registered on the
   # Slack app; the project is carried in the signed `state`, not the path.
@@ -582,12 +620,21 @@ scope module: :web, defaults: { format: :html } do
   # the server's page instead: a GET must not start anything.
   get "oauth/mcp/:mcp_server_id/connect", to: "oauth#mcp_connect_page"
 
+  # A company's pages carry it in the path, /company/<slug>/…, so a link names
+  # its company and every tab stays in its own. Left unscoped is what belongs to
+  # no one company.
   namespace :company do
-    post "switch", to: "switch#create", as: :switch
-    post "feedback", to: "feedback#create", as: :feedback
     # Self-removal ("Leave company" on the profile page) — id is the
     # MEMBERSHIP id, and it may belong to any of the user's companies.
     resources :memberships, only: %i[destroy]
+    # GitHub App setup callback: one global endpoint, registered on the App
+    # under this path; the project target is carried in `state`.
+    get "integrations/github_setup", to: "integrations/github_setup#github_setup",
+        as: :integrations_github_setup
+  end
+
+  scope "company/:company_slug", module: :company, as: :company do
+    post "feedback", to: "feedback#create", as: :feedback
     resources :members, only: %i[index create update destroy] do
       post :resend, on: :member
     end
@@ -644,10 +691,7 @@ scope module: :web, defaults: { format: :html } do
     # Directory sync (SCIM). One per company; the token is shown once.
     resource :scim_configuration, only: %i[create destroy]
     # Config items are Project-scoped only — managed under company/projects/:id/config_items.
-    # GitHub App setup callback (single global endpoint; project target carried in `state`).
     # Company-level integration management has been removed — integrations are project-scoped.
-    get "integrations/github_setup", to: "integrations/github_setup#github_setup",
-        as: :integrations_github_setup
     resources :template_installs, only: %i[new create]
     # The company's private catalog: packages published from its projects, visible to its members only. A version is
     # addressed by its number under the package's slug, always inside the current company.
@@ -664,6 +708,7 @@ scope module: :web, defaults: { format: :html } do
         # favorite per (user, project), and the actor is always current_user.
         resource :favorite, only: %i[create destroy]
         resource :board, only: %i[show]
+        resources :tasks, only: %i[show], param: :number
         resources :package_publications, only: %i[new create]
         resources :template_installs, only: %i[show destroy] do
           post :approve, on: :member
@@ -685,6 +730,7 @@ scope module: :web, defaults: { format: :html } do
         resources :workflows, only: %i[index create update destroy] do
           member do
             get :builder
+            get :draft
             post :publish
             post :unpublish
             post :duplicate
@@ -758,6 +804,21 @@ scope module: :web, defaults: { format: :html } do
             get :gitlab_projects
             get :gitlab_boards
             get :jira_webhook
+          end
+        end
+        # Aixle Insights: the company's connection, and this project's switches and mapping.
+        resource :insights, only: %i[update], controller: "insights" do
+          post :connect
+          post :rotate
+          delete :disconnect
+          get :projects
+        end
+        # AWS OIDC: the project's issuer and the IAM roles its workflow steps may assume.
+        resource :aws_oidc, only: [], controller: "aws_oidc" do
+          post :connect
+          delete :disconnect
+          resources :roles, only: %i[create update destroy], controller: "aws_oidc_roles" do
+            post :verify, on: :member
           end
         end
         resources :agents, only: %i[index create update destroy]
@@ -857,4 +918,8 @@ scope module: :web, defaults: { format: :html } do
       end
     end
   end
+
+  # Links from before the slug, in chat, e-mail and trackers: each goes on to
+  # the same page in its company.
+  get "company(/*rest)", to: "unscoped_company_paths#show", format: false, as: nil
 end

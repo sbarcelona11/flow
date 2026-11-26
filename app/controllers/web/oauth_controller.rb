@@ -9,11 +9,12 @@
 # nonce, (3) double user-pinning (signed + cached), (4) mandatory PKCE/S256,
 # (5) owner authorization bound to what the current user may act for,
 # (6) open-redirect-safe return_to, (7) token-free error logging, (8) cancel
-# handled before the nonce is consumed so the user can retry within the TTL.
+# handled before the nonce is consumed so the user can retry within the TTL,
+# (9) RFC 9207 issuer check.
 #
 # MCP OAuth (oauth-unification §5): #mcp_connect discovers + dynamically registers
 # a client (MCP::OauthDiscoveryService) then runs the same consent flow; the
-# callback loads the signed DCR client (constrained to source:"dcr") and threads
+# callback loads the signed client (constrained to OauthClient::MCP_SOURCES) and threads
 # the RFC 8707 resource indicator through the exchange. A DCR token_endpoint is
 # attacker-authored, so it is re-validated against the SSRF guard at exchange time.
 class Web::OauthController < Web::ApplicationController
@@ -162,16 +163,20 @@ class Web::OauthController < Web::ApplicationController
                           code_verifier: consumed["code_verifier"], resource: payload["resource"],
                           provider: provider)
 
-    credential = OauthCredential.upsert_from_token!(
+    # A person's own account is looked up with the new token first: when that fails
+    # nothing is stored, and a reconnect keeps the credential it already had.
+    identity = Oauth::Providers.fetch_identity(provider, resp["access_token"])
+
+    OauthCredential.upsert_from_token!(
       owner: owner,
       oauth_client: client,
       provider: provider,
       mcp_server: mcp_server,
       resource: payload["resource"],
       connected_by: current_user,
-      token_response: resp
+      token_response: resp,
+      identity: identity
     )
-    Oauth::Providers.after_connect(provider, credential) unless provider.start_with?("mcp:")
     redirect_to return_to, notice: "Connected"
   rescue Oauth::TokenExchangeError, Encryptable::DecryptionError => e
     # (7) never logs tokens or the code — only class name / HTTP status.
@@ -484,7 +489,8 @@ class Web::OauthController < Web::ApplicationController
     server
   end
 
-  # POST token_endpoint as application/x-www-form-urlencoded (client_secret_post).
+  # POST token_endpoint as application/x-www-form-urlencoded (client_secret_post, or HTTP
+  # Basic for a provider whose entry says client_auth: :basic).
   # Returns the parsed JSON hash (string keys). Raises Oauth::TokenExchangeError on
   # any non-2xx response, network error, or unparseable body. NEVER interpolates
   # the code or any token into logs or exception messages. When present, the RFC
@@ -500,19 +506,16 @@ class Web::OauthController < Web::ApplicationController
       grant_type: "authorization_code",
       code: code,
       redirect_uri: redirect_uri,
-      code_verifier: code_verifier,
-      client_id: client.client_id
+      code_verifier: code_verifier
     }
-    body[:client_secret] = client.client_secret if client.confidential?
     body[:resource] = resource if resource.present?
 
     uri = URI.parse(client.token_endpoint)
     http = SafeHttp.http_for(uri, open_timeout: Oauth::TokenService::TOKEN_TIMEOUT,
                                   read_timeout: Oauth::TokenService::TOKEN_TIMEOUT,
                                   trusted_hosts: Oauth::Providers.trusted_hosts(provider))
-    req = Net::HTTP::Post.new(uri)
+    req = Oauth::TokenService.token_request(uri, body, client, provider)
     req["Accept"] = "application/json"
-    req.set_form_data(body)
     res = http.request(req)
     raise Oauth::TokenExchangeError, "status=#{res.code}" unless res.is_a?(Net::HTTPSuccess)
 

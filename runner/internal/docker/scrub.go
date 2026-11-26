@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -112,6 +113,23 @@ func (e *Environment) Reset(ctx context.Context, _ json.RawMessage) protocol.Res
 	}}
 }
 
+// Shutdown is what the machine runner does when it is told to stop: it tears
+// down every session's sidecar and removes the environment's session
+// containers, so that nothing of a stopped runner is left on the machine
+// (add-machine.md §3.1). Like Scrub it selects only by the environment's own
+// label, so it never touches an unlabelled container or another runner's.
+func (e *Environment) Shutdown(ctx context.Context) error {
+	if e.Key == "" {
+		// An empty key would match every unlabelled container.
+		return errors.New("the machine's key is not known, so no container can be proved to be its own")
+	}
+	_, r := e.removeContainers(ctx, ClassScrubFailed)
+	if r != nil {
+		return errors.New(r.Error.Message)
+	}
+	return nil
+}
+
 // removeContainers removes every container labelled with the environment, the
 // proxy sidecars included, then checks by label that none is left, and stops
 // every relay of the environment.
@@ -125,6 +143,9 @@ func (e *Environment) removeContainers(ctx context.Context, class string) ([]str
 	// No session is left on the environment, so neither is a relay of one.
 	if e.Proxy != nil {
 		defer e.Proxy.CloseAll()
+	}
+	if e.Tunnel != nil {
+		e.Tunnel.ClearAll()
 	}
 	for _, c := range found {
 		if c.Labels[LabelRole] == RoleProxy {

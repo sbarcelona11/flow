@@ -359,6 +359,28 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
     assert_not_equal "Must fail", step.name
   end
 
+  test "AWS roles attach to a step and to the workflow's base list, and read back" do
+    integration = create(:integration, :aws_oidc, company: @company, project: @project)
+    role = create(:aws_oidc_role, integration: integration)
+    foreign = create(:aws_oidc_role)
+    workflow_args = { project_id: @project.id, workflow_id: @workflow.id }
+
+    created = payload(call_tool("create_workflow_step",
+                                workflow_args.merge(name: "Diagnose", instructions: "read the logs",
+                                                    aws_oidc_role_ids: [ role.id ])))
+    assert_equal [ role.id ], created["aws_oidc_role_ids"]
+
+    refused = call_tool("update_workflow_step", workflow_args.merge(step_id: created["id"], aws_oidc_role_ids: [ foreign.id ]))
+    assert error?(refused)
+    assert_match(/outside this project/, text(refused))
+    read_back = payload(call_tool("get_workflow_step", workflow_args.merge(step_id: created["id"])))
+    assert_equal [ role.id ], read_back["aws_oidc_role_ids"]
+
+    updated = payload(call_tool("update_workflow", workflow_args.merge(base_aws_oidc_role_ids: [ role.id ])))
+    assert_equal [ role.id ], updated["base_aws_oidc_role_ids"]
+    assert_equal [ role.id ], payload(call_tool("get_workflow", workflow_args))["base_aws_oidc_role_ids"]
+  end
+
   test "update_workflow_step toggles bmad_enabled and allow_non_interactive" do
     step = create(:step, workflow: @workflow)
 
@@ -488,7 +510,7 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
 
   # Cursor CLI takes a level only on a model the step names, so the model and the
   # level have to be writable through the same tools.
-  test "a Cursor step's preferred model and reasoning effort are set, changed and cleared together" do
+  test "a step's preferred model and reasoning effort are set, changed and cleared together" do
     [ PersonalTools::CreateWorkflowStep, PersonalTools::UpdateWorkflowStep ].each do |tool|
       model = tool.tool_definition.input_schema.dig("properties", "preferred_model")
       assert_equal %w[string null], model["type"]
@@ -497,17 +519,17 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
 
     created = payload(call_tool("create_workflow_step",
                                 { project_id: @project.id, workflow_id: @workflow.id, name: "Review",
-                                  required_agent_runtime: "cursor_cli", preferred_model: "claude-opus-4-8",
+                                  required_agent_runtime: "claude_code", preferred_model: "claude-opus-5",
                                   reasoning_effort: "high" }))
-    assert_equal({ "preferred_model" => "claude-opus-4-8", "reasoning_effort" => "high" },
+    assert_equal({ "preferred_model" => "claude-opus-5", "reasoning_effort" => "high" },
                  created.slice("preferred_model", "reasoning_effort"))
     step = Step.find(created["id"])
 
     updated = payload(call_tool("update_workflow_step",
                                 { project_id: @project.id, workflow_id: @workflow.id, step_id: step.id,
-                                  preferred_model: "gpt-6-sol", reasoning_effort: "low" }))
+                                  preferred_model: "claude-sonnet-5", reasoning_effort: "low" }))
     assert_equal %w[preferred_model reasoning_effort], updated["updated_fields"].sort
-    assert_equal [ "gpt-6-sol", "low" ], [ step.reload.preferred_model, step.reasoning_effort ]
+    assert_equal [ "claude-sonnet-5", "low" ], [ step.reload.preferred_model, step.reasoning_effort ]
 
     payload(call_tool("update_workflow_step",
                       { project_id: @project.id, workflow_id: @workflow.id, step_id: step.id,
@@ -568,6 +590,75 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
     assert_equal [ copy.id ], Workflow.find(copied["id"]).base_mcp_server_ids
     assert_equal [ "mcp", false, false ], [ copy.origin, copy.enabled, copy.reviewed? ]
     assert(copied["needs_setup"].any? { |message| message.include?("approves them") })
+  end
+
+  test "a workflow changes through a draft: edited and test-run by its own id, then applied" do
+    create(:agent_credential, user: @user, company: @company)
+    mock_workflow_execution_start
+    build = create(:step, workflow: @workflow, name: "Build", instructions: "make")
+    args = { project_id: @project.id, workflow_id: @workflow.id }
+
+    opened = payload(call_tool("create_workflow_draft", args))
+    draft_id = opened["draft_workflow_id"]
+    draft_step = opened["draft_steps"].sole
+    assert_equal [ true, build.id ], [ opened["created"], draft_step["live_step_id"] ]
+    assert_equal draft_id, payload(call_tool("create_workflow_draft", args))["draft_workflow_id"]
+    assert_equal draft_id, payload(call_tool("get_workflow", args))["draft_workflow_id"]
+    assert_not_includes payload(call_tool("list_workflows", { project_id: @project.id }))["workflows"].pluck("id"), draft_id
+
+    edited = call_tool("update_workflow_step", { project_id: @project.id, workflow_id: draft_id,
+                                                 step_id: draft_step["id"], instructions: "make -j8" })
+    assert_not error?(edited), text(edited)
+    test_run = payload(call_tool("trigger_workflow", { project_id: @project.id, workflow_id: draft_id }))
+    assert_equal draft_id, WorkflowRun.find(test_run["run_id"]).workflow_id
+    assert_equal "make", build.reload.instructions
+    listed = payload(call_tool("list_workflow_runs", { project_id: @project.id }))["runs"].sole
+    shown = payload(call_tool("get_workflow_run", { project_id: @project.id, run_id: test_run["run_id"] }))
+    assert_equal [ [ true, @workflow.id ] ] * 2,
+                 [ listed, shown ].map { |run| run.values_at("draft_test", "draft_of_workflow_id") }
+
+    diff = payload(call_tool("get_workflow_draft_diff", args))
+    assert_equal false, diff["live_changed_since_draft"] # rubocop:disable Minitest/RefuteFalse
+    assert_equal [ { "change" => "step_changed", "step" => "Build", "step_id" => build.id,
+                     "fields" => { "instructions" => { "before" => "make", "after" => "make -j8" } } } ], diff["changes"]
+    trigger = call_tool("create_workflow_trigger", { project_id: @project.id, workflow_id: draft_id, kind: "webhook" })
+    assert error?(trigger)
+    assert_match(/is a draft/, text(trigger))
+
+    applied = payload(call_tool("apply_workflow_draft", { project_id: @project.id, workflow_id: draft_id }))
+
+    assert_equal [ @workflow.reload.current_version_number, true, draft_id ],
+                 applied.values_at("current_version_number", "version_created", "closed_draft_workflow_id")
+    assert_equal "make -j8", build.reload.instructions
+    assert_nil payload(call_tool("get_workflow", args))["draft_workflow_id"]
+  end
+
+  test "discard_workflow_draft drops the draft and leaves the live workflow alone" do
+    create(:step, workflow: @workflow, name: "Build", instructions: "make")
+    args = { project_id: @project.id, workflow_id: @workflow.id }
+    draft_id = payload(call_tool("create_workflow_draft", args))["draft_workflow_id"]
+
+    discarded = payload(call_tool("discard_workflow_draft", args))
+
+    assert_equal draft_id, discarded["discarded_draft_workflow_id"]
+    assert Workflow.find(draft_id).archived?
+    missing = call_tool("get_workflow_draft_diff", args)
+    assert error?(missing)
+    assert_match(/has no open draft/, text(missing))
+  end
+
+  test "list_workflow_runs and get_workflow_run name the board task a run was started for" do
+    board = create(:board, project: @project)
+    task = create(:board_task, board: board, board_column: create(:board_column, board: board), title: "Fix login")
+    for_task = create(:workflow_run, workflow: @workflow, project: @project, user: @user, board_task: task)
+    loose = create(:workflow_run, workflow: @workflow, project: @project, user: @user)
+
+    rows = payload(call_tool("list_workflow_runs", { project_id: @project.id }))["runs"].index_by { |r| r["id"] }
+    shown = payload(call_tool("get_workflow_run", { project_id: @project.id, run_id: for_task.id }))
+
+    assert_equal [ task.number, "Fix login" ], rows.fetch(for_task.id).values_at("task_number", "task_title")
+    assert_equal [ task.number, "Fix login" ], shown.values_at("task_number", "task_title")
+    assert_equal [ nil, nil ], rows.fetch(loose.id).values_at("task_number", "task_title")
   end
 
   test "trigger_workflow starts a run and list/get_workflow_run report it" do

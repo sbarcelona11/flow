@@ -43,9 +43,11 @@ import type { Membership } from '@/types/generated';
 import { CreateProjectModal } from 'shared/components/CreateProjectModal';
 import { FeedbackModal } from 'shared/components/FeedbackModal';
 import { getInitials } from 'shared/lib/getInitials';
+import { useCompanySlug } from 'shared/lib/hooks/useCompanySlug';
 import { useFeatureFlag } from 'shared/lib/hooks/useFeatureFlag';
 import { confirmLeave } from 'shared/lib/unsaved-changes/guards';
 import {
+  companyAnalyticsPath,
   companyAssetsPath,
   companyMembersPath,
   companySettingsPath,
@@ -74,8 +76,8 @@ import {
   companyProjectWorkflowsPath,
   companyProjectsPath,
   companySessionsPath,
-  companySwitchPath,
   companyWorkflowCatalogIndexPath,
+  dashboardPath,
   profilePath,
   templatesPath,
 } from 'shared/routes';
@@ -195,14 +197,14 @@ const buildProjectNavGroups = (
 
 // ─── Company-level nav ────────────────────────────────────────────────────────
 
-const companyNavGroups: NavGroup[] = [
+const buildCompanyNavGroups = (): NavGroup[] => [
   {
     items: [{ label: 'Projects', icon: <IconLayoutGrid size={18} />, path: companyProjectsPath() }],
   },
   {
     label: 'Monitoring',
     items: [
-      { label: 'Analytics', icon: <IconChartBar size={18} />, path: '/company/analytics', adminOnly: true }, // TODO: use companyAnalyticsPath() when route helper is available
+      { label: 'Analytics', icon: <IconChartBar size={18} />, path: companyAnalyticsPath(), adminOnly: true },
       {
         label: 'Sessions & Runs',
         icon: <IconTerminal2 size={18} />,
@@ -232,9 +234,9 @@ const companyNavGroups: NavGroup[] = [
 // ─── Company rail (Slack-style workspace switcher) ───────────────────────────
 // A narrow strip left of the sidebar, rendered ONLY for people who belong to
 // more than one company — a single-company user should never see tenancy chrome
-// at all. Each company is one square; the current one is marked. Switching is a
-// full Inertia visit, so every shared prop (projects, permissions, current user)
-// re-resolves server-side for the new company.
+// at all. Each company is one square linking to its projects; the current one is
+// marked. The link names the company, so Cmd/Ctrl+click opens it in a new tab and
+// leaves this one in the company it is on.
 
 function CompanyRail({
   memberships,
@@ -243,11 +245,6 @@ function CompanyRail({
   memberships: Membership[];
   currentCompanyId: number | null;
 }) {
-  const switchTo = (companyId: number) => {
-    if (companyId === currentCompanyId) return;
-    router.post(companySwitchPath(), { company_id: companyId });
-  };
-
   return (
     <div className={classes.rail} role="navigation" aria-label="Switch company">
       {memberships.map((membership) => {
@@ -257,7 +254,8 @@ function CompanyRail({
         return (
           <Tooltip key={membership.id} label={`${membership.company.name} — ${role}`} position="right" withArrow>
             <UnstyledButton
-              onClick={() => switchTo(membership.company.id)}
+              component={Link}
+              href={companyProjectsPath({ company_slug: membership.company.slug })}
               className={`${classes.railItem} ${isCurrent ? classes.railItemActive : ''}`}
               aria-label={`${membership.company.name} (${role})`}
               aria-current={isCurrent ? 'true' : undefined}
@@ -462,6 +460,7 @@ function SidebarWorkspaceSwitcher({
   canCreateProject,
   onExpand,
 }: SidebarWorkspaceSwitcherProps) {
+  const companySlug = useCompanySlug();
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [createModalOpened, setCreateModalOpened] = useState(false);
@@ -507,7 +506,7 @@ function SidebarWorkspaceSwitcher({
   };
 
   const handleToggleFavorite = (project: SharedProject) => {
-    const path = companyProjectFavoritePath(project.id);
+    const path = companyProjectFavoritePath(project.id, { company_slug: companySlug });
     const options = { preserveScroll: true, preserveState: true };
 
     if (project.favorite) {
@@ -668,9 +667,10 @@ interface SidebarUserFooterProps {
   userName: string;
   collapsed: boolean;
   feedbackEnabled: boolean;
+  dashboardViewer: boolean;
 }
 
-function SidebarUserFooter({ userName, collapsed, feedbackEnabled }: SidebarUserFooterProps) {
+function SidebarUserFooter({ userName, collapsed, feedbackEnabled, dashboardViewer }: SidebarUserFooterProps) {
   const [feedbackOpened, { open: openFeedback, close: closeFeedback }] = useDisclosure(false);
 
   return (
@@ -694,6 +694,12 @@ function SidebarUserFooter({ userName, collapsed, feedbackEnabled }: SidebarUser
           <Menu.Item component={Link} href="/profile" leftSection={<IconUser size={16} />}>
             My Profile
           </Menu.Item>
+          {dashboardViewer && (
+            // A full page load: /dashboard is not an Inertia page.
+            <Menu.Item component="a" href={dashboardPath()} leftSection={<IconChartBar size={16} />}>
+              Platform dashboard
+            </Menu.Item>
+          )}
           {feedbackEnabled && (
             <Menu.Item leftSection={<IconMessage size={16} />} onClick={openFeedback}>
               Send feedback
@@ -751,7 +757,7 @@ function SidebarContent({
   const navGroups =
     context === 'project' && projectId
       ? buildProjectNavGroups(projectId, { externalRunners, automationsCanvas })
-      : companyNavGroups;
+      : buildCompanyNavGroups();
 
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => readCollapsedGroups());
   const toggleGroup = useCallback((label: string) => {
@@ -810,6 +816,7 @@ function SidebarContent({
           userName={currentUser.name}
           collapsed={collapsed}
           feedbackEnabled={settings?.feedbackEnabled ?? false}
+          dashboardViewer={currentUser.dashboardViewer}
         />
       )}
     </>

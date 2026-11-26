@@ -156,6 +156,15 @@ module Agents
     #
     # Codex has no effort flag: the level is the `model_reasoning_effort` config key,
     # set from argv with `-c` like the trust override, so config.toml is not touched.
+    # Resume, measured 2026-11-20: the rollout files are enough; the SQLite indexes are
+    # rebuilt from them. Codex encrypts its reasoning for one OpenAI organization, so only
+    # the same login can resume.
+    def conversation_paths = %w[.codex/sessions .codex/session_index.jsonl]
+    def conversation_id_command
+      "ls -t $(find .codex/sessions -name 'rollout-*.jsonl*' 2>/dev/null) 2>/dev/null | head -1 | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | tail -1"
+    end
+    def resume_arguments(id) = "resume #{id}"
+
     def session_command(mode:, model: nil, effort: nil, workspace: DEFAULT_WORKSPACE)
       model_flag = model ? " --model #{Shellwords.shellescape(model)}" : ""
       effort_flag = effort.present? ? " -c model_reasoning_effort=#{Shellwords.shellescape(effort)}" : ""
@@ -263,7 +272,8 @@ module Agents
           {
             model_id: model.slug,
             display_name: model.display_name,
-            description: model.description.truncate(MODEL_DESCRIPTION_LIMIT)
+            description: model.description.truncate(MODEL_DESCRIPTION_LIMIT),
+            reasoning_effort_levels: model.reasoning_levels
           }
         end
     rescue StandardError => e
@@ -372,16 +382,19 @@ module Agents
       { status: :error, detail: "#{e.class}: #{e.message}", permanent: false }
     end
 
-    # Default environment variables for Codex CLI runtime.
-    # MITM_TRACKED_DOMAINS limits logging to chatgpt.com (Codex API host).
+    # auth.openai.com is the token endpoint the CLI refreshes against; chatgpt.com alone
+    # showed inference and nothing about the login's lifecycle.
+    def mitm_tracked_domains
+      %w[chatgpt.com auth.openai.com]
+    end
+
+    # What #collect_usage parses: the CLI's own metrics, then the legacy response stream.
+    def mitm_logged_bodies
+      %W[request:ab.chatgpt.com/otlp/v1/metrics response:chatgpt.com#{CODEX_RESPONSES_PATH}]
+    end
+
     def default_env_vars(session, callbacks:)
-      {
-        "MITM_LOG_PATH" => "/var/log/mitm/http.log",
-        # auth.openai.com is the token endpoint the CLI refreshes against; chatgpt.com
-        # alone showed inference and nothing about the login's lifecycle.
-        "MITM_TRACKED_DOMAINS" => "chatgpt.com,auth.openai.com",
-        "OTEL_RESOURCE_ATTRIBUTES" => UsageStatistics::SessionKey.resource_attributes(session)
-      }
+      { "OTEL_RESOURCE_ATTRIBUTES" => UsageStatistics::SessionKey.resource_attributes(session) }
     end
 
     # Log files to collect from container after session ends.
@@ -676,13 +689,16 @@ module Agents
       events
     end
 
-    # Decode MITM log body: base64 → text, or pass through if already text.
+    # Decode MITM log body: base64 → text, or pass through if already text. A base64
+    # body is binary as often as not (an archive the CLI downloads), so its invalid bytes
+    # are replaced: matched against a pattern as they are, they raise, and the whole
+    # session's usage is lost with them.
     def decode_body(entry)
       body = entry["body"].to_s
       return "" if body.blank?
 
       if entry["body_encoding"] == "base64"
-        Base64.decode64(body).force_encoding("UTF-8")
+        Base64.decode64(body).force_encoding("UTF-8").scrub
       else
         body
       end

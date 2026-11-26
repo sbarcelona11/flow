@@ -34,7 +34,7 @@
 | TS constants | UPPER_SNAKE_CASE | `API_BASE_URL` |
 
 ### Field Naming
-- **State columns:** `state` (not `status`) — AASM convention
+- **State columns:** an AASM machine keeps its state in `state` (or `<name>_state`, as `onboarding_state` and `subscription_state`), not `status`. The one exception is `Runner`, whose machine runs on `runners.status` (with `status_reason`). The `enumerize` columns named `status` (`Integration`, `Gate`, `ProjectTracker`, …) are not state machines
 - **Enums:** via `enumerize` gem, never `ActiveRecord::Enum`
 - **Encrypted:** `encrypted_config_data` (column), `config_data` (accessor)
 
@@ -71,11 +71,11 @@ API tree (no `Api::V1::Company::ApplicationController` layer):
 ```ruby
 ApplicationController                    # AuthConcern, allow_browser, underscore_params
   Api::V1::ApplicationController         # JSON API, pagination, rescue_from, dynamic_authorize!
-    Api::V1::Company::AssetsController   # inherits directly; uses AuthConcern's session company
+    Api::V1::Company::AssetsController   # inherits directly; uses the company its path names
     Api::V1::Projects::ApplicationController  # current_project
 ```
 
-`dynamic_authorize!` is a `before_action` in `Api::V1::ApplicationController` (applies to the whole api/v1 tree). Company controllers inherit directly from it and use AuthConcern's `current_company` — the session company, validated against active memberships on every request. The SPA calls the API on the same cookie session as the page, so never re-resolve the company (for example to the first membership): a multi-company user would write into a company other than the one on screen. `current_project` lives in `Api::V1::Projects::ApplicationController`.
+`dynamic_authorize!` is a `before_action` in `Api::V1::ApplicationController` (applies to the whole api/v1 tree). Company controllers inherit directly from it and use AuthConcern's `current_company` — the company the path names (`/api/v1/company/:company_slug/…`), validated against active memberships on every request; a slug the user cannot enter is answered 404 (`refuse_company_out_of_reach`). The SPA's generated route helpers fill the slug from the tab's own URL (`shared/lib/currentCompanySlug.ts`), so never re-resolve the company (for example to the session's last company or the first membership): a multi-company user would write into a company other than the one on screen. `current_project` lives in `Api::V1::Projects::ApplicationController`.
 
 The **Web** namespace has its own base-controller chain:
 
@@ -121,7 +121,7 @@ What the controllers return — no envelope around the resource:
 - **Services:** `app/services/` — all business logic
 - **API clients:** the library for that API (`octokit`, `gitlab`), used from the provider's service in `app/services/<provider>/`; our own client under `app/services/<provider>/` only when no library we use covers the API
 - **Strategies:** `app/services/container_strategies/` — Strategy pattern for container types
-- **Runtimes:** `app/services/container_runtime/` — Runtime abstraction for Docker/K8s
+- **Runtimes:** `app/services/container_runtime/` — Runtime abstraction for Docker, Kubernetes and external runners (`RunnerRuntime`)
 - **Adapters:** `app/services/agents/` — per-agent credential/config logic
 - **Concerns:** `app/controllers/concerns/`, `app/models/concerns/`
 - **State machines:** `app/state_machines/` — AASM definitions
@@ -152,8 +152,13 @@ What the controllers return — no envelope around the resource:
   - **User:** `state` (active/pending/suspended/archived)
   - **CompanyMembership:** `state` (invited/active/suspended/revoked), `onboarding_state` (step1→step2→completed)
   - **Company:** `state` (active/suspended/archived)
-  - **TerminalSession:** `state` (not_started/queued/running/ready/finishing/finished/failed/cancelled)
+  - **TerminalSession:** `state` (not_started/queued/running/ready/finishing/finished/failed/cancelled/suspended/restored)
   - **WorkflowRun:** `state` (pending/running/paused/completed/failed/cancelled)
+  - **Runner:** `status` (pending/connected/degraded/unreachable/disabled/revoked)
+  - **RunnerEnvironment:** `state` (registered/resetting/failed/gone)
+  - **MarketplaceLicense:** `subscription_state` (pending/active/ending/ended)
+- **`TerminalSession`'s state is owned by `Sessions::Lifecycle`** (`app/services/sessions/lifecycle.rb`). It is the only code that fires the machine's state events, through `transition!`, and it sends what a move sets off (wake the parent run, the relay's `session_ended`) after the commit. The machine's callbacks only assign columns. AASM's `no_direct_assignment: true` makes `state =` and `update!(state: ...)` raise, and `test/services/sessions/lifecycle_ownership_test.rb` fails on an event fired elsewhere. A test that needs a session in a state uses `put_session_in_state!` or the factory's `state:`.
+- **A state changes only through its events.** Other code does not write `state` with `update` or `state =`; a move the machine lacks is added to the machine (see Anti-Patterns → change a record's state, or another column whose change has an owner, past that owner)
 
 ### Model Predicates
 
@@ -174,10 +179,10 @@ What a model's state, type or columns mean is decided in the model. Other code a
 
 ### Polymorphic Scoping
 - Agent, Tool, Workflow, MCPServer, Skill, Asset, ConfigItem, Repository
-- `scope_type` + `scope_id` → Company or Project
-- `visible_for_project(project)` → union of Company-scoped + Project-scoped rows (System-scoped excluded; no name override)
-- `visible_for_company(company)` → Company-scoped rows
-- `for_project(project)` / `for_company(company)` → a single scope only
+- `scope_type` + `scope_id` → `Project` for all of them, with three exceptions: Workflow can be `System` (the platform's own), Asset (and Folder) can be `Company`, and platform code tools and internal MCP servers are platform-owned
+- `visible_for_project(project)` → the project's own rows, plus platform code tools, internal MCP servers or the company's assets (no name override)
+- `visible_for_company(company)` → Asset (the company's assets) and Tool (platform code tools, for project-less sessions) only
+- `for_project(project)` / `for_company(company)` → a single scope only (`for_company` on Asset and Folder)
 - These scopes decide what a **picker** offers. Whether an id may be **referenced** is decided by `TenantScope` — a different question (see Tenant References)
 
 ### Tenant References
@@ -190,7 +195,7 @@ What a model's state, type or columns mean is decided in the model. Other code a
   - `error_on:` → the attribute that gets the error
   - Validate only when the value can change. For a column (a foreign key or an id array), use the `if:` above. For an association collection (`has_and_belongs_to_many`), which has no `will_save_change_to_<name>?` method, validate where the ids arrive instead, e.g. `on: :create` (`TerminalSession`)
 - **Examples:** `Repository#integration_id` (`project: :scope_project, error_on: :integration`), `WorkflowRun#input_asset_ids` / `#repository_ids` (with the change guard), `TriggerBinding#subject_column_id` (`error_on: :subject_column`), the `TerminalSession` associations (`company: :company, on: :create`)
-- **Reading an id back:** an id read from a JSON column, a stored id list or a tool argument is resolved through the tenant, `TenantScope.owned(X, project:).find_by(id: id)` / `.where(id: ids)`, never `X.find(id)` / `X.find_by(id:)`, so a foreign id is not found. Examples: `SessionContextService` (`:445`), `TriggerEngine` (`:342`), `WorkflowStepStrategy` (`:161`), `Chat::SlackProvider` / `Chat::TeamsProvider`, `InternalTools::GetConfigItem`, `AzureDevopsContext`, `TerminalSession` (`:310`). The `Tenant/ScopedToolLookup` cop enforces it in `app/services/internal_tools` and `app/services/personal_tools` only
+- **Reading an id back:** an id read from a JSON column, a stored id list or a tool argument is resolved through the tenant, `TenantScope.owned(X, project:).find_by(id: id)` / `.where(id: ids)`, never `X.find(id)` / `X.find_by(id:)`, so a foreign id is not found. Examples: `SessionContextService#tenant_owned`, `TriggerEngine#owned_asset_ids`, `WorkflowStepStrategy#inject_workflow_run_assets`, `Chat::SlackProvider` / `Chat::TeamsProvider`, `InternalTools::GetConfigItem`, `AzureDevopsContext`, `TerminalSession#available_tools`. The `Tenant/ScopedToolLookup` cop enforces it in `app/services/internal_tools` and `app/services/personal_tools` only
 - **Ownership** is defined in one place: `TenantScope.owned` (`app/services/tenant_scope.rb`). Ownership only, no enabled/attachable filtering; platform-owned rows (code tools, internal MCP servers) belong to every tenant. A new model that can be referenced gets its rule there (otherwise `owned` raises `no tenant rule for …`), not in a model scope of its own
 - **Database keys:** polymorphically scoped tables carry real `project_id` / `company_id` columns, kept in step with the scope pair by `TenantColumns`, with foreign keys, a composite key `(project_id, company_id)` → `projects (id, company_id)` and a check against the scope pair (`AddTenantColumnsToScopedResources`, which also ties `repositories (integration_id, company_id)` to `integrations (id, company_id)`). A table that carries `company_id` directly gets the same composite keys (`CreateRunners`). The company boundary holds in the database itself; a new scoped table follows the same pattern
 
@@ -235,6 +240,7 @@ What a model's state, type or columns mean is decided in the model. Other code a
 - **Services:** custom exceptions → `Temporalio::Error::ApplicationError`
 - **Temporal:** `TemporalExceptions.wrap(error, retryable:, benign:)`
 - **Frontend:** `apiFetch` response checks + Mantine notifications for toasts
+- **A broadcast whose loss is acceptable goes through `BestEffortBroadcast.call(channel, context:) { message }`,** which publishes on Action Cable's pub/sub and logs and swallows a failure. Don't write `pubsub.broadcast` with a `rescue` again (`Runners::Operations#wake`, `#announce` and `Runners::RelaySignals` use it). Deferring until the commit stays `ActiveRecord.after_all_transactions_commit` at the caller.
 
 ### Logging
 - **Backend:** Lograge (structured JSON) + Sentry (error tracking)
@@ -255,12 +261,13 @@ What a model's state, type or columns mean is decided in the model. Other code a
 - **Never** resolve a stored or user-supplied id across every company (`X.find(id)`, `X.find_by(id:)`) → use `TenantScope.owned(X, project:).find_by(id:)`
 - **Never** do IO, call a service or reach a higher layer from a model validation → a validation may read the model's own associations, query for uniqueness and call pure data and rule code (e.g. `Runners::ConfigSchema`); a check that needs an external call belongs in a service or a health check (DESIGN.md §5.1 of agent-runtimes)
 - **Never** skip `# frozen_string_literal: true`
+- **Never** write a migration file by hand or make up its version (`20261123100000`) → generate it with `bin/rails generate migration <Name>` in the `web` container, which stamps the current UTC time to the second. Where the generator can't run, name the file with the full current UTC timestamp (`date -u +%Y%m%d%H%M%S`), never a rounded one. Made-up versions collide across branches: each branch's CI passes, and the merge fails `db:migrate` with `ActiveRecord::DuplicateMigrationVersionError`.
 - **Never** create `before_action :set_resource` → find inline
 - **Never** stub Mocha `.returns` with a block for dynamic fake objects → use `Object.new` + `define_singleton_method`
 - **Never** use global loading states → track loading per request (local state around `apiFetch`)
 - **Never** validate only on submit → use on blur + on submit
 - **Never** put business logic in a controller (queries beyond finding the record in the request's scope, building domain rows, find-or-create with race handling, defaults) → a service with named parameters; the controller turns the request into parameters, calls it and renders (see Structure Patterns → Services and Error Handling)
-- **Never** accept lenient input at an interface (`ActiveModel::Type::Boolean.new.cast`, `"true"`/`1` taken as a boolean, a value of the wrong type ignored) → strict types: a wrong type is refused, and the schema or the permitted params are the only definition
+- **Never** accept lenient input at an interface (`ActiveModel::Type::Boolean.new.cast`, `"true"`/`1` taken as a boolean, a value of the wrong type ignored) → strict types: a wrong type is refused, and there is one definition. JSON that another machine sends (the runner gateway, the relay's internal API) is validated with a JSON Schema through `Runners::ProtocolSchema`; forms and writes to models use Strong Parameters
 - **Never** keep state in an object that doesn't own it → ask whose the state is and how long it lives. An object keeps only what is its own for its whole life: configuration, clients, values memoized for that life (`@project ||=` in a controller, which lives for one request). What belongs to one call, one record or one run (a request, a session, a task) goes in as an argument and comes back as a result, or is stored on that record. Instance variables that accumulate across calls, `Thread.current`, globals and class-level mutable state are the usual signs of state in the wrong place
 - **Never** give a reader side effects → a method that returns state doesn't reset or change it
 - **Never** check a capability with `respond_to?` on an object behind an abstraction (`ContainerRuntime::BaseRuntime`, the strategies, the agent adapters) → declare the method on the base with a default, as `list_session_resources` is `[]` on a runner
@@ -270,5 +277,16 @@ What a model's state, type or columns mean is decided in the model. Other code a
 - **Never** compute a model's derived value outside the model and hand it to a serializer (`params: { states: … }`, a precomputed map) → a model method, serialized as an attribute; add `includes` (a scoped association where the full one would load too much) to avoid extra queries
 - **Never** decide what a model's state, type or columns mean outside the model (`session.state.in?(%w[ready finishing])`, `TerminalSession::TERMINAL_STATES.exclude?(state)`, `machine.current_session_id.present?`, `session.session_type == "workflow_step"`) → a predicate on the model that names the meaning, and a class method for a raw value; the model's constants stay behind them (see Process Patterns → Model Predicates)
 - **Never** make an HTTP request in a domain service (`Net::HTTP`, Faraday, HTTParty, a request built on `SafeHttp.http_for`, an API path written out, a status code read) → a client for that API makes the request; the service calls the client's named methods and maps the client's errors to its own named errors
-- **Never** hand-write a client for an API that a library we already use covers → before writing HTTP code, look in the `Gemfile` for a library for that API (`octokit`, `gitlab`) and use it. If the library lacks a call, use its generic request method for that call. Write our own client only when the library can't do the job, and say why in the PR. OAuth token exchange, refresh and revocation go through the OAuth engine, not through a provider's service; the OAuth engine (`Oauth::TokenService`) is the client for these calls. Examples: `Github::UserTokenService` on Octokit, `Gitlab::TokenService` on the `gitlab` gem, `Oauth::TokenService` for the OAuth calls
+- **Never** build our own format, protocol, token, signature, parser, serializer, multiplexer or client before looking for a standard and a library that implements it → look first among the project's dependencies (`Gemfile`, `package.json`, the Go modules `runner/` and `runner-relay/`), then for a well-maintained library; use it unless it can't do the job. When we still build our own, the design compares it with the standard and the libraries considered and says why; with no design, the PR does. The rule applies to every language in the repository. Examples: JWT for signed tokens (`jwt` gem in Rails, `golang-jwt/jwt/v5` in the Go modules); the API-client rule below; our own relay multiplexer, kept on evidence after comparing smux, yamux and SSH channels (`docs/design/agent-runtimes/runner-relay.md` §5.7)
+- **Never** hand-write security-sensitive code (tokens, signatures, cryptography) when a vetted library exists → use the library and pin the algorithm explicitly (e.g. `HS256`), never take it from the input
+- **Never** hand-write a client for an API that a library we already use covers (a specific case of the two rules above) → before writing HTTP code, look in the `Gemfile` for a library for that API (`octokit`, `gitlab`) and use it. If the library lacks a call, use its generic request method for that call. Write our own client only when the library can't do the job, and say why in the PR. OAuth token exchange, refresh and revocation go through the OAuth engine, not through a provider's service; the OAuth engine (`Oauth::TokenService`) is the client for these calls. Examples: `Github::UserTokenService` on Octokit, `Gitlab::TokenService` on the `gitlab` gem, `Oauth::TokenService` for the OAuth calls
+- **Never** change a record's state, or another column whose change has an owner, past that owner (`update`, `update!`, `update_column(s)`, `update_all` or `state =` from other code) → call the method that owns the change. A change that has a method of its own, or side effects, is made by calling that method: an AASM event for a state, the model's own method, or the service that owns the change, such as `Runners::Machines` for a machine's hold.
+  - **No `update_all` or `update_column(s)` on such columns without a strong reason.** They skip callbacks and validations. A strong reason is, for example, a bulk write that cannot be done row by row. When there is one, the owner offers the write as its own method, a comment there says why, and that method does explicitly what the skipped callbacks would have done (signals, broadcasts, counters). A handful of rows, or one query saved, is not a reason: load the records and call the method on each.
+  - **A move the state machine lacks is added to the state machine.** A `state` value is never written past it because no event offers that move.
+  - **Ordinary edits stay plain.** An attribute with no owner method and no side effects, such as a name saved from a form, is still written with `update!`.
+  - **Examples:**
+    - Freeing a machine. `Runners::ContactLoss` and `Runners::Revocation` did `update_all(current_session_id: nil)`, while `Runners::Machines.release!` saves the row. `update_all` runs no callback, so each of them sent the relay's signal by hand. A session has at most one machine row (`current_session_id` has a unique index), so there was nothing to save by skipping the callbacks. #270 replaces both with one `Runners::Machines` method that saves the row.
+    - Done: `AdmittedPhaseActivity#finalize_session` wrote `TerminalSession#state` with `update!`, using moves the state machine does not offer (`finished → failed`, `running → finished`). #273 added those moves to the state machine as events (`finish_without_request`, `fail_after_finish`), and `AdmittedPhaseActivity` now calls `Sessions::Lifecycle.finalize`, which fires the event for the move. #283 made `no_direct_assignment` raise on a direct write, and moved the effects of a move (waking the run, the relay's `session_ended`) into `Sessions::Lifecycle.transition!`.
+  - **Review:** code review flags a new violation as `[Must]`.
+- **Never** put production identifiers in the repository (documents, code comments, commit messages, PR descriptions): record ids (credentials, sessions, users, runs, board comments), token digests or their prefixes, exact timestamps, production sizes or hostnames → describe the event in general terms: "a held Builder ID login was refused; a retry minutes later worked". The repository is public.
 - Existing code that breaks these rules is not a precedent: new code doesn't copy it

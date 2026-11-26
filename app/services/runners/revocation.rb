@@ -12,12 +12,13 @@ module Runners
   #
   # A machine that held one of those sessions stops holding it, so the session's
   # cleanup finds the machine absent and releases its admission at once, instead
-  # of waiting for ops that a revoked runner never answers (PROTOCOL.md §8).
+  # of waiting for ops that a revoked runner never answers (PROTOCOL.md §9).
   module Revocation
     module_function
 
     def end_sessions!(runner)
       held = RunnerEnvironment.where(runner_id: runner.id).holding_session.pluck(:current_session_id)
+      signal_relay(runner)
 
       # A session that holds no machine and is not past its launch is waiting for
       # one, whatever its state says: `running` is set before a machine is taken.
@@ -31,14 +32,17 @@ module Runners
     end
 
     def end_session(runner, session, running:)
-      if running
-        RunnerEnvironment.where(runner_id: runner.id, current_session_id: session.id)
-                         .update_all(current_session_id: nil, updated_at: Time.current)
-      end
+      Machines.let_go!(session) if running
       # A compare-and-set: a session that finished or was cancelled meanwhile keeps its outcome.
-      SessionService.fail_session_if(session: session, error_message: message(runner, session, running))
+      Sessions::Lifecycle.fail_if(session, error_message: message(runner, session, running))
     end
     private_class_method :end_session
+
+    # The relay closes the connection of every machine of the runner (4001).
+    def signal_relay(runner)
+      RunnerEnvironment.where(runner_id: runner.id).pluck(:id).each { |id| RelaySignals.machine_revoked(id) }
+    end
+    private_class_method :signal_relay
 
     def message(runner, session, running)
       return "Runner \"#{runner.name}\" was revoked, so the session running on it ended." if running

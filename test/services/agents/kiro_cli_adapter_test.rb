@@ -249,6 +249,12 @@ module Agents
       assert_equal false, settings["chat.startFullscreen"] # rubocop:disable Minitest/RefuteFalse
     end
 
+    test "config_files keeps the code-analysis tools off" do
+      settings = JSON.parse(@adapter.config_files({})["/home/kiro/.kiro/settings/cli.json"])
+
+      assert_equal false, settings["chat.enableC2s"] # rubocop:disable Minitest/RefuteFalse
+    end
+
     # Turning the CLI's telemetry off would take the cost figures with it: measured, a
     # container with the setting false exported nothing but a daily heartbeat, losing
     # `kiro_cli_credits_consumed`. The export is redirected, not silenced.
@@ -497,6 +503,10 @@ module Agents
 
       assert_equal "4002", env["MCP_FORWARD_PORT"]
       assert_equal URI.parse(Settings.mcp.server_url).then { |u| "#{u.host}:#{u.port}" }, env["MCP_FORWARD_TARGET"]
+    end
+
+    test "the proxy logs Kiro's own traffic, not the agent's AWS calls" do
+      assert_equal "kiro.dev", @adapter.mitm_env["MITM_TRACKED_DOMAINS"]
     end
 
     test "mcp config merges into the shared IDE/CLI document rather than replacing it" do
@@ -761,6 +771,30 @@ module Agents
       assert_equal 1, models.size
       assert_equal "claude-opus-5", models.first[:model_id]
       assert_equal "2.2x credits · 1000000 input tokens · Claude Opus 5", models.first[:description]
+    end
+
+    # Task #324: the CLI's list carries no effort, the API's request-field schema does.
+    test "fetch_available_models takes each model's effort levels from the API's request schema" do
+      stub_request(:post, "https://management.us-east-1.kiro.dev/")
+        .with(headers: { "X-Amz-Target" => Agents::KiroCliAdapter::LIST_MODELS_TARGET })
+        .to_return(status: 200, body: { "models" => [
+          { "modelId" => "claude-opus-4.6", "additionalModelRequestFieldsSchema" => { "properties" => {
+            "output_config" => { "properties" => { "effort" => { "type" => "string", "enum" => %w[low medium high max] } } }
+          } } },
+          { "modelId" => "grok-4.7", "additionalModelRequestFieldsSchema" => { "properties" => {
+            "reasoning" => { "properties" => { "effort" => { "enum" => %w[low medium high xhigh] } } }
+          } } },
+          { "modelId" => "glm-5" }
+        ] }.to_json, headers: { "Content-Type" => "application/json" })
+      credential = AgentCredential.new(metadata: { "kiro_models" => [
+        { "model_id" => "claude-opus-4.6" }, { "model_id" => "grok-4.7" }, { "model_id" => "glm-5" }, { "model_id" => "new-model" }
+      ] })
+
+      models = @adapter.fetch_available_models(real_state_credentials, credential: credential)
+
+      assert_equal({ "claude-opus-4.6" => %w[low medium high max], "grok-4.7" => %w[low medium high xhigh],
+                     "glm-5" => [], "new-model" => nil },
+                   models.to_h { |m| [ m[:model_id], m[:reasoning_effort_levels] ] })
     end
 
     # Fallback for a credential captured before the CLI was ever asked. The API answers

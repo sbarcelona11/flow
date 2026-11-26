@@ -40,9 +40,11 @@ module ContainerRuntime
   # - cleanup_session sends `container.stop`, then `env.scrub` under the
   #   runner's `reuse` policy or `env.reset` under `reset` (a reset after a
   #   failed session too), and frees the machine once that succeeded. A failed
-  #   scrub is followed by a reset; a failed reset moves the machine to `failed`,
-  #   and so do `runners.max_consecutive_failures` failed sessions in a row
-  #   (§7.2).
+  #   scrub is followed by a reset; a failed reset moves the machine to `failed`
+  #   (a reset nobody answered does not, for a session that lost contact while
+  #   the machine is not heard when the reset expires: the machine is reset when
+  #   it is heard again), and so do
+  #   `runners.max_consecutive_failures` failed sessions in a row (§7.2).
   #   It waits for nothing queued: while an earlier op is unfinished on the
   #   machine the session holds (a `container.start` whose wait a stop cut
   #   short, or an `env.reset` of an earlier cleanup attempt), cleanup_ready?
@@ -150,7 +152,11 @@ module ContainerRuntime
     # once either succeeded. A failed reset, a machine that does not answer
     # included, moves the machine to `failed` with the reason, and so does the
     # session that is the `runners.max_consecutive_failures`th failed one in a
-    # row on it (Runners::Machines.release!). A failed `container.stop` is
+    # row on it (Runners::Machines.release!). The exception is a session that
+    # lost contact whose reset expired while the machine was not heard: the
+    # session keeps the machine and the cleanup sends a new reset when the
+    # machine is heard again. A machine heard throughout the reset's deadline
+    # that still did not answer is failed. A failed `container.stop` is
     # logged, and the cleanup goes on.
     def cleanup_session(id, failed: false)
       session = session_for(id)
@@ -170,6 +176,20 @@ module ContainerRuntime
       reset = call(session, "env.reset", {}, lifecycle: true)
       return Runners::Machines.release!(environment, session, failed: failed) if reset.ok?
 
+      # A machine that is not heard when its reset expires is still away (or
+      # went quiet again before it took the reset: DESIGN.md §6.7). The reset it
+      # never answered says nothing of the machine's state, so the session keeps
+      # the machine and the cleanup waits until it is heard again, as it did
+      # before the reset was sent. A machine that is heard and still left the
+      # reset unanswered is not away, so it is failed below; otherwise a runner
+      # that heartbeats but never runs ops would hold its slot and be reset
+      # without end.
+      if reset.expired? && session.contact_lost? && !machine(session).heard?
+        Rails.logger.warn("[RunnerRuntime] session #{session.id}: #{reset.message}; machine #{environment.key} " \
+                          "is not heard, so its reset is sent again when it is heard")
+        return
+      end
+
       Rails.logger.warn("[RunnerRuntime] session #{session.id}: #{reset.message}; machine #{environment.key} is failed")
       reason = reset.expired? ? "the runner did not answer" : Runners::Machines.failure_text(reset.result)
       Runners::Machines.fail!(environment, "#{Runners::Machines.label(environment)} failed to reset after session #{session.id}: #{reason}",
@@ -180,7 +200,7 @@ module ContainerRuntime
 
     # A runner session calls the platform back through its callback proxy on
     # 127.0.0.1 (Runners::Proxy, DESIGN.md §6.6), never on the internal
-    # address. There is no OTLP route yet, so `:otel` is nil.
+    # address; `:otel` is the proxy's OTLP route.
     def callback_url(name, session)
       Runners::Proxy.local_url(name, session)
     end
@@ -607,18 +627,24 @@ module ContainerRuntime
     # platform alone configures (Runners::Proxy.port): the sidecar's, or with
     # `network: host`, where there is no sidecar, the host runner's listener's
     # on the machine's 127.0.0.1 (PROTOCOL.md §6.2).
+    #
+    # `tunnel` names the five ports of the session's interactive surfaces
+    # (Runners::Tunnel, runner-relay.md §3.3). With `network: host` the image's
+    # port variables in `env` come from them, once the platform has turned the
+    # tunnel on; a runner that does not know the field ignores it.
     def container_payload(session, spec)
       config = session.runner&.config || {}
       {
         "image" => runner_image(config, session),
-        "env" => env_hash(spec[:env_vars]),
+        "env" => env_hash(spec[:env_vars]).merge(Runners::Tunnel.env_vars(session)),
         "workspace_volume" => setting(config, "container.workspace_volume"),
         "mounts" => mounts(config),
         "network" => setting(config, "container.network"),
         "pid" => setting(config, "container.pid"),
         "resources" => resources(config, (spec[:host_config] || {}).stringify_keys),
         "privilege_escalation" => spec[:privilege_escalation] == true,
-        "proxy_port" => Runners::Proxy.port(session)
+        "proxy_port" => Runners::Proxy.port(session),
+        "tunnel" => { "ports" => Runners::Tunnel.ports(session) }
       }
     end
 

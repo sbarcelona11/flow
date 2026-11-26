@@ -45,7 +45,7 @@ module Oauth
         scopes: "",
         oauth_app: -> { app_from_settings(:github) },
         owner_types: %w[User],
-        after_connect: ->(credential) { Github::UserConnection.record_identity!(credential) }
+        fetch_identity: ->(access_token) { Github::UserConnection.fetch_identity(access_token) }
       },
       # A person's own GitLab account, through the deployment's GitLab OAuth app
       # (docs/design/gitlab-user-identity.md §2.2). The endpoints and the issuer follow
@@ -60,8 +60,25 @@ module Oauth
           { client_id: Gitlab::AppConfig.oauth_client_id, client_secret: Gitlab::AppConfig.oauth_client_secret }
         },
         owner_types: %w[User],
-        after_connect: ->(credential) { Gitlab::UserConnection.record_identity!(credential) },
+        fetch_identity: ->(access_token) { Gitlab::UserConnection.fetch_identity(access_token) },
         trust_endpoint_host: true
+      },
+      # A person's own Bitbucket Cloud account, through the deployment's OAuth client
+      # (docs/design/bitbucket-user-identity.md §2.3). Cloud only, so the hosts are fixed.
+      # The client scopes are set on the client itself and cannot be narrowed per grant,
+      # so none is requested. Bitbucket authenticates the client with HTTP Basic, and
+      # offers no revocation endpoint.
+      "bitbucket" => {
+        issuer: Bitbucket::AppConfig::WEB_HOST,
+        authorization_endpoint: "#{Bitbucket::AppConfig::WEB_HOST}/site/oauth2/authorize",
+        token_endpoint: "#{Bitbucket::AppConfig::WEB_HOST}/site/oauth2/access_token",
+        scopes: "",
+        oauth_app: -> {
+          { client_id: Bitbucket::AppConfig.oauth_client_id, client_secret: Bitbucket::AppConfig.oauth_client_secret }
+        },
+        owner_types: %w[User],
+        client_auth: :basic,
+        fetch_identity: ->(access_token) { Bitbucket::UserConnection.fetch_identity(access_token) }
       }
     }.freeze
 
@@ -76,6 +93,13 @@ module Oauth
       entry = REGISTRY.fetch(provider.to_s)
       resolver = entry[:endpoints]
       resolver ? entry.merge(resolver.call) : entry
+    end
+
+    # How the client authenticates at the token endpoint: `:post` (client_id and
+    # client_secret in the form body, the default) or `:basic` (RFC 6749 §2.3.1, HTTP
+    # Basic, with nothing of the client in the body).
+    def client_auth(provider)
+      REGISTRY.dig(provider.to_s, :client_auth) || :post
     end
 
     # Hosts the token call may reach although they resolve privately: the operator's
@@ -104,13 +128,25 @@ module Oauth
       allowed.nil? || allowed.include?(owner.class.name)
     end
 
-    # Runs the provider's hook, if it has one, once a credential is stored. The hook
-    # may raise Oauth::TokenExchangeError to fail the connection.
-    def after_connect(provider, credential)
-      hook = REGISTRY.dig(provider.to_s, :after_connect)
+    # The account's identity for a person's own connection, fetched with the new access
+    # token BEFORE the credential is stored: { metadata_key => identity }, to be stored
+    # with the token in one save. nil for a provider with no such hook (Sentry, Railway,
+    # MCP servers). Raises Oauth::TokenExchangeError when the identity cannot be fetched,
+    # which fails the connection with nothing stored and the previous credential untouched.
+    def fetch_identity(provider, access_token)
+      hook = REGISTRY.dig(provider.to_s, :fetch_identity)
       return unless hook
 
-      hook.call(credential)
+      { OauthCredential::IDENTITY_FIELDS.fetch(provider.to_s).fetch(:metadata_key) => hook.call(access_token) }
+    end
+
+    # The issuer and client id the deployment is configured with now for a static
+    # provider, or nil when it has no client id. Reads the settings only: it creates no
+    # OauthClient row (#client_for does).
+    def current_client_ref(provider)
+      cfg = config(provider)
+      client_id = cfg.fetch(:oauth_app).call[:client_id].presence
+      client_id && { issuer: cfg[:issuer], client_id: client_id }
     end
 
     # Reconcile and return the OauthClient for a static provider.

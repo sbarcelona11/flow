@@ -92,7 +92,10 @@ thing fail, not the connection.
   | CI gates | **Checks** read, **Actions** read |
 
   GitHub does not report a fine-grained token's permissions, so Flow accepts one
-  as long as GitHub accepts it, and the row shows no scopes.
+  as long as GitHub accepts it, and the row shows no scopes. When you add a
+  repository, Flow checks that the token can read its contents: a token with
+  **Metadata** but no **Contents** sees the repository and still cannot clone
+  it, so the repository is refused with what to grant.
 
 ### What the token path does not do
 
@@ -149,9 +152,12 @@ field. When the session starts, each one is cloned under `/workspace/repo/`:
 - The **source branch** is checked out. Every other branch and the full commit
   history are there too (`git branch -r` lists them); file contents of other
   revisions download the first time they are needed.
-- A repository that fails to clone is left out of the agent's list of
-  repositories. The session page names it under *did not clone*, with the
-  reason.
+- A repository that fails to clone stops the session before its agent starts.
+  The session, and the run it belongs to, fail with git's error, so the reason
+  is on the run rather than in the agent's log. Fix the access or detach the
+  repository, and start again.
+- An empty repository, with no commits yet, is checked out empty on its source
+  branch with its remote set, so an agent can make and push the first commit.
 - No token is written into the checkout, the remote URL or the environment. A
   credential helper asks Flow for a fresh credential on every `git fetch` and
   `git push`, so a long session outlives the hour an installation token lasts.
@@ -167,16 +173,30 @@ to that one repository, or everything the personal access token reaches.
 
 ## Pull-request tools
 
-Sessions that hold a GitHub repository connected through the App or a personal
-access token get the `pull_request_*` tools — the same ones GitLab and Bitbucket
-repositories get, so a workflow written for one host runs on the others.
+The `pull_request_*` tools are the same ones GitLab and Bitbucket repositories
+use, so a workflow written for one host runs on the others. They are one group,
+**Pull requests**, in the tool picker: add it to a workflow's base resources or
+to a single step as you add other tools, and remove it the same way. A session
+whose workflow does not have the group has no `pull_request_*` tools; workflows
+that existed before the group became attachable kept them. A session that isn't a workflow run, an interactive one for example, gets the tools only when the group **Pull requests** is picked in the new session form's Tools; they are no longer added on their own. They work on a
+session that holds a GitHub repository connected through the App or a personal
+access token, and say so when it holds none.
 `pull_request_list`, `_get`, `_changes`, `_checks` and `_list_comments` read;
 `_create`, `_update`, `_add_comment`, `_review` and `_merge` write. Agents read
-with `gh` as they like, but open, review and merge through the tools: only
-they check the head commit before a merge and record each write, so a call
-repeated after a timeout returns the first result instead of a second pull
-request or comment. A public repository attached without a connection gets no
-tools.
+with `gh` as they like. The tools check the head commit before a merge and
+record each write, so a call repeated after a timeout returns the first result
+instead of a second pull request or comment. A public repository attached
+without a connection gets no tools.
+
+### Acting as a person
+
+By default the write tools act as the connection: on GitHub, the App's bot (or the owner of a personal access token). To make a pull request, comment, review or merge a person's own, the agent passes `user_id`, the id of a company member (`board_list_members` lists them). Flow then makes that one call with the person's own GitHub token, which the agent never sees. It works under the same conditions as `github_user_token_for`:
+
+- the person is a member of the project;
+- they connected their GitHub account under **Profile → Connected accounts**, and the connection is current;
+- they turned on the switch for this project: **in their own tasks** when they are the person the session runs for, otherwise **in tasks that aren't theirs**.
+
+Otherwise the call is refused with the same message as the token tools, and nothing is written. A retry with the same `operation_key` returns the first result and cannot change who it was made as. A person cannot approve, as themselves, a pull request they opened this way. Merging still obeys the connection's merge switch.
 
 What differs on GitHub:
 
@@ -232,11 +252,15 @@ stops holding the card, but never counts as a pass. See
 
 ## Starting a workflow from GitHub
 
-The connection's webhooks close CI gates, and start tracker triggers for the
-projects picked as trackers ([below](#github-projects-as-a-tracker)). To start a
-workflow on anything else — a pull request opened, a push to `main` — point a
-GitHub webhook at an **Incoming webhook** trigger. This works with either kind
-of connection, or with none.
+The connection's webhooks close CI gates, start tracker triggers for the
+projects picked as trackers ([below](#github-projects-as-a-tracker)), and start
+**pull request** triggers when someone reviews or comments on a pull request of
+an attached repository ([Pull request events](/docs/triggers-and-gates#pull-request-events)).
+Those need an **app** connection: a token connection gets no webhooks.
+
+To start a workflow on anything else — a pull request opened, a push to `main` —
+point a GitHub webhook at an **Incoming webhook** trigger. This works with either
+kind of connection, or with none.
 
 1. On the workflow's **Triggers** tab, select **Add a trigger**, choose
    **Incoming webhook**, and set **Verification** to **HMAC SHA-256**. Leave
@@ -348,8 +372,8 @@ failed.
 By default an agent's commits are authored as *Aixle Flow* and its pull requests
 are opened by the GitHub App, so a squash merge lands on the base branch as the
 App's bot. To have work in your own name, connect your GitHub account and let
-agents use it. (GitLab has the same:
-[Acting as yourself](/docs/gitlab#acting-as-yourself).)
+agents use it. (GitLab and Bitbucket have the same:
+[GitLab](/docs/gitlab#acting-as-yourself), [Bitbucket](/docs/bitbucket#acting-as-yourself).)
 
 **Connect.** Open **Profile → Connected accounts** and press **Connect GitHub**.
 GitHub asks you to authorize the Aixle App; Flow keeps the connection fresh for
@@ -428,7 +452,9 @@ the operator registers one GitHub App for the whole deployment:
 
 1. **Setup URL:** `https://<your domain>/company/integrations/github_setup`.
    Every installation returns there, whichever project started it; the project
-   travels in a signed `state`.
+   travels in a signed `state`. Turn on **Redirect on update** as well: an
+   account that already has the app is connected through **Configure** on
+   GitHub, and without it GitHub does not send the person back.
 2. **Webhook:** active, URL `https://<your domain>/webhooks/github`, with a
    secret.
 3. **Repository permissions:** Contents read & write, Pull requests read & write,
@@ -436,8 +462,10 @@ the operator registers one GitHub App for the whole deployment:
    read & write if agents will change files under `.github/workflows`.
    **Organization permissions:** Projects read & write. Issues and Projects are
    what GitHub Projects trackers need.
-4. **Events:** Check suite and Workflow run — the two CI gates resolve on — and
-   Issues, Issue comment and Projects v2 item, for tracker triggers. GitHub
+4. **Events:** Check suite and Workflow run — the two CI gates resolve on —
+   Issues, Issue comment and Projects v2 item, for tracker triggers, and Pull
+   request review and Pull request review comment, for pull request triggers
+   (comments in a pull request's conversation arrive as Issue comment). GitHub
    also sends every app its `installation` events, with no subscription; Flow
    follows an uninstall, a suspension, an unsuspension and an approval of new
    permissions from them. Flow ignores every other event.
@@ -501,19 +529,23 @@ To check the person instead, this is a separate opt-in:
 
 1. Set `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` from the app's
    **Credentials** tab.
-2. Turn on **Request user authorization (OAuth) during installation** on the app,
-   and make `https://<your domain>/company/integrations/github_setup` the
-   **first** Redirect URI. With this on, GitHub makes the Setup URL unavailable
-   and sends installations to the first Redirect URI. (Keep `/oauth/callback`
-   listed as well if people connect their own accounts.)
+2. Add `https://<your domain>/company/integrations/github_setup` to the app's
+   **Redirect URIs**. Keep `/oauth/callback` listed as well if people connect
+   their own accounts.
 3. Set `GITHUB_APP_VERIFY_INSTALLATION_OWNER=true`.
 
-A new installation then connects only for a GitHub user who can see it, and one
-organization can be connected from several companies.
+An installation then connects only for a GitHub user who can see it, and one
+organization can be connected from several companies. After installing or
+configuring the app on GitHub, the person is asked to authorize it, the first
+time only, and Flow checks with GitHub that they can see the installation. This
+is also how a second company connects an organization that already has the app:
+**Configure** on GitHub, save, authorize.
 
-Turn the three on together. With the setting on and the authorization off,
-GitHub sends no code back, and every new installation is refused. The client
-credentials alone never turn the check on.
+Add the Redirect URI before turning the setting on: without it GitHub refuses
+the authorization, and no installation connects. The client credentials alone
+never turn the check on. **Request user authorization (OAuth) during
+installation** is not needed; with it on, a new installation skips the separate
+authorization step.
 
 ## Limits
 

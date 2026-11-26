@@ -30,7 +30,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   end
 
   def create
-    workflow = Workflow.visible_for_project(current_project).find(workflow_run_params[:workflow_id])
+    workflow = Workflow.editable_for_project(current_project).find(workflow_run_params[:workflow_id])
     if impersonated? && Actions::FileLinks.used_by?(workflow)
       return redirect_back(fallback_location: company_project_workflow_runs_path(current_project),
                            alert: "Starting a workflow that creates public file links needs the person's own session, not an impersonated one.")

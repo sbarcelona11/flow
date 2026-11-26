@@ -23,12 +23,6 @@ class SessionsRunsFeed
   # run, and auth/tool setup sessions are plumbing the user never asked for.
   TOP_LEVEL_SESSION_TYPES = %w[agent_session].freeze
 
-  # The session types a FLAT, session-level list shows: standalone sessions plus
-  # workflow steps as rows of their own rather than folded under a run. The
-  # company-wide feed reads this way, and so does one member's slice of it on
-  # /user/:id. Auth/tool-setup sessions are plumbing the user never asked for.
-  LISTABLE_SESSION_TYPES = %w[agent_session workflow_step].freeze
-
   # One status vocabulary over two state machines. A session is "finished" where
   # a run is "completed"; asking a user to know that is asking them to know our
   # schema.
@@ -43,6 +37,7 @@ class SessionsRunsFeed
     "completed" => { sessions: %w[finished], runs: %w[completed] },
     "failed" => { sessions: %w[failed], runs: %w[failed] },
     "cancelled" => { sessions: %w[cancelled], runs: %w[cancelled] },
+    "suspended" => { sessions: %w[suspended], runs: [] },
     "pending" => { sessions: %w[not_started], runs: %w[pending paused] }
   }.freeze
 
@@ -67,10 +62,18 @@ class SessionsRunsFeed
 
   # Returns a Page whose `entries` are already hydrated and ordered.
   def page(page: 1, limit: 20)
-    pagy = Pagy::Offset.new(count: spine(sorted: false).count(:all), page: page, limit: limit)
-    rows = spine(sorted: true).offset(pagy.offset).limit(pagy.limit)
+    pagy = Pagy::Offset.new(count: count, page: page, limit: limit)
 
-    Page.new(pagy: pagy, entries: hydrate(rows))
+    Page.new(pagy: pagy, entries: entries(offset: pagy.offset, limit: pagy.limit))
+  end
+
+  def count
+    spine(sorted: false).count(:all)
+  end
+
+  # Hydrated and ordered, like a Page's entries, for a caller that pages by offset.
+  def entries(offset:, limit:)
+    hydrate(spine(sorted: true).offset(offset).limit(limit))
   end
 
   # Distinct users who own something in this project's feed — the User filter's
@@ -81,10 +84,18 @@ class SessionsRunsFeed
     User.where(id: ids.compact).order(:name).map { |u| { id: u.id, name: u.name.presence || u.email } }
   end
 
-  # Workflows this project has run — the Workflow filter's options.
+  # Workflows this project has run — the Workflow filter's options. A draft's test
+  # runs count for the workflow it is a draft of, which then lists them too.
   def workflow_options
-    Workflow.where(id: WorkflowRun.where(project: project).select(:workflow_id))
+    ran = Workflow.where(id: WorkflowRun.where(project: project).select(:workflow_id))
+    Workflow.where(id: ran.select(Arel.sql("COALESCE(workflows.draft_of_id, workflows.id)")))
             .order(:name).map { |w| { id: w.id, name: w.name } }
+  end
+
+  # Board tasks this project has runs for — the Task filter's options.
+  def task_options
+    BoardTask.where(id: WorkflowRun.where(project: project).select(:board_task_id))
+             .order(number: :desc).map { |t| { number: t.number, title: t.title } }
   end
 
   private
@@ -139,8 +150,8 @@ class SessionsRunsFeed
   end
 
   def filtered_sessions
-    # A standalone session belongs to no workflow.
-    return TerminalSession.none if filters[:workflow_id].present?
+    # A standalone session belongs to no workflow and no board task.
+    return TerminalSession.none if filters[:workflow_id].present? || filters[:task_number].present?
 
     scope = TerminalSession.where(project: project, session_type: TOP_LEVEL_SESSION_TYPES)
                            .ransack(conditions).result
@@ -150,31 +161,22 @@ class SessionsRunsFeed
       scope = states.empty? ? scope.none : scope.where(state: states)
     end
     if filters[:search].present?
+      # The prompt may be one the row cannot reveal; matching it would leak the match.
       scope = scope.where("terminal_sessions.initial_prompt ILIKE :q", q: "%#{sanitize_like(filters[:search])}%")
-                   .merge(viewer_visible_scope)
+                   .visible_to(viewer)
     end
     scope
   end
 
-  # Search matches on `initial_prompt` — a field the row itself may not be
-  # allowed to reveal (see TerminalSession#visible_to?). Without this, a
-  # private session whose hidden prompt matches someone else's search term
-  # would still surface in their results, leaking that the prompt matched.
-  IN_FLIGHT_STATES = %w[not_started queued running ready finishing].freeze
-
-  def viewer_visible_scope
-    TerminalSession.left_joins(:user).where(user_id: viewer.id).or(
-      TerminalSession.left_joins(:user).where(
-        "(terminal_sessions.state IN (:in_flight) AND users.share_active_sessions = TRUE) " \
-        "OR (terminal_sessions.state NOT IN (:in_flight) AND users.share_completed_sessions = TRUE)",
-        in_flight: IN_FLIGHT_STATES
-      )
-    )
-  end
-
   def filtered_runs
     scope = WorkflowRun.where(project: project).ransack(conditions).result
-    scope = scope.where(workflow_id: filters[:workflow_id]) if filters[:workflow_id].present?
+    if filters[:workflow_id].present?
+      scope = scope.where(workflow_id: Workflow.with_drafts_of(filters[:workflow_id]).select(:id))
+    end
+    if filters[:task_number].present?
+      tasks = BoardTask.joins(:board).where(boards: { project_id: project.id }, number: filters[:task_number])
+      scope = scope.where(board_task_id: tasks.select(:id))
+    end
     scope = scope.where(user_id: filters[:user_id]) if filters[:user_id].present?
     states = status_states(:runs)
     if states == QUEUED_STEP
@@ -217,7 +219,7 @@ class SessionsRunsFeed
 
     sessions = TerminalSession.where(id: session_ids).includes(:user, :project).index_by(&:id)
     runs = WorkflowRun.where(id: run_ids)
-                      .includes(:user, :team, :workflow, step_runs: [ :step, { terminal_session: :user } ])
+                      .includes(:user, :team, :workflow, :board_task, step_runs: [ :step, { terminal_session: :user } ])
                       .index_by(&:id)
 
     rows.filter_map do |row|

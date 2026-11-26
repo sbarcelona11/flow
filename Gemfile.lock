@@ -77,7 +77,7 @@ GEM
       securerandom (>= 0.3)
       tzinfo (~> 2.0, >= 2.0.5)
       uri (>= 0.13.1)
-    addressable (2.9.2)
+    addressable (2.10.0)
       public_suffix (>= 2.0.2, < 8.0)
     administrate (1.0.0)
       actionpack (>= 6.0, < 9.0)
@@ -100,14 +100,14 @@ GEM
     auth-sanitizer (0.2.3)
       version_gem (~> 1.1, >= 1.1.14)
     aws-eventstream (1.4.1)
-    aws-partitions (1.1304.0)
-    aws-sdk-bedrock (1.104.0)
-      aws-sdk-core (~> 3, >= 3.267.0)
+    aws-partitions (1.1312.0)
+    aws-sdk-bedrock (1.108.0)
+      aws-sdk-core (~> 3, >= 3.270.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-bedrockruntime (1.94.0)
-      aws-sdk-core (~> 3, >= 3.267.0)
+    aws-sdk-bedrockruntime (1.98.0)
+      aws-sdk-core (~> 3, >= 3.270.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-core (3.267.0)
+    aws-sdk-core (3.272.0)
       aws-eventstream (~> 1, >= 1.4.1)
       aws-partitions (~> 1, >= 1.992.0)
       aws-sigv4 (~> 1.9)
@@ -116,21 +116,21 @@ GEM
       jmespath (~> 1, >= 1.6.1)
       logger
       rexml (~> 3.4, >= 3.4.2)
-    aws-sdk-kms (1.142.0)
-      aws-sdk-core (~> 3, >= 3.267.0)
+    aws-sdk-kms (1.145.0)
+      aws-sdk-core (~> 3, >= 3.270.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-marketplaceagreement (1.56.0)
-      aws-sdk-core (~> 3, >= 3.267.0)
+    aws-sdk-marketplaceagreement (1.60.0)
+      aws-sdk-core (~> 3, >= 3.270.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-marketplacemetering (1.116.0)
-      aws-sdk-core (~> 3, >= 3.267.0)
+    aws-sdk-marketplacemetering (1.119.0)
+      aws-sdk-core (~> 3, >= 3.270.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-s3 (1.241.0)
-      aws-sdk-core (~> 3, >= 3.267.0)
+    aws-sdk-s3 (1.245.2)
+      aws-sdk-core (~> 3, >= 3.269.0)
       aws-sdk-kms (~> 1)
       aws-sigv4 (~> 1.5)
-    aws-sdk-sqs (1.128.0)
-      aws-sdk-core (~> 3, >= 3.267.0)
+    aws-sdk-sqs (1.131.0)
+      aws-sdk-core (~> 3, >= 3.270.0)
       aws-sigv4 (~> 1.5)
     aws-sigv4 (1.12.1)
       aws-eventstream (~> 1, >= 1.0.2)
@@ -139,9 +139,9 @@ GEM
     benchmark (0.5.0)
     bigdecimal (4.1.3)
     bindata (2.5.1)
-    bootsnap (1.26.1)
+    bootsnap (1.26.2)
       msgpack (~> 1.5)
-    brakeman (8.1.0)
+    brakeman (8.1.1)
       racc
     builder (3.3.0)
     bullet (8.3.1)
@@ -158,7 +158,7 @@ GEM
       rack-test (>= 0.6.3)
       regexp_parser (>= 1.5, < 3.0)
       xpath (~> 3.2)
-    cbor (0.5.10.3)
+    cbor (0.6.2.2)
     childprocess (5.1.0)
       logger (~> 1.5)
     chunky_png (1.4.0)
@@ -167,10 +167,10 @@ GEM
     config (5.6.1)
       deep_merge (~> 1.2, >= 1.2.1)
       ostruct
-    connection_pool (3.0.2)
+    connection_pool (3.0.3)
     content_disposition (1.0.0)
-    cose (1.3.1)
-      cbor (~> 0.5.9)
+    cose (1.4.0)
+      cbor (~> 0.6.2.2)
       openssl-signature_algorithm (~> 1.0)
     crack (1.0.1)
       bigdecimal
@@ -193,9 +193,10 @@ GEM
     dotenv-rails (3.2.0)
       dotenv (= 3.2.0)
       railties (>= 6.1)
-    down (5.6.0)
+    down (6.0.0)
       addressable (~> 2.8)
       base64 (~> 0.3)
+      tempfile (>= 0.3.1)
     drb (2.2.3)
     dry-cli (1.4.1)
     easy_talk_two (1.1.3)
@@ -208,7 +209,7 @@ GEM
     erubi (1.13.1)
     et-orbi (1.4.2)
       tzinfo
-    event_stream_parser (1.0.0)
+    event_stream_parser (1.0.2)
     excon (1.10.0)
     factory_bot (6.6.0)
       activesupport (>= 6.1.0)
@@ -282,7 +283,7 @@ GEM
       haml (>= 4.0.6)
       railties (>= 5.1)
     hana (1.3.7)
-    hashdiff (1.2.1)
+    hashdiff (1.3.0)
     hashie (5.2.0)
       logger
     http (5.3.1)
@@ -300,7 +301,7 @@ GEM
       multi_xml (>= 0.5.2)
     i18n (1.15.2)
       concurrent-ruby (~> 1.0)
-    image_processing (2.2.0)
+    image_processing (2.2.2)
     inertia_cable (0.4.0)
       actioncable (>= 7.0)
       activejob (>= 7.0)
@@ -374,7 +375,7 @@ GEM
       ffi-compiler (~> 1.0)
       rake (~> 13.0)
     logger (1.7.0)
-    lograge (0.15.1)
+    lograge (0.16.0)
       actionpack (>= 4)
       activesupport (>= 4)
       logger
@@ -391,7 +392,7 @@ GEM
       net-smtp
     marcel (1.2.1)
     matrix (0.4.3)
-    mcp (1.9.0)
+    mcp (1.11.0)
       json_schemer (>= 2.4)
     method_source (1.1.0)
     mime-types (3.7.0)
@@ -463,7 +464,7 @@ GEM
     octokit (10.0.0)
       faraday (>= 1, < 3)
       sawyer (~> 0.9)
-    omniauth (2.3.1)
+    omniauth (2.4.2)
       hashie (>= 3.5.2)
       logger
       rack (>= 2.2.8)
@@ -498,12 +499,12 @@ GEM
     openssl-signature_algorithm (1.3.0)
       openssl (> 2.0)
     ostruct (0.6.3)
-    pagy (43.8.2)
+    pagy (43.8.7)
       json
       uri
       yaml
     parallel (2.3.0)
-    parser (3.3.13.0)
+    parser (3.3.14.0)
       ast (~> 2.4.1)
       racc
     pg (1.7.0)
@@ -537,7 +538,7 @@ GEM
     pry-rails (0.3.11)
       pry (>= 0.13.0)
     public_suffix (7.0.5)
-    puma (8.0.2)
+    puma (8.1.2)
       nio4r (~> 2.0)
     pundit (2.5.2)
       activesupport (>= 3.0.0)
@@ -556,7 +557,7 @@ GEM
       faraday-follow_redirects
       json-jwt (>= 1.11.0)
       rack (>= 2.1.0)
-    rack-protection (4.2.1)
+    rack-protection (4.2.2)
       base64 (>= 0.1.0)
       logger (>= 1.6.0)
       rack (>= 3.0.0, < 4)
@@ -604,7 +605,7 @@ GEM
       zeitwerk (~> 2.6)
     rainbow (3.1.1)
     rake (13.4.2)
-    ransack (6.1.0)
+    ransack (6.1.2)
       activerecord (>= 8.1)
       activesupport (>= 8.1)
       i18n
@@ -623,7 +624,7 @@ GEM
       redis-client (= 0.30.1)
     redis-client (0.30.1)
       connection_pool
-    regexp_parser (2.13.1)
+    regexp_parser (2.13.4)
     reline (0.7.0)
       io-console (~> 0.5)
     request_store (1.7.0)
@@ -639,7 +640,7 @@ GEM
       chunky_png (~> 1.0)
       rqrcode_core (~> 2.0)
     rqrcode_core (2.1.0)
-    rubocop (1.92.2)
+    rubocop (1.93.0)
       json (>= 2.3)
       language_server-protocol (~> 3.17.0.2)
       lint_roller (~> 1.1.0)
@@ -647,12 +648,14 @@ GEM
       parser (>= 3.3.0.2)
       rainbow (>= 2.2.2, < 4.0)
       regexp_parser (>= 2.11.3, < 3.0)
-      rubocop-ast (>= 1.49.0, < 2.0)
+      rubocop-ast (>= 1.54.0, < 2.0)
       ruby-progressbar (~> 1.7)
       unicode-display_width (>= 2.4.0, < 4.0)
-    rubocop-ast (1.51.0)
+    rubocop-ast (1.54.0)
+      ast (~> 2.4)
       parser (>= 3.3.7.2)
       prism (>= 1.7)
+      racc
     rubocop-factory_bot (2.28.0)
       lint_roller (~> 1.1)
       rubocop (~> 1.72, >= 1.72.1)
@@ -688,16 +691,16 @@ GEM
     scimitar (2.15.0)
       rails (>= 7.0)
     securerandom (0.4.1)
-    sentry-rails (7.2.0)
+    sentry-rails (7.3.0)
       railties (>= 5.2.0)
-      sentry-ruby (~> 7.2.0)
-    sentry-ruby (7.2.0)
+      sentry-ruby (~> 7.3.0)
+    sentry-ruby (7.3.0)
       bigdecimal
       concurrent-ruby (~> 1.0, >= 1.0.2)
       logger
-    shrine (3.10.2)
+    shrine (3.11.1)
       content_disposition (~> 1.0)
-      down (~> 5.1)
+      down (>= 5.1, < 7)
     simplecov (1.3.2)
     simpleidn (0.3.0)
     site_prism (6.0.1)
@@ -726,7 +729,7 @@ GEM
     sqlite3 (2.10.2-x86_64-linux-gnu)
     sqlite3 (2.10.2-x86_64-linux-musl)
     stackprof (0.2.28)
-    stripe (20.1.0)
+    stripe (21.1.0)
       bigdecimal
       logger
     swd (2.0.3)
@@ -734,38 +737,39 @@ GEM
       attr_required (>= 0.0.5)
       faraday (~> 2.0)
       faraday-follow_redirects
+    tempfile (0.3.2)
     temple (0.10.4)
-    temporalio (1.10.1)
+    temporalio (1.11.0)
       google-protobuf (>= 3.25.0)
       json (< 3)
       logger
-    temporalio (1.10.1-aarch64-linux)
+    temporalio (1.11.0-aarch64-linux)
       google-protobuf (>= 3.25.0)
       json (< 3)
       logger
-    temporalio (1.10.1-aarch64-linux-musl)
+    temporalio (1.11.0-aarch64-linux-musl)
       google-protobuf (>= 3.25.0)
       json (< 3)
       logger
-    temporalio (1.10.1-arm64-darwin)
+    temporalio (1.11.0-arm64-darwin)
       google-protobuf (>= 3.25.0)
       json (< 3)
       logger
-    temporalio (1.10.1-x86_64-linux)
+    temporalio (1.11.0-x86_64-linux)
       google-protobuf (>= 3.25.0)
       json (< 3)
       logger
-    temporalio (1.10.1-x86_64-linux-musl)
+    temporalio (1.11.0-x86_64-linux-musl)
       google-protobuf (>= 3.25.0)
       json (< 3)
       logger
     terminal-table (4.0.0)
       unicode-display_width (>= 1.1.1, < 4)
     thor (1.5.0)
-    thruster (0.1.27)
-    thruster (0.1.27-aarch64-linux)
-    thruster (0.1.27-arm64-darwin)
-    thruster (0.1.27-x86_64-linux)
+    thruster (0.1.28)
+    thruster (0.1.28-aarch64-linux)
+    thruster (0.1.28-arm64-darwin)
+    thruster (0.1.28-x86_64-linux)
     tilt (2.8.0)
     timeout (0.6.1)
     tomlrb (2.0.4)
@@ -776,7 +780,7 @@ GEM
     ts_routes (1.0.3)
       railties (>= 4.0)
     tsort (0.2.0)
-    typelizer (0.14.0)
+    typelizer (0.15.0)
       benchmark
       railties (>= 6.1.0)
     tzinfo (2.0.6)
@@ -800,11 +804,11 @@ GEM
       mutex_m
       rack-proxy (>= 0.6.1)
       zeitwerk (~> 2.2)
-    webauthn (3.5.0)
+    webauthn (3.5.1)
       android_key_attestation (~> 0.3.0)
       bindata (~> 2.4)
-      cbor (~> 0.5.9)
-      cose (~> 1.1)
+      cbor (~> 0.6.2.2)
+      cose (~> 1.4)
       openssl (>= 2.2)
       safety_net_attestation (~> 0.5.0)
       tpm-key_attestation (~> 0.14.0)
@@ -812,7 +816,7 @@ GEM
       activesupport
       faraday (~> 2.0)
       faraday-follow_redirects
-    webmock (3.34.0)
+    webmock (3.41.0)
       addressable (>= 2.8.0)
       crack (>= 0.3.2)
       hashdiff (>= 0.4.0, < 2.0.0)
@@ -847,12 +851,12 @@ DEPENDENCIES
   administrate-field-jsonb
   administrate-field-shrine
   alba
-  aws-sdk-bedrock (~> 1.102)
-  aws-sdk-bedrockruntime (~> 1.92)
-  aws-sdk-marketplaceagreement (~> 1.54)
-  aws-sdk-marketplacemetering (~> 1.114)
-  aws-sdk-s3 (~> 1.239)
-  aws-sdk-sqs (~> 1.126)
+  aws-sdk-bedrock (~> 1.108)
+  aws-sdk-bedrockruntime (~> 1.98)
+  aws-sdk-marketplaceagreement (~> 1.57)
+  aws-sdk-marketplacemetering (~> 1.117)
+  aws-sdk-s3 (~> 1.245)
+  aws-sdk-sqs (~> 1.129)
   bcrypt (~> 3.1.22)
   bootsnap
   brakeman
@@ -883,7 +887,7 @@ DEPENDENCIES
   letter_opener
   letter_opener_web
   license_finder-rubyzip3 (= 7.2.1.1)
-  lograge (~> 0.15.1)
+  lograge (~> 0.16.0)
   marcel (~> 1.0)
   mcp
   minitest
@@ -923,13 +927,13 @@ DEPENDENCIES
   scimitar (~> 2.15)
   sentry-rails
   sentry-ruby
-  shrine (~> 3.10)
+  shrine (~> 3.11)
   simplecov
   site_prism
   solid_queue (~> 1.7)
   sqlite3 (~> 2.10)
   stackprof (~> 0.2.28)
-  stripe (~> 20.1)
+  stripe (~> 21.1)
   temporalio
   thruster
   ts_routes
@@ -940,7 +944,7 @@ DEPENDENCIES
   websocket (~> 1.2)
 
 RUBY VERSION
-  ruby 4.0.9
+  ruby 4.0.10
 
 BUNDLED WITH
   4.0.20

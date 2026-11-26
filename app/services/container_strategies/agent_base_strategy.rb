@@ -153,7 +153,9 @@ module ContainerStrategies
       env_vars.merge!(AzureDevops::SessionGitSetup.container_env(session, url: callbacks[:azure_git_credentials]))
       env_vars.merge!(GitCredentials::SessionGitSetup.container_env(session, url: callbacks[:git_credentials]))
       env_vars.merge!(GitCredentials::SessionGitSetup.identity_env)
+      env_vars.merge!(AwsOidc::SessionSetup.container_env(session, url: callbacks[:cloud_credentials]))
 
+      env_vars.merge!(agent_service.adapter.mitm_env)
       env_vars.merge!(agent_service.adapter.default_env_vars(session, callbacks: callbacks))
       env_vars.merge!(agent_service.adapter.env_vars_from_metadata(session.metadata)) if session.metadata.present?
       super + env_vars.compact.map { |k, v| "#{k}=#{v}" }
@@ -244,8 +246,7 @@ module ContainerStrategies
 
     def mark_session_ready(container_id)
       session = TerminalSession.find(input[:session_id])
-      session.container_id = container_id
-      session.mark_ready! if session.may_mark_ready?
+      Sessions::Lifecycle.ready(session, container_id: container_id)
     rescue StandardError => e
       Rails.logger.warn("[#{strategy_name}] Failed to mark session ready: #{e.message}")
     end

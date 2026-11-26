@@ -13,7 +13,7 @@ class Web::Company::Projects::AssetLinksControllerTest < ActionDispatch::Integra
   end
 
   def create_link(asset = @asset, **params)
-    post company_project_asset_asset_links_path(@project, asset), params: { purpose: "Instagram post", **params }, as: :json
+    post company_project_asset_asset_links_path(@project, asset, company_slug: @project.company.slug), params: { purpose: "Instagram post", **params }, as: :json
   end
 
   def public_path(url) = url.sub(%r{\Ahttps?://[^/]+}, "")
@@ -53,7 +53,7 @@ class Web::Company::Projects::AssetLinksControllerTest < ActionDispatch::Integra
     assert_response :success
     assert_equal "0123456789", response.body
 
-    delete company_project_asset_asset_link_path(@project, @asset, link_id), as: :json
+    delete company_project_asset_asset_link_path(@project, @asset, link_id, company_slug: @project.company.slug), as: :json
     assert_response :no_content
     assert_not_nil AssetLink.find(link_id).revoked_at
     assert_equal [ @user, 1 ], [ AssetLink.find(link_id).revoked_by, Audit.where(auditable_id: link_id, action: "asset_link.revoked").count ]

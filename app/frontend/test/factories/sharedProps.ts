@@ -11,6 +11,7 @@ import type { SharedPermissions, SharedProps, SharedSettings, SharedTrial } from
 const buildSharedCompany = (overrides: Partial<Company> = {}): Company => ({
   id: 1,
   name: 'Test Company',
+  slug: 'test-company',
   emailDomain: 'example.com',
   logoUrl: null,
   primaryColor: null,
@@ -45,6 +46,7 @@ export const buildSharedUser = (overrides: Partial<CurrentUser> = {}): CurrentUs
   shareActiveSessions: false,
   shareCompletedSessions: true,
   excludeFromTeams: false,
+  dashboardViewer: false,
   needsAgentSetup: false,
   currentRole: 'admin',
   currentCompany: buildSharedCompany(),

@@ -35,6 +35,12 @@ workflows:
       - name: outbox_relay_drain_activity
         task_queue: aixle_ruby
 
+  - name: insights_relay_workflow
+    owner: aixle_ruby
+    activities:
+      - name: insights_relay_drain_activity
+        task_queue: aixle_ruby
+
   - name: gate_reconciliation_workflow
     owner: aixle_ruby
     activities:
@@ -45,6 +51,12 @@ workflows:
     owner: aixle_ruby
     activities:
       - name: session_cleanup_stale_activity
+        task_queue: aixle_ruby
+
+  - name: suspended_session_expiry_workflow
+    owner: aixle_ruby
+    activities:
+      - name: session_expire_suspended_activity
         task_queue: aixle_ruby
 
   - name: stale_run_cleanup_workflow

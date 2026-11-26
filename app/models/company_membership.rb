@@ -11,7 +11,12 @@ class CompanyMembership < ApplicationRecord
   # agent credential per company so vendor spend is billed to the company that
   # incurred it.
   AGENT_LANGUAGES = %w[en ru es zh fr de ja pt it pl uk].freeze
-  POSITIONS = %w[qa pm_po_ba dev designer cto other].freeze
+  POSITIONS = %w[engineering product design qa marketing operations finance executive other].freeze
+  # The role values onboarding sent before positions became areas. An onboarding
+  # page loaded before that release still sends them, and enumerize would store
+  # nil for an unknown value. Remove once that release has fully rolled out.
+  LEGACY_POSITIONS = { "dev" => "engineering", "pm_po_ba" => "product", "designer" => "design",
+                       "cto" => "executive" }.freeze
   AVAILABLE_AGENTS = AgentRuntime.ids.freeze
 
   # Associations
@@ -37,10 +42,17 @@ class CompanyMembership < ApplicationRecord
   scope :not_revoked, -> { where.not(state: "revoked") }
   # Invited, suspended or revoked: everything but a member in good standing.
   scope :not_active, -> { where.not(state: "active") }
+  # Who can be put on a project: a member, or someone whose invitation is still
+  # open. Project access itself still wants an active membership.
+  scope :active_or_invited, -> { where(state: %w[active invited]) }
 
   # Per-company role lives ONLY here (platform-level super_admin is users.super_admin)
   enumerize :role, in: %i[employee admin viewer], default: :employee, predicates: true, scope: true
   enumerize :position, in: POSITIONS, predicates: true
+
+  def position=(value)
+    super(LEGACY_POSITIONS.fetch(value.to_s, value))
+  end
 
   # ── SCIM (CAP-6) ──
   # A customer's directory sees a membership as a User: the person exists
@@ -297,16 +309,17 @@ class CompanyMembership < ApplicationRecord
       models = fetch_or_cache_agent_models(cred)
 
       hash[cred.agent_type] = models.map do |m|
-        { model_id: m[:model_id] || m["model_id"], display_name: m[:display_name] || m["display_name"], description: m[:description] || m["description"] }
+        { model_id: m[:model_id] || m["model_id"], display_name: m[:display_name] || m["display_name"], description: m[:description] || m["description"],
+          reasoning_effort_levels: m.key?(:reasoning_effort_levels) ? m[:reasoning_effort_levels] : m["reasoning_effort_levels"] }
       end
     end
   end
 
   # default_model is the one a session launches with when no model is picked,
   # so the New Session form can name it instead of "runtime selects". Each model
-  # carries the reasoning-effort levels its runtime takes for it
-  # (AgentRuntime#reasoning_effort_levels), which the model pickers offer as they
-  # are: the rule lives only on the server. A credential whose runtime is no
+  # carries the reasoning-effort levels it takes: what the vendor's catalogue says,
+  # where it says it, else the registry's rule (AgentRuntime#reasoning_effort_levels).
+  # The model pickers offer them as they are. A credential whose runtime is no
   # longer in the registry gets no levels, the same as ReasoningEffortValidator
   # treats it, instead of failing every page that renders a model picker.
   def agent_models_for_props
@@ -317,9 +330,17 @@ class CompanyMembership < ApplicationRecord
       # Every model picker is a Mantine Select, which throws on a repeated value and takes
       # the whole page down with it; a vendor catalogue is not trusted to be unique.
       models = models.uniq { |m| m[:model_id] }
-      models = models.map { |m| m.merge(reasoning_effort_levels: runtime&.reasoning_effort_levels(m[:model_id]) || []) }
+      models = models.map do |m|
+        m.merge(reasoning_effort_levels: runtime&.reasoning_effort_levels(m[:model_id], offered: m[:reasoning_effort_levels]) || [])
+      end
       { agent_type: agent_type, models: models, default_model: default_models[agent_type] }
     end
+  end
+
+  # The company's projects this person collaborates on. For a pending invitation,
+  # the projects they reach once they accept.
+  def collaborated_projects
+    company.projects.where(id: ProjectCollaborator.where(user_id: user_id).select(:project_id))
   end
 
   # Revokes the membership after handing each owned project to the member
@@ -545,7 +566,7 @@ class CompanyMembership < ApplicationRecord
 
   def stop_company_sessions
     TerminalSession.active.where(user_id: user_id, company_id: company_id).find_each do |session|
-      SessionService.fail_session(session: session, error_message: "Stopped: the owner's membership was revoked")
+      Sessions::Lifecycle.fail(session, error_message: "Stopped: the owner's membership was revoked")
     rescue StandardError => e
       Rails.logger.warn("[CompanyMembership] Failed to stop session #{session.id} for revoked user #{user_id}: #{e.message}")
     end

@@ -39,6 +39,12 @@ class WorkflowRunResource < ApplicationResource
     run.workflow&.name
   end
 
+  # A run of a workflow's draft (docs/design/workflow-drafts.md): it has the live workflow's name.
+  typelize :boolean
+  attribute :draft_test do |run|
+    run.workflow&.draft? || false
+  end
+
   # The run header's description line — what this workflow does, which is a
   # property of the workflow, not of this particular execution.
   typelize :string?
@@ -86,6 +92,11 @@ class WorkflowRunResource < ApplicationResource
   typelize "string | null"
   attribute :team_name do |run|
     run.picked_from_team&.name
+  end
+
+  typelize "{ number: number; title: string } | null"
+  attribute :task do |run|
+    run.board_task && { number: run.board_task.number, title: run.board_task.title }
   end
 
   # May the viewer steer this run (cancel / approve / retry / skip)? Mirrors

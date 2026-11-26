@@ -39,7 +39,9 @@ class TerminalSession < ApplicationRecord
 
   GENERIC_ERROR_MESSAGES = [ "Workflow cancelled", "Session admission is closed", LAUNCH_ABANDONED_ERROR, WORKFLOW_ENDED_ERROR ].freeze
 
-  TERMINAL_STATES = %w[finished failed cancelled].freeze
+  # `suspended` and `restored` end the container as the others do: nothing runs and
+  # no slot is held. A suspended session only waits for a person (Sessions::Suspension).
+  TERMINAL_STATES = %w[finished failed cancelled suspended restored].freeze
   # The metadata key that marks a session failed by Runners::ContactLoss.
   CONTACT_LOST_KEY = "contact_lost_at"
   private_constant :CONTACT_LOST_KEY
@@ -50,6 +52,18 @@ class TerminalSession < ApplicationRecord
   # being used or wound up. `running` is not here, since it is set when the
   # launch starts, before a runner's machine is taken.
   LAUNCHED_STATES = %w[ready finishing].freeze
+  # The container is up and in use: running or ready.
+  CONTAINER_UP_STATES = %w[running ready].freeze
+  # The container is up or being wound up: running, ready or finishing.
+  LIVE_STATES = %w[running ready finishing].freeze
+  # May still be using its runtime objects (pod, service, route): not_started
+  # is in, since the launch creates them; queued is out, as it has none yet.
+  USING_RUNTIME_STATES = %w[not_started running ready finishing].freeze
+  # Nothing has started yet: not_started or queued.
+  WAITING_STATES = %w[not_started queued].freeze
+  # The session types that do work, and so count toward usage and are listed:
+  # a login (auth_setup) or a tool setup is neither.
+  WORK_SESSION_TYPES = %w[agent_session workflow_step].freeze
 
   # Whether `state` is an end state (finished, failed or cancelled), for a raw
   # value with no record at hand. #ended? calls it.
@@ -60,6 +74,27 @@ class TerminalSession < ApplicationRecord
   # Whether `state` is one a launch has got past, for a raw value.
   def self.launched_state?(state)
     LAUNCHED_STATES.include?(state.to_s)
+  end
+
+  # Whether `state` is running or ready, for a raw value. #container_up? calls it.
+  def self.container_up_state?(state)
+    CONTAINER_UP_STATES.include?(state.to_s)
+  end
+
+  # Whether `state` is running, ready or finishing, for a raw value. #live? calls it.
+  def self.live_state?(state)
+    LIVE_STATES.include?(state.to_s)
+  end
+
+  # Whether `state` is one that may still use runtime objects, for a raw value.
+  # #using_runtime? calls it.
+  def self.using_runtime_state?(state)
+    USING_RUNTIME_STATES.include?(state.to_s)
+  end
+
+  # Whether `state` is not_started or queued, for a raw value. #waiting? calls it.
+  def self.waiting_state?(state)
+    WAITING_STATES.include?(state.to_s)
   end
 
   # Whether `session_type` is `auth_setup`, for a raw value (a request param, a
@@ -106,11 +141,21 @@ class TerminalSession < ApplicationRecord
   belongs_to :runner_environment, optional: true
   validate :runner_environment_is_the_runners, if: -> { runner_environment_id && will_save_change_to_runner_environment_id? }
   has_one :usage_statistic, dependent: :destroy
+  has_many :insights_otlp_batches, dependent: :delete_all
   has_many :session_logs, dependent: :destroy
   has_many :output_assets, class_name: "Asset", foreign_key: :terminal_session_id
   has_one :step_run, dependent: :nullify
+  has_one :session_checkpoint, dependent: :destroy
+  belongs_to :restored_from_session, class_name: "TerminalSession", optional: true
+  has_one :restored_session, class_name: "TerminalSession", foreign_key: :restored_from_session_id,
+                             inverse_of: :restored_from_session, dependent: :nullify
   before_destroy :retain_unreleased_admission, prepend: true
   has_one :session_admission, dependent: :destroy
+
+  # False for a session without an admission.
+  def waiting_for_runner_machine?
+    session_admission&.waiting_for_runner_machine? || false
+  end
 
   def retain_unreleased_admission
     if session_admission && !session_admission.released_at
@@ -196,6 +241,8 @@ class TerminalSession < ApplicationRecord
   end
 
   # Scopes
+  # A session that runs on an external runner.
+  scope :on_runner, -> { where.not(runner_id: nil) }
   scope :auth_sessions, -> { where(session_type: "auth_setup") }
   scope :agent_sessions, -> { where(session_type: "agent_session") }
   scope :not_ended, -> { where.not(state: TERMINAL_STATES) }
@@ -203,24 +250,38 @@ class TerminalSession < ApplicationRecord
   scope :not_auth_sessions, -> { where.not(session_type: "auth_setup") }
   scope :workflow_steps, -> { where(session_type: "workflow_step") }
   # The container is up and in use: running or ready.
-  scope :container_up, -> { where(state: %w[running ready]) }
+  scope :container_up, -> { where(state: CONTAINER_UP_STATES) }
+  # Running, ready or finishing. Not `container_up`, which leaves `finishing` out.
+  scope :live, -> { where(state: LIVE_STATES) }
+  scope :using_runtime, -> { where(state: USING_RUNTIME_STATES) }
+  scope :waiting, -> { where(state: WAITING_STATES) }
+  # Sessions that do work: agent sessions and workflow steps.
+  scope :work_sessions, -> { where(session_type: WORK_SESSION_TYPES) }
   scope :active, -> { where(state: %w[not_started queued running ready]) }
   scope :finishing, -> { where(state: "finishing") }
   # Waiting for its agent's login to be renewed (Sessions::AuthPause).
   scope :auth_paused, -> { where("terminal_sessions.metadata->>'auth_paused_at' IS NOT NULL") }
   scope :completed, -> { where(state: %w[finished]) }
+  scope :suspended, -> { where(state: "suspended") }
   scope :for_user, ->(user_id) { where(user_id: user_id) }
   # Sessions `user` may be shown at all: their own, plus every session in a
   # project they can reach. This is only the REACHABILITY half of the rule —
-  # `visible_to?` still has to be applied per row, because whether a session is
-  # shared depends on its type and lifecycle phase rather than on anything SQL
-  # can select. Callers that skip the second half leak other people's shells.
+  # the sharing half (`visible_to`, or `visible_to?` per row) still has to be
+  # applied. Callers that skip the second half leak other people's shells.
   scope :readable_by, ->(user) {
     # "Their own" still means their own in a company they belong to: a member
     # removed from a company loses its sessions with it.
     member_company_ids = user.company_memberships.active.select(:company_id)
     where(user_id: user.id, company_id: member_company_ids)
       .or(where(project_id: Project.for_user(user).select(:id)))
+  }
+  # `visible_to?` as SQL, so a list can count and page the sessions a viewer may
+  # see instead of filtering a window of rows in Ruby. The two must agree.
+  scope :visible_to, ->(viewer) {
+    shared = where.not(session_type: "auth_setup")
+    where(user_id: viewer.id)
+      .or(shared.not_ended.where(user_id: User.where(share_active_sessions: true).select(:id)))
+      .or(shared.ended.where(user_id: User.where(share_completed_sessions: true).select(:id)))
   }
   scope :with_cached_resource_counts, -> {
     select(
@@ -232,6 +293,26 @@ class TerminalSession < ApplicationRecord
 
   def active?
     state.in?(%w[not_started queued running ready])
+  end
+
+  # Running or ready. Not `live?`, which includes `finishing`.
+  def container_up?
+    self.class.container_up_state?(state)
+  end
+
+  # Running, ready or finishing.
+  def live?
+    self.class.live_state?(state)
+  end
+
+  # Not started, running, ready or finishing: may still be using its runtime objects.
+  def using_runtime?
+    self.class.using_runtime_state?(state)
+  end
+
+  # Not started or queued: nothing has begun.
+  def waiting?
+    self.class.waiting_state?(state)
   end
 
   # Finished, failed or cancelled. Not the opposite of #active?, which leaves `finishing` out.
@@ -265,6 +346,11 @@ class TerminalSession < ApplicationRecord
 
   def agent_session?
     session_type == "agent_session"
+  end
+
+  # The same question as the `on_runner` scope, for one record.
+  def on_runner?
+    runner_id.present?
   end
 
   def workflow_step?
@@ -321,6 +407,8 @@ class TerminalSession < ApplicationRecord
   #     trigger it.
   #   - auth_setup — the owner's credential login, never anyone else's business,
   #     so it is owner-only regardless of preferences.
+  #
+  # The `visible_to` scope states the same rule in SQL; change both together.
   def visible_to?(viewer)
     return false if viewer.nil?
     return true if user_id == viewer.id
@@ -362,12 +450,38 @@ class TerminalSession < ApplicationRecord
     company_id.present? && CompanyMembership.active.exists?(company_id: company_id, user_id: user_id)
   end
 
-  # Idempotently runs the `start_finishing! → finish!` chain that fires at the
-  # tail of every finalization path. Safe to call multiple times: each AASM
-  # transition is guarded by its `may_*?` predicate.
-  def complete_finish!
-    start_finishing! if may_start_finishing?
-    finish! if may_finish?
+  # The error that ends a session. A stop the person asked for is not a failure, and
+  # the queue's own vocabulary is not a diagnosis. `finish` can land while the launch
+  # is still running (the next activity then hits a closed permit), so a requested
+  # finish keeps whatever real error it already had, and nothing more.
+  def ending_error(error)
+    return error if error.blank?
+    return nil if finishing_at && GENERIC_ERROR_MESSAGES.include?(error)
+
+    error
+  end
+
+  # The state the session ends in, given the error `ending_error` returned.
+  #
+  # A session the person stopped before it was ever usable was cancelled, not
+  # finished: closing the dialog on a container that is still coming up is a
+  # cancellation, and the only button on that screen says so. `ready_at` is the fact
+  # that separates the two: across three days of production, `finishing_at` without
+  # `ready_at` described exactly the two authentication sessions this is about and
+  # not one workflow step.
+  def ending_state(error)
+    return "cancelled" if cancelled?
+    return "failed" if error || failed?
+    return "cancelled" if finishing_at && ready_at.nil?
+
+    "finished"
+  end
+
+  def sync_usage
+    assign_usage_totals
+    save! if changed?
+  rescue StandardError => e
+    Rails.logger.error("[TerminalSession] Failed to sync usage for #{id}: #{e.message}")
   end
 
   def config_files
@@ -415,6 +529,13 @@ class TerminalSession < ApplicationRecord
   # (integration gating) is deliberately NOT applied here: serving surfaces
   # filter with Tool#available?(ctx) so tools/call can distinguish
   # entitled-but-disconnected from not-entitled.
+  # The step this session worked on. A suspended step's earlier sessions are no longer
+  # its current one (StepRun#terminal_session) once it is restored, but each was built
+  # for it and says so in its metadata.
+  def owning_step_run
+    step_run || (StepRun.find_by(id: metadata.to_h["step_run_id"]) if workflow_step?)
+  end
+
   def aixle_builder?
     metadata&.dig("aixle_builder") == true
   end
@@ -422,8 +543,12 @@ class TerminalSession < ApplicationRecord
   # Whether the agent sends its collector everything its telemetry offers — logs and
   # traces with prompts, replies and tool content, and the lifecycle hooks
   # (docs/design/agent-telemetry.md) — rather than only the usage Flow counts. Flow keeps
-  # nothing but usage, so the rest stays off until something forwards it.
-  def full_telemetry? = false
+  # nothing but usage, so only a session of a project exported to Insights gets it: the
+  # relay forwards the rest (docs/design/insights-otlp-relay.md).
+  def full_telemetry?
+    @full_telemetry = project&.exports_to_insights? || false if @full_telemetry.nil?
+    @full_telemetry
+  end
 
   def available_tools(ctx: nil)
     ctx ||= Tools::Context.for_session(self)
@@ -463,14 +588,11 @@ class TerminalSession < ApplicationRecord
   # == State machine callbacks ==
   #
   # A transition's `after:` runs before AASM writes the new state, so these only
-  # assign: the attributes land in the same save as the state. Anything that
-  # leaves the process waits for the commit — a signal sent from inside the
-  # transaction can reach the workflow before the state does, or announce a
-  # transition that then rolls back.
+  # assign: the attributes land in the same save as the state. Nothing that leaves the
+  # process is sent from here: Sessions::Lifecycle.transition! sends it, after commit.
 
   def on_started
     self.started_at = Time.current
-    start_workflow_run_execution
   end
 
   def on_ready
@@ -485,18 +607,23 @@ class TerminalSession < ApplicationRecord
     self.finishing_at = Time.current
   end
 
+  # A transition that records an ending the cleanup found (Sessions::Lifecycle.finalize):
+  # only assignments. Nothing is sent from here, because finalize wakes nobody.
+  def on_ended_by_cleanup
+    self.finished_at ||= Time.current
+    self.container_id = nil
+  end
+
   def on_finished
     assign_usage_totals
     self.finished_at = Time.current
     self.container_id = nil
-    ActiveRecord.after_all_transactions_commit { notify_workflow_execution_if_step_session }
   end
 
   def on_failed
     assign_usage_totals
     self.finished_at = Time.current
     self.container_id = nil
-    ActiveRecord.after_all_transactions_commit { notify_workflow_execution_if_step_session }
   end
 
   # The container is still being torn down (by its own workflow), so it keeps
@@ -504,39 +631,6 @@ class TerminalSession < ApplicationRecord
   def on_cancelled
     assign_usage_totals
     self.finished_at = Time.current
-    ActiveRecord.after_all_transactions_commit { notify_workflow_execution_if_step_session }
-  end
-
-  # A run starts the moment it is dispatched, while its first step may still sit
-  # in the admission queue for minutes; its duration counts from here instead.
-  # Written in the transition's transaction, so it rolls back with the state.
-  def start_workflow_run_execution
-    return unless session_type == "workflow_step"
-
-    run_id = step_run&.workflow_run_id
-    return unless run_id
-
-    WorkflowRun.where(id: run_id, execution_started_at: nil).update_all(execution_started_at: started_at)
-  end
-
-  def notify_workflow_execution_if_step_session
-    return unless session_type == "workflow_step"
-
-    sr = step_run
-    return unless sr&.workflow_run_id
-    # A run being stopped was already told so (workflow_cancelled); its steps end with it.
-    return if sr.workflow_run.stop_requested?
-
-    WorkflowService.notify_container_finished(step_run: sr)
-  rescue StandardError => e
-    Rails.logger.error("[TerminalSession] notify_workflow_execution_if_step_session failed: #{e.message}")
-  end
-
-  def sync_usage
-    assign_usage_totals
-    save! if changed?
-  rescue StandardError => e
-    Rails.logger.error("[TerminalSession] Failed to sync usage for #{id}: #{e.message}")
   end
 
   def assign_usage_totals
@@ -583,7 +677,7 @@ class TerminalSession < ApplicationRecord
   # (see #session_list_streams). A dropped update costs a stale row, never the
   # write that caused it.
   def broadcast_session_list_update
-    return if company_id.blank? || SessionsRunsFeed::LISTABLE_SESSION_TYPES.exclude?(session_type)
+    return if company_id.blank? || WORK_SESSION_TYPES.exclude?(session_type)
 
     session_list_streams.each do |stream|
       InertiaCable.broadcast(stream, { type: "session_update", id: id })

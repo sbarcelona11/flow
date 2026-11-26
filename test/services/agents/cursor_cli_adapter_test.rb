@@ -205,22 +205,17 @@ module Agents
                    @adapter.session_command(mode: "interactive", model: "claude sonnet")
     end
 
-    # Cursor takes the effort as a bracket override on a parameterized model.
-    test "session_command attaches the reasoning effort to the model as a bracket override" do
-      command = @adapter.session_command(mode: "interactive", model: "claude-opus-4-8", effort: "high")
-
-      assert_equal "agent --force --disable-auto-update --model claude-opus-4-8\\[effort\\=high\\]", command
-      assert_equal [ "agent", "--force", "--disable-auto-update", "--model", "claude-opus-4-8[effort=high]" ],
-                   Shellwords.split(command)
-    end
-
-    test "session_command leaves the effort out without a model, or when the model has overrides" do
-      assert_equal "agent --force --disable-auto-update", @adapter.session_command(mode: "interactive", effort: "high")
-      assert_equal [ "--model", "claude-opus-4-8[context=1m]" ],
-                   Shellwords.split(@adapter.session_command(mode: "interactive", model: "claude-opus-4-8[context=1m]",
+    # Task #324: the CLI refuses a partial bracket override such as
+    # `composer-2.5[effort=low]` and exits. A session row that still carries a level
+    # from before Cursor stopped offering one must launch on its model alone.
+    test "session_command passes the model as it is and never attaches a reasoning effort" do
+      assert_equal [ "agent", "--force", "--disable-auto-update", "--model", "composer-2.5" ],
+                   Shellwords.split(@adapter.session_command(mode: "non_interactive", model: "composer-2.5", effort: "low"))
+      assert_equal [ "--model", "claude-opus-5-5[context=300k,effort=low,fast=false]" ],
+                   Shellwords.split(@adapter.session_command(mode: "interactive",
+                                                             model: "claude-opus-5-5[context=300k,effort=low,fast=false]",
                                                              effort: "high")).last(2)
-      assert_equal "agent --force --disable-auto-update --model gpt-5.1",
-                   @adapter.session_command(mode: "interactive", model: "gpt-5.1", effort: nil)
+      assert_equal "agent --force --disable-auto-update", @adapter.session_command(mode: "interactive", effort: "high")
     end
 
     # =========================================================================
@@ -433,6 +428,118 @@ module Agents
       assert_equal 1, stat.events_count
       assert_equal 10, stat.input_tokens
       assert_equal [ "in-window" ], stat.models
+    end
+
+    # =========================================================================
+    # fetch_subscription_usage — dashboard plan windows
+    # =========================================================================
+
+    test "fetch_subscription_usage returns nil when there is no access token" do
+      assert_nil @adapter.fetch_subscription_usage({ "refreshToken" => "refresh" })
+    end
+
+    test "fetch_subscription_usage maps the plan, model pools and on-demand as extra usage" do
+      Cursor::Api.expects(:usage_summary).with(access_token: "tok").returns({
+        "billingCycleStart" => "2024-07-31T06:40:00.000Z",
+        "billingCycleEnd" => "2024-08-30T06:40:00.000Z",
+        "membershipType" => "pro",
+        "isUnlimited" => false,
+        "individualUsage" => {
+          "plan" => { "enabled" => true, "totalPercentUsed" => 42.0, "autoPercentUsed" => 30.0, "apiPercentUsed" => 12.0 },
+          "onDemand" => { "enabled" => true, "used" => 5, "limit" => 10, "totalPercentUsed" => 50.0 }
+        }
+      })
+
+      usage = @adapter.fetch_subscription_usage({ "accessToken" => "tok" })
+
+      assert_equal "ok", usage[:status]
+      assert_equal %w[cursor_plan cursor_models cursor_other_models], usage[:windows].pluck(:key)
+
+      plan = usage[:windows].find { |w| w[:key] == "cursor_plan" }
+      assert_in_delta 42.0, plan[:utilization]
+      assert_equal "2024-08-30T06:40:00Z", plan[:resets_at]
+      assert_equal 43_200, plan[:window_duration_mins]
+
+      extra = usage[:extra_usage]
+      assert extra[:enabled]
+      assert_in_delta 50.0, extra[:utilization]
+      assert_in_delta 10.0, extra[:monthly_limit]
+      assert_in_delta 5.0, extra[:used_credits]
+    end
+
+    test "fetch_subscription_usage prefers the overall pool when the plan pool is disabled" do
+      Cursor::Api.expects(:usage_summary).with(access_token: "tok").returns({
+        "billingCycleStart" => "2024-07-31T06:40:00.000Z",
+        "billingCycleEnd" => "2024-08-30T06:40:00.000Z",
+        "individualUsage" => {
+          "plan" => { "enabled" => false, "totalPercentUsed" => 99.0 },
+          "overall" => { "enabled" => true, "totalPercentUsed" => 10.0, "autoPercentUsed" => 5.0, "apiPercentUsed" => 5.0 }
+        }
+      })
+
+      usage = @adapter.fetch_subscription_usage({ "accessToken" => "tok" })
+
+      plan = usage[:windows].find { |w| w[:key] == "cursor_plan" }
+      assert_in_delta 10.0, plan[:utilization]
+    end
+
+    test "fetch_subscription_usage omits disabled on-demand and absent pools" do
+      Cursor::Api.expects(:usage_summary).with(access_token: "tok").returns({
+        "billingCycleStart" => "2024-07-31T06:40:00.000Z",
+        "billingCycleEnd" => "2024-08-30T06:40:00.000Z",
+        "individualUsage" => {
+          "plan" => { "enabled" => true, "totalPercentUsed" => 12.0 },
+          "onDemand" => { "enabled" => false, "totalPercentUsed" => 88.0 }
+        }
+      })
+
+      usage = @adapter.fetch_subscription_usage({ "accessToken" => "tok" })
+
+      assert_equal %w[cursor_plan], usage[:windows].pluck(:key)
+      assert_nil usage[:extra_usage]
+    end
+
+    test "fetch_subscription_usage shows only the total for a team-seat account with no split percentages" do
+      Cursor::Api.expects(:usage_summary).with(access_token: "tok").returns({
+        "billingCycleStart" => "2024-07-31T06:40:00.000Z",
+        "billingCycleEnd" => "2024-08-30T06:40:00.000Z",
+        "individualUsage" => {
+          "overall" => { "enabled" => true, "used" => 40, "limit" => 100, "remaining" => 60 }
+        }
+      })
+
+      usage = @adapter.fetch_subscription_usage({ "accessToken" => "tok" })
+
+      assert_equal %w[cursor_plan], usage[:windows].pluck(:key)
+      assert_in_delta 40.0, usage[:windows].first[:utilization]
+      assert_nil usage[:extra_usage]
+    end
+
+    test "fetch_subscription_usage still maps epoch cycle bounds from older endpoints" do
+      Cursor::Api.expects(:usage_summary).with(access_token: "tok").returns({
+        "billingCycleStart" => 1_722_408_000,
+        "billingCycleEnd" => 1_725_000_000,
+        "individualUsage" => { "plan" => { "enabled" => true, "totalPercentUsed" => 20.0 } }
+      })
+
+      usage = @adapter.fetch_subscription_usage({ "accessToken" => "tok" })
+
+      plan = usage[:windows].find { |w| w[:key] == "cursor_plan" }
+      assert_equal "2024-08-30T06:40:00Z", plan[:resets_at]
+      assert_equal 43_200, plan[:window_duration_mins]
+    end
+
+    test "fetch_subscription_usage exposes authentication, throttling and transport states" do
+      credentials = { "accessToken" => "tok" }
+
+      Cursor::Api.stubs(:usage_summary).raises(Cursor::Api::UnauthorizedError.new("unauthorized", status: 401))
+      assert_equal({ status: "unauthorized" }, @adapter.fetch_subscription_usage(credentials))
+
+      Cursor::Api.stubs(:usage_summary).raises(Cursor::Api::HTTPError.new("slow", status: 429))
+      assert_equal({ status: "rate_limited" }, @adapter.fetch_subscription_usage(credentials))
+
+      Cursor::Api.stubs(:usage_summary).raises(Cursor::Api::TimeoutError, "timeout")
+      assert_equal({ status: "unavailable" }, @adapter.fetch_subscription_usage(credentials))
     end
 
     # =========================================================================

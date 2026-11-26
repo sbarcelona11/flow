@@ -31,9 +31,11 @@ export const buildWorkflowRun = (overrides: Partial<WorkflowRun> = {}): Workflow
   authPause: null,
   teamName: null,
   resendableActions: [],
+  task: null,
   // optional (?) computed attributes — realistic values, no compile-time guarantee.
   // failedAccountName is `string | undefined` (not nullable): omit for "absent".
   workflowName: 'Nebula Pipeline',
+  draftTest: false,
   userName: 'Dana Operator',
   agentType: 'codex',
   ...overrides,

@@ -240,7 +240,7 @@ class Web::Company::Projects::ApiConnectorReviewsTest < ActionDispatch::Integrat
     reset!
 
     with_feature(:workflow_action_steps, true) do
-      post approve_company_project_api_connector_path(@project, @connector), params: { expected_digest: digest(@connector) },
+      post approve_company_project_api_connector_path(@project, @connector, company_slug: @project.company.slug), params: { expected_digest: digest(@connector) },
                                                                               headers: { "Authorization" => "Bearer #{SecureRandom.hex(16)}" }, as: :json
     end
 

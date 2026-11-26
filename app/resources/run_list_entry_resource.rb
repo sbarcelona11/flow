@@ -17,7 +17,7 @@ class RunListEntryResource < ApplicationResource
   typelize :string
   attribute :state do |run|
     sessions = ordered_step_runs(run).filter_map { |sr| sr.terminal_session&.state }
-    if sessions.include?("queued") && (sessions & %w[running ready finishing]).empty?
+    if WorkflowRun.parked_on_slot?(sessions)
       "queued"
     else
       run.state
@@ -31,7 +31,8 @@ class RunListEntryResource < ApplicationResource
 
   typelize :string
   attribute :name do |run|
-    run.workflow&.name.presence || "Workflow run"
+    name = run.workflow&.name.presence || "Workflow run"
+    run.workflow&.draft? ? "#{name} (draft)" : name
   end
 
   typelize :string?
@@ -42,6 +43,11 @@ class RunListEntryResource < ApplicationResource
   typelize "string | null"
   attribute :team_name do |run|
     run.picked_from_team&.name
+  end
+
+  typelize "{ number: number; title: string } | null"
+  attribute :task do |run|
+    run.board_task && { number: run.board_task.number, title: run.board_task.title }
   end
 
   # A run has no runtime of its own — it inherits the one its sessions used.

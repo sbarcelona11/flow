@@ -72,13 +72,23 @@ const buildTerminalSession = (overrides: Partial<TerminalSession> = {}): Termina
   projectName: null,
   pendingArtifactsCount: 0,
   sessionLogsCount: 0,
+  suspendedAt: null,
+  restoreExpiresAt: null,
+  restoredFromSessionId: null,
+  suspendable: false,
+  suspendsAt: null,
+  suspending: false,
+  restorable: false,
+  restoredSessionId: null,
+  checkpoint: null,
+  restoreNotes: [],
   cloudConnectRequested: false,
   authNotice: null,
   ...overrides,
 });
 
 // Build a currentUser pinned to a specific onboarding step. The page derives the active step
-// from currentUser.onboardingState (step1 → Profile, step2 → Connect Agents / See the platform)
+// from currentUser.onboardingState (step1 → Profile, step2 → Connect Agents)
 // and seeds its local position/language/selectedAgents state from the same user object. There is
 // no separate summary/"Complete" state — step2's "Get started" fires `complete` directly.
 const userAt = (overrides: Partial<CurrentUser> = {}): CurrentUser =>
@@ -113,7 +123,7 @@ describe('Onboarding/OnboardingPage', () => {
   it('submits the profile step to the backend when position and language are set', async () => {
     renderAuthedPage(<OnboardingPage />, {
       props: {
-        currentUser: userAt({ position: 'dev', preferredAgentLanguage: 'en' }),
+        currentUser: userAt({ position: 'engineering', preferredAgentLanguage: 'en' }),
         authSessions: [],
       },
     });
@@ -123,7 +133,7 @@ describe('Onboarding/OnboardingPage', () => {
     expect(router.patch).toHaveBeenCalledWith(
       '/onboarding',
       expect.objectContaining({
-        onboarding: expect.objectContaining({ position: 'dev', onboardingStateEvent: 'go_next' }),
+        onboarding: expect.objectContaining({ position: 'engineering', onboardingStateEvent: 'go_next' }),
       }),
       expect.anything(),
     );
@@ -397,8 +407,8 @@ describe('Onboarding/OnboardingPage', () => {
       props: { currentUser: userAt({ position: null, preferredAgentLanguage: '' }), authSessions: [] },
     });
 
-    // Click the Developer role card
-    await userEvent.click(screen.getByRole('button', { name: /Developer/ }));
+    // Click the Engineering area card
+    await userEvent.click(screen.getByRole('button', { name: 'Engineering' }));
 
     // Open the searchable Language select and pick an option — drives handleLanguageChange.
     await userEvent.click(screen.getByRole('combobox', { name: /Agent response language/i }));
@@ -412,7 +422,7 @@ describe('Onboarding/OnboardingPage', () => {
         '/onboarding',
         expect.objectContaining({
           onboarding: expect.objectContaining({
-            position: 'dev',
+            position: 'engineering',
             preferredAgentLanguage: 'en',
             onboardingStateEvent: 'go_next',
           }),
@@ -430,7 +440,7 @@ describe('Onboarding/OnboardingPage', () => {
     expect(screen.getByRole('button', { name: /Continue/ })).toBeDisabled();
 
     // Clicking a role card sets the position.
-    await userEvent.click(screen.getByRole('button', { name: /QA Engineer/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'QA' }));
 
     // Still disabled until language is chosen
     expect(screen.getByRole('button', { name: /Continue/ })).toBeDisabled();
@@ -595,19 +605,23 @@ describe('Onboarding/OnboardingPage', () => {
     expect(router.reload).toHaveBeenCalledWith({ only: ['auth_sessions'] });
   });
 
-  it('renders role radio cards on profile step', () => {
+  it('offers an area card for every part of the company, not only delivery roles', () => {
     renderAuthedPage(<OnboardingPage />, {
       props: { currentUser: userAt({ position: null, preferredAgentLanguage: '' }), authSessions: [] },
     });
 
-    expect(screen.getByRole('button', { name: /Developer/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /QA Engineer/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Product Manager/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Designer/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /CTO/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Other/ })).toBeInTheDocument();
-    // 6 role buttons (Developer, QA Engineer, PM/BA, Designer, CTO, Other)
-    expect(screen.getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') !== null)).toHaveLength(6);
+    const areas = screen.getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') !== null);
+    expect(areas.map((b) => b.textContent)).toEqual([
+      'Engineering',
+      'Product Management',
+      'Design',
+      'QA',
+      'Marketing',
+      'Operations',
+      'Finance / Accounting',
+      'Executive Leadership',
+      'Other',
+    ]);
   });
 
   it('enables Continue only after a role card is clicked and language selected', async () => {
@@ -616,7 +630,7 @@ describe('Onboarding/OnboardingPage', () => {
     });
 
     expect(screen.getByRole('button', { name: /Continue/ })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: /Developer/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Engineering' }));
     expect(screen.getByRole('button', { name: /Continue/ })).toBeDisabled();
     await userEvent.click(screen.getByRole('combobox', { name: /Agent response language/i }));
     await userEvent.click(await screen.findByRole('option', { name: 'English' }));
@@ -627,96 +641,41 @@ describe('Onboarding/OnboardingPage', () => {
     const viewerAt = (overrides: Partial<CurrentUser> = {}): CurrentUser =>
       userAt({ currentRole: 'viewer', ...overrides });
 
-    it('hides the Connect Agents step and shows See the platform step for a viewer', () => {
+    it('shows a viewer only the profile step, with no stepper and no agent step', () => {
       renderAuthedPage(<OnboardingPage />, {
         props: { currentUser: viewerAt(), authSessions: [] },
       });
 
-      expect(screen.getByText('Profile')).toBeInTheDocument();
-      expect(screen.getByText('Platform')).toBeInTheDocument();
+      expect(screen.getByText('Tell us about yourself')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Get started/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Continue/ })).not.toBeInTheDocument();
+      expect(screen.queryByText('Profile')).not.toBeInTheDocument();
       expect(screen.queryByText('Agents')).not.toBeInTheDocument();
     });
 
-    it('advances a viewer from the profile step with go_next (no agent selection)', async () => {
+    it('finishes a viewer from the profile step with the complete event', async () => {
       renderAuthedPage(<OnboardingPage />, {
-        props: { currentUser: viewerAt({ position: 'dev', preferredAgentLanguage: 'en' }), authSessions: [] },
-      });
-
-      await userEvent.click(screen.getByRole('button', { name: /Continue/ }));
-
-      expect(router.patch).toHaveBeenCalledWith(
-        '/onboarding',
-        expect.objectContaining({ onboarding: expect.objectContaining({ onboardingStateEvent: 'go_next' }) }),
-        expect.anything(),
-      );
-    });
-
-    it('viewer at step2 renders "See the platform" heading', () => {
-      renderAuthedPage(<OnboardingPage />, {
-        props: { currentUser: viewerAt({ onboardingState: 'step2' }), authSessions: [] },
-      });
-
-      expect(screen.getByText('See the platform in action')).toBeInTheDocument();
-    });
-
-    it('viewer platform step Get started sends the complete event directly', async () => {
-      renderAuthedPage(<OnboardingPage />, {
-        props: {
-          currentUser: viewerAt({ onboardingState: 'step2', position: 'dev', preferredAgentLanguage: 'en' }),
-          authSessions: [],
-        },
+        props: { currentUser: viewerAt({ position: 'engineering', preferredAgentLanguage: 'en' }), authSessions: [] },
       });
 
       await userEvent.click(screen.getByRole('button', { name: /Get started/ }));
 
       expect(router.patch).toHaveBeenCalledWith(
         '/onboarding',
-        expect.objectContaining({ onboarding: expect.objectContaining({ onboardingStateEvent: 'complete' }) }),
+        expect.objectContaining({
+          onboarding: expect.objectContaining({ position: 'engineering', onboardingStateEvent: 'complete' }),
+        }),
         expect.anything(),
       );
     });
 
-    it('viewer platform step also shows a Back button', () => {
+    it('keeps a viewer the server has on step2 on the profile step', () => {
       renderAuthedPage(<OnboardingPage />, {
         props: { currentUser: viewerAt({ onboardingState: 'step2' }), authSessions: [] },
       });
 
-      expect(screen.getByRole('button', { name: /Back/ })).toBeInTheDocument();
-    });
-
-    it('viewer does NOT see the agent connect step', () => {
-      renderAuthedPage(<OnboardingPage />, {
-        props: { currentUser: viewerAt({ onboardingState: 'step2' }), authSessions: [] },
-      });
-
+      expect(screen.getByText('Tell us about yourself')).toBeInTheDocument();
       expect(screen.queryByText('Connect your agents')).not.toBeInTheDocument();
-    });
-
-    it('renders viewer workflow preview when viewerWorkflowPreview prop is provided', () => {
-      const preview = {
-        workflowName: 'CI Pipeline',
-        workflowDescription: 'Automated CI workflow',
-        steps: [{ name: 'Lint' }],
-      };
-      renderAuthedPage(<OnboardingPage />, {
-        props: {
-          currentUser: viewerAt({ onboardingState: 'step2' }),
-          authSessions: [],
-          viewerWorkflowPreview: preview,
-        },
-      });
-
-      expect(screen.getByText("Here's what a workflow looks like in action")).toBeInTheDocument();
-      expect(screen.getByText('CI Pipeline')).toBeInTheDocument();
-      expect(screen.getByText(/Lint/)).toBeInTheDocument();
-    });
-
-    it('renders static fallback when viewerWorkflowPreview is null', () => {
-      renderAuthedPage(<OnboardingPage />, {
-        props: { currentUser: viewerAt({ onboardingState: 'step2' }), authSessions: [], viewerWorkflowPreview: null },
-      });
-
-      expect(screen.getByText('See the platform in action')).toBeInTheDocument();
     });
   });
 });

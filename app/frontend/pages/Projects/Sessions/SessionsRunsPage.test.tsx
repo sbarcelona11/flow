@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { router } from '@inertiajs/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { answerFetch } from 'test/fetchStub';
 import { act, renderAuthedPage, screen, userEvent, waitFor } from 'test/renderPage';
 
 import SessionsRunsPage, { type ListEntry, type SessionsRunsPageProps } from './SessionsRunsPage';
@@ -97,6 +98,24 @@ function renderWith(props: SessionsRunsPageProps) {
 }
 
 describe('Projects/Sessions/SessionsRunsPage', () => {
+  it('offers Restore on a suspended session its viewer may restore, and opens the new session', async () => {
+    const expires = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000 - 60_000).toISOString();
+    const fetchSpy = answerFetch({ 'POST /api/v1/terminal_sessions/:id/restore': { id: 2100, projectId: 7 } });
+    renderWith(
+      seed({
+        entries: [
+          buildSessionEntry({ state: 'suspended', restorable: true, restoreExpiresAt: expires } as Partial<ListEntry>),
+        ],
+        total: 1,
+      }),
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Restore session #2009' }));
+
+    await waitFor(() => expect(router.visit).toHaveBeenCalledWith('/company/projects/7/sessions/2100'));
+    fetchSpy.mockRestore();
+  });
+
   it('lists standalone sessions and workflow runs in one table', () => {
     renderWith(seed());
 
@@ -159,7 +178,7 @@ describe('Projects/Sessions/SessionsRunsPage', () => {
       }),
     );
 
-    expect(screen.getByRole('link', { name: 'Artem Petrov' })).toHaveAttribute('href', '/user/3');
+    expect(screen.getByRole('link', { name: 'Artem Petrov' })).toHaveAttribute('href', '/company/user/3');
     expect(screen.getByText('Deleted user')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Deleted user' })).not.toBeInTheDocument();
   });
@@ -170,7 +189,26 @@ describe('Projects/Sessions/SessionsRunsPage', () => {
     );
 
     expect(screen.getByText(/^Planner →/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Anna Lee' })).toHaveAttribute('href', '/user/3');
+    expect(screen.getByRole('link', { name: 'Anna Lee' })).toHaveAttribute('href', '/company/user/3');
+  });
+
+  it('links a run to the board task it was started for', () => {
+    renderWith(
+      seed({
+        entries: [buildRunEntry({ task: { number: 12, title: 'Fix the login redirect' }, sessions: [] })],
+      }),
+    );
+
+    expect(screen.getByRole('link', { name: 'Task #12 Fix the login redirect' })).toHaveAttribute(
+      'href',
+      '/company/projects/7/tasks/12',
+    );
+  });
+
+  it('names no task for a run started outside the board', () => {
+    renderWith(seed({ entries: [buildRunEntry({ task: null, sessions: [] })] }));
+
+    expect(screen.queryByRole('link', { name: /^Task #/ })).not.toBeInTheDocument();
   });
 
   it('navigates with the chosen type when a type tab is clicked', async () => {
@@ -259,6 +297,25 @@ describe('Projects/Sessions/SessionsRunsPage', () => {
       },
       expect.anything(),
     );
+  });
+
+  it('narrows the list to the runs of a board task', async () => {
+    renderWith(seed({ taskOptions: [{ number: 12, title: 'Fix the login redirect' }] }));
+
+    await userEvent.click(screen.getByPlaceholderText('Task'));
+    await userEvent.click(await screen.findByRole('option', { name: '#12 Fix the login redirect' }));
+
+    expect(router.get).toHaveBeenLastCalledWith(
+      '/company/projects/7/sessions',
+      { type: 'all', task_number: '12' },
+      expect.anything(),
+    );
+  });
+
+  it('offers no task filter on the Standalone tab', () => {
+    renderWith(seed({ filters: { type: 'solo' }, taskOptions: [{ number: 12, title: 'Fix the login redirect' }] }));
+
+    expect(screen.queryByPlaceholderText('Task')).not.toBeInTheDocument();
   });
 
   it('offers no workflow filter on the Standalone tab', () => {

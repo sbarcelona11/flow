@@ -50,7 +50,7 @@ class PersonalMCPCompanyPackagesTest < ActionDispatch::IntegrationTest
   test "get reads the company's package with an install link, and another company's is not found" do
     detail = payload(call_tool("get_template", { template: "#{@company.slug}/billing" }))
     assert_equal [ 2, "company" ], detail.values_at("version", "trust")
-    assert_match(%r{/company/template_installs/new\?.*source=company}, detail["install_url"])
+    assert_match(%r{/company/#{@company.slug}/template_installs/new\?.*source=company}, detail["install_url"])
 
     assert_equal 1, payload(call_tool("get_template", { template: "#{@company.slug}/billing", version: 1 }))["version"]
 

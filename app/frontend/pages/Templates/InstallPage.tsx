@@ -24,6 +24,7 @@ import { AuthLayout } from 'layouts/AuthLayout';
 
 import { useUnsavedChanges } from 'shared/lib/unsaved-changes/useUnsavedChanges';
 import { plainLine } from 'shared/resources/connectors/reviewText';
+import { companyTemplateInstallsPath, newCompanyTemplateInstallPath } from 'shared/routes';
 import { PageHeader } from 'shared/ui/PageHeader';
 
 import { KindBadge } from './components/KindBadge';
@@ -187,7 +188,7 @@ const InstallPage = () => {
         ? (changes.choices ?? choices)
         : Object.fromEntries(Object.entries(choices).filter(([, choice]) => !choice.startsWith('item:')));
     router.get(
-      '/company/template_installs/new',
+      newCompanyTemplateInstallPath(),
       {
         namespace: template.namespace,
         slug: template.slug,
@@ -219,7 +220,7 @@ const InstallPage = () => {
     if (!plan) return;
     setSubmitting(true);
     router.post(
-      '/company/template_installs',
+      companyTemplateInstallsPath(),
       {
         namespace: template.namespace,
         slug: template.slug,

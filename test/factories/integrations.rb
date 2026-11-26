@@ -273,6 +273,25 @@ FactoryBot.define do
       auth_mode { "oauth" }
     end
 
+    # A company's connection to an Insights organization; the secret is the connection's own.
+    # A project's AWS OIDC integration: connected, with its issuer key assigned on create.
+    trait :aws_oidc do
+      provider { :aws_oidc }
+      status { :active }
+      name { "AWS" }
+      project { association(:project, company: company, owner: association(:user, company: company)) }
+    end
+
+    trait :insights do
+      provider { :insights }
+      status { :active }
+      name { "Aixle Insights — Acme" }
+      after(:build) do |integration|
+        integration.credentials_data = { connection_id: SecureRandom.uuid, secret: "aixle_flow_#{SecureRandom.hex(16)}",
+                                         organization_id: "org-1", organization_name: "Acme" }
+      end
+    end
+
     trait :active do
       status { :active }
     end

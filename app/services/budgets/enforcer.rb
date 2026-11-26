@@ -5,11 +5,11 @@ module Budgets
   # the monitor's BudgetCap check on every pass, and EnforceJob, enqueued by Watch when
   # usage arrives. Either may run while the session ends on its own, or while the other
   # runs, so every stop is a compare-and-set under the session's row lock
-  # (SessionService.fail_session_if): the guard re-reads the spend, and a session that
+  # (Sessions::Lifecycle.fail_if): the guard re-reads the spend, and a session that
   # ended or was paused since is left alone. The failure and the budget_stop marker are one
   # update, so a session is never stopped twice and a finished step is never flipped.
   class Enforcer
-    LIVE_STATES = Sessions::Checks::Base::ACTIVE_STATES
+    LIVE_STATES = TerminalSession::CONTAINER_UP_STATES
     UNENDED_STATES = (%w[not_started queued] + LIVE_STATES).freeze
 
     # @return [Symbol] :no_cap (nothing to enforce), :within, :stopped or :taken_over
@@ -69,8 +69,8 @@ module Budgets
     def fail_if(session, verdict, states)
       spent = nil
       reached = -> { verdict.with(spent_cents: spent) }
-      SessionService.fail_session_if(
-        session: session, expected_state: session.state,
+      Sessions::Lifecycle.fail_if(
+        session, expected_state: session.state,
         error_message: -> { reached.call.message(:running) },
         metadata: -> { { TerminalSession::BUDGET_STOP_KEY => reached.call.to_marker } }
       ) do |locked|

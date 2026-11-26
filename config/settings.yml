@@ -81,6 +81,10 @@ sentry:
 # explicitly only to offer LESS than what is configured.
 auth:
   enabled_kinds: <%= ENV['AUTH_ENABLED_KINDS'] %>
+  # Signed-in browser sessions (UserSession): ended after this many hours unused,
+  # and after this many in all, whatever the use.
+  session_idle_timeout_hours: <%= ENV.fetch('SESSION_IDLE_TIMEOUT_HOURS', 336).to_i %>
+  session_max_age_hours: <%= ENV.fetch('SESSION_MAX_AGE_HOURS', 720).to_i %>
 
 database:
   name: <%= ENV['DB_NAME'] %>
@@ -176,12 +180,6 @@ temporal:
   # feeds it where a deployment sets one value for the whole image.
   worker_max_threads: <%= (ENV['TEMPORAL_WORKER_MAX_THREADS'] || ENV['RAILS_MAX_THREADS'] || 5).to_i %>
 
-# Signed-in browser sessions (UserSession): ended after this many hours unused,
-# and after this many in all, whatever the use.
-auth:
-  session_idle_timeout_hours: <%= ENV.fetch('SESSION_IDLE_TIMEOUT_HOURS', 336).to_i %>
-  session_max_age_hours: <%= ENV.fetch('SESSION_MAX_AGE_HOURS', 720).to_i %>
-
 # The Content-Security-Policy (config/initializers/content_security_policy.rb) is
 # only reported until this is true; base-uri, object-src and frame-ancestors are
 # enforced either way.
@@ -242,10 +240,11 @@ github:
   # through the App's /oauth/callback URL. They do NOT turn on the installation check.
   client_id: "<%= ENV['GITHUB_APP_CLIENT_ID'] %>"
   client_secret: "<%= ENV['GITHUB_APP_CLIENT_SECRET'] %>"
-  # Off by default. When true (and the client above is set), connecting a NEW
-  # installation also requires the installing user to be able to see it
-  # (Github::InstallationOwnership) — enable "Request user authorization (OAuth)
-  # during installation" on the App for GitHub to send the code.
+  # Off by default. When true (and the client above is set), connecting an
+  # installation also requires the person to be able to see it on GitHub
+  # (Github::InstallationOwnership). The App must list
+  # <protocol>://<domain>/company/integrations/github_setup as a Redirect URI:
+  # the check sends the person through GitHub's authorization back to it.
   verify_installation_owner: <%= ENV['GITHUB_APP_VERIFY_INSTALLATION_OWNER'] == 'true' %>
   # Alternative to GITHUB_APP_PRIVATE_KEY for a deployment that mounts the PEM
   # as a file. Read only when the inline key is blank (Github::TokenService) —
@@ -288,6 +287,12 @@ bitbucket:
   merge_poll_interval: <%= (ENV['BITBUCKET_MERGE_POLL_INTERVAL'] || 1.0).to_f %>
   open_timeout: <%= (ENV['BITBUCKET_OPEN_TIMEOUT'] || 5).to_i %>
   read_timeout: <%= (ENV['BITBUCKET_READ_TIMEOUT'] || 30).to_i %>
+  # The deployment's Bitbucket OAuth client (docs/design/bitbucket-user-identity.md §2.1).
+  # Optional: with both values, people connect their own Bitbucket account and agents can
+  # act as them; without them the feature is off.
+  oauth:
+    client_id: "<%= ENV['BITBUCKET_OAUTH_CLIENT_ID'] %>"
+    client_secret: "<%= ENV['BITBUCKET_OAUTH_CLIENT_SECRET'] %>"
 
 # Credential vending for the in-container git helper (GitHub and GitLab
 # repositories). Reached over the internal network, like cloud.credentials_url.
@@ -454,6 +459,16 @@ youtrack:
   # Self-hosted YouTrack hosts this deployment may reach although they resolve
   # to a private address, comma-separated. Every other host must be public.
   trusted_hosts: "<%= ENV['YOUTRACK_TRUSTED_HOSTS'] %>"
+
+# Aixle Insights (docs/design/insights-otlp-relay.md §3): where agent telemetry is
+# forwarded, and this deployment's credential, which Insights issues and accepts
+# only when a connection is claimed. The integration is hidden while any of them is unset.
+insights:
+  url: "<%= ENV['INSIGHTS_URL'] %>"
+  deployment_id: "<%= ENV['INSIGHTS_DEPLOYMENT_ID'] %>"
+  deployment_secret: "<%= ENV['INSIGHTS_DEPLOYMENT_SECRET'] %>"
+  # Whether a batch Insights did not take is sent again (docs/design/insights-otlp-relay.md §5).
+  resend: <%= ENV.fetch('INSIGHTS_RESEND', 'false') == 'true' %>
 
 # Every tracker (docs/design/tracker-attachments.md §7.5): how long a step of a run
 # that copies its issue's files waits for the copy before it starts, and how often
@@ -736,6 +751,35 @@ runners:
     # host_port_base + (session id mod host_port_span).
     host_port_base: <%= ENV['RUNNER_PROXY_HOST_PORT_BASE'] || 20_000 %>
     host_port_span: <%= ENV['RUNNER_PROXY_HOST_PORT_SPAN'] || 10_000 %>
+  # The interactive tunnel's session ports with `network: host`
+  # (docs/design/agent-runtimes/runner-relay.md §3.3). `container.start` carries
+  # them as `tunnel.ports`, and sets the image's port variables from them once the
+  # platform has turned the tunnel on for the machine. A session takes five
+  # consecutive ports of the machine, base + (session id mod 1000) * 8 + 0..4, so
+  # the range is base...base + 8000. It must stay clear of the proxy's host ports
+  # above and of the agent image's own ports (Runners::Tunnel.settings_problems).
+  tunnel:
+    host_port_base: <%= ENV['RUNNERS_TUNNEL_HOST_PORT_BASE'] || 30_000 %>
+  # The interactive tunnel's relay (docs/design/agent-runtimes/runner-relay.md §2.2,
+  # §3.1): the `runner-relay` service that holds one WebSocket per machine.
+  #
+  # - ticket_key: the HMAC key of the tunnel tickets this app mints
+  #   (Runners::TunnelTicket) and the relay verifies (RUNNER_RELAY_TICKET_KEY, the
+  #   same value). A key of its own, never `encryption.runners_key`: a compromised
+  #   relay must not be able to read `runner_operations`. Blank: no ticket is minted.
+  # - internal_token: the bearer the relay presents on its short calls to this app
+  #   (RUNNER_RELAY_INTERNAL_TOKEN). Read by the internal endpoints (Api::V1::Internal::RunnerRelay).
+  # - public_path: where the runner opens the WebSocket on the gateway's host; the
+  #   ingress routes it to the relay.
+  # - tunnel_mode: what the check-in's `config.tunnel` tells a runner. Blank (the
+  #   default) tells it nothing, and no runner tries to connect, so nothing changes
+  #   for a machine until the relay is deployed. `session`: the runner connects while
+  #   its machine holds a session.
+  relay:
+    ticket_key: <%= ENV['RUNNERS_RELAY_TICKET_KEY'] %>
+    internal_token: <%= ENV['RUNNERS_RELAY_INTERNAL_TOKEN'] %>
+    public_path: <%= ENV['RUNNERS_RELAY_PUBLIC_PATH'] || '/runner/v1/tunnel' %>
+    tunnel_mode: <%= ENV['RUNNERS_RELAY_TUNNEL_MODE'] %>
   # The platform's runner pins (docs/design/agent-runtimes/DESIGN.md §14.2),
   # read through Runners::Release. Plain values, no ENV: they are the same for
   # every installation. Committed, not derived from a release: publishing
@@ -762,7 +806,7 @@ runners:
   release:
     protocol_supported: [1]
     min_version: null
-    recommended_version: "0.4.0"
+    recommended_version: "0.6.0"
     download_url: "https://github.com/AixleHQ/flow/releases/download/runner-v%{version}/aixle-runner-%{platform}"
     binaries:
       # runner-v0.1.0: https://github.com/AixleHQ/flow/releases/tag/runner-v0.1.0
@@ -781,6 +825,18 @@ runners:
       "0.4.0":
         linux-amd64: { sha256: "65895313361d6ef5bcd2553041fa67118e0a9325356af2e93ecc31c8790f20bf" }
         linux-arm64: { sha256: "efcacfabdba63bc737ff04a7d0a0fb06b32cc4009c3fec425d2202b22f678464" }
+      # runner-v0.4.1: https://github.com/AixleHQ/flow/releases/tag/runner-v0.4.1
+      "0.4.1":
+        linux-amd64: { sha256: "d83bf098dcdaa878d757a3fe1998813c949e4d90368bf3c0384fe5c841cffc9f" }
+        linux-arm64: { sha256: "f43667d95d91c9960cac9b57525f3b280ab7cacc1138b173746b74002ed68366" }
+      # runner-v0.5.0: https://github.com/AixleHQ/flow/releases/tag/runner-v0.5.0
+      "0.5.0":
+        linux-amd64: { sha256: "4ab8fee180db440cec162f59ca0aad2fac55109a43b7d50cf42f7a5efb958c81" }
+        linux-arm64: { sha256: "57056f884f996cacce21ee0501cb5ccbd7efceca68f2fc269d99bdac0c3f87b2" }
+      # runner-v0.6.0: https://github.com/AixleHQ/flow/releases/tag/runner-v0.6.0
+      "0.6.0":
+        linux-amd64: { sha256: "9ca7aab8e25c2afbfb7688f2127a1ff1f8ef87d5aa553b0f46c1cc69da52df17" }
+        linux-arm64: { sha256: "4817b53e928718b119ca2daf40451935b2b8c4bb65ee4597176dcef549845c5b" }
 
 # Which product this installation is: `self_hosted`, `saas` or `aws_marketplace`.
 # It decides who may move a company's session limit and who is billed for it.

@@ -3,7 +3,7 @@
 Every environment variable Aixle Flow reads, what it does, and whether
 it's required.
 
-> **info** **Keep secrets out of git.** Variables live in `.env.development` for local dev, `.env.production` for production. Anything that's a secret should never be committed. See `.env.example` for the template.
+> **info** **Keep secrets out of git.** Variables live in `.env.development` for local dev. Production reads real environment variables: no `.env` file is loaded there or copied into the image. Anything that's a secret should never be committed. See `.env.example` for the template.
 
 Almost everything here is read in one place — `config/settings.yml` (plus the
 per-environment files beside it) — and reached from code as `Settings.*`. The
@@ -23,7 +23,7 @@ code from reading the environment behind this file's back.
 | `APP_VERSION`           | no         | `unknown`        | Version string shown in the UI and used as the Sentry release. Set as a build arg by the Dockerfile. |
 | `DOMAIN`                | no         | `localhost:4000` | Public host the app is reachable at. Also the mailer's domain. |
 | `PROTOCOL`              | no         | `https`          | `http` or `https` (development and test default to `http`).   |
-| `ASSET_HOST`            | no         | `localhost:4000` | Host static assets are served from; also becomes the frontend build's asset host. |
+| `ASSET_HOST`            | no         | blank (Rails serves assets) | Host static assets are served from; also becomes the frontend build's asset host. |
 | `CONTAINER_ASSET_HOST`  | no         | `web:4000`       | Host an agent container uses to fetch and upload assets.      |
 | `CSP_ENFORCE`           | no         | `false`          | `true` enforces the full Content-Security-Policy; otherwise it is sent report-only (violations go to Sentry's security endpoint when `SENTRY_FRONTEND_DSN` is set). `base-uri`, `object-src` and `frame-ancestors` are enforced either way. |
 | `ALLOWED_HOSTS`         | no         | unset            | Comma-separated `Host` header allowlist (DNS rebinding and Host header protection). Unset leaves it off. Name every host the app is dialed on: `DOMAIN` and its `www.`, a separate webhook host, and the in-cluster service names agent containers (`INTERNAL_BASE_URL`) and Traefik's ForwardAuth use — anything missing gets a 403. `/up` is always allowed. |
@@ -109,8 +109,8 @@ and test fall back to fixed non-secret values.
 | `SESSION_PINNED_RELEASE_ENABLED` | no | `true` | `false` stops the reconciler from ending a pinned reservation on its own, leaving it for an operator. A reservation is pinned when a create or start never reported its outcome; the slot is held so a late Pod cannot land on someone else's. |
 | `SESSION_PINNED_RELEASE_CONFIRMATION_MINUTES` | no | `5` | How long the reconciler must keep re-proving that no workload exists before it abandons such an operation and releases the slot. A pass that sees the workload again resets the clock. |
 
-A row in `session_concurrency_limits` overrides the default for one project or
-user; edit those in the admin, not here.
+A row in `session_concurrency_limits` sets the limit of one project (in place
+of the default above) or one company; edit those in the admin, not here.
 
 ## Internal URLs & routing
 
@@ -128,7 +128,7 @@ user; edit those in the admin, not here.
 
 | Variable                                   | Required | Default             | Purpose                                     |
 | ------------------------------------------ | -------- | ------------------- | ------------------------------------------- |
-| `TEMPORAL_ENABLED`                         | no       | unset (on in dev and prod) | Toggles Temporal workflow execution. |
+| `TEMPORAL_ENABLED`                         | no       | unset (off in test) | Toggles Temporal workflow execution in the test environment only. Development, staging and production always run Temporal: their settings files set `temporal.enabled: true` and ignore the variable. |
 | `TEMPORAL_HOST`                            | no       | `temporal`          | Temporal server host.                       |
 | `TEMPORAL_PORT`                            | no       | `7233`              | Temporal server port.                       |
 | `TEMPORAL_NAMESPACE`                       | no       | `default`           | Temporal namespace.                         |
@@ -180,6 +180,22 @@ ports: `container.start` sends a session's port, and the runner listens there.
 | `RUNNER_PROXY_PORT`            | no       | `7690`  | The proxy sidecar's port in the session's network namespace. Keep it off the agent image's own ports (7681, 7682, 4040, 4041, 8443, 8888). |
 | `RUNNER_PROXY_HOST_PORT_BASE`  | no       | `20000` | With `network: host`, a session listens on the machine's `127.0.0.1` on this base plus its id mod `RUNNER_PROXY_HOST_PORT_SPAN`. |
 | `RUNNER_PROXY_HOST_PORT_SPAN`  | no       | `10000` | The size of that port range, at least 1. Base plus span must not pass 65536, the base must be at least 1024, and the range must not include any of the agent image's own ports (7681, 7682, 4040, 4041, 8443, 8888). A deployed app refuses to boot on a proxy port outside these rules. |
+
+### External runners' interactive tunnel
+
+The `runner-relay` service holds one WebSocket per machine
+(`docs/design/agent-runtimes/runner-relay.md`). The app mints the tickets a machine
+opens it with (`POST /runner/v1/tunnel-ticket`, `runner/protocol/PROTOCOL.md` §5.11); the
+relay verifies them, with the same key. The relay's own variables are `RUNNER_RELAY_*`
+(`runner-relay/internal/config`), and are not read by the app.
+
+| Variable                       | Required | Default | Purpose                                                          |
+| ------------------------------ | -------- | ------- | ---------------------------------------------------------------- |
+| `RUNNERS_RELAY_TICKET_KEY`     | no       | none (development and test: a fixed value) | The HMAC key of tunnel tickets. The relay's `RUNNER_RELAY_TICKET_KEY` must be the same value. A key of its own, never `RUNNERS_SECRET_KEY`: a compromised relay must not read `runner_operations`. Generate with `openssl rand -hex 32`. Without it no ticket is minted. |
+| `RUNNERS_RELAY_INTERNAL_TOKEN` | no       | none    | The bearer the relay presents on its short calls to the app. Read by the internal endpoints `/api/v1/internal/runner_relay/*`, which refuse every call while it is blank. |
+| `RUNNERS_RELAY_PUBLIC_PATH`    | no       | `/runner/v1/tunnel` | The path on the gateway's host where a runner opens the WebSocket, which the ingress routes to the relay. It is sent to runners in the check-in's `config.tunnel.path`. |
+| `RUNNERS_RELAY_TUNNEL_MODE`    | no       | none    | `session`: tell runners to connect to the relay while their machine holds a session. Blank: tell them nothing, so no runner tries to connect. Turn it on only once the relay is deployed and its ingress route exists. |
+| `RUNNERS_TUNNEL_HOST_PORT_BASE` | no       | `30000` | With `network: host`, a session's five tunnel ports are this base plus (its id mod 1000) × 8, plus 0 to 4. The range is 8000 ports from the base: it must fit below 65536, start at 1024 or above, and include neither the proxy's host ports (`RUNNER_PROXY_HOST_PORT_BASE` and its span) nor any of the agent image's own ports. A deployed app refuses to boot on a range outside these rules. |
 
 ### External runners' agent images
 
@@ -275,10 +291,10 @@ stored on the integration row, not environment variables.
 | `GITHUB_WEBHOOK_SECRET`        | no       | unset                         | HMAC secret verifying `/webhooks/github`.                  |
 | `GITHUB_APP_CLIENT_ID`         | no       | unset                         | The App's OAuth client id. With the secret below, users can connect their own GitHub account (Profile → Connected accounts). It does not turn on the installation check; that is `GITHUB_APP_VERIFY_INSTALLATION_OWNER`. |
 | `GITHUB_APP_CLIENT_SECRET`     | no       | unset                         | The App's OAuth client secret, paired with `GITHUB_APP_CLIENT_ID`. |
-| `GITHUB_APP_VERIFY_INSTALLATION_OWNER` | no | `false`                    | When `true` (and the client id and secret are set, and "Request user authorization (OAuth) during installation" is on the App), a new installation connects only for a user who can see it on GitHub — and then one GitHub organization can be connected to several companies. Off, an installation belongs to the first company that connects it. |
+| `GITHUB_APP_VERIFY_INSTALLATION_OWNER` | no | `false`                    | When `true` (and the client id and secret are set, and `https://<domain>/company/integrations/github_setup` is one of the App's Redirect URIs), an installation connects only for a user who can see it on GitHub — and then one GitHub organization can be connected to several companies. Off, an installation belongs to the first company that connects it. |
 | `GITLAB_ENDPOINT`              | no       | `https://gitlab.com/api/v4`   | GitLab API base URL. Repositories clone from the same host. |
 | `GITLAB_WEBHOOK_BASE_URL`      | no       | `<protocol>://<domain>`       | Where GitLab posts pipeline events (`/webhooks/gitlab` is appended). Set it only when the deployment's own domain is not reachable from GitLab (a tunnel in development). A loopback host registers no hooks, and neither does a private one unless `GITLAB_ENDPOINT` is itself on a private host. |
-| `GITLAB_OAUTH_CLIENT_ID`       | no       | unset                         | Application ID of the deployment's GitLab OAuth app (scope `api`, redirect URI `<protocol>://<domain>/integrations/gitlab/oauth/callback`). With the secret, it turns on **Connect with GitLab**: a group Owner signs in once and Flow creates a service account for the connection. |
+| `GITLAB_OAUTH_CLIENT_ID`       | no       | unset                         | Application ID of the deployment's GitLab OAuth app (scope `api`, redirect URI `<protocol>://<domain>/integrations/gitlab/oauth/callback`). With the secret, it turns on **Sign in with GitLab** in the Connect GitLab dialog: a group Owner signs in once and Flow creates a service account for the connection. |
 | `GITLAB_OAUTH_CLIENT_SECRET`   | no       | unset                         | Secret of the deployment's GitLab OAuth app. |
 | `GIT_CREDENTIALS_URL`                   | no       | `<internal base>/agents/git/credentials`       | Where the in-container git credential helper asks for a short-lived GitHub, GitLab or Bitbucket token. Never a public host: the request carries a per-session vending key. |
 
@@ -338,6 +354,8 @@ deployment, and invocations are verified against its app id and environment.
 | `BITBUCKET_MERGE_POLL_INTERVAL`  | no       | `1.0`   | Seconds between re-reads while confirming a merge Bitbucket accepted asynchronously. |
 | `BITBUCKET_OPEN_TIMEOUT`         | no       | `5`     | Connection open timeout, in seconds. |
 | `BITBUCKET_READ_TIMEOUT`         | no       | `30`    | Response read timeout, in seconds. |
+| `BITBUCKET_OAUTH_CLIENT_ID`      | no       | unset   | Key of the deployment's Bitbucket OAuth client (Authorization code grant, callback `<protocol>://<domain>/oauth/callback`). With the secret, it turns on **Profile → Connected accounts → Bitbucket**, so people connect their own account and agents can act as them. A client has one callback URL, so each deployment registers its own. |
+| `BITBUCKET_OAUTH_CLIENT_SECRET`  | no       | unset   | Secret of that OAuth client. |
 
 ### Jira
 
@@ -376,6 +394,23 @@ origin without credentials, because the app calls them from a sandboxed widget.
 | `YOUTRACK_WEBHOOK_BASE_URL` | no       | `<protocol>://<domain>` | The base of the event addresses Flow hands to the Aixle Flow app. Set it only when the deployment's domain is not reachable from the YouTrack server (a private zone, a tunnel in development). |
 | `YOUTRACK_TRUSTED_HOSTS`    | no       | unset                   | Self-hosted YouTrack hosts that resolve to a private address and may still be called, comma-separated. Every other host must resolve to a public address. |
 
+## Aixle Insights
+
+Forwards what the agents of switched-on projects report over OpenTelemetry — usage,
+prompts, replies and tool calls — to an Aixle Insights organization
+(`docs/design/insights-otlp-relay.md`). Those projects' agents send their full telemetry
+(`docs/design/agent-telemetry.md`). Insights registers
+the deployment and hands over its id and secret out of band; the integration is hidden
+until all three variables are set. The secret is accepted by Insights only to redeem an
+owner's pairing code; each connection then gets its own secret, stored encrypted.
+
+| Variable                     | Required | Default | Purpose |
+| ---------------------------- | -------- | ------- | ------- |
+| `INSIGHTS_URL`               | no       | unset   | The Insights API host (not its OTLP collector). |
+| `INSIGHTS_DEPLOYMENT_ID`     | no       | unset   | This deployment's id, issued by Insights. |
+| `INSIGHTS_DEPLOYMENT_SECRET` | no       | unset   | This deployment's secret, issued by Insights. Rotated by Insights on request; two are valid for a day during the switch. |
+| `INSIGHTS_RESEND`            | no       | `false` | `true`: a batch Insights failed to take is sent again and one it refused is kept for a week. Otherwise Insights' answer is final and only an Insights that does not answer is tried again. |
+
 ## Auth & OAuth providers
 
 | Variable                     | Required | Default            | Purpose                                                      |
@@ -395,7 +430,7 @@ origin without credentials, because the app calls them from a sandboxed widget.
 | `SLACK_CLIENT_ID`            | no       | unset              | Slack app client ID — one app per deployment, multi-workspace via OAuth. Without it and `SLACK_CLIENT_SECRET`, projects are not offered Slack. |
 | `SLACK_CLIENT_SECRET`        | no       | unset              | Slack app client secret.                                      |
 | `SLACK_SIGNING_SECRET`       | no       | unset              | Verifies the Slack event payloads posted to `/webhooks/slack/events`. |
-| `SLACK_SCOPES`               | no       | `app_mentions:read,channels:history,groups:history,files:read,files:write,chat:write,commands` | Bot scopes requested at install time. |
+| `SLACK_SCOPES`               | no       | `app_mentions:read,channels:history,groups:history,channels:read,groups:read,users:read,files:read,files:write,chat:write,commands` | Bot scopes requested at install time. |
 | `TEAMS_APP_ID`               | no       | `MICROSOFT_CLIENT_ID` | The Entra application (client) id of the deployment's Teams bot. |
 | `TEAMS_HOME_TENANT_ID`       | no       | unset              | The tenant the bot's app registration and Azure Bot live in. Without it projects are not offered Microsoft Teams. |
 | `TEAMS_PRIVATE_KEY`          | no       | `MICROSOFT_PRIVATE_KEY` | PEM private key of the bot's certificate.                    |
@@ -545,3 +580,8 @@ files and CI build args:
   now read through the Rails cache with a fixed 10-second TTL, and an admin
   change drops the cached values at once. Left set, they are reported at boot
   as `FEATURE_*` variables no flag declares.
+- SESSION_CONCURRENCY_LIMIT — a session ceiling for the whole installation. A
+  project's limit is a reservation drawn from its company's own limit, which
+  is set in the admin.
+- SESSION_USER_CONCURRENCY_DEFAULT — sessions started outside a project are
+  not queued, so there is no per-user default.

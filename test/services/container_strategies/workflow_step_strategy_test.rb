@@ -4,6 +4,8 @@ require "test_helper"
 
 module ContainerStrategies
   class WorkflowStepStrategyTest < ActiveSupport::TestCase
+    include CheckpointStorageHelper
+
     setup do
       @company = create(:company)
       @user = create(:user, :admin, company: @company)
@@ -47,8 +49,9 @@ module ContainerStrategies
         { timeout: 600, await_signal: :container_finished, signal_timeout: 82_800 },
         strategy.phase_config(:exec)
       )
+      # Long enough to take a suspended step's checkpoint (Sessions::Checkpoint).
       assert_equal(
-        { timeout: 120, always: true, retry: { max_attempts: 2, interval: 5 } },
+        { timeout: Sessions::Checkpoint::CLEANUP_TIMEOUT, always: true, retry: { max_attempts: 2, interval: 5 } },
         strategy.phase_config(:cleanup)
       )
       assert_equal({ timeout: 300 }, strategy.phase_config(:something_else))
@@ -110,11 +113,62 @@ module ContainerStrategies
       assert_operator session.session_logs.reload.count, :>=, 1
     end
 
+    test "before_cleanup still collects the step's outputs when its logs cannot be collected" do
+      stub_container_runtime(agent_type: "claude_code")
+      create(:agent_credential, user: @user, agent_type: "claude_code")
+      session, = create_workflow_step_session
+      Sessions::LogCollector.stubs(:new).raises(ActiveRecord::RecordInvalid.new(SessionLog.new))
+
+      result = nil
+      assert_difference "WorkflowRunAsset.count", 1 do
+        result = build_strategy(session: session).before_cleanup(container_id: "abc123")
+      end
+
+      assert_equal 1, result[:outputs_count]
+    end
+
+    # The session that restores the step leaves them; downstream steps take them from there.
+    test "a suspended step keeps its outputs in the checkpoint instead of handing them on" do
+      runtime = stub_container_runtime(agent_type: "claude_code")
+      use_checkpoint_storage
+      create(:agent_credential, user: @user, agent_type: "claude_code")
+      session, = create_workflow_step_session
+      runtime.answer_exec("aixle-checkpoint", stdout: "CONVERSATION\t\nARCHIVE\t10\t1\n")
+
+      result = nil
+      assert_no_difference "WorkflowRunAsset.count" do
+        result = build_strategy(session: session).before_cleanup(container_id: "abc123", suspend: true)
+      end
+
+      assert_equal 0, result[:outputs_count]
+      assert session.reload.session_checkpoint
+    ensure
+      restore_checkpoint_storage
+    end
+
     test "before_cleanup returns empty hash when no container_id is given" do
       session, = create_workflow_step_session
       strategy = build_strategy(session: session)
 
       assert_equal({}, strategy.before_cleanup(container_id: nil))
+    end
+
+    test "before_cleanup probes the Antigravity quota on a workflow step" do
+      stub_container_runtime(agent_type: "antigravity_cli")
+      create(:agent_credential, user: @user, agent_type: "antigravity_cli",
+             config_data: { "access_token" => "tok-123", "refresh_token" => "refresh-123", "auth_method" => "consumer" })
+
+      workflow = create(:workflow, scope: @project)
+      step = create(:step, workflow: workflow, instructions: "Do the thing")
+      workflow_run = create(:workflow_run, workflow: workflow, project: @project, user: @user)
+      session = create(:terminal_session, session_type: "workflow_step", user: @user, project: @project, agent_type: "antigravity_cli")
+      create(:step_run, workflow_run: workflow_run, step: step, terminal_session: session)
+
+      build_strategy(session: session, agent_type: "antigravity_cli").before_cleanup(container_id: "abc123")
+
+      snapshot = AgentCredential.find_by(user: @user, agent_type: "antigravity_cli").reload.metadata["subscription_usage"]
+      assert snapshot, "expected the quota snapshot on the credential"
+      assert_equal %w[gemini-weekly 3p-weekly], snapshot["windows"].map { |w| w["key"] }
     end
 
     # == cleanup phase ==
@@ -123,7 +177,7 @@ module ContainerStrategies
       stub_container_runtime(agent_type: "claude_code")
       create(:agent_credential, user: @user, agent_type: "claude_code")
       session, = create_workflow_step_session
-      session.update!(state: "running")
+      put_session_in_state!(session, "running")
       WorkflowService.expects(:notify_container_finished).with { TerminalSession.find(session.id).failed? }.once
 
       run_cleanup_phase(session, error: "Phase start_container failed: Waiting for cluster capacity")
@@ -135,7 +189,7 @@ module ContainerStrategies
       stub_container_runtime(agent_type: "claude_code")
       create(:agent_credential, user: @user, agent_type: "claude_code")
       session, step_run, = create_workflow_step_session
-      session.update!(state: "finishing")
+      put_session_in_state!(session, "finishing")
       WorkflowService.expects(:notify_container_finished)
         .with { |step_run:| step_run.produced_workflow_run_assets.exists? }.once
 

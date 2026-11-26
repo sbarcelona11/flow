@@ -40,9 +40,15 @@ module Agents
                             "onboardingComplete" => true }.freeze
     WORKSPACE = "/workspace"
 
-    # API-equivalent prices in USD per million tokens. Antigravity's result event
-    # reports cache reads as a subset of input tokens, so cached input is removed
-    # from the regular input bucket before pricing. Keep this table beside the
+    # The metadata key under which the last `/usage` probe's snapshot is stored,
+    # and the print-mode command that reads it. `/usage` is the CLI's own quota
+    # view; in print mode it answers with `num_turns: 0` and a zeroed `usage`
+    # (verified against agy 1.5.9), so the probe spends no model turn. Never add
+    # `--disable-slash-commands`: agy then sends `/usage` as a billed prompt.
+    SUBSCRIPTION_USAGE_KEY = "subscription_usage"
+    USAGE_PROBE_COMMAND = [ "agy", "-p", "/usage", "--output-format", "json", "--print-timeout", "20s" ].freeze
+
+    # API-equivalent prices in USD per million tokens. Keep this table beside the
     # runtime's model catalogue: model ids are Antigravity ids, not provider ids.
     MODEL_PRICING = {
       "gemini-3.8-flash-high" => { input: 0.75, output: 3.75, cache_read: 0.075 },
@@ -224,13 +230,12 @@ module Agents
       { "#{home_dir}/#{SETTINGS_PATH}" => settings.to_json }
     end
 
-    # `agy` is a Go binary, so it honours HTTP(S)_PROXY and its traffic already goes
-    # through the container's MITM proxy — but until now nothing collected the log, so 51
-    # production sessions in 30 days produced zero HTTP records and the refresh protocol
-    # stayed a guess read out of the binary. Google's token endpoint is the one that
-    # matters; bodies for it are dropped by the logger, so what lands is that a refresh
-    # happened, against which endpoint, with what status.
-    MITM_DOMAINS = %w[googleapis.com google.com].freeze
+    # `agy` is a Go binary, so it honours HTTP(S)_PROXY and its traffic goes through the
+    # container's MITM proxy. Google's token endpoint is the one that matters — that a
+    # refresh happened, against which endpoint, with what status — and the Cloud Code
+    # service shows the model calls and the quota answers. Not `googleapis.com` whole:
+    # that is also every GCS download and Google Cloud call the agent makes.
+    MITM_DOMAINS = %w[oauth2.googleapis.com cloudcode-pa.googleapis.com daily-cloudcode-pa.googleapis.com].freeze
 
     def default_env_vars(session, callbacks:)
       {
@@ -240,18 +245,12 @@ module Agents
         # session runs whatever shipped that day instead of the pin. Only the exact value
         # "true" is honoured: "1", "TRUE" and "yes" still update.
         "AGY_CLI_DISABLE_AUTO_UPDATE" => "true",
-        "MITM_LOG_PATH" => "/var/log/mitm/http.log",
-        "MITM_TRACKED_DOMAINS" => MITM_DOMAINS.join(","),
         **otlp_hook_env(session, callbacks[:otel])
       }
     end
 
     def mitm_tracked_domains
       MITM_DOMAINS.dup
-    end
-
-    def session_log_paths
-      super + %w[/var/log/mitm/http.log]
     end
 
     def fetch_available_models(credentials, credential: nil)
@@ -268,7 +267,7 @@ module Agents
       end
       models = model_ids.uniq.filter_map do |model_id|
         model = data.dig("models", model_id)
-        next unless model.is_a?(Hash)
+        next unless model.is_a?(Hash) && model["disabled"] != true
 
         { model_id: model_id, display_name: model["displayName"].presence || model_id }
       end
@@ -295,41 +294,116 @@ module Agents
       details.merge(valid: false, error_code: "oauth_token_missing")
     end
 
-    # `--effort` picks the model's reasoning-effort variant (1.4.7 lists
-    # low|medium|high|xhigh|max); the CLI refuses a level its model does not have.
+    # Resume, measured 2026-11-20: the conversation database, its brain directory and
+    # the map from workspace to conversation.
+    def conversation_paths
+      %w[.gemini/antigravity-cli/conversations .gemini/antigravity-cli/brain
+         .gemini/antigravity-cli/cache/last_conversations.json]
+    end
+    def conversation_id_command
+      "grep -oE '\"/workspace\": *\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' .gemini/antigravity-cli/cache/last_conversations.json 2>/dev/null | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'"
+    end
+    def resume_arguments(id) = "--conversation=#{id}"
+
+    # Automatic sessions run in the TUI like interactive ones, with the step's prompt submitted
+    # by `-i` (#prompt_argument). No `--effort`: agy's model ids carry the effort
+    # (`gemini-3.8-flash-high`), and `--effort` only applies to a model group, which the
+    # model list never offers. In the TUI an unknown model, or `--effort` on a model id, does
+    # not stop agy: it runs the account's default model and says so only in its own log
+    # (1.5.13), which is why the model is checked before launch (#runs_default_model_for_unknown?).
     def session_command(mode:, model: nil, effort: nil)
       parts = [ "agy" ]
       parts += [ "--model", Shellwords.shellescape(model) ] if model.present?
-      parts += [ "--effort", Shellwords.shellescape(effort) ] if effort.present?
       parts << "--dangerously-skip-permissions"
-      # --output-format must precede --print: `agy` treats a bare --print as taking
-      # the next token as its own prompt value, so --print immediately followed by
-      # --output-format silently swallows the flag as literal prompt text instead of
-      # parsing it — confirmed against the real 1.1.27 binary.
-      parts += [ "--output-format", "stream-json", "--print" ] if mode == "non_interactive"
       parts.join(" ")
     end
 
-    # Antigravity writes its NDJSON stream to stdout. The base entrypoint pipes
-    # stdout to terminal_output.log, which cleanup persists immediately before
-    # calling this hook. Only terminal `result` events are used: step_update
-    # usage is per-step and the result usage is already the cumulative run total.
+    def prompt_argument(prompt) = "-i #{prompt}"
+
+    def runs_default_model_for_unknown? = true
+
+    # agy keeps one transcript per conversation, named after the conversation id, in print
+    # mode and in the TUI alike. Every model call is a PLANNER_RESPONSE line with that call's
+    # tokens: input without cache reads, output with thinking (1.5.13, checked against
+    # print mode's own `result` totals).
+    TRANSCRIPT_GLOB = "/home/antigravity/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl"
+    TRANSCRIPT_PATH = %r{\A/home/antigravity/\.gemini/antigravity-cli/brain/([^/]+)/\.system_generated/logs/transcript\.jsonl\z}
+    TRANSCRIPT_SUFFIX = ".transcript.jsonl"
+
+    def session_log_paths
+      super + [ "/var/log/mitm/http.log", TRANSCRIPT_GLOB ]
+    end
+
+    # brain/<conversation id>/.system_generated/logs/transcript.jsonl → <id>.transcript.jsonl
+    def session_log_name(path)
+      match = TRANSCRIPT_PATH.match(path)
+      match ? "#{match[1]}#{TRANSCRIPT_SUFFIX}" : super
+    end
+
     def collect_usage(terminal_session, artifacts = {})
-      # The result event carries the run's cumulative total, and Accumulator.record
-      # always increments — so a cleanup retry (max_attempts: 2) re-parsing the same
-      # log would double every value already persisted. Once a statistic exists for
-      # this session, this source has already had its say.
+      # Accumulator.record always increments, so a cleanup retry (max_attempts: 2) re-reading
+      # the same transcripts would double every value already persisted.
       return if terminal_session.usage_statistic.present?
 
-      output = artifacts["logs/terminal_output.log"].presence || terminal_output(terminal_session)
-      events = usage_events(output, terminal_session)
+      transcripts = artifacts.select { |name, _| name.to_s.end_with?(TRANSCRIPT_SUFFIX) }.values
+      events = usage_events(transcripts, terminal_session)
       return if events.empty?
 
-      UsageStatistics::Accumulator.record(
-        terminal_session: terminal_session,
-        events: events,
-        source: "antigravity_stream_json"
-      )
+      UsageStatistics::Accumulator.record(terminal_session: terminal_session, events: events,
+                                          source: "antigravity_transcript")
+    end
+
+    # Antigravity's remaining quota is read from the CLI itself (`agy`'s `/usage`
+    # print mode), which only runs inside the container — so the reading is a
+    # snapshot captured here at cleanup, not a live server-side fetch. Only the
+    # session phase is probed: at :auth the credential was just captured and no
+    # quota has been spent since the last session.
+    def collect_credential_metadata(runtime, container, credential, phase)
+      return {} if phase != :session || credential.blank?
+
+      stdout, _stderr, status = runtime.exec(container, USAGE_PROBE_COMMAND, stdout: true, stderr: true)
+      return {} unless status.to_i.zero?
+
+      windows = usage_windows_from_probe(Array(stdout).join)
+      return {} if windows.empty?
+
+      { SUBSCRIPTION_USAGE_KEY => { "fetched_at" => Time.current.utc.iso8601, "windows" => windows } }
+    rescue StandardError => e
+      Rails.logger.warn("[AntigravityCliAdapter] could not read the quota: #{e.class}: #{e.message}")
+      {}
+    end
+
+    # The quota snapshot is the only source for this runtime's remaining quota,
+    # and workflow steps are where Antigravity runs — so its cleanup must probe
+    # even though every other runtime skips metadata collection there.
+    def collect_credential_metadata_on_workflow_step?
+      true
+    end
+
+    # Reads the snapshot #collect_credential_metadata stored. Lives outside
+    # #fetch_subscription_usage because the server cannot fetch this quota live;
+    # SubscriptionUsageService prefers it when the adapter responds to it.
+    def fetch_subscription_usage_from_snapshot(credential)
+      snapshot = credential&.metadata&.dig(SUBSCRIPTION_USAGE_KEY)
+      return nil unless snapshot.is_a?(Hash)
+
+      windows = Array(snapshot["windows"]).map(&:symbolize_keys)
+      # A window that reset since the snapshot was taken is stale: the card has
+      # no "last updated" line, so a week-old 95% reading would still say "resets
+      # now" after the quota already reset. Drop reset windows; a snapshot with
+      # none left is no reading at all.
+      windows = windows.reject { |window| window_reset?(window[:resets_at]) }
+      return nil if windows.empty?
+
+      { status: "ok", windows: windows, fetched_at: snapshot["fetched_at"] }
+    end
+
+    def window_reset?(resets_at)
+      return false if resets_at.blank?
+
+      Time.zone.parse(resets_at.to_s) < Time.current
+    rescue ArgumentError
+      false
     end
 
     def context_file_path = "#{home_dir}/.gemini/GEMINI.md"
@@ -356,62 +430,93 @@ module Agents
 
     private
 
-    ANSI_ESCAPE = /\e(?:\[[0-?]*[ -\/]*[@-~]|\][^\a]*(?:\a|\e\\))/.freeze
+    # The `/usage` print-mode envelope is a single JSON line; the CLI may
+    # interleave other output around it. Each bucket becomes one window.
+    def usage_windows_from_probe(stdout)
+      envelope = parse_print_envelope(stdout)
+      return [] unless envelope.is_a?(Hash) && envelope["status"] == "SUCCESS"
 
-    def terminal_output(terminal_session)
-      terminal_session.session_logs.find_by(name: "terminal_output.log")&.file&.read
-    rescue StandardError => e
-      Rails.logger.warn("[AntigravityCliAdapter] unable to read terminal output: #{e.message}")
+      command = envelope["command"]
+      data = command.is_a?(Hash) ? command["data"] : nil
+      groups = data.is_a?(Hash) ? Array(data["groups"]) : []
+      groups.flat_map { |group| usage_windows_from_group(group) }.compact
+    end
+
+    def usage_windows_from_group(group)
+      return [] unless group.is_a?(Hash)
+
+      group_name = group["name"].to_s.presence
+      buckets = Array(group["buckets"]).select { |bucket| bucket.is_a?(Hash) && bucket["disabled"] != true }
+      return [] if buckets.empty?
+
+      buckets.filter_map do |bucket|
+        fraction = bucket["remaining_fraction"]
+        key = bucket["id"].to_s.presence
+        next if fraction.nil? || key.blank?
+
+        bucket_name = bucket["name"].to_s.presence
+        # The bucket id is a dynamic vendor slug (e.g. "gemini-weekly"), so the
+        # card can't label it statically. Carry a human label: the group name,
+        # qualified by the bucket name only when a group has several buckets.
+        label = buckets.one? || bucket_name.blank? ? group_name : [ group_name, bucket_name ].compact.join(" · ")
+
+        {
+          key: key,
+          label: label.presence,
+          utilization: ((1.0 - fraction.to_f) * 100).clamp(0.0, 100.0),
+          resets_at: bucket["reset_time"].presence,
+          window_duration_mins: window_minutes_for(bucket["window"])
+        }.compact
+      end
+    end
+
+    def window_minutes_for(window)
+      { "weekly" => 10_080, "5h" => 300 }[window.to_s]
+    end
+
+    def parse_print_envelope(stdout)
+      stdout.to_s.each_line do |line|
+        trimmed = line.strip
+        next unless trimmed.start_with?("{")
+
+        parsed = JSON.parse(trimmed)
+        return parsed if parsed.is_a?(Hash)
+      rescue JSON::ParserError
+        next
+      end
       nil
     end
 
-    def usage_events(output, terminal_session)
-      return [] if output.blank?
+    def usage_events(transcripts, terminal_session)
+      totals = Hash.new { |hash, model| hash[model] = { input: 0, output: 0, cached: 0 } }
+      transcripts.each do |transcript|
+        transcript.each_line do |line|
+          call = parse_json(line)
+          next unless call.is_a?(Hash) && call["type"] == "PLANNER_RESPONSE"
 
-      stream_model = nil
-      output.each_line.filter_map do |raw_line|
-        event = parse_stream_event(raw_line)
-        next unless event
+          sums = totals[call["model"].presence || terminal_session.requested_model.presence || default_model_for(terminal_session)]
+          sums[:input] += call["input_tokens"].to_i
+          sums[:output] += call["output_tokens"].to_i
+          sums[:cached] += call["cache_read_tokens"].to_i
+        end
+      end
 
-        stream_model ||= event.dig("init", "model") || event["model"]
-        next unless event["event"] == "result"
+      totals.filter_map do |model, sums|
+        next if sums.values.all?(&:zero?)
 
-        result = event["result"]
-        usage = result.is_a?(Hash) ? result["usage"] : nil
-        next unless usage.is_a?(Hash)
-
-        input = usage["input_tokens"].to_i
-        output_tokens = usage["output_tokens"].to_i
-        cached = usage["cache_read_tokens"].to_i
-        next if input.zero? && output_tokens.zero? && cached.zero?
-
-        model = result["model"].presence || stream_model.presence || terminal_session.requested_model.presence ||
-          default_model_for(terminal_session)
         {
           "model" => model,
           "timestamp" => terminal_session.finished_at&.to_i&.to_s,
           "tokenUsage" => {
-            "inputTokens" => input,
-            "outputTokens" => output_tokens,
-            "cacheReadTokens" => cached,
+            "inputTokens" => sums[:input],
+            "outputTokens" => sums[:output],
+            "cacheReadTokens" => sums[:cached],
             "cacheWriteTokens" => 0,
-            "reasoningTokens" => usage["thinking_tokens"].to_i,
-            "totalCents" => usage_cost_cents(model, input, output_tokens, cached)
+            "totalCents" => usage_cost_cents(model, sums[:input], sums[:output], sums[:cached])
           },
-          "source" => "antigravity_stream_json"
+          "source" => "antigravity_transcript"
         }
       end
-    end
-
-    def parse_stream_event(raw_line)
-      line = raw_line.to_s.gsub(ANSI_ESCAPE, "").strip
-      json_start = line.index("{")
-      return nil unless json_start
-
-      parsed = JSON.parse(line[json_start..])
-      parsed if parsed.is_a?(Hash)
-    rescue JSON::ParserError
-      nil
     end
 
     def default_model_for(terminal_session)
@@ -419,6 +524,7 @@ module Agents
                     .find_by(agent_type: "antigravity_cli")&.default_model
     end
 
+    # Input excludes cache reads, so each bucket is priced on its own.
     def usage_cost_cents(model, input_tokens, output_tokens, cache_read_tokens)
       pricing = MODEL_PRICING[model]
       unless pricing
@@ -426,9 +532,7 @@ module Agents
         return 0.0
       end
 
-      cached = [ cache_read_tokens, input_tokens ].min
-      uncached = input_tokens - cached
-      ((uncached * pricing[:input]) + (cached * pricing[:cache_read]) +
+      ((input_tokens * pricing[:input]) + (cache_read_tokens * pricing[:cache_read]) +
         (output_tokens * pricing[:output])) / 10_000.0
     end
 

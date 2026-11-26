@@ -1,10 +1,10 @@
 # Agent credential lifecycle: one contract for every harness
 
-**Status:** design, with the first four layers implemented (branch
-`artempartos/harness-cred-refresh-strategy`). Each section below marks what has landed and
-what has not.
+**Status:** mostly built. Layers 0, 1, 5 and 6 have landed (Layer 0 in #279, Layer 6 in #430),
+Layer 2 apart from the 2c lease, and Layer 4 apart from its event log; Layer 3 is open. Each
+section below marks what has landed and what has not.
 **Date:** 2026-09-17
-**Scope:** the seven agent runtimes in `CompanyMembership::AVAILABLE_AGENTS`, their stored
+**Scope:** the eight agent runtimes in `CompanyMembership::AVAILABLE_AGENTS`, their stored
 credentials, and everything that reads, refreshes, injects or recaptures them.
 
 Related: `docs/design/oauth-implementation.md` (as-built OAuth guide),
@@ -15,8 +15,9 @@ Related: `docs/design/oauth-implementation.md` (as-built OAuth guide),
 
 ## 1. The three questions this answers
 
-1. **Does every harness actually refresh?** Six of seven do since 2026-09-24; `gemini_cli`
-   stores an API key, which has nothing to refresh. Each runtime declares why in
+1. **Does every harness actually refresh?** Six of eight do since 2026-09-24; `gemini_cli`
+   stores an API key, which has nothing to refresh, and `copilot_cli` (added 2026-11-11, #684)
+   stores a GitHub token it declares with no expiry and no refresh. Each runtime declares why in
    `BaseAdapter#credential_lifecycle`, pinned by the contract test.
 2. **Why do sessions that end in the middle lose their credential, and why can the sweep not
    fix it?** Because the grant has more than one holder and only the *container* writes back —
@@ -32,10 +33,10 @@ Four mechanisms, each independently correct, none aware of the others:
 
 | # | Mechanism | Code | Runs when |
 |---|---|---|---|
-| M1 | Launch top-up | `AgentCredential#refresh_if_expiring!` (`app/models/agent_credential.rb:219`) | session launch, `SESSION_REFRESH_THRESHOLD = 60.minutes` |
-| M2 | Proactive sweep | `Activities::AgentCredentials::RefreshExpiringTokensActivity` (`:21`), `*/5` Temporal | `refreshable.refresh_due(15.minutes).without_live_session` |
-| M3 | Cleanup merge-back | `AgentSessionStrategy#persist_refreshed_credentials` (`app/services/container_strategies/agent_session_strategy.rb:425`) | inside `before_cleanup` only |
-| M4 | Launch gate | `SessionService#preflight_agent_credential!` | session launch, refuses a `status: error` row |
+| M1 | Launch top-up | `AgentCredential#refresh_if_expiring!` (`app/models/agent_credential.rb`) | session launch, `SESSION_REFRESH_THRESHOLD = 60.minutes` |
+| M2 | Proactive sweep | `Activities::AgentCredentials::RefreshExpiringTokensActivity`, `*/5` Temporal | `refreshable.refresh_due(15.minutes).without_live_session` |
+| M3 | Cleanup merge-back | `AgentSessionStrategy#persist_refreshed_credentials` (`app/services/container_strategies/agent_session_strategy.rb`) | inside `before_cleanup` only |
+| M4 | Launch gate | `SessionService#preflight_agent_credential!` | session launch, refuses a `status: error` row, or an expired login nothing can repair (no server refresh, or a rotating grant a live holder holds; §7). A Builder ID / IdC Kiro login is not rotating, so a holder does not make it unrepairable |
 
 ### Per-runtime coverage
 
@@ -44,16 +45,20 @@ Four mechanisms, each independently correct, none aware of the others:
 | `claude_code` | `claudeAiOauth` or `platformOauth` (+ `platformProfile`) + `designOauth` + optional `primaryApiKey` | yes, soonest block | **yes** (`platform.claude.com/v1/oauth/token`; `platformOauth` via `api.anthropic.com/v1/oauth/token`; rotates) | us + the CLI in every container | multi-holder rotation |
 | `codex` | `tokens.{access,refresh,id}` | yes (JWT `exp`) | **yes** | us + container | — |
 | `cursor_cli` | `accessToken` + `refreshToken` | yes (JWT `exp`, 60 days) | **yes** — `api2.cursor.sh/oauth/token`, the endpoint the desktop IDE itself uses | us | fixed 2026-09-18; see §Cursor below |
-| `kiro_cli` | SQLite `auth_kv` rows | yes | **yes** — Kiro social endpoint, or AWS SSO OIDC `CreateToken` for Builder ID / IdC | us + container | an IdC login dies at the directory's session cap (8h measured) whatever we do — see §3.2 |
+| `kiro_cli` | SQLite `auth_kv` rows | yes | **yes** — Kiro social endpoint, or AWS SSO OIDC `CreateToken` for Builder ID / IdC | us + container | an IdC login dies at the directory's session cap (8h measured) whatever we do — see §3.2. Rotation is per login family: Builder ID / IdC `static`, social `rotating` (§7) |
 | `antigravity_cli` | `token.{access_token,refresh_token,expiry}` | yes, consumer login only | **yes** — `oauth2.googleapis.com/token` with agy's consumer client (measured 2026-09-24: 3599s, refresh token not rotated), when `Settings.agents.antigravity` holds the client | us + container | Cloud-project login's client unverified: no expiry published, CLI renews it |
 | `grok` | per-scope `{key, refresh_token, expires_at, oidc_issuer}` | yes | **yes** — `auth.x.ai/oauth2/token`, public client = the scope key's client id (`key` is the access token, 6h) | us + container | rotation not measured, declared `:rotating`; pre-OIDC logins without a refresh token are condemned at their expiry |
 | `gemini_cli` | API key (encrypted blob) | no | n/a | n/a | none — static by design |
+| `copilot_cli` | the GitHub token from `copilot login`'s `authTokens` (`gho_`, `ghu_` or `github_pat_`), with its host, login and kind | no | no | n/a | none declared — the adapter keeps `BaseAdapter#credential_lifecycle`'s default (`expiry: :none`, `refresh: :none`) |
 
-Sources: `app/services/agents/*_adapter.rb`, `AgentCredential::REFRESHABLE_AGENT_TYPES`
-(`app/models/agent_credential.rb:53`), and the protocol notes in
+Sources: `app/services/agents/*_adapter.rb`, `AgentCredential.refreshable_agent_types` (derived
+from each adapter's `credential_lifecycle`, Layer 0), and the protocol notes in
 `docs/research/technical-container-token-brokering-research-2026-09-05.md`.
 
 ### Blind spots
+
+As found on 2026-09-17. Layer 0 closes B1, and Layer 4's `error` status and mailer close B5; §4 marks the
+rest.
 
 - **B1 — coverage is a literal.** `REFRESHABLE_AGENT_TYPES = %w[claude_code codex cursor_cli]`
   and `token_expires_at` are declared independently. A runtime can ship with an expiry and no
@@ -77,7 +82,7 @@ Sources: `app/services/agents/*_adapter.rb`, `AgentCredential::REFRESHABLE_AGENT
   far from expiry — none of it is kept, which is why the 2026-09-05 incident still cannot
   distinguish "rotated out from under us" from "aged out".
 - **B5 — no signal to anyone.** `AgentCredentialResource#connection_status`
-  (`app/resources/agent_credential_resource.rb:24`) derives from `expires_at` alone: a
+  (`app/resources/agent_credential_resource.rb`) derives from `expires_at` alone: a
   credential the sweep has condemned to `status: error` still renders **active** when its
   expiry is nil or in the future. There is no mailer for agent credentials (only
   `OauthMailer#refresh_failed` for `OauthCredential`), no metric, no alert.
@@ -126,9 +131,9 @@ document exists rather than a smaller fix:
    `active` session holds it. `ready` counts, and interactive `agent_session` / `auth_setup`
    sessions sit in `ready` until the 25-hour reaper.
 2. **The token therefore dies while pinned, silently**: `refresh_error = nil`,
-   `refresh_failure_count = 0`, because nothing ever attempted a refresh. Observed: credential
-   19 (expiry 00:38) pinned 20 hours by `ready` session 16739; credential 99 pinned 20.8 hours
-   by its own `auth_setup` session 16716. **Six `claude_code` credentials have since gone
+   `refresh_failure_count = 0`, because nothing ever attempted a refresh. Observed: one credential
+   pinned about 20 hours by a `ready` session, and another pinned about 21 hours by its own
+   `auth_setup` session. **Six `claude_code` credentials have since gone
    permanently `claudeAiOauth invalid_grant — reconnection required`.**
 3. The next container launches with the dead token. Claude Code prints
    `Login expired · Please run /login` and produces nothing — M4 does not stop this, because
@@ -184,20 +189,21 @@ Add one descriptor to `BaseAdapter`, overridden by every adapter:
 
 ```ruby
 # app/services/agents/base_adapter.rb
+#   expiry      :token | :none                                  — is an expiry readable from the blob?
+#   refresh     :server | :container_only | :reauth_only | :none
+#   rotation    :rotating | :static                             — does a refresh invalidate the old grant?
+#   nominal_ttl the vendor's documented/measured token life, nil when unknown
+#   reauth_required_on_expiry  optional; set only when `expiry: :token` meets a refresh that cannot renew
 def credential_lifecycle
-  {
-    expiry:     :none,        # :token | :none | :unknown  — is an expiry readable from the blob?
-    refresh:    :reauth_only, # :server | :container_only | :reauth_only
-    rotation:   :static,      # :rotating | :static        — does a refresh invalidate the old grant?
-    nominal_ttl: nil,         # documented vendor TTL, for the UI and for alert thresholds
-    reauth:     :profile      # what the user must do when it dies
-  }
+  { expiry: :none, refresh: :none, rotation: :static, nominal_ttl: nil }.freeze
 end
 ```
 
+The values are pinned by `test/services/agents/credential_lifecycle_contract_test.rb`.
+
 What it buys, immediately:
 
-- `REFRESHABLE_AGENT_TYPES` is **derived** from `refresh == :server`, not maintained by hand.
+- `AgentCredential.refreshable_agent_types` is **derived** from `refresh == :server`, not maintained by hand.
 - A model test asserts every `CompanyMembership::AVAILABLE_AGENTS` entry declares one and that
   the illegal combinations cannot ship:
   - `expiry: :token` + `refresh: :reauth_only` is only legal when the runtime also declares
@@ -255,7 +261,7 @@ to a vendor is not working until it has been seen working on live traffic.
 ### Layer 2 — single writer in production (the core fix) — **2a and 2b landed, 2c open**
 
 **2a. Live write-back.** The container already runs the watcher
-(`docker/shared/watcher/index.js`), which already watches an auth path and already knows the
+(`docker/base/watcher/index.js`), which already watches an auth path and already knows the
 agent type. Extend it to watch the adapter's `auth_file_paths` **in agent sessions**, debounce
 a few seconds, and POST the file contents to a new endpoint:
 
@@ -278,7 +284,7 @@ then hand the result to the holder — otherwise refreshing merely moves the inv
 to the container.
 
 The delivery path already exists: `AgentCredential#write_to_container`
-(`app/models/agent_credential.rb:192`) is exactly what launch uses. After a server-side
+(`app/models/agent_credential.rb`) is exactly what launch uses. After a server-side
 refresh, rewrite the credential files of every live container holding that credential.
 
 One unknown gates how far this goes: **whether a CLI re-reads its credentials file mid-run**.
@@ -511,7 +517,8 @@ deleted container took the work with it.
 | **P1** | 2c lease (replacing the per-sweep idle probe) | open |
 | **P1** | 2d refresh broker + fan-out to every holder; Layer 6 pause, heal and resume in place | **done** (task #2731); the broker needs the agent images rebuilt |
 | **P2** | Layer 4 event log + sweep metrics | open — turns the next incident into a query |
-| **P3** | antigravity refresh; the cursor 404; Layer 3 broker probes | open — each blocked on a live credential or a vendor answer |
+| **P3** | antigravity refresh; the cursor 404 | **done** (Layer 1) |
+| **P3** | Layer 3 broker probes | open — blocked on a live credential or a vendor answer |
 | **P4** | Layer 5: publishing, canary, version file | **done**; the per-runtime login pass after a rebuild is manual and open |
 | — | PR #222 (cursor `NULL`-expiry launch gate) | someone else's branch; it touches the same preflight, so it lands before or after this, not alongside |
 
@@ -528,3 +535,69 @@ deleted container took the work with it.
 - **P2** — replay the 2026-09-05 incident shape against the event log and confirm it
   distinguishes rotation from ageing.
 - **P4** — rebuild all images, diff recorded CLI versions, run the login pass per runtime.
+
+## 7. Kiro launches refused with "login has expired" (task #219)
+
+### 7.1 What happened
+
+A launch on a `kiro_cli` credential was refused with "Your Kiro Cli login has expired. Go to
+profile settings and sign in again." Nobody signed in, and a retry minutes later worked. It
+happened again some days later.
+
+The cause is the combination of three rules:
+
+1. Every launch deferred the refresh because a live session held the tokens (`refresh_if_expiring!`
+   returns `:held` for a rotating grant). The stored copy aged from about 40 minutes of life to
+   about 1.
+2. The sweep stood down for the same reason (`a holder is mid-turn`).
+3. The preflight (`AgentCredential#unrecoverably_expired?`) treats "expired and held" as
+   unrepairable and refused. A few seconds later a holder's cleanup wrote a fresh token.
+
+### 7.2 The experiment
+
+Two sessions held the same Builder ID login (`kirocli:odic:token`). The first holder forced its
+token to expire and refreshed. The second holder, with the refresh token the first had already
+used, refreshed. The first refreshed again. All three refreshes succeeded and the refresh token
+digest stayed the same throughout: AWS SSO OIDC `CreateToken` returns a new access token and
+leaves the refresh token as it was. Also measured: `journal_mode` is `delete` (no WAL file), and
+the state database is about 30% of the 256 KB cap.
+
+### 7.3 The decision
+
+Rotation is decided per login family, not per runtime.
+
+- A Builder ID / IAM Identity Center login (`kirocli:odic:token`) is `static`.
+- A social login (`kirocli:social:token`, Kiro's own refresh endpoint) stays `rotating`. It was
+  not measured. A login whose family cannot be read also stays `rotating`.
+
+`BaseAdapter#rotation_for(config)` returns the answer for one stored credential (the runtime's
+`credential_lifecycle[:rotation]` by default). `KiroCliAdapter` overrides it, reading the
+`auth_kv` row key, which is used for the refresh family only, never for validity.
+`AgentCredential#rotating_refresh?` calls it, and every holder-related decision goes through that
+method. For a Builder ID login:
+
+- `AgentCredential#refresh_if_expiring!` refreshes at launch with live holders;
+- `AgentCredential#unrecoverably_expired?` no longer refuses a held, expired login (a login with
+  no refresh path is still refused);
+- `RefreshExpiringTokensActivity#refresh_held` refreshes without standing down for a busy holder
+  and delivers the new token to the holders;
+- `BaseAdapter#refresh_for_request!` no longer defers to a holder.
+
+`BaseAdapter#merge_container_credentials` now logs at info, with the credential id, why it kept
+the stored copy: `no_rotatable_keys`, `not_fresher`, `identity_changed` or `implausible_expiry`.
+The merge rules are unchanged.
+
+### 7.4 Still open
+
+- **The social login's rotation.** Until measured, a social credential keeps the old behaviour,
+  including the refusal when it expires while held.
+- **Why the live write-back merges nothing.** In the experiment six posts were answered 204 and no
+  `took a … token rotated in the container` line was logged, for any runtime, in the 25 hours
+  before it, while cleanup did persist. WAL mode and database size are ruled out, and the CLI
+  writes the refreshed token at once. The new merge log line will name the refusal reason.
+- **What would show the `static` answer wrong for a Builder ID login:** a refresh error on one
+  holder after another holder refreshed the same login. The sweep and the launch log refresh
+  errors per credential, so such a line, close to another holder's refresh, is the signal to
+  revisit the decision.
+- Out of scope: pulling tokens from containers, a wait at launch, watcher or image changes, a
+  refresh broker for Kiro, Grok's missing write-back.

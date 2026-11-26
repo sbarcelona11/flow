@@ -575,10 +575,8 @@ describe('SessionNewForm', () => {
       },
       {
         agentType: 'cursor_cli',
-        models: [
-          { modelId: 'claude-opus-4-8', displayName: 'Opus 4.8', reasoningEffortLevels: ['low', 'medium', 'high'] },
-        ],
-        defaultModel: 'claude-opus-4-8',
+        models: [{ modelId: 'claude-opus-5-5-high', displayName: 'Opus 5.5 High', reasoningEffortLevels: [] }],
+        defaultModel: 'claude-opus-5-5-high',
       },
       {
         agentType: 'kiro_cli',
@@ -709,16 +707,20 @@ describe('SessionNewForm', () => {
       fetchSpy.mockRestore();
     });
 
-    it("offers Cursor CLI's levels once a model is chosen", async () => {
+    // Task #324: a level on top of a Cursor model makes the CLI refuse it and exit.
+    it('is disabled for Cursor CLI, which takes the effort as part of the model', async () => {
       const user = userEvent.setup();
       renderAuthedPage(<SessionNewForm {...makeProps({ agentModels })} />, { props: authProps(['cursor_cli']) });
 
       await user.click(screen.getByText('Cursor CLI'));
-      await pickModel(user, 'Opus 4.8');
-      await user.click(screen.getByRole('combobox', { name: 'Reasoning effort' }));
+      await pickModel(user, 'Opus 5.5 High');
 
-      const options = await screen.findAllByRole('option');
-      expect(options.map((o) => o.textContent)).toEqual(['Low', 'Medium', 'High']);
+      expect(screen.getByRole('combobox', { name: 'Reasoning effort' })).toBeDisabled();
+      expect(
+        screen.getByText(
+          "Cursor CLI takes the effort as part of the model: pick the model's Low, Medium, High or Max variant.",
+        ),
+      ).toBeInTheDocument();
     });
 
     it('offers exactly the levels the server sent for the selected model', async () => {
@@ -759,7 +761,7 @@ describe('SessionNewForm — Runs on', () => {
   const runners = [buildRunnerSummary({ id: 4, name: 'Prod VPC', operatedBy: 'Acme/Payments' })];
   const props = { ...authProps(['claude_code']), features: { externalRunners: true } };
 
-  it('keeps runners off for an interactive session, and sends an automatic one to the picked runner', async () => {
+  it('sends an interactive session to the picked runner', async () => {
     const user = userEvent.setup();
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
@@ -768,14 +770,6 @@ describe('SessionNewForm — Runs on', () => {
     renderAuthedPage(<SessionNewForm {...makeProps({ projectId: 42, runners })} />, { props });
 
     await user.click(screen.getByText('Claude Code'));
-    await user.click(screen.getByRole('combobox', { name: 'Runs on' }));
-    expect(
-      await screen.findByRole('option', { name: "Prod VPC · Connected · can't run interactive sessions yet" }),
-    ).toBeInTheDocument();
-    await user.keyboard('{Escape}');
-
-    await user.click(screen.getByRole('radio', { name: /Automatic/ }));
-    await user.type(screen.getByLabelText(/Initial Prompt/), 'ship it');
     await user.click(screen.getByRole('combobox', { name: 'Runs on' }));
     await user.click(await screen.findByRole('option', { name: 'Prod VPC · Connected' }));
     expect(screen.getByText(/which is operated by/)).toHaveTextContent('Acme/Payments');

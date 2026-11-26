@@ -25,7 +25,7 @@ repository's matrix still lacked it after that.
 | `cli_version` | The CLI release the image installs, passed as the `CLI_VERSION` build arg. `null` would mean the image installs whatever the vendor ships that day, so the image tag, not the registry, fixes what a deployment runs; every runtime is pinned today. |
 | `cli_latest` | Where the weekly canary finds the vendor's newest release (`bin/agent-cli-latest` reads it): `{ "npm": "<package>" }`, or `{ "url": "<endpoint>" }` with a body that is the version, or that URL plus `"jq": "<filter>"` for a JSON body (Kiro's manifest) or `"pattern": "<regex>"` whose first group is the version (Cursor's install script, the only place it publishes one). `null` means the canary builds the pin. |
 | `cli_releases` | Where the vendor's release notes are. `{ "github": "<owner/repo>", "tag_prefix": "<prefix before the version>" }`: the canary report quotes them, and they give the newest version when `cli_latest` is `null`; pre-releases and tags that are not `X.Y.Z` are ignored. `{ "url": "<changelog page>" }`: the report links it. |
-| `reasoning_effort` | The reasoning-effort levels the pinned CLI takes, which a step's or a session's `reasoning_effort` is checked against and which the UI offers: `levels` (in order, for any model no rule names), and `models`, a list of `{ "match": "<regex on the model id>", "levels": [...] }` rules where the first match wins and `[]` means that model has none. `AgentRuntime#reasoning_effort_levels(model)` applies the rule, the only place that does, and returns no level for a blank model. See [Reasoning effort](#reasoning-effort). |
+| `reasoning_effort` | The reasoning-effort levels the pinned CLI takes, which a step's or a session's `reasoning_effort` is checked against and which the UI offers: `levels` (in order, for any model no rule names), and `models`, a list of `{ "match": "<regex on the model id>", "levels": [...] }` rules where the first match wins and `[]` means that model has none. `AgentRuntime#reasoning_effort_levels(model)` applies the rule, the only place that does, and returns no level for a blank model. A runtime that takes no level at all carries a `note` instead, saying where its effort is chosen, which the step editor and the new-session form show under the disabled select. See [Reasoning effort](#reasoning-effort). |
 | `cost_at_cleanup` | Optional, default `false`, only meaningful with `reports_cost: false`. The runtime records its cost when the session ends (`collect_usage`). `DataFlow::Check` words the `budget_not_enforced` warning from it. |
 | `reports_cost` | Optional, default `true`. Whether the runtime streams a session's cost to the platform while the session runs (`ingest_usage` returning priced `totalCents` per OTLP batch), which is what lets a budget cap (`steps.budget_cents`, `Budgets::Enforcer`) end a running session. `false` means the cap cannot stop the running session. Where `cost_at_cleanup` is `true` the cost still lands when the session ends and counts toward later starts, retries and the run cap; where it is not (Codex) the spend is never counted. `AgentRuntime#reports_cost?` reads it and `DataFlow::Check` warns (`budget_not_enforced`) on a capped step pinned to such a runtime. See [Cost reporting](#cost-reporting). |
 
@@ -33,7 +33,7 @@ repository's matrix still lacked it after that.
 
 | Consumer | Uses |
 | --- | --- |
-| `AgentRuntime` (`app/models/agent_runtime.rb`) | `ids` is `CompanyMembership::AVAILABLE_AGENTS`, which steps, sessions, credentials and the generated TypeScript unions validate against. `fetch(id).image` names the image `AgentBaseStrategy#resolve_image` launches. `Codex::Api::CLIENT_VERSION` is the Codex pin. `reasoning_effort_levels(model)` is what a step's or session's reasoning effort is validated against, and what `CompanyMembership#agent_models_for_props` puts on each model option as `reasoning_effort_levels`. The class method `AgentRuntime.reasoning_effort_levels`, the union of every runtime's levels, is only the enum of the `create_workflow_step` and `update_workflow_step` MCP tools. |
+| `AgentRuntime` (`app/models/agent_runtime.rb`) | `ids` is `CompanyMembership::AVAILABLE_AGENTS`, which steps, sessions, credentials and the generated TypeScript unions validate against. `fetch(id).image` names the image `AgentBaseStrategy#resolve_image` launches, and the one `ContainerRuntime::RunnerRuntime` starts for a runner session. `Codex::Api::CLIENT_VERSION` is the Codex pin, and `Antigravity::Api::USER_AGENT` carries the Antigravity pin to the model catalogue endpoint. `Sessions::Checkpoint` records a suspended session's `cli_version`, and `Sessions::Restore` resumes its conversation only under the same pin. `reasoning_effort_levels(model)` is what a step's or session's reasoning effort is validated against, and what `CompanyMembership#agent_models_for_props` puts on each model option as `reasoning_effort_levels`. The class method `AgentRuntime.reasoning_effort_levels`, the union of every runtime's levels, is only the enum of the `create_workflow_step` and `update_workflow_step` MCP tools. |
 | `app/frontend/shared/ui/agentRuntimes.ts` | Order, labels and copy of `AGENT_RUNTIMES`. Badge colors stay in the frontend. The reasoning-effort select does not read the registry: it offers the `reasoningEffortLevels` the server sent on the selected model option. |
 | `.github/workflows/images.yml` | The `agent-images` build matrix (with each runtime's `platforms`), the `CLI_VERSION` build arg, the canary's newest-release lookup (`bin/agent-cli-latest`), and its update report (`bin/agent-cli-report`). |
 | `bin/build-agent-images` (`make build-agents`) | Local builds, with the same build args. |
@@ -59,9 +59,28 @@ Two rules apply, on steps and sessions alike:
 1. A level can be set only when both the runtime and the model are chosen explicitly: a
    step's `required_agent_runtime` and `preferred_model`, or a session's `agent_type` and
    `requested_model`.
-2. A level that is set must be one that this runtime takes for this model.
+2. A level that is set must be one this runtime's CLI takes for some model: its grammar,
+   `AgentRuntime#reasoning_effort_grammar` (every level in `reasoning_effort`, rules
+   included).
 
-`ReasoningEffortValidator` checks both, with one message per failure, so the REST API and
+Which levels a given model takes is the vendor's to say, per account, and a step does not
+know which account will run it, so the model pickers apply that and the validator does
+not. Each adapter puts the levels its vendor's catalogue lists on a model entry
+(`reasoning_effort_levels`); `AgentRuntime#reasoning_effort_levels(model, offered:)` keeps
+them to the grammar, and falls back to the registry's rule for the model when the
+catalogue does not say (task #324):
+
+| Runtime | Where a model's levels come from |
+| --- | --- |
+| Claude Code | Anthropic's `/v1/models`, `capabilities.effort` (`supported`, then one entry per level) |
+| Codex | the Codex models API, `supported_reasoning_levels[].effort` |
+| Copilot CLI | the CLI's ACP `reasoning_effort` option per model, captured into the credential's metadata (`docker/copilot-cli/aixle-copilot-models.mjs`) |
+| Grok | for a signed-in account, the CLI proxy's `/v1/models`, `supports_reasoning_effort` and `reasoning_efforts`; an API key's public catalogue says nothing, so the rule |
+| Kiro CLI | the API's `ListAvailableModels`, the `effort` enum in `additionalModelRequestFieldsSchema` (none without a schema); the CLI's own list carries none |
+| Gemini CLI | the models API says only `thinking`: a model that does not think takes none, the rule decides the rest |
+| Cursor CLI, Antigravity CLI | none: the model id carries the effort |
+
+`ReasoningEffortValidator` checks both rules, with one message per failure, so the REST API and
 the MCP tools answer 422. A step is checked on every save; a session, workflow step
 sessions included, when it is created. Clearing the model or the runtime while a level is
 set is refused the same way, so the caller clears the level with them. The step editor
@@ -84,23 +103,25 @@ docs:
 
 | Runtime | Pin | How the level is set | Levels offered | Depends on the model |
 | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.318 | `claude --effort <level>` | low, medium, high, xhigh, max | Yes: xhigh and max exist on some models only, and the CLI steps an unsupported level down silently. An unknown word is a warning, and the session runs at the default. |
-| Cursor CLI | 2026.10.22-27dcf5f | No flag. A parameterized model takes it as a bracket override: `agent --model 'claude-opus-4-8[effort=high]'` | low, medium, high, and only with an explicit model | Yes: the parameters a model takes come from Cursor's backend (`--list-models`, signed in). The common levels are offered. With no model there is nothing to attach the level to, and a model id that already carries `[...]` keeps its own overrides. |
-| Codex | 0.166.0 | No flag: the `model_reasoning_effort` config key, passed as `codex -c model_reasoning_effort=<level>` | low…xhigh; up to max on `gpt-6-luna` / `gpt-5.6-luna`; up to ultra on the Sol, Terra, Astra and Daybreak models | Yes: from the model catalog bundled in the binary (`supported_reasoning_levels`). The CLI's enum also has `none` and `minimal`, which no bundled model lists. |
+| Claude Code | 2.1.329 | `claude --effort <level>` | low, medium, high, xhigh, max | Yes, from Anthropic's catalogue (above): on 2026-11-21 the 4.6 Opus and Sonnet had no xhigh, the 4.5 Opus stopped at high, the 4.5 Haiku and Sonnet had none. The CLI steps an unsupported level down to high, or drops it, silently. An unknown word is a warning, and the session runs at the default. |
+| Cursor CLI | 2026.11.19-f005e9d | None: the effort is part of the model id (`claude-opus-5-5-low`, `gpt-5.2-high`), and the model list offers every variant | none | Yes, and per model: Cursor's `AvailableModels` (`useModelParameters`) gives each model its own parameters (`effort` on Claude models, `reasoning` with `extra-high` on GPT models, only `fast` on Composer). A bracket override is accepted only as a model's complete variant string (`claude-opus-5-5[context=300k,effort=low,fast=false]`); a partial one (`composer-2.5[effort=low]`, `claude-opus-4-8[effort=low]`) makes the CLI print "Cannot use this model" and exit, checked live 2026-11-21 (task #324). |
+| Codex | 0.171.0 | No flag: the `model_reasoning_effort` config key, passed as `codex -c model_reasoning_effort=<level>` | low…xhigh; up to max on `gpt-6-luna` / `gpt-5.6-luna`; up to ultra on the Sol, Terra, Astra and Daybreak models | Yes: from the model catalog bundled in the binary (`supported_reasoning_levels`). The CLI's enum also has `none` and `minimal`, which no bundled model lists. |
 | Gemini CLI | 0.60.0 | No flag: `modelConfigs.customOverrides` in `~/.gemini/settings.json`, matching the `chat-base-3` alias with `thinkingConfig.thinkingLevel` `LOW` or `HIGH` (written by `GeminiCliAdapter#generate_settings`) | low, high | Yes: Gemini 3 models take a thinking level (HIGH is the default), Gemini 2.5 models take a token budget instead, which this setting does not cover, so `gemini-2.*` offers none. Matching the alias keeps the level off the CLI's internal utility calls. |
-| Antigravity CLI | 1.5.0 | `agy --effort <level>` | low, medium, high | Yes: the CLI's grammar is low…max, but each model has its own variants, and the CLI refuses a level its model lacks (`--effort=… is not supported for model …`). Without a signed-in account the per-model list cannot be read, so only the levels every model offers are offered. |
-| Grok | 1.0.70 | `grok --reasoning-effort <level>` (alias `--effort`), honoured in the TUI as well as headless | low, medium, high, xhigh | Yes: the model catalogue says which models support it, and a model without reasoning effort ignores the flag. |
-| Kiro CLI | 3.0.0 | `kiro-cli chat --effort <level>` | low, medium, high, xhigh, max; claude-sonnet-4.6 has no xhigh; `auto` and the Haiku models have none | Yes, checked live on 2.34.0: an unsupported level prints `failed to set effort` and the session continues at the default. |
-| Copilot CLI | 1.0.108 | `copilot --reasoning-effort <level>` | low, medium, high, xhigh, max; GPT-5.3-Codex and the Grok models stop at xhigh; Gemini and MAI models take low, medium and high; `auto` and Claude Haiku 4.5 have none (some GPT models also take `none`, which is not offered) | Yes: read for every model of the account's catalogue from the CLI's ACP `reasoning_effort` option (`docker/copilot-cli/aixle-copilot-models.mjs`), 2026-11-10. The catalogue is per plan, so a model missing here falls under the default levels. |
+| Antigravity CLI | 1.5.13 | None: the effort is part of the model id (`gemini-3.8-flash-low`), and the model list offers every variant | none | Yes, and per model: `fetchAvailableModels` gives a model group its levels (`gemini-3.8-flash`: low, medium, high; the Claude and GPT-OSS models none). `--effort` applies only to a group (`--model gemini-3.8-flash --effort low`, or no `--model`); with a model id, a level the model lacks, or an unknown model, the TUI runs the account's default model and only its log says why, while print mode exits 1. Checked live 2026-11-21 (task #324). |
+| Grok | 1.0.89 | `grok --reasoning-effort <level>` (alias `--effort`), honoured in the TUI as well as headless | low, medium, high, xhigh | Yes: the model catalogue says which models support it (`reasoning_efforts` on the CLI proxy's list), and a model without reasoning effort ignores the flag. A model the account lacks runs the default model, so the session checks it against the catalogue when it is created. |
+| Kiro CLI | 3.5.0 | `kiro-cli chat --effort <level>` | low, medium, high, xhigh, max; the rules (`auto` and the Haiku models none, claude-sonnet-4.6 no xhigh) only stand in when the API does not answer | Yes, from the API's request schema per model (above). An unsupported level is lowered to high, or dropped on a model with none (3.5.0, 2026-11-21; 2.34.0 printed `failed to set effort`). |
+| Copilot CLI | 1.0.114 | `copilot --reasoning-effort <level>` | low, medium, high, xhigh, max; GPT-5.3-Codex and the Grok models stop at xhigh; Gemini and MAI models take low, medium and high; `auto` and Claude Haiku 4.5 have none (some GPT models also take `none`, which is not offered) | Yes: read for every model of the account's catalogue from the CLI's ACP `reasoning_effort` option (`docker/copilot-cli/aixle-copilot-models.mjs`), 2026-11-10. The catalogue is per plan, so a model missing here falls under the default levels. |
 
-Every runtime supports a level in some form. The UI disables the select, with the
-reason, where the chosen runtime and model offer none: Gemini 2.5 models, and Kiro's
-`auto` and Haiku models.
+Every runtime but Cursor CLI and Antigravity CLI takes a level; those two take the effort
+through the model id. The UI disables the select, with the reason, where the chosen
+runtime and model offer none: every Cursor and Antigravity model (with the registry's
+`note`), Gemini 2.5 models, and Kiro's `auto` and Haiku models.
 
-The registry does not keep a full per-model matrix. Where a vendor decides per model
-whether a level is honoured (Claude Code's xhigh and max, Grok's models without reasoning
-effort, Cursor's backend parameters), it lists the levels the CLI accepts, and the CLI may
-lower or ignore a level the model doesn't support. The select says so under the field.
+The registry does not keep a per-model matrix: the catalogues above are the per-model
+truth, and the registry's rules only stand in when one does not answer. A level the select
+offers from a rule may still be lowered or ignored by the CLI, and the select says so under
+the field. A CLI that exits on a combination it refuses fails the step at once
+(`Sessions::Checks::AgentExited`, in `docs/architecture/workflows.md`).
 
 When a pin is raised, re-check the CLI's levels and update `reasoning_effort` with it:
 `--help` for a flag, a launch with a bogus level for the accepted list, and for Codex the
@@ -129,7 +150,15 @@ what the new CLI exports: `make build-agents`, then `bin/capture-agent-otlp <id>
 model API, its telemetry relayed through `docker/otlp-ingest`).
 `test/services/agents/otlp_contract_test.rb` parses that fixture with the real adapter and
 fails while the pinned version has none — so a renamed metric or attribute is caught in CI,
-not in production usage numbers.
+not in production usage numbers. Kiro CLI's credit telemetry also arrives over OTLP, but
+neither the capture script nor the contract test covers Kiro, so nothing in CI catches a
+renamed Kiro metric; its MITM-captured usage summaries and the account's credit counter are
+the fallbacks ([index.md](./index.md#agent-adapters)).
+
+A raised pin also changes what a restore does: `Sessions::Restore` resumes a suspended
+session's conversation only when the `cli_version` recorded at suspension is the current
+pin, so a session suspended before the raise restores with a fresh conversation. Its old
+one stays as files in the CLI's home directory, which the restored session's notes name.
 
 Read the vendor's release notes between the two versions against the adapter too, for more
 than credentials: a CLI can keep its login files and telemetry and still change a default

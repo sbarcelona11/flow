@@ -29,6 +29,7 @@ module Tools
       Entry.new(tag: :coder, label: "Coder", ui_visible: true),
       Entry.new(tag: :github_identity, label: "GitHub as a user", ui_visible: true),
       Entry.new(tag: :gitlab_identity, label: "GitLab as a user", ui_visible: true),
+      Entry.new(tag: :bitbucket_identity, label: "Bitbucket as a user", ui_visible: true),
       # Hidden because the Azure tools are not chosen — they auto-inject.
       # The repository ones arrive when an Azure repository is attached to the
       # session and the build ones when the project has an Azure connection, so
@@ -36,9 +37,8 @@ module Tools
       # thing — and let someone attach half a working set by hand. Azure Boards
       # work items are reached through the :tracker tools.
       Entry.new(tag: :azure_devops, label: "Azure DevOps", ui_visible: false),
-      # Hidden for the same reason: the pull_request_* tools arrive with a GitLab
-      # or Bitbucket repository attached to the session.
-      Entry.new(tag: :pull_requests, label: "Pull requests", ui_visible: false),
+      # Chosen like any other tools: a workflow or a step attaches or removes the set.
+      Entry.new(tag: :pull_requests, label: "Pull requests", ui_visible: true),
       Entry.new(tag: :assets, label: "Assets", ui_visible: true),
       # Read-only supervision of the OTHER sessions in the project. Its own tag
       # rather than the personal server's :sessions, so a user-audience tool can

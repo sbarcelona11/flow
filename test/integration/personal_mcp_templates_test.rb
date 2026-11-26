@@ -64,7 +64,8 @@ class PersonalMCPTemplatesTest < ActionDispatch::IntegrationTest
     result = payload(body)
     project = Project.find(result["project_id"])
     assert_equal @user, project.owner
-    assert_match %r{/company/projects/#{project.id}/template_installs/#{result['template_install_id']}\z}, result["checklist_url"]
+    assert_match %r{/company/#{project.company.slug}/projects/#{project.id}/template_installs/#{result['template_install_id']}\z},
+                 result["checklist_url"]
     assert_not_includes text(body), "tok-secret-value"
   end
 
@@ -138,7 +139,7 @@ class PersonalMCPTemplatesTest < ActionDispatch::IntegrationTest
     connector = ApiConnector.for_project(project).sole
     assert_equal [ false, nil, "package" ], [ connector.enabled, connector.reviewed_at, connector.origin ]
     assert_equal 0, Audit.where(action: "authoring.approved").count
-    assert_match %r{/company/projects/#{project.id}/template_installs/#{result['template_install_id']}\z}, result["review_url"]
+    assert_match %r{/company/#{project.company.slug}/projects/#{project.id}/template_installs/#{result['template_install_id']}\z}, result["review_url"]
     assert_match(/waiting for review/, result["note"])
   end
 

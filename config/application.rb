@@ -19,6 +19,8 @@ require "rails/test_unit/railtie"
 # you've limited to :test, :development, or :production.
 Bundler.require(*Rails.groups)
 
+require_relative "../lib/middleware/null_byte_guard"
+
 module Aixle
   class Application < Rails::Application
     # Initialize configuration defaults for originally generated Rails version.
@@ -27,7 +29,10 @@ module Aixle
     config.require_master_key = false
     config.secret_key_base = Settings.rails.secret_key_base
     config.public_file_server.enabled = true
+    # A page that does not exist gets the app's own 404 page (ErrorsController).
+    config.exceptions_app = ->(env) { ErrorsController.call(env) }
 
+    config.middleware.insert_before 0, Middleware::NullByteGuard
     # First, so that no logger or error reporter downstream ever sees a temporary link's token.
     require_relative "../lib/middleware/asset_link_token_redactor"
     config.middleware.insert_before 0, Middleware::AssetLinkTokenRedactor

@@ -8,6 +8,7 @@ module Runners
   #
   #   environment = Runners::Machines.acquire!(session)            # raises CapacityError when every machine is busy
   #   Runners::Machines.release!(environment, session, failed:)    # after its env.scrub or env.reset succeeded
+  #   Runners::Machines.let_go!(session)                           # a revoked or retired runner's session: the machine is free
   #   Runners::Machines.fail!(environment, reason, holder: session) # its env.reset failed: out of rotation
   #   Runners::Machines.return_to_service!(environment)            # a failed machine: env.reset, then free again
   #   Runners::Machines.availability(runner)                       # => Availability, for the launch's checks
@@ -88,6 +89,20 @@ module Runners
         else
           held.update!(current_session_id: nil, state_reason: nil)
         end
+      end
+    end
+
+    # The machine the session holds stops holding it, with no count of the
+    # session's outcome: for a session whose runner is revoked or deleted, whose
+    # machine no `env.scrub` will ever answer, where #release! would count a
+    # failure streak that means nothing. Under the machine's row lock, and only
+    # while the session holds it. A machine holds at most one session
+    # (`current_session_id` is unique), so there is one row. Saved, not written
+    # past the model, so its callback tells the relay.
+    def let_go!(session)
+      RunnerEnvironment.transaction do
+        held = RunnerEnvironment.where(runner_id: session.runner_id, current_session_id: session.id).lock.first
+        held&.update!(current_session_id: nil)
       end
     end
 
@@ -234,6 +249,7 @@ module Runners
                                        .lock("FOR UPDATE SKIP LOCKED").first
         if environment.nil?
           availability = availability(runner)
+          wait_while_offline!(runner, session, availability)
           raise NoMachine, unavailable_message(runner, availability) unless availability.available?
 
           # Only the machines that can take a session are counted: a `failed`
@@ -252,6 +268,29 @@ module Runners
       end
     end
     private_class_method :take!
+
+    # A session that already waits for a machine (`runner_capacity`) keeps
+    # waiting while the runner's machines are offline, as a hosted session
+    # waits for capacity: the machine may come back. It fails with the
+    # unavailable message once no machine of the runner has been heard for
+    # ContactLoss::GRACE, the bound of §6.7. A launch that was not waiting
+    # fails at once (§8), and so does a runner with no machine registered.
+    def wait_while_offline!(runner, session, availability)
+      return unless availability.status == :all_offline
+      return unless session.waiting_for_runner_machine?
+
+      now = Time.current
+      return if availability.offline.all? { |machine| ContactLoss.lapsed?(machine, now: now) }
+
+      names = availability.offline.map { |machine| label(machine) }
+      raise ContainerRuntime::CapacityError.new(
+        "Waiting for a machine of runner \"#{runner.name}\": #{availability.offline.one? ? 'its machine is' : 'every machine is'} " \
+        "offline (#{names.join(', ')}). The session starts when one is back and free, " \
+        "and fails if none is heard within #{ContactLoss::GRACE.inspect}.",
+        reason: RUNNER_CAPACITY
+      )
+    end
+    private_class_method :wait_while_offline!
 
     def refuse_revoked!(runner, session)
       return unless runner.retired?

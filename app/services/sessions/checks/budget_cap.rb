@@ -8,7 +8,7 @@ module Sessions
     # preloads step_run: :workflow_run, so a session without a cap costs no query.
     class BudgetCap < Base
       def self.applies_to?(session)
-        return false unless session.workflow_step? && session.state.in?(ACTIVE_STATES) && session.container_id.present?
+        return false unless session.workflow_step? && session.container_up? && session.container_id.present?
 
         step_run = session.step_run
         step_run.present? && (step_run.budget_cents.present? || step_run.workflow_run.budget_cents.present?)

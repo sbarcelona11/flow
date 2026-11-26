@@ -35,6 +35,17 @@ class TerminalSessionTest < ActiveSupport::TestCase
     @project = create(:project, company: @company, owner: @user)
   end
 
+  test "full telemetry is a session's only when its project is exported to a configured Insights" do
+    exported = create(:terminal_session, user: @user, project: @project)
+    other = create(:terminal_session, user: @user, project: create(:project, company: @company, owner: @user))
+    connect_to_insights!(@project)
+
+    assert exported.full_telemetry?
+    assert_not other.full_telemetry?
+    Settings.stubs(:insights).returns(OpenStruct.new(url: "", deployment_id: "", deployment_secret: ""))
+    assert_not TerminalSession.find(exported.id).full_telemetry?
+  end
+
   # == session_config JSONB (config_files only) ==
 
   test "valid with empty session_config" do
@@ -352,6 +363,26 @@ class TerminalSessionTest < ActiveSupport::TestCase
     assert session.reload.visible_to?(other)
   end
 
+  test "the visible_to scope agrees with visible_to? for every state, kind and preference" do
+    owner = create(:user, company: @company)
+    other = create(:user, company: @company)
+    states = %w[not_started queued running ready finishing finished failed cancelled]
+    sessions = states.product(%w[agent_session workflow_step auth_setup]).map do |state, kind|
+      create(:terminal_session, state: state, session_type: kind, user: owner,
+                                project: kind == "auth_setup" ? nil : @project)
+    end
+
+    [ true, false ].product([ true, false ]).each do |active, completed|
+      owner.update!(share_active_sessions: active, share_completed_sessions: completed)
+      [ owner, other ].each do |viewer|
+        expected = sessions.map(&:reload).select { |s| s.visible_to?(viewer) }.map(&:id)
+
+        assert_equal expected.sort, TerminalSession.where(id: sessions).visible_to(viewer).ids.sort,
+                     "viewer=#{viewer == owner ? 'owner' : 'other'} active=#{active} completed=#{completed}"
+      end
+    end
+  end
+
   test "auth_setup sessions stay owner-only even with both preferences on" do
     owner = create(:user, company: @company, share_active_sessions: true, share_completed_sessions: true)
     other = create(:user, company: @company)
@@ -523,14 +554,14 @@ class TerminalSessionTest < ActiveSupport::TestCase
 
   # --- reasoning_effort ---
 
-  test "a standalone session's reasoning effort must be one its runtime takes for its model" do
+  test "a standalone session's reasoning effort must be one its runtime takes" do
     assert build(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "codex",
                                     requested_model: "gpt-6-sol", reasoning_effort: "ultra").valid?
 
-    session = build(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "codex",
-                                       requested_model: "gpt-5.5", reasoning_effort: "ultra")
+    session = build(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "gemini_cli",
+                                       requested_model: "gemini-3-pro", reasoning_effort: "ultra")
     assert_not session.valid?
-    assert_includes session.errors[:reasoning_effort].first, "ultra is not available for codex with model gpt-5.5"
+    assert_includes session.errors[:reasoning_effort].first, "ultra is not available for gemini_cli with model gemini-3-pro"
   end
 
   test "a word that is no reasoning-effort level is rejected with one message" do
@@ -545,9 +576,9 @@ class TerminalSessionTest < ActiveSupport::TestCase
   # session_type is caller-controlled on the public create API, so it grants no exemption.
   test "a workflow step's session is held to the same rule" do
     session = build(:terminal_session, user: @user, project: @project, session_type: "workflow_step",
-                                       agent_type: "gemini_cli", requested_model: "gemini-2.5-pro", reasoning_effort: "low")
+                                       agent_type: "antigravity_cli", requested_model: "gemini-3.8-flash-high", reasoning_effort: "low")
     assert_not session.valid?
-    assert_includes session.errors[:reasoning_effort], "is not available for gemini_cli with model gemini-2.5-pro"
+    assert_includes session.errors[:reasoning_effort], "is not available for antigravity_cli with model gemini-3.8-flash-high"
 
     session = build(:terminal_session, user: @user, project: @project, session_type: "workflow_step",
                                        agent_type: "gemini_cli", reasoning_effort: "low")
@@ -571,32 +602,40 @@ class TerminalSessionTest < ActiveSupport::TestCase
     end
   end
 
-  test "a Cursor session with a chosen model takes a level" do
-    session = build(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "cursor_cli",
-                                       requested_model: "claude-opus-4-8", reasoning_effort: "high")
+  test "a session with a chosen model takes a level" do
+    session = build(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "kiro_cli",
+                                       requested_model: "claude-opus-5.5", reasoning_effort: "high")
 
     assert session.valid?, session.errors.full_messages.to_sentence
+  end
+
+  test "a Cursor session takes no level, whatever its model" do
+    session = build(:terminal_session, :agent_session, user: @user, project: @project, agent_type: "cursor_cli",
+                                       requested_model: "claude-opus-5-5-high", reasoning_effort: "low")
+
+    assert_not session.valid?
+    assert_includes session.errors[:reasoning_effort], "is not available for cursor_cli with model claude-opus-5-5-high"
   end
 
   test "ended? and ended_state? are true for finished, failed and cancelled only" do
     %w[finished failed cancelled].each do |state|
       assert TerminalSession.ended_state?(state), state
-      assert TerminalSession.new(state: state).ended?, state
+      assert new_session_in_state(state).ended?, state
     end
     %w[not_started queued running ready finishing].each do |state|
       assert_not TerminalSession.ended_state?(state), state
-      assert_not TerminalSession.new(state: state).ended?, state
+      assert_not new_session_in_state(state).ended?, state
     end
   end
 
   test "launched? and launched_state? are true for ready and finishing only" do
     %w[ready finishing].each do |state|
       assert TerminalSession.launched_state?(state), state
-      assert TerminalSession.new(state: state).launched?, state
+      assert new_session_in_state(state).launched?, state
     end
     %w[not_started queued running finished failed cancelled].each do |state|
       assert_not TerminalSession.launched_state?(state), state
-      assert_not TerminalSession.new(state: state).launched?, state
+      assert_not new_session_in_state(state).launched?, state
     end
   end
 
@@ -627,27 +666,27 @@ class TerminalSessionTest < ActiveSupport::TestCase
   end
 
   test "concluded? is true for finished and failed, not for cancelled" do
-    assert TerminalSession.new(state: "finished").concluded?
-    assert TerminalSession.new(state: "failed").concluded?
+    assert new_session_in_state("finished").concluded?
+    assert new_session_in_state("failed").concluded?
     %w[not_started queued running ready finishing cancelled].each do |state|
-      assert_not TerminalSession.new(state: state).concluded?, state
+      assert_not new_session_in_state(state).concluded?, state
     end
   end
 
   test "aborted? is true for failed and cancelled, not for finished" do
-    assert TerminalSession.new(state: "failed").aborted?
-    assert TerminalSession.new(state: "cancelled").aborted?
+    assert new_session_in_state("failed").aborted?
+    assert new_session_in_state("cancelled").aborted?
     %w[not_started queued running ready finishing finished].each do |state|
-      assert_not TerminalSession.new(state: state).aborted?, state
+      assert_not new_session_in_state(state).aborted?, state
     end
   end
 
   test "deletable? is true for a session not started or ended, not for one in flight" do
     %w[not_started finished failed cancelled].each do |state|
-      assert TerminalSession.new(state: state).deletable?, state
+      assert new_session_in_state(state).deletable?, state
     end
     %w[queued running ready finishing].each do |state|
-      assert_not TerminalSession.new(state: state).deletable?, state
+      assert_not new_session_in_state(state).deletable?, state
     end
   end
 
@@ -686,5 +725,69 @@ class TerminalSessionTest < ActiveSupport::TestCase
 
     assert_equal [ step.id ], scope.workflow_steps.pluck(:id)
     assert_equal [ step.id ], scope.not_auth_sessions.pluck(:id)
+  end
+
+  test "container_up?, live?, using_runtime? and waiting? and their state predicates read one set each" do
+    {
+      container_up: %w[running ready],
+      live: %w[running ready finishing],
+      using_runtime: %w[not_started running ready finishing],
+      waiting: %w[not_started queued]
+    }.each do |name, states|
+      %w[not_started queued running ready finishing finished failed cancelled].each do |state|
+        expected = states.include?(state)
+        assert_equal expected, TerminalSession.public_send(:"#{name}_state?", state), "#{name}_state? #{state}"
+        assert_equal expected, new_session_in_state(state).public_send(:"#{name}?"), "#{name}? #{state}"
+      end
+    end
+  end
+
+  test "the live, using_runtime and waiting scopes and work_sessions pick the sessions their predicates name" do
+    sessions = %w[not_started queued running ready finishing finished].index_with do |state|
+      create(:terminal_session, :with_user).tap { |session| session.update_columns(state: state) }
+    end
+    scope = TerminalSession.where(id: sessions.values.map(&:id))
+    ids = ->(states) { states.map { |s| sessions[s].id }.sort }
+
+    assert_equal ids.call(%w[running ready finishing]), scope.live.pluck(:id).sort
+    assert_equal ids.call(%w[not_started running ready finishing]), scope.using_runtime.pluck(:id).sort
+    assert_equal ids.call(%w[not_started queued]), scope.waiting.pluck(:id).sort
+
+    agent = sessions["running"]
+    auth = sessions["queued"].tap { |session| session.update_columns(session_type: "auth_setup") }
+    step = sessions["ready"].tap { |session| session.update_columns(session_type: "workflow_step") }
+    agent.update_columns(session_type: "agent_session")
+    assert_equal [ agent.id, step.id ].sort, scope.work_sessions.pluck(:id).sort
+    assert_not_includes scope.work_sessions.pluck(:id), auth.id
+  end
+
+  # --- waiting_for_runner_machine? ---
+
+  test "waiting_for_runner_machine? is true for a reservation waiting on runner_capacity" do
+    admission = admission_waiting_for("runner_capacity")
+
+    assert admission.waiting_for_runner_machine?
+    assert admission.terminal_session.waiting_for_runner_machine?
+  end
+
+  test "waiting_for_runner_machine? is false for another wait reason" do
+    (SessionAdmission::WAIT_REASONS - %w[runner_capacity]).each do |reason|
+      admission = admission_waiting_for(reason)
+
+      assert_not admission.waiting_for_runner_machine?, reason
+      assert_not admission.terminal_session.waiting_for_runner_machine?, reason
+    end
+  end
+
+  test "waiting_for_runner_machine? is false for a session without an admission" do
+    assert_not create(:terminal_session, :agent_session, user: @user, project: @project).waiting_for_runner_machine?
+  end
+
+  private
+
+  def admission_waiting_for(reason)
+    session = create(:terminal_session, :agent_session, user: @user, project: @project)
+    pool = SessionAdmissionPool.create!(key: "project:#{session.project_id}:#{reason}", limit: 10, policy_revision: 1)
+    SessionAdmission.create!(terminal_session: session, session_admission_pool: pool, wait_reason: reason)
   end
 end

@@ -43,6 +43,20 @@ class Web::Company::Projects::RepositoriesControllerTest < ActionDispatch::Integ
     assert_equal "https://github.com/org/proj-repo.git", repo.clone_url
   end
 
+  test "a repository the connection can see but not clone is refused, with what to grant" do
+    integration = create(:integration, company: @company, connected_by: @user)
+    fake = FakeGithub::RepositoryService.new(integration, unreadable: [ "acme/app" ])
+    RepositoryService.stubs(:for).with(integration).returns(fake)
+
+    post company_project_repositories_path(@project), params: {
+      repository: { full_name: "acme/app", source_branch: "main", integration_id: integration.id }
+    }
+
+    assert_redirected_to company_project_repositories_path(@project)
+    assert_nil Repository.find_by(full_name: "acme/app")
+    assert_match(/can see acme\/app but not its contents.*Contents: Read/, Array(session["inertia_errors"][:full_name]).join)
+  end
+
   test "a repository added through a connection takes its visibility from the code host" do
     integration = create(:integration, company: @company, connected_by: @user)
     RepositoryService.stubs(:for).with(integration).returns(FakeGithub::RepositoryService.new(integration))
@@ -120,6 +134,19 @@ class Web::Company::Projects::RepositoriesControllerTest < ActionDispatch::Integ
 
     assert_equal [ { "fullName" => "acme/api", "defaultBranch" => "main", "externalId" => FakeBitbucket::Api::REPOSITORY_UUID } ],
                  response.parsed_body.dig("props", "availableRepos")
+  end
+
+  test "the GitLab picker is empty, not an error, when GitLab does not answer" do
+    Settings.stubs(:gitlab).returns(OpenStruct.new(endpoint: "https://gitlab.com/api/v4"))
+    integration = create(:integration, :gitlab, :active, company: @company, project: @project)
+    stub_request(:get, "https://gitlab.com/api/v4/projects").with(query: hash_including({})).to_raise(Net::OpenTimeout)
+
+    get company_project_repositories_path(@project, integration_id: integration.id),
+        headers: { "X-Inertia" => "true", "X-Inertia-Partial-Component" => "Projects/Repositories/RepositoriesPage",
+                   "X-Inertia-Partial-Data" => "availableRepos" }
+
+    assert_response :success
+    assert_empty response.parsed_body.dig("props", "availableRepos")
   end
 
   test "create attaches a verified public repository without an integration" do

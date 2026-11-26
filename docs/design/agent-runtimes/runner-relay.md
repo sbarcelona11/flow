@@ -1,0 +1,1090 @@
+# The Go runner relay service: the interactive tunnel, and the home of the runner's long-held connections
+
+**Status:** accepted (task #253, "Runners 16a"), revised after Alex's review of PR #796 (2026-11-19). Rows 16b–16f of §13 are built (#815, #818, #821, #828, #276) and 16g (#277) lifted the interactive refusal in `Runners::Selection` (its staging validation is the QA of #277); the takeover rows 24–27 are pending, and the `runner-gateway` process still runs (`config/puma_runner_gateway.rb`, `Procfile.dev`) beside `runner_relay`. **Round 2 (task #267, "Runners 16b", 2026-11-19):** §5.7 compares our own multiplexer with smux, yamux and SSH channels and recommends keeping §5 (own protocol); §5.8, §12, §13 and §13.1 are written for it. The build took our own protocol: `runner/protocol/tunnel` imports no third-party multiplexer.
+**Naming (Alex, 2026-11-19):** the service is **`runner-relay`** everywhere: the directory `runner-relay/`, the binary `aixle-runner-relay`, the image and the Helm workload `runner-relay`, the variables `RUNNER_RELAY_*`, the metric prefix `runner_relay_`, the Redis channel `runner_relay` and the internal endpoints `/api/v1/internal/runner_relay/…`. It is not `runner-gateway`: that name belongs to the Rails deployment until row 26, and the Go service never becomes the whole gateway (the token checks, `Rack::Attack` and every short endpoint stay in Rails). In the text, "the relay" means this service.
+**Parent:** [`DESIGN.md`](DESIGN.md) §6.9.5 (the tunnel) and §15 row 16. It refines §6.9.5 and
+replaces row 16 with the rows 16b to 16g of §13 below, and adds the rows 24 to 26 for the
+takeover.
+**Baseline:** `origin/develop` @ `af7bfbf0`. The fixes of #252 (#255 to #261) are in: the runner's
+HTTP/2 liveness ping (#256, PR #768) and the check-in before the callback proxies serve (#258,
+PR #792). The design builds on both.
+
+## 1. What is decided, and what this document decides
+
+_A section number with `DESIGN.md` in front of it is the parent document's; a bare one is this document's._
+
+Alex decided four things on 2026-11-15 (task #253). They are inputs here, not questions:
+
+1. **The relay is a separate Go service,** built as the future home of every long-held runner
+   connection: it waits for signals itself and calls Rails only with short requests.
+2. **The browser is authorized as hosted containers are:** Traefik's `terminal-auth`
+   ForwardAuth middleware calls `GET /api/v1/internal/ws_auth`. The relay sits behind that
+   middleware and adds no browser authentication of its own.
+3. **One replica at the start.** The multi-replica options are recorded with their costs (§11).
+4. **The runner's entry point is the gateway's host,** with a new path, `/runner/v1/tunnel`,
+   that the ingress routes to the service. Customers get no new outbound destination (`DESIGN.md` §9.5).
+
+This document settles the rest, in this order: the service (§2), the runner's connection (§3),
+the relay protocol (§4 to §6), the browser side (§7), signals (§8), the live terminal view
+(§9), the takeover (§10), multi-replica (§11), testing (§12), the cut (§13), and the risks
+and open choices (§14 to §16). Every choice that is not Alex's carries its options and their
+costs, and the recommendation is marked **Recommended**.
+
+**Where the wire is written.** The task asked for `runner/protocol/PROTOCOL.md` to describe the
+relay protocol too. That file states that it describes "protocol `1` as the gateway implements it
+today, and nothing it does not implement yet", and each endpoint adds its section in the task that
+builds it. So the frames of §5 are specified here, as the contract the tasks are written against,
+and each task that builds a piece writes that piece's `PROTOCOL.md` section with its fixtures
+(§13). This design PR changes no file but this document, `DESIGN.md` and `docs/index.md`.
+
+## 2. The service
+
+### 2.1 Where it lives
+
+A new top-level Go module, **`runner-relay/`**, with its own `go.mod`, `Dockerfile` and CI job, as
+`docker/otlp-ingest/` and `runner/` are. It is platform code and ships with the platform: it is
+**not** part of `runner/`, because `runner/` is extracted into `AixleHQ/aixle-runner` (`DESIGN.md` §14.1) and
+customers must not receive the platform's service with it. **Decided (Alex, 2026-11-19).**
+
+**Sharing protocol code with `aixle-runner`.** The two ends of the relay protocol must frame,
+window and limit identically. Options:
+
+| | A. One public Go package in `runner/`, imported by `runner-relay/` | B. Both in the `runner/` module | C. Two implementations, one set of fixtures |
+| --- | --- | --- | --- |
+| How | `runner/protocol/tunnel/` (stdlib and the WebSocket library only, no `internal/`). `runner-relay/go.mod` requires the runner module with `replace => ../runner` | `runner/cmd/aixle-runner-relay` | Each side codes the frames, both run `runner/protocol/fixtures/v1/tunnel/` |
+| Drift | None: one codec and one flow-control implementation | None | Possible, caught by fixtures only |
+| Extract of `runner/` (`DESIGN.md` §14.1) | The `replace` becomes a version of the extracted module; one line in `runner-relay/go.mod`, and the Docker build copies the package from the module cache instead of the repo | The platform's service leaves with the runner | Clean |
+| CI | Two Go jobs, and a change in the package builds both | One job | Two jobs |
+
+**Decided (Alex, 2026-11-19): A.** The multiplexer is the hard part (windows, fairness, reset races), and two
+copies of it would be two sets of bugs. The package is a codec and a stream multiplexer over an
+abstract message connection (`type Conn interface { ReadMessage; WriteMessage }`), so it needs no
+HTTP and its tests need no network. The relay's Docker build context is the repository root, so
+`COPY runner/protocol/tunnel` works while the replace is in place.
+
+**WebSocket library:** `github.com/coder/websocket` (context-aware API, no global state, small).
+`gorilla/websocket` is the alternative and would also do; the choice is a one-line detail for 16b,
+both ends use the same one. The package's dependency rule (the standard library and this library only) holds under the recommended multiplexer; §5.7 says what changes if a multiplexer library is chosen instead.
+
+### 2.2 Process and configuration
+
+One binary, `runner-relay/cmd/aixle-runner-relay`, one process, one HTTP server (`:8080`) and one admin server
+(`:9090`: `/healthz`, `/readyz`, `/metrics`, never routed by the ingress). Configuration is
+environment variables only, read once at start; the service never reads `config/`, `app/` or
+`Settings`, as `runner/` does not (`DESIGN.md` §14.1).
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `RUNNER_RELAY_LISTEN`, `RUNNER_RELAY_ADMIN_LISTEN` | Listen addresses | `:8080`, `:9090` |
+| `RUNNER_RELAY_REDIS_URL`, `RUNNER_RELAY_REDIS_CHANNEL_PREFIX` | The platform's Redis. The prefix is `config/cable.yml`'s `channel_prefix` as it is (`aixle_<env>`, no colon), because Rails publishes through `ActionCable.server.pubsub`, which names the channel `<prefix>:<channel>` | none, none |
+| `RUNNER_RELAY_RAILS_URL` | The web app's internal URL, for the short calls of §8.2 | none |
+| `RUNNER_RELAY_INTERNAL_TOKEN` | Bearer for those calls (§8.2) | none |
+| `RUNNER_RELAY_TICKET_KEY` | HMAC key that verifies tunnel tickets (§3.1) | none |
+| `RUNNER_RELAY_MAX_STREAMS`, `RUNNER_RELAY_MAX_FRAME`, `RUNNER_RELAY_STREAM_WINDOW` | The caps of §6, offered to the runner in `hello` | `64`, `32768`, `262144` |
+| `RUNNER_RELAY_CHECK_INTERVAL` | The reconcile pass of §8.3 | `60s` |
+
+Rails side: `Settings.runners.relay` in `config/settings.yml`, filled from `RUNNERS_RELAY_*`
+(`Configuration/NoEnvInApp` forbids `ENV` elsewhere): the ticket key, the internal token and the
+relay's public path. `RUNNER_RELAY_TICKET_KEY` is a key of its own, never `RUNNERS_SECRET_KEY`, so a
+compromised relay cannot decrypt `runner_operations` payloads.
+
+**Packages** (`runner-relay/internal/`): `tunnel` (the registry of connected machines and their
+multiplexers), `ticket` (verification), `edge` (the browser-facing handler, §7), `signals`
+(Redis subscriber and reconcile, §8), `railsclient` (the short calls), `admin` (health and
+metrics). No package imports another module's `internal/`.
+
+### 2.3 Deployment shape, and the `aixle-infra` part
+
+Same image build lane as `docker/otlp-ingest` (`images.yml` gains `runner-relay`; the workflow file is
+applied by Alex from the task's patch, since agents cannot push `.github/workflows/`, as for
+`runner-release.yml`). In this repository: `docker-compose.yml` gains a `runner-relay` service and
+`Procfile.dev` a `runner-relay` entry, so the tunnel is developed against the `local` adapter (`DESIGN.md` §12.2)
+with the dev Traefik's `terminal-auth` middleware in front.
+
+The `aixle-infra` part is built in its own task (row 16f). The facts below were given by Alex on
+2026-11-19 from `aixle-infra` (`kube/helmfile/values/aixle-app/staging.yaml`, `doc/helm/runner-gateway.md`)
+and are taken as stated. The chart must have, before phase 4 is validated on staging:
+
+- a Deployment `runner-relay`, **one replica**, `RollingUpdate` with `maxSurge: 1` and
+  `maxUnavailable: 0`, `terminationGracePeriodSeconds: 45` (the 30 s drain of §5.4), requests and limits sized by §14,
+  and the variables of §2.2 from a Secret (the key and the token) and a ConfigMap;
+- a Service, and a `ServiceMonitor` or scrape annotation for `:9090/metrics`;
+- **two ingress routes**, both on the **same entrypoint as the hosted terminal routes**, which is
+  `TRAEFIK_ENTRYPOINT`: unset on production, which means `websecure` (the app's default in
+  `config/settings.yml`), and `intwebsecure` on staging. Staging is reached over the VPN, and its public copy
+  comes back into `intwebsecure` through basic auth; the gateway's `/runner/v1` route is on `intwebsecure`
+  there too. The chart takes the entrypoint from that value and **never hard-codes `websecure`**. The host is one
+  host for the browser's `/t/` route, the one the hosted routes use
+  (`ContainerRuntime::KubernetesRuntime#route_domain_host`: the sandbox host if set, otherwise the app's
+  domain), not "the app host or the sandbox host". The runner's tunnel route uses **the gateway's hosts** instead:
+  - `Host(<the gateway's hosts>) && Path('/runner/v1/tunnel')` to the runner-relay, with **no** `terminal-auth`
+    middleware (the runner authenticates with its ticket, §3.1), at an **explicit priority above 100**, the
+    priority of the gateway's `/runner/v1` route on staging, so the longer path wins. The hosts are the same
+    ones the gateway's `/runner/v1` route matches (on staging `staging.flow.aixle.com` and
+    `www.staging.flow.aixle.com`), because the runner reaches the platform at its configured URL, as for every
+    `/runner/v1/*` call (decision 4, the runner's entry point is the gateway's host). It must not use
+    `route_domain_host`: when a sandbox host is configured, `route_domain_host` becomes that host, and a tunnel
+    route on it would no longer match the runner's requests;
+  - `Host(<route_domain_host>) && PathPrefix('/t/')` to the runner-relay, **with** `terminal-auth` (the same
+    middleware the hosted routes use, `authResponseHeadersRegex` unchanged), at an **explicit low priority above
+    the catch-all `web` route's 1, for example 2**. Hosted per-session routes are
+    `Host(<route_domain_host>) && PathPrefix('/t/<token>/<surface>')` with no explicit priority, so Traefik ranks
+    them by rule length. A relay route that matched two hosts, or was longer, could outrank them and take every
+    hosted terminal; `staging.yaml` documents this exact failure for the catch-all, which got `priority: 1` for
+    it. With one host and priority 2, a hosted session still reaches its pod, and a hosted session whose route
+    is not yet created falls to the runner-relay, which answers `404` for a token it does not know (§7.1);
+- **no strip middleware.** The runner-relay strips the surface prefix itself (§7.2), because it needs the
+  route token and the surface from the path;
+- **a NetworkPolicy** for the pods' own ingress: the `aixle-app` namespace has `allow-ingress-from-same-namespace`
+  (`podSelector: {}`) and NetworkPolicies add up, so **the platform's own pods in that namespace reach the
+  runner-relay too, not only Traefik.** That is acceptable: agent session pods run in separate runtime
+  namespaces, which reach only `web` and `mcp`. 16f adds an ingress rule for Traefik's namespace to `:8080`
+  and one for the scrape to `:9090`. This must not be described as "only from Traefik". The relay adds no
+  browser authentication (decision 2), so reachability from outside the namespace is controlled by
+  Traefik and these policies, and the header cross-check of §7.1 is defence in depth;
+- WebSocket timeouts on the entrypoint that do not cut an idle terminal. Hosted terminals already need this, so it
+  should hold; 16f checks it.
+
+### 2.4 Health and observability
+
+- `/healthz`: the process serves. `/readyz`: the Redis subscription of §8.1 is live and the last
+  reconcile pass (§8.3) is not older than three intervals. It does not depend on Rails being up:
+  a Rails outage must not take down the terminals already open. The admin port serves only these two
+  and `/metrics`, all `GET`: nothing on it changes state. A drain comes from SIGTERM (`server.Drain()`, then
+  30 s); a manual drain is a restart (`kubectl rollout restart deployment/runner-relay`).
+- **Metrics** (Prometheus): `runner_relay_machines_connected`, `runner_relay_streams_open{surface}`,
+  `runner_relay_bytes_total{direction}`, `runner_relay_frames_total{type}`, `runner_relay_stream_resets_total{code}`,
+  `runner_relay_tunnel_connects_total{result}` (ok, bad_ticket, replayed, version),
+  `runner_relay_dial_seconds` (histogram of open to open_ok), `runner_relay_write_queue_bytes` (per-machine
+  maximum), `runner_relay_signal_lag_seconds` and `runner_relay_reconcile_revocations_total` (a reconcile that
+  closes something means a signal was lost), `runner_relay_rails_request_seconds{endpoint,status}`.
+- **Logs:** JSON through `log/slog`. A machine is logged by environment id, a session by id, a
+  route token by its first six characters, a ticket and a token never. A panic in a connection's
+  goroutine is recovered, logged and closes that machine's connection, not the process.
+- Sentry is not wired in 16c; the metrics above are what an alert reads. Adding the Sentry Go SDK
+  later is additive.
+
+## 3. The runner side
+
+### 3.1 Authentication: a short-lived ticket, minted by the gateway
+
+The runner holds an access token (`aracc_…`, 1 hour). The relay must accept the runner's
+WebSocket without a long Rails request, and the throttles of PROTOCOL.md §2 (600 per token, 3000
+per IP, in `Rack::Attack`) apply to requests that reach Rails, not to the relay.
+
+| | **A. Ticket (Recommended)** | B. The relay validates the access token through Rails | C. The relay reads PostgreSQL |
+| --- | --- | --- | --- |
+| Flow | The runner `POST`s `/runner/v1/tunnel-ticket` to the gateway with its access token, as to any endpoint. The answer is a ticket: a JWT (HS256) with the claims `{e: environment id, r: runner id, s: current session id or null, jti, exp: now + 60 s}`. The runner opens `GET /runner/v1/tunnel` with `Authorization: Bearer artun_<JWT>` | The relay sends each token it sees to a short internal endpoint that runs the gateway's check order, and caches the answer 5 s | The relay checks the token digest in `runner_credentials` |
+| Check order, refusals, `runner_revoked`, `runners_disabled`, the 5 s revocation window | Unchanged: the existing endpoint code runs it | Re-implemented behind a second endpoint | Re-implemented in Go |
+| Throttling | **Stays in `Rack::Attack`**: the ticket request is a gateway request, counted per token and per IP. The relay's upgrade needs no Rails call to refuse a bad ticket (a signature check), so a flood of bad upgrades costs the relay CPU only | A new throttle for the internal endpoint, and a flood of bad tokens becomes load on Rails | A flood is database load |
+| The relay's secrets | The ticket key only | The internal token | A database credential |
+| Cost | One extra short request per connect; a signing key shared with Rails; a ticket is a bearer for 60 s (below) | An internal endpoint to keep identical to the gateway's | Violates the layering: the service would own the credential schema |
+
+**Decision (recommended): A.** The access token never reaches the relay, and nothing the gateway
+checks is copied.
+
+- **Endpoint:** `POST /runner/v1/tunnel-ticket`, an additive protocol 1 endpoint (§7 of PROTOCOL.md:
+  adding an endpoint is not a breaking change). Access token, the three headers, the standard check
+  order and refusals. It answers `409 no_session` when the machine holds no session in v1 (§3.2), so
+  an idle machine opens no connection. `200`: `{"ticket": "artun_…", "expires_at": "…Z"}`.
+  Rails side: `Runners::TunnelTicket.issue(environment:)` and `RunnerGateway::V1::TunnelTicketsController`
+  (a nested resource named for the record it creates, per `implementation-patterns.md`), schema in
+  `runner/protocol/schemas/v1/` if it takes a body (it takes none).
+- **Single use.** The relay records the ticket's `jti` with `SET relay:jti:<jti> 1 NX EX 90` in Redis
+  and refuses a second use (`403 ticket_replayed`). A leaked ticket is thus useless after the runner
+  used it, and within its 60 seconds only to a thief who is faster than the runner. If Redis is down
+  `/readyz` fails and no connection is accepted.
+- **Format.** `artun_` followed by a standard compact JWT, header `{"alg":"HS256","typ":"JWT"}`, signed
+  under `RUNNERS_RELAY_TICKET_KEY`. Rails signs it with the `jwt` gem and the relay verifies it with
+  `github.com/golang-jwt/jwt/v5`, so neither end has signing code of its own. The relay pins the
+  algorithm to HS256 (`none` and every other `alg` are refused) and requires `exp`. The runner treats the
+  ticket as opaque. The prefix stays for secret scanners.
+- **The ticket goes in the `Authorization` header,** never in the URL, so no access log holds it.
+- **Version header.** The upgrade carries `X-Aixle-Runner-Protocol: 1` and `X-Aixle-Runner-Version`;
+  the relay checks the protocol and the WebSocket subprotocol `aixle-runner-relay.v1` and answers
+  `400 unsupported_protocol` otherwise.
+- **After the connection is up** the token's own expiry does not matter: the connection's validity
+  is the machine's, kept by signals and the reconcile pass (§8), not by a clock. A machine revoked
+  or unregistered loses its connection through `machine_revoked` (§8.1), at the latest on the next
+  reconcile pass.
+- **The upgrade's refusals** are the gateway's JSON shape (`PROTOCOL.md` §3) with two new codes:
+  `401 invalid_ticket` (bad signature, expired, malformed), `403 ticket_replayed`. A runner treats
+  both as "mint a new ticket and retry once", then backs off.
+
+### 3.2 When the runner connects, and reconnect
+
+- **v1 (this task's cut):** the host runner opens the tunnel when it starts a session container
+  (`container.start` succeeded) and closes it when the container is gone. An idle machine holds no
+  connection, so the relay's memory follows the number of running sessions. The protocol does not
+  assume this: `hello` carries a nullable session id (§5), so the takeover (§10) can keep the
+  connection open for an idle machine, and `aixle-runner` decides by a field of the check-in's
+  `config`, `tunnel: {"mode": "session" | "always"}`, which the platform sets.
+- **Reconnect.** On a lost connection, an `error` close or a missing pong the runner: resets all its
+  open streams (closing the dialed TCP connections), asks for a new ticket and reconnects with
+  `internal/backoff`'s jittered growth (1 s to 30 s, as the long-poll does). It does not retry
+  `invalid_token` forever: the existing refusal table of `PROTOCOL.md` §3 applies to the ticket
+  request. A `GOAWAY` (§5) from the relay is not an error: the runner reconnects at once, with
+  jitter of up to 2 s, and the old connection drains.
+- **Open streams do not survive a reconnect** (§5.6). The terminal is a `tmux attach` and a browser
+  client reconnects by itself, so a new stream restores the view with no loss of the session.
+- **The tunnel is not a liveness signal.** Losing it does not change the machine's state, the
+  session, or the 15-minute grace of `DESIGN.md` §6.7; those are fed by polls and heartbeats only. A session
+  with a down tunnel is a session without a terminal, not a failed one.
+
+### 3.3 How the runner reaches the ports
+
+`aixle-runner` gets a `Dialer` interface in the host runner (`runner/internal/tunnel`), one
+implementation per way of reaching a session's ports, so `kubernetes` adds its own later:
+
+- **`manual` and `coder`, bridge network.** Through the proxy sidecar (`DESIGN.md` §6.9.3), which is in the
+  agent's network namespace. The sidecar gets a second Unix socket, **`dial.sock`**, in a directory of
+  the host runner's state directory that is bind-mounted read-write into the sidecar and read by the
+  host runner. For each stream the host runner connects to it, writes one line with the port, and the
+  sidecar dials `127.0.0.1:<port>` and pipes the two. The sidecar answers the line first, `OK` or `ERR <reason>`, so
+  that a port that does not answer is `RESET dial_failed` and not a stream that opens and breaks
+  (`PROTOCOL.md` §8.12). The sidecar takes the allowed ports on its command
+  line at start (from `container.start`'s payload) and refuses any other. This keeps rootless Docker
+  working, where a container's IP is not reachable from the machine (`DESIGN.md` §6.9.5); the existing socket
+  runs the other way (sidecar to host runner), so a second one is needed. It needs no credential in
+  the sidecar.
+- **`network: host`.** No sidecar: the host runner dials `127.0.0.1:<port>` itself.
+- **`kubernetes`.** The controller dials the pod's IP, behind the required NetworkPolicy
+  (`DESIGN.md` §6.9.5, `DESIGN.md` §6.9.7). Row 19.
+
+**The ports.** A machine holds one session at a time (`runner_environments.current_session_id`), so
+the tunnel is one session per machine at once, and there is no per-session registry to design.
+`container.start`'s payload gains `tunnel`: `{"ports": {"tty": 7681, "view": 7682, "fs": 4040,
+"upload": 4041, "ide": 8443}}`. The runner serves exactly these five and no others, for exactly the
+session the payload names, and refuses an `open` for another session or port with `RESET refused`.
+
+- **Bridge:** the image's own ports, as above.
+- **`network: host`:** `Runners::Tunnel.ports(session)` assigns five consecutive ports from a range,
+  `30000 + (session id mod 1000) × 8 + 0…4`, the same way `proxy_port` is derived (8b: the platform
+  chooses and sends, so the sides cannot disagree). The environment variables the image reads
+  (`TTYD_PORT`, `VIEW_PORT`, `WATCHER_PORT`, `UPLOAD_PORT`, `VSCODE_PORT`) are set from it in
+  `container.start`'s `env`. The host runner probes that the five ports are free before it starts the
+  container and answers the op with a clear error (`ports_in_use`) otherwise, so a collision with another
+  process on the machine fails the session with a readable message (`DESIGN.md` §6.9.7: H2, rare, clear error).
+  This refines `DESIGN.md` §6.9.5's sentence "the host runner assigns free ports": the platform assigns, the
+  host runner verifies, as with `proxy_port`.
+
+## 4. How the pieces connect
+
+```
+ Browser ── https ──▶ Traefik ──ForwardAuth──▶ Rails  GET /api/v1/internal/ws_auth   (unchanged)
+                         │
+                         └─ /t/<token>/<surface>/…  ─▶ relay :8080 ◀── Redis pub/sub  (§8)
+                                                          ▲  │ short HTTP (§8.2)
+                                                          │  └──▶ Rails
+   Runner ── POST /runner/v1/tunnel-ticket ──▶ gateway     │
+   Runner ── WSS /runner/v1/tunnel (ticket) ───────────────┘   one WebSocket per machine
+        │ one stream per browser TCP connection
+        └─▶ Dialer ─▶ sidecar dial.sock / 127.0.0.1 ─▶ ttyd 7681 · 7682 · watcher 4040 · 4041 · IDE 8443
+```
+
+**Why streams are raw TCP.** The relay terminates the browser's HTTP and WebSocket and speaks them
+itself; the runner only opens a TCP connection to one of five ports and copies bytes. The runner
+needs no HTTP or WebSocket parsing, and a new surface later is a port in a table. In the relay,
+`net/http/httputil.ReverseProxy` runs over a `Transport` whose `DialContext` opens a stream, so
+keep-alive, WebSocket upgrade, chunked bodies and the IDE's many parallel requests come from the
+standard library.
+
+## 5. The relay protocol (version 1)
+
+One WebSocket per machine, binary messages, **one frame per message**. All integers are big-endian. This is our own protocol (option A of §5.7, recommended); §5.7 compares it with smux, yamux and SSH channels, and §5.8 fixes the encoding details the fixtures pin.
+
+```
+frame  = type (1 byte) | stream id (4 bytes) | payload
+```
+
+Stream id `0` is the connection. The relay assigns stream ids, from 1, upward, never reused on a
+connection (the browser side is the only one that opens streams in v1, so there is no odd/even split;
+a later runner-initiated stream, if one is ever needed, takes a high bit, which is reserved now).
+
+| Type | Code | Direction | Payload | Meaning |
+| --- | --- | --- | --- | --- |
+| `HELLO` | 0x01 | both, once, relay first | JSON | Version and limits (below) |
+| `OPEN` | 0x02 | relay → runner | JSON `{"session_id": 123, "port": 7681}` | Open a stream: dial `port` of the session |
+| `OPEN_OK` | 0x03 | runner → relay | none | The dial succeeded; DATA may flow both ways |
+| `DATA` | 0x04 | both | up to `max_frame` bytes | Stream bytes |
+| `WINDOW` | 0x05 | both | u32 credit, bytes | The sender of this frame may receive that many more DATA bytes |
+| `CLOSE` | 0x06 | both | none | Half-close: this side will send no more DATA |
+| `RESET` | 0x07 | both | u8 code, optional UTF-8 text | Abort the stream in both directions at once |
+| `PING` | 0x08 | both, stream 0 | 8 bytes | Heartbeat |
+| `PONG` | 0x09 | both, stream 0 | the same 8 bytes | Heartbeat answer |
+| `GOAWAY` | 0x0A | relay → runner, stream 0 | none | No new streams; reconnect (§5.4) |
+
+**`HELLO`.** The relay sends `{"v": 1, "max_frame": 32768, "max_streams": 64, "window": 262144,
+"ping_interval": 20, "session_id": 123 | null}` as the first message. The runner answers
+`{"v": 1, "max_frame": …, "max_streams": …, "window": …, "runner_version": "…"}` with values at or
+below the relay's; the connection uses the minimum of each. Anything else first, or a version the
+runner does not speak, closes the WebSocket with code 1002. Unknown fields are ignored and unknown
+frame types close with 1002, so a later version can add both.
+
+### 5.1 Streams
+
+- **Open.** The relay sends `OPEN`; the runner checks the session and port (§3.3), dials with a 10 s
+  timeout, and answers `OPEN_OK` or `RESET` (`refused`, `dial_failed`, `timeout`). Data sent before
+  `OPEN_OK` is not allowed: the relay waits for it. (The cost is one round trip on a new stream, and a
+  stream of the same upstream connection is reused by HTTP keep-alive, so it is paid once per TCP
+  connection, not per request.)
+- **Half-close.** `CLOSE` ends one direction, like a TCP FIN. The other side may keep sending. A
+  stream is finished when both sides sent `CLOSE`, or after any `RESET`. Frames of a finished stream id
+  that arrive later (they were in flight) are dropped; a `DATA` after the peer's `CLOSE` on a live stream
+  is a protocol error and resets the stream (`protocol`).
+- **Reset codes** (the payload's first byte): `1 cancelled` (the browser went away), `2 refused`
+  (not this session or not one of the five ports), `3 dial_failed`, `4 timeout`,
+  `5 session_changed`, `6 revoked` (the machine, or the session, §8), `7 flow_violation`,
+  `8 protocol`, `9 internal`, `10 shutdown`. The text is for logs only.
+
+### 5.2 Flow control
+
+Credit-based, per stream and per direction, as in HTTP/2 but with no connection-level window.
+
+- Each side starts with `window` bytes of credit for the peer (the negotiated `window`, 256 KiB). A
+  sender may have at most that many `DATA` bytes unacknowledged on a stream, and a receiver's buffer
+  for the stream is therefore bounded by the same number. A receiver that gets more resets the
+  stream with `flow_violation`.
+- The receiver sends `WINDOW` with the bytes it has handed on to its local connection, once at least
+  half the window is owed, so the typical interactive stream sends few of them.
+- A sender with no credit waits, and backpressure reaches the TCP connection on its own side. One
+  stalled stream (a browser that stopped reading a large IDE file) stalls only itself.
+- **Bound for the connection:** `max_streams × window` of buffered data per direction, 16 MiB at the
+  defaults. This is what one machine can cost the relay, and it is the number §14 sizes the pod by.
+- **Fairness.** Each side writes with one goroutine per connection that takes ready frames from the
+  streams in turn, one `DATA` frame each, after any control frame (`WINDOW`, `RESET`, `PING`, `PONG`,
+  `CLOSE`, `OPEN`). A terminal's keystroke is not queued behind an IDE download. The frame is at most
+  `max_frame` (32 KiB), so a control frame waits for at most one data frame.
+
+### 5.3 Limits
+
+| Limit | Default | When exceeded |
+| --- | --- | --- |
+| Frame payload | 32 KiB (`max_frame`; the hard ceiling for any negotiation is 64 KiB) | Close 1009 |
+| Concurrent streams per machine | 64 | The relay does not send the `OPEN`: the browser request gets `503` with `Retry-After: 1` (a WebSocket upgrade, close 1013). A runner that receives an `OPEN` above its limit answers `RESET refused` |
+| Stream window | 256 KiB | `RESET flow_violation` |
+| Time to `OPEN_OK` | 10 s | `RESET timeout` |
+| Connections per machine | 1 | A second one replaces the first: the old one is closed with 4000 `replaced` (the same rule as "one waiting poll per machine", `DESIGN.md` §6.1) |
+
+There is **no per-IP limit** on new tunnel connections (Alex, 2026-11-19). After a relay restart, a customer with more than a few dozen machines behind one NAT address would be refused with `429`s on exactly the reconnect that matters. A bad ticket costs the relay one signature check, and minting tickets is already throttled by `Rack::Attack` at the gateway.
+
+### 5.4 Heartbeat, `GOAWAY`, close
+
+- The relay sends `PING` every `ping_interval` seconds (20 s); the runner answers `PONG`. Either side
+  that has received no frame of any kind for three intervals (60 s) closes the connection. The runner
+  also sends its own `PING` if it has heard nothing for one interval, so a half-open path is found from
+  both ends. Application-level pings are used, not WebSocket control frames, because intermediaries
+  answer the latter.
+- `GOAWAY` tells the runner to finish its open streams (the relay accepts no new `OPEN` on this
+  connection) and reconnect; the relay closes the connection when the last stream ends or after 30 s.
+  The relay sends it on shutdown (SIGTERM) and on `replaced`.
+- WebSocket close codes: 1000 normal, 1002 protocol, 1009 too large, 1013 try again, 4000 `replaced`,
+  4001 `revoked` (the machine no longer holds a session, or is revoked), 4002 `ticket`.
+
+### 5.5 What happens to open streams
+
+| Event | Streams |
+| --- | --- |
+| The browser's connection ends | The relay sends `RESET cancelled` and frees the stream; the runner closes the dialed TCP connection at once. A graceful browser close first sends `CLOSE` |
+| The dialed TCP connection ends (ttyd exits, the container stops) | The runner sends `CLOSE`, or `RESET internal` on an error; the relay closes or aborts the browser side |
+| The runner stops the session container (`container.stop`) | The runner resets every stream with `session_changed` before it stops |
+| The machine's connection is lost, or `GOAWAY` finishes | All streams are lost on both sides. The relay answers an HTTP request in flight with `502`; a WebSocket connection is closed. Nothing resumes |
+| `revoked` or `session_changed` from a signal (§8) | The relay sends `RESET` with that code for each affected stream and closes the browser's side (HTTP: connection closed; WebSocket: connection closed). The relay does not send the close codes 1008 or 1012: `httputil.ReverseProxy` hijacks the upgraded connection, so the browser sees the connection end (1006), and the frontend does not tell close codes apart. The streams on the tunnel are reset with the right code |
+
+### 5.6 Why no stream resumption
+
+Resuming a stream after a reconnect needs both sides to retain unacknowledged bytes and agree on an
+offset, which is the complexity `DESIGN.md` §6.9.7 rules out for a rare case with no data at risk: the terminal's
+state is in tmux, the IDE's in the container, and an upload is retried by its client. The cost is a brief
+blank terminal on a network blip, which the session page already recovers from by reconnecting ttyd.
+
+### 5.7 Alternatives for the multiplexer (Alex's round of 2026-11-19, task #267)
+
+The wire format ships in `aixle-runner` on customers' machines, so the choice of the multiplexer is made
+before any code. §5 above is option A. This section compares it with the libraries and recommends one. **The
+choice is Alex's, at Review Result.** §5.7.4 says what a different pick changes.
+
+**How it was checked.** The sources were read, not recalled: `xtaci/smux` v1.5.60 (2026-11-12),
+`hashicorp/yamux` master `98ba9c9` (2026-10-12; the last tag is v0.1.2, 2024-09), `golang.org/x/crypto/ssh`
+(2026-11-09) and `coder/websocket` `12c866f`. File names below are in those trees. Nothing was run: the
+numbers are the code's constants and defaults, not measurements.
+
+#### 5.7.1 The options
+
+- **A. Our own protocol,** as §5 specifies it, in `runner/protocol/tunnel`.
+- **B. smux v2.** Header of 8 bytes (version, command, 16-bit length, stream id), commands `SYN`, `FIN`,
+  `PSH`, `NOP`, and for v2 `UPD` (consumed bytes and window).
+- **C. yamux.** Header of 12 bytes (version 0, type, flags, stream id, length); types data, window update,
+  ping, go away; flags `SYN`, `ACK`, `FIN`, `RST`.
+- **D. SSH channels,** `golang.org/x/crypto/ssh`, a `direct-tcpip`-style channel per stream.
+- **E. Complete tunnel tools** (chisel, frp, Coder's tailnet). They are products with their own control plane,
+  authentication and listeners. Chisel and frp expose TCP ports through their own server and client and have no
+  embeddable stream API with our `OPEN` carrying a session id, our ticket or our `GOAWAY`/revocation semantics, and the
+  browser side needs HTTP routing by route token (§7), not a forwarded port. Coder's tailnet is a WireGuard
+  mesh with DERP relays and a coordinator: it solves "reach a workspace from anywhere", needs a client library
+  and a coordination service on the platform, and puts a second network stack on the customer's machine for
+  five known local ports. None of them fits the tunnel as a component. **Rejected; no table row.**
+- **F. Others, one line each.** HTTP/2 or gRPC streams over the WebSocket (`x/net/http2`): the same
+  per-stream windows, but HPACK, SETTINGS and header semantics that a raw-TCP stream does not need, and no
+  reset-with-our-codes. QUIC (`quic-go`): streams, resets with codes and flow control built in, but it runs
+  over UDP, and the runner's only outbound destination is the gateway's HTTPS host (§1, decision 4).
+  `libp2p/go-yamux` is a fork of C with a different config surface. `hashicorp/go-plugin` and `net/rpc` are
+  RPC frameworks, not multiplexers. **None is carried further.**
+
+#### 5.7.2 Comparison against §5 and §6
+
+| Need (where it comes from) | **A. Own** | **B. smux v2** | **C. yamux** | **D. SSH** |
+| --- | --- | --- | --- | --- |
+| Open with session and port; answer with a reason (§5.1) | `OPEN` JSON, `OPEN_OK` or `RESET` code | No payload on `SYN` (`frame.go`). A header and an answer would be the first bytes of every stream: a layer of ours, one round trip | `SYN` may carry data (`spec.md`), no reason on refusal. The answer is the same layer of ours | Native: the channel open carries data, a refusal carries a reason code and text (`channel.go`) |
+| Reset with a code (§5.1, §5.5) | 10 codes | None. `Close()` sends `FIN` and discards (`stream.go`) | `RST` exists but is not public and carries no reason (`stream.go`: `RST` is sent on close timeout or backlog overflow) | None: `Close` only. A code would be a channel request of ours |
+| Half-close (§5.1) | `CLOSE` | `CloseWrite()` (in v1.5.60) | `Close()` is a half-close; issue #133 (open since 2024): writes to a half-closed stream stall when the send window is exhausted | `CloseWrite()` |
+| Per-stream window, bounded buffers (§5.2) | Negotiated, 256 KiB | Sender assumes 262144 whatever the peer set (`initialPeerWindow`, `frame.go`); the default `MaxStreamBuffer` is 65536, and the default version is 1 (`mux.go`), so v2 must be set on both ends | 256 KiB initial, `MaxStreamWindowSize` cannot go below it (`VerifyConfig`) | Constant 2 MiB (`channelWindowSize = 64 × 32 KiB`), not configurable |
+| Bound per connection (§5.2) | `max_streams × window` = 16 MiB | One shared `MaxReceiveBuffer` (4 MiB default). When it is empty `recvLoop` waits (`session.go`), which stops every stream, so it must be at least `streams × window` to be safe, and then it bounds nothing | No connection bound | 64 × 2 MiB = 128 MiB per direction at 64 streams |
+| Frame cap and fairness: a keystroke next to an IDE download (§5.2) | 32 KiB, control first, one `DATA` per stream in turn | Best match: `MaxFrameSize` up to 65535 (default 32 KiB), control frames before data, data round-robin across streams (`shaper.go`) | **No cap:** one frame carries up to the whole window, `min(window, len(b))` (`stream.go`), so a busy stream can hold the connection for 256 KiB. A wrapper that writes at most 32 KiB per call fixes it; the queue is one FIFO (`sendCh`), not a scheduler | 32 KiB packets, one writer under a lock: no control priority and no stream scheduling |
+| Stream cap (§5.3) | In the protocol (`RESET refused`) | None. We count and refuse in our layer | `AcceptBacklog` bounds streams not yet accepted, not open ones. We count | None, but the open can be refused with a reason |
+| Heartbeat, three silent intervals (§5.4) | `PING`/`PONG`, fake clock | `NOP` keep-alive with interval and timeout, real timers | Ping keep-alive (30 s default), real timers | `keepalive` request sent by our timer |
+| `GOAWAY` drain (§5.4) | `GOAWAY` | None (`ErrGoAway` means stream ids ran out) | `GoAway` frame with an error code, no drain semantics (a new stream is refused) | None |
+| Revoke every stream at once (§6) | Close the connection | `Session.Close()` | `Session.Close()` | Close the connection |
+| `HELLO`, limits, versioning (§5, §5.8) | In the protocol | None: our own first stream, and a mismatch of the `smux` version byte kills the session | None: version byte is fixed at 0 | The SSH banner and algorithm negotiation, which is a second negotiation surface |
+| Tests | In-memory message pair, fake clock | Byte stream (`net.Pipe`), real timers | Byte stream, real timers | Byte stream, real timers, keys in every test |
+| Licence and dependencies in the customer's binary | None | MIT; requires `pion/transport/v5`; Go 1.24 | MPL-2.0 (file-level copyleft: a notice and the source of its files, unmodified is enough); no module requirements; Go 1.23 | BSD-3; the module graph holds `x/sys`, `x/net`, `x/term` |
+| Maintenance | Ours | One maintainer, active (commits this month); issue #69 "Blocked streams under heavy load" open since 2020 | HashiCorp (IBM), v0.x, quiet; used in HashiCorp's Nomad, Consul and `go-plugin`; issues #133 and #43 open | Go team, active |
+
+**Over the WebSocket.** B to D run over `websocket.NetConn(ctx, c, websocket.MessageBinary)`, which turns
+messages into a byte stream. Each library frame is then framed twice: a WebSocket message header (2 to 8 bytes,
+plus 4 of mask on the runner's side) around a library header (8 for B, 12 for C) and, for D, a packet with a
+length, padding and a MAC inside TLS. `NetConn` turns the read limit off, so the library, not the WebSocket,
+bounds a frame. A has one frame per message and a 5-byte header; the receiver reads one message and knows its
+boundary. The cost of B and C here is small; D adds a second layer of encryption and a key exchange on every
+connect, and keys to manage on customers' machines.
+
+**What we still build on top of each library** (all the checks are §5's own):
+
+| | A | B smux | C yamux | D SSH |
+| --- | --- | --- | --- | --- |
+| `HELLO` and limits negotiation | yes | yes | yes | yes (a first request) |
+| Per-stream open header and its answer, with reasons | in the protocol | yes | yes | no |
+| Reset with a code | in the protocol | yes: a trailer or a side channel, and the library's `Close` still runs its own state | yes, the same | yes |
+| Stream cap | in the protocol | yes | yes | in the open handler |
+| Fairness between keystrokes and bulk | in the protocol | no | write chunking, and no control priority | no |
+| `GOAWAY` drain | in the protocol | yes | partly | yes |
+| Heartbeat with a testable clock | in the protocol | wrapper over the library's timers | the same | the same |
+| In-memory tests | in the protocol | `net.Pipe` plus a message adapter | the same | the same, plus keys |
+
+The library gives a pair of windows and a writer. It leaves the protocol of §5 (open, answer, reset, caps,
+drain, negotiation) to us, **on top of the library's own stream states.** Every extra layer has its own lifecycle:
+a stream that the library thinks is open and our layer has already refused, a `Close` that is a half-close for
+the library and a full close for us. Those pairs of states are where multiplexer bugs live, which was the
+reason for one shared implementation in §2.1.
+
+#### 5.7.3 Recommendation: A, our own protocol
+
+1. **Fit.** A is the only option in which every row of §5.7.2 is native. B comes closest (the scheduler is what
+   §5.2 asks for), but it has no reset, no open payload, no `GOAWAY`, no stream cap and no `HELLO`.
+2. **The layer we would write is the protocol.** What B or C would save is the window accounting and the writer
+   loop, a few hundred lines (an estimate, not a measurement). What they would add is the stream preamble,
+   the reset trailer, the cap, `HELLO` and the adapters, plus the tests of the two state machines together.
+3. **Tests.** A runs on a message connection pair with a fake clock, so the heartbeat, the open timeout and
+   fairness are deterministic, and the fixtures of §12 are byte-exact. Libraries use real timers, and their
+   frames are pinned by captures of a library version, not by a specification we own.
+4. **The customer's binary.** No new licence (C is MPL-2.0), no new module (B pulls `pion/transport`, D pulls
+   `x/` modules) and no change of the dependency rule of §2.1: standard library and the WebSocket library.
+5. **Ownership of the wire** (§5.8): `v`, the WebSocket subprotocol and `features` are ours to evolve under
+   `min_version`; with a library the wire is also its authors' version, and for B a mismatch of the version byte
+   ends the session.
+
+**The cost of A, stated.** We own the bugs. The mitigations are in §12: `go test -race`, byte-exact fixtures,
+tests for the reset races, a fuzz test of the decoder, and one implementation shared by both ends.
+
+**The runner-up is B (smux v2)**, if Alex prefers a library: its scheduler and frame cap match §5.2, it has
+half-close, it is MIT, and the dependency on `pion/transport` is the only extra module. C is third: the missing
+frame cap is fixable by chunking, but MPL-2.0 in the customer's binary, the stalled half-closed writes (#133)
+and the FIFO writer are three reasons against. D is last: a second encryption layer, a fixed 2 MiB window, and
+keys, for one benefit (a native open with a reason).
+
+#### 5.7.4 What a different pick changes
+
+The public API of the package (§13.1) does not expose frames, so the callers in 16c to 16e (the registry, the
+`Transport`, the runner's tunnel manager and dialers) are the same for any pick. A different pick changes:
+
+| Document part | Change |
+| --- | --- |
+| §2.1 | The dependency rule: add the library (and for C the MPL-2.0 notice with the runner's release files) |
+| §5 | Frames `OPEN` to `GOAWAY` become the stream preamble and trailer of §5.7.2's "on top" column; `HELLO` becomes the first stream; the limits stay |
+| §12, §13 16b | The codec tests become tests of the preamble and the adapter; the fixtures pin the preamble bytes and, for B or C, a captured sequence of the pinned library version |
+| `go.mod` of `runner/` and `runner-relay/` | The library at an exact version, the same in both |
+| §14 | The library's version becomes part of the wire: both ends move together under `min_version` |
+
+Nothing else (tickets, authorization, routes, signals, the takeover) changes.
+
+### 5.8 The wire as a contract: encoding the fixtures pin, evolution and upgrades
+
+This is what makes §5 a specification a second implementation (or a later version of this one) can follow.
+16b writes it into `PROTOCOL.md`.
+
+- **Encoding.**
+  - The frame is `type (1) | stream id (4, big-endian) | payload`, one per binary WebSocket message. A message
+    shorter than 5 bytes, or a `HELLO`, `PING`, `PONG`, `GOAWAY` with a non-zero stream id, or a stream frame
+    with stream id 0, is a protocol error (close 1002).
+  - `OPEN` and `HELLO` payloads are JSON objects. The encoder writes the keys in the order of §5 and no
+    whitespace, so a fixture is byte-exact. The decoder accepts any order and ignores unknown keys.
+  - `WINDOW` is a `u32`; `PING` and `PONG` are 8 bytes, echoed; `RESET` is a code byte and then optional UTF-8 text
+    of at most 256 bytes (longer is cut by the sender and ignored by the receiver).
+- **Negotiation.** The connection uses the minimum of each number. A value that makes the connection unusable
+  closes with 1002: `max_frame` under 1024 or over 65536, `window` under `max_frame`, `max_streams` of 0,
+  `ping_interval` of 0.
+- **Credit.** A `WINDOW` that would make a sender's credit larger than the negotiated `window` is a
+  `flow_violation` of that stream. A `WINDOW` for a finished stream is dropped.
+- **Stream ids.** The relay's ids rise by one from 1. A runner that receives an `OPEN` whose id is not above
+  the last one closes with 1002. An `OPEN` for an id that is in use is the same.
+- **Evolution inside version 1.** Unknown JSON fields are ignored. A new frame type is sent only when both
+  `HELLO`s list its name in `features` (an array of strings, absent means none); an unknown type that arrives
+  without that closes with 1002, as §5 says. Anything that changes the meaning of an existing frame or limit is
+  version 2.
+- **Upgrades.** The WebSocket subprotocol (`aixle-runner-relay.v1`), the `X-Aixle-Runner-Protocol` header and
+  `HELLO.v` carry the version. The relay serves versions `[N-1, N]` and refuses a runner below `min_version`
+  at check-in (`DESIGN.md` §14.4), so a protocol break is rolled out as a runner release first and a relay
+  release second. A runner that is mid-session keeps its connection until it ends (the tunnel is not a liveness
+  signal, §3.2), so the break never kills a session.
+
+## 6. Cleanup, revocation and caps, in one place
+
+1. **A browser disconnect** is `RESET cancelled` (§5.5). Nothing outlives the browser's TCP connection
+   by more than one frame round trip.
+2. **The machine's current session changes** (assigned, released, or replaced): the relay resets every
+   stream of the old session with `session_changed`. A new session on the same connection gets new
+   streams only (the runner checks the `session_id` in each `OPEN`).
+3. **A viewer's authorization is checked when a browser connection opens, and not again while it stays
+   open** (Alex, 2026-11-19: as hosted). `terminal-auth` (`ws_auth`) runs for each new HTTP request and
+   WebSocket upgrade, so a viewer whose access was removed cannot open a new connection; a terminal that is
+   **already open outlives the removal until it is closed**, as on a hosted container. The relay keeps no
+   viewer table and has no per-viewer revocation. Making this stricter is a separate task for hosted and
+   runner sessions together. What does end open connections is the session or the machine: item 4 and
+   `session_ended` (§8.1).
+4. **The machine is revoked, unregistered, or its runner deleted, or the company's `external_runners`
+   flag is turned off:** the connection closes with 4001 and every browser connection of that session
+   closes with it.
+5. **Limits** are §5.3. One viewer cannot starve another: streams are shared per machine, and the
+   64-stream cap is per machine, not per viewer (a single session has few viewers; if one proves to
+   be a problem the cap would become per viewer, keyed on `X-User-Id` per browser connection).
+
+## 7. The browser side
+
+### 7.1 Routing to the relay, and finding the machine
+
+Hosted sessions get per-session `IngressRoute`s from `KubernetesRuntime` (`create_ingressroute`:
+five routes, `tty` 7681, `fs` 4040, `ide` 8443, `view` 7682, `upload` 4041, each behind `terminal-auth`
+and, except `ide`, a `stripPrefix`). A runner session creates none of that: one static route in
+`aixle-infra` (§2.3) sends every `/t/…` that no hosted route claimed to the relay, behind the same
+`terminal-auth` middleware. **The platform does not create anything per runner session.**
+
+Traefik runs `ws_auth` first. On success the request reaches the relay with `X-User-Id` and
+`X-Session-Id` set by `WsAuthController`, only the `vscode-*` cookies kept, and the sandbox cookie set
+on the response, exactly as for a hosted pod.
+
+In the relay:
+
+1. Parse `/t/<route_token>/<surface>/<rest>`. A surface other than the five, or a malformed token, is
+   `404` (`ws_auth` treats an unknown surface as owner-only `tty`, which is safe, but nothing is served).
+2. **Find the session and its machine.** The registry (§7.3) maps the route token to
+   `(session id, environment id, ports)` from the `machine_session` signal (§8.1); on a miss, one short
+   call, `GET /api/v1/internal/runner_relay/holders/:route_token` (§8.2), asks Rails, which answers from
+   `runner_environments.current_session_id` and the session's `route_token`. A token Rails does not know
+   is `404`; a session not held by a machine, or a machine not connected (including a machine of a runner
+   version with no tunnel), is `503` with `Retry-After: 2` (a runner session whose tunnel is briefly down is not gone).
+3. **Cross-check.** `X-Session-Id` must equal the session id found by the token. A mismatch is `403`.
+   The relay trusts the header only because Traefik wrote it after `ws_auth` and the NetworkPolicies of §2.3
+   admit only Traefik and the platform's own pods, and checks it against the token as defence in depth.
+4. Map the surface to the port from the registry's `ports` (the five of §3.3), open a stream, proxy.
+
+**Why a session maps to a machine only through the platform.** A runner is never believed about *which
+session it holds*: its `HELLO` reply says nothing of it. If it were, a malicious machine of one company could claim another company's session and receive
+that session's viewers' traffic. The mapping comes from Rails (the ticket's `s` claim at connect, then
+`machine_session` signals, with the holders call as the fallback), and the runner **enforces the same**
+in the other direction: it serves only the session its own `container.start` created.
+
+### 7.2 Path and cookies
+
+- `tty`, `view`, `fs` and `upload`: the relay strips `/t/<token>/<surface>` (as the hosted
+  `stripPrefix` middlewares do); `ide` is **not** stripped, because OpenVSCode runs with
+  `--server-base-path /t/<token>/ide`.
+- Forwarded headers: the request as Traefik delivered it (the cookie list `ws_auth` set, the
+  `X-Forwarded-*` Traefik adds). The relay removes hop-by-hop headers, `X-User-Id` and `X-Session-Id`.
+- Upload (`upload`, 4041) and pasted images are owner-only by `ws_auth` (`OWNER_ONLY_SURFACES`), unchanged.
+
+### 7.3 The registry
+
+An in-memory map, behind an interface so the multi-replica option of §11 replaces the implementation and
+not the callers:
+
+```go
+type Registry interface {
+    Machine(environmentID int64) (*Machine, bool)
+    BySession(sessionID int64) (*Machine, bool)
+    ByRouteToken(token string) (SessionRoute, bool)
+    // Add, Remove, SetSession(environmentID, sessionID, routeToken, ports)
+}
+```
+
+Each `Machine` owns its multiplexer, its open browser connections per session (to close them on
+`session_ended` and `machine_revoked`) and its connection's cancel function. There is no viewer table.
+
+## 8. Signals: how the relay learns without long Rails requests
+
+### 8.1 Pub/sub from Rails
+
+Rails publishes JSON on one channel, `runner_relay`, through `ActionCable.server.pubsub.broadcast`, after
+the transaction commits (`ActiveRecord.after_all_transactions_commit`), the way `Runners::Operations#wake`
+does, and logs and swallows a failed publish (the reconcile pass of §8.3 is the safety net). The relay
+subscribes to `<RUNNER_RELAY_REDIS_CHANNEL_PREFIX>:runner_relay`, the name Action Cable gives the channel (`ActionCable::SubscriptionAdapter::ChannelPrefix#channel_with_prefix`).
+
+| `type` | Published when | Relay does |
+| --- | --- | --- |
+| `machine_session` `{environment_id, session_id \| null, route_token, ports}` | A session takes or leaves a machine (`Runners::Machines`, the `current_session_id` writes of `Runners::Revocation`) | Updates the registry; resets the streams of the previous session (`session_changed`) |
+| `session_ended` `{session_id}` | A runner session leaves `ready` for any reason (a state-machine callback on `TerminalSession`) | Resets that session's streams (`revoked`), closes its browser connections |
+| `machine_revoked` `{environment_id}` | Revoke, unregister, runner deleted (`Runners::Registration`, `Runners::Revocation`) | Closes the machine's connection (4001) |
+
+Redis pub/sub is fire-and-forget. **A message can be lost** (a Redis restart, a relay's reconnect).
+The design therefore treats a signal as a hint that makes the common case immediate, and the reconcile
+pass as the guarantee.
+
+| Signal channel options | Cost |
+| --- | --- |
+| **Pub/sub plus the reconcile pass (Recommended)** | Cheap; the same mechanism as `runner_env_<id>`; a lost message is repaired within the check interval (60 s) |
+| Redis Streams with a consumer group | Durable and ordered, but per-pod consumer state and trimming to build, for events that the reconcile pass already makes safe |
+| Rails polled by the relay every few seconds | No Redis dependency, but a steady request load that grows with machines, which is what the service exists to avoid |
+| PostgreSQL `LISTEN/NOTIFY` from Go | Couples the service to the database and its connection limits |
+
+### 8.2 The short calls to Rails
+
+Authenticated with `Authorization: Bearer <RUNNER_RELAY_INTERNAL_TOKEN>`, compared in constant time, in
+`Api::V1::Internal` (which skips the user-facing machinery, `internal/application_controller.rb`). Each
+answers in milliseconds and holds no connection.
+
+- `GET /api/v1/internal/runner_relay/holders/:route_token` (`Api::V1::Internal::RunnerRelay::HoldersController#show`):
+  `{session_id, environment_id, state, ports}`; `404` when no runner session has the token.
+- `POST /api/v1/internal/runner_relay/checks` (`...ChecksController#create`), body
+  `{"machines": [{"environment_id": 7, "session_id": 123}]}`, answer `{"machines": [true]}`. A machine is
+  valid when it is registered, its runner is not revoked, the company's `external_runners` flag is on and it
+  still holds that session, and that session is `running` or `ready`. A route exists from the moment the machine
+  holds the session, and `checks` confirms it until the session ends or starts finishing; a pass in the window
+  before `ready` closes nothing. The edge still refuses streams until `ready` (§9). The body is validated with a JSON Schema,
+  `runner-relay/schemas/checks.request.json` (checked through `Runners::ProtocolSchema`, as the runner gateway's
+  bodies are): `machines` is an array of objects, `environment_id` an integer, `session_id` an integer, `null`
+  or absent; anything else is `422`. Other keys are ignored, so a newer relay is not refused by an older platform.
+
+**No change to `WsAuthController`.** The relay does not decide viewer authorization, so nothing is extracted
+from it: `terminal-auth` stays the only authorization of a browser (decision 2).
+
+### 8.3 The reconcile pass
+
+Every `RUNNER_RELAY_CHECK_INTERVAL`, and after every Redis (re)subscription, the relay sends one `checks`
+request with all its connected machines and the session each holds, and revokes what comes back `false`
+exactly as a signal would. One request, batched, regardless of the number of machines. This bounds how long
+a lost `machine_session`, `session_ended` or `machine_revoked` signal can go unnoticed: **60 s at the
+longest**. It covers machine- and session-level changes only; a viewer's access is not part of it (§6, item 3).
+
+A Rails outage makes a pass fail: the relay keeps what it has and retries with backoff. It never closes a
+connection because Rails did not answer.
+
+## 9. The live view of a runner session's terminal
+
+Row 8c built no live-log chunks (`DESIGN.md` §6.5, `DESIGN.md` §6.9.4); a runner session's page shows no live terminal until the
+tunnel. **Nothing new rides the tunnel for this**: the live view of a hosted session is its ttyd
+WebSocket, reached at `websocket_url` (`/t/<token>/tty/ws` for the owner, `/view/ws` for everyone else,
+from `TerminalSessionResource`), and that URL already exists for a runner session, because a route token is
+generated for every `TerminalSession` (`before_create :generate_route_token`). Once the relay serves `/t/…`
+the page, the read-only viewers, the IDE link (`ide_url`), the file panel (`watcher_url`) and the upload
+(`upload_url`) work as on hosted. What 16g changes is only what hides them:
+
+- `Runners::Selection.refusal`'s `:interactive` refusal and the new-session form's disabled runners ("can't
+  run interactive sessions yet") go (**done in 16g**);
+- the capability table's `interactive_terminal` becomes true on every type (`DESIGN.md` §4);
+- the session page's runner-specific "no live terminal" state, if the page has one, goes. (16g looks for it;
+  none was found, so nothing was removed.)
+
+The exec-based snapshot (`Sessions::Snapshot::ExecSource`, `get_session_log`, `NoOutput`) is **not**
+touched: it feeds the monitor and the MCP tool, not the browser.
+
+The one new behaviour is **readiness**. Hosted sessions wait for their ports before `ready`
+(`DockerRuntime#wait_for_ports`); a runner session is `ready` when its container runs (`DESIGN.md` §6.9.4), possibly before
+ttyd listens. A dial that fails in that window is `RESET dial_failed` and the browser gets `502`; ttyd's
+own client and the page's frame retry.
+
+**Measured and decided in 16e (2026-11-21).** The window is visible. On a Linux machine with Docker 25
+(a Coder workspace, 4 cores), with the stock `flow-kiro-cli` image started with `docker start`, five runs
+(a script that polls each port from the host about every 0.3 s; it is attached to task #271) gave the time until each port accepted a
+connection, in seconds after `docker start` was issued:
+
+| Surface (port) | Runs | Time to first accept |
+| --- | --- | --- |
+| `upload` (4041), `fs` (4040) | 5 | 1.5 to 1.7 |
+| `ide` (8443) | 5 | 2.6 to 3.1 |
+| `tty` (7681), `view` (7682) | 5 | 3.5 to 3.7 |
+
+The terminal, the surface a person opens first, is the last to listen, about 3.6 s after the start. The platform marks
+a runner session `ready` when `container.start`'s result is posted, which is within the poll of the result, well under
+that, so a page that opens on `ready` would meet a `502` from `tty` more often than not. **So `container.start` waits.**
+After the container starts, and before it answers, the runner dials each of the five ports with the dial the tunnel's
+streams use (the sidecar's `dial.sock`, or the machine's `127.0.0.1` with `network: host`) until all answer, for at most 30 s
+(`DockerRuntime::PORT_READY_TIMEOUT`), and only then serves them. A session whose ports do not answer in time, or
+whose container stops meanwhile, is `container_start_failed`, and the container, the sidecar and the relay are removed.
+The wait costs a session about 3.5 s of start time, which is when its terminal could first be opened anyway. It runs
+only when the tunnel is on for the machine and the payload names the ports; with the tunnel off nothing changes.
+
+## 10. The takeover: the ops long-poll and the callback proxy
+
+This task designs the end state. Moving the pieces is rows 24 to 26 of §15.
+
+### 10.1 What the end state is
+
+`/runner/v1/*` has only short requests, served by the web application. The relay holds every long
+connection and is the only deployment with a long-lived-connection budget:
+
+| Path | Today | End state |
+| --- | --- | --- |
+| `GET /runner/v1/ops` (long-poll, ≤25 s, one per machine) | A `runner-gateway` Puma thread, with Redis pub/sub | The relay holds the wait; Rails answers only short reads (§10.2) |
+| `ANY /runner/v1/proxy/:route/*` (about one per running session, up to 15 minutes) | A gateway thread, `ActionController::Live` | The relay streams; Rails only authorizes (§10.3) |
+| `/runner/v1/tunnel` | — | The relay |
+| Everything else (`register`, `token`, `check-in`, `heartbeat`, `ops/:id/result`, releases, `tunnel-ticket`) | The gateway | The web app |
+
+### 10.2 The ops long-poll
+
+The wire does not change: the runner still sends `GET /runner/v1/ops?after=&wait=` and still gets the same
+answers (`PROTOCOL.md` §5.4), so no runner release is needed and protocol 1 stands. The ingress sends that
+one path to the relay. For each request the relay:
+
+1. forwards it to Rails **with `wait=0`**, the client's headers and its address in `X-Forwarded-For`;
+2. if Rails answers anything but `200 {"ops": []}` (ops, an `update`, a refusal, a `429`), answers the same;
+3. otherwise reads the channel from the answer's `X-Aixle-Runner-Wake: runner_env_<id>` header (added to the
+   empty `wait=0` answer by the gateway code; the relay strips it) and makes sure it is subscribed to that
+   channel (with the Action Cable prefix). **The subscription is kept per connected machine between polls**
+   (dropped 60 s after the machine's last poll), so in steady state it is already live before the first read
+   and no second read is needed to close the gap. Only a machine's first poll after it was away (no live
+   subscription) subscribes **and then forwards once more**, so an op enqueued between the first read and the
+   subscription is seen by the second. Then the relay waits up to `wait` seconds for a message;
+4. on a message, or at the end of the wait, forwards with `wait=0` again, which is the "check after the wait"
+   of `PROTOCOL.md` §3 for free, and answers what Rails answers.
+
+**The count.** With the subscription kept, an idle cycle makes **two** short requests to Rails: the first read
+and the read after the wait. A cycle that follows a gap makes three (a machine's first poll). Without the kept
+subscription every cycle would make three (the first read, the read after subscribing, the read after the
+wait). Rows 24 and §14 use the recommended two: 1,000 machines are about 80 requests a second to the web app
+(about 120 a second if the subscription were not kept). The cost of keeping it is one Redis subscription per
+connected machine (in Go a map of channels over one connection, not one socket each) and a 60 s tail after a
+machine stops polling.
+
+The `runner_env_<id>` message types (`op_enqueued`, `poll_waiting`) and the rule "a newer waiting poll ends the
+older one" move to Go unchanged: the relay announces on subscription and a waiting poll that hears another's
+announcement answers `{"ops": []}`. Both implementations speak the same channel, so the rollout can move
+machines over with the ingress alone.
+
+**Where the token check and the throttles end up.** Nowhere new: **every request the relay forwards is a real
+short request to the web app,** so the token and the check order of §3 are the existing code, and
+`Rack::Attack` counts it per bearer digest and per IP as it does today. Costs:
+
+- two short requests per idle poll cycle instead of one held one (about 2 per machine per 25 s; 1,000 machines
+  are about 80 requests a second to the web app, 120 if the subscription were not kept), against the 600 a minute
+  limit of one token (about 5 a minute from a poll loop), far below it;
+- `Rack::Attack`'s per-IP count must see the runner's IP, so the web app must trust the relay's
+  `X-Forwarded-For` (the same `ActionDispatch::RemoteIp` trusted-proxy list that the ingress needs);
+- the relay itself limits what it holds without asking Rails: one waiting poll per bearer digest. There is
+  **no cap on waiting polls per client IP** (Alex, 2026-11-19): behind one NAT address every machine holds one
+  waiting poll at all times, so a per-IP cap would refuse a customer with many machines as a matter of course.
+  A request with a bad token never reaches a wait, since the first short read to Rails answers `401`.
+
+#### 10.2.1 Option for row 24: commands over the runner's persistent WebSocket
+
+Requested by Alex (2026-11-19) as a direction to consider **before row 24 is cut**. It is **not decided
+now**: row 24 decides it when it is cut. The idea: once the relay is in Go, one WebSocket per machine held
+at all times costs little, and the relay, which already listens to `runner_env_<id>`, tells the runner over
+that connection when there is work, so the long-poll goes away.
+
+| | **(a) Wake frame, then one short read (Alex's preference to start with)** | (b) The relay fetches the ops and pushes them |
+| --- | --- | --- |
+| How | The relay sends a `WAKE` frame (stream 0, relay to runner). The runner then makes one `GET /runner/v1/ops?wait=0` to Rails, as the runner does at the end of a poll today | On a wake, the relay reads the ops from Rails and sends them as frames; the runner answers results as now |
+| Token check, check order, `Rack::Attack` | Stay in Rails: the read is an ordinary gateway request with the machine's token | The relay would need the machine's token (it never sees it, §3.1) or an internal endpoint that repeats the check order and the throttle, and the two would drift |
+| Delivery | The ops wire (`after=`, results, replay) is the one that exists | A second delivery path with its own acknowledgement and replay rules |
+| Cost | One short request per op, plus a fallback read (below) | Less latency, a new endpoint and a new contract |
+
+What it means for the rest of the design, for either variant:
+
+- **The tunnel's `mode: always` (§3.2).** The option needs the connection open for an idle machine, so the
+  platform sets `tunnel: {"mode": "always"}` for runners that use it. The relay's memory then follows connected
+  machines, not running sessions: an idle connection holds only its goroutines and small buffers (windows are
+  per open stream), but 1,000 machines are 1,000 held connections and the pod is sized for it in 16f/row 24.
+  The ticket is minted per connect, not per session, and `HELLO`'s `session_id` is already nullable (§5).
+- **Protocol version.** HTTP protocol `1` does not change. `WAKE` is a new relay frame type, and an unknown frame
+  type closes the connection with 1002 (§5), so it is **negotiated**: the runner's `HELLO` reply declares
+  `"wake": true`, and the relay sends `WAKE` only to a runner that did. This is an additive field and needs no
+  new relay protocol version.
+- **Runners that still poll.** Every runner without the feature, and any runner whose network breaks
+  WebSockets, keeps the long-poll through the relay as §10.2 describes; both paths stay until the last old
+  runner is gone. A runner with a live tunnel and `wake` stops long-polling and reads on `WAKE`.
+- **Liveness.** The tunnel is not a liveness signal (§3.2) and the platform's offline detection is fed by polls.
+  So a runner on this path still makes a `wait=0` read on a fixed fallback interval (for example every 25 s),
+  which doubles as the lost-wake safety net. That is one request a machine per interval, against two in the
+  long-poll's steady state, and the tunnel's loss is covered by falling back to the long-poll at once.
+- **Row 24's decision.** Cut it with the measured request load of §10.2, the number of idle connections the
+  relay holds, and whether (a) is enough. (b) is recorded as an option and not recommended.
+
+The alternative, authenticating and counting in Go (a cached check, a second copy of `Rack::Attack`'s windows
+in Redis), is rejected for the takeover: it would duplicate the check order and the throttle, and the two would
+drift. It remains open if the request load above is ever a problem (§16).
+
+### 10.3 The callback proxy
+
+`RunnerGateway::V1::ProxiesController` does three things in one thread today: it authenticates and checks the
+route and the session key (`Runners::Proxy.holder`), it forwards the request, and it streams the answer. The
+first is short and stays in Rails; the other two move to the relay.
+
+1. The relay sends Rails **an authorization request** carrying the bearer, the three runner headers, the route,
+   the method, the path below the route and the headers `Runners::Proxy.holder` reads (`X-Session-Key`,
+   `X-Session-Id`, `X-Agent-Key`, `X-Git-Key`, `X-Azure-Git-Key`, `X-Cloud-Key`), no body. The endpoint is
+   `POST /runner/v1/proxy-authorizations` (a gateway endpoint, so the standard check order, flag and
+   `Rack::Attack` apply: it counts as the request it replaces). The service takes named parameters and never
+   sees the request (§6.1), so the controller change is small.
+2. Rails answers a refusal (the existing `route_not_allowed`, `session_not_on_environment` and the
+   `X-Aixle-Runner-Refusal` header) or `200` with `{"upstream": "<the route's hosted address>", "headers":
+   {"X-Aixle-Runner-Environment": "…"}}`.
+3. The relay forwards the original request, body streamed, to that address (the bearer and gateway headers left
+   out), and streams the answer back. No thread or database connection of Rails is held while it streams.
+
+**What does not move:** the upstream endpoints themselves. An MCP call that runs 15 minutes still holds a
+thread in the process that serves `/action_mcp`; the takeover moves the *proxy's* wait out of the gateway and
+leaves the upstream's cost where hosted agents already put it (the MCP process, `config/puma_mcp.rb`). The
+relay's forward to `mcp` targets that process's address as the gateway's does today.
+
+### 10.4 Removing the `runner-gateway` deployment
+
+Row 26, after rows 24 and 25 have run with the ingress on the relay for a stable period:
+
+1. The web process draws `config/routes/runner_gateway.rb` as well (`config/routes.rb` loses its
+   `AIXLE_PROCESS_MODE` branch, and `/runner/v1/*` stops answering `404` in the web process). The routes already
+   exist, and the controllers are `ActionController::API` with no session and no CSRF, so they do not need the
+   gateway to run.
+2. **The 2 MiB body cap** moves from Puma's `http_content_length_limit` in `config/puma_runner_gateway.rb`
+   to a Traefik `buffering` middleware (`maxRequestBodyBytes`) on `/runner/v1`, so the `413` stays pre-application
+   (an `aixle-infra` change; PROTOCOL.md §2 keeps its words). The test of the `413` moves with it.
+3. Delete `config/puma_runner_gateway.rb`, the `runner_gateway` Procfile entry and Compose port, the
+   `AIXLE_PROCESS_MODE` code, `config/application.rb`'s Action Cable exclusion, and `ActionController::Live` from
+   `ProxiesController`. The `runner-gateway` Helm deployment and `doc/helm/runner-gateway.md` go in `aixle-infra`.
+4. The web app's thread budget: it takes the gateway's short requests only, about two per machine per 25 s (§10.2) plus
+   results, heartbeats and proxy authorizations. Sizing is part of the row.
+5. `RUNNER_GATEWAY_*` settings are removed.
+
+After this, the Rails app holds no long request for a runner at all. `Rack::Attack`, the token checks and
+`Runners::*` are exactly where they are today, in the web app.
+
+## 11. Multi-replica options (recorded, not built)
+
+One replica is a decision (3). A machine's connection lives in one pod, and a browser's request can reach
+any, so more than one replica needs a way to find the pod. The `Registry` interface (§7.3) is the seam.
+
+| | **A. Redis registry and pod-to-pod forwarding** | B. Sticky routing by machine | C. Streams through Redis |
+| --- | --- | --- | --- |
+| How | On connect a pod writes `relay:machine:<env id> → pod address` with a 45 s TTL, refreshed every 15 s, deleted by compare-and-delete. A pod that gets a request for a machine it does not hold forwards it to the owner's pod over an internal listener | Make the browser and the runner land on the same pod by hashing the same key | Frames travel as Redis messages between pods |
+| Cost | One more hop for the request that lands elsewhere (pod-to-pod, inside the cluster); a stale entry after a pod dies (a TTL's worth of `503`); an internal listener to protect | The runner and the browser share no key at the ingress (a machine id against a route token), so it needs the ingress to hash a path segment or a pod-addressed route, which Traefik does not do natively | Every byte of every terminal through Redis; latency and Redis load that grow with traffic |
+| Signals | Already broadcast to all pods; each applies only what it holds | — | — |
+
+**Recommended when the time comes: A.** Signals need nothing (every pod subscribes). The reconcile pass is
+per pod. `GOAWAY` and `replaced` already make a pod rotation routine. What 16 builds toward it: the
+registry interface, `X-Forwarded-*` handling that does not assume a single hop, and metrics per pod. A
+rolling deploy of the single replica (§2.3) briefly has two pods and the registry in each is empty of the other's
+machines: the `503 Retry-After` of §7.1 covers it, and the runner reconnects within seconds.
+
+## 12. Testing approach
+
+Follows `docs/testing.md` and each area's existing conventions.
+
+- **`runner/protocol/tunnel` (Go),** the tests of task 16b (`go test -race`, as the Go CI job already runs):
+  - **Codec:** table tests of every frame type's encoding and decoding, and the refusals of §5.8 (a short message,
+    a stream id of 0 on a stream frame, a non-zero id on a connection frame, an unknown type, a `HELLO` with an
+    out-of-range limit). A `FuzzDecode` seeded from the fixtures; the CI job runs its seed corpus, as `go test` does.
+  - **The multiplexer between two in-memory connections** (a message pair with a fake clock, no network):
+    open and data in both directions; half-close in both orders; a reset while data is in flight (both sides, and a
+    `DATA` for a stream that was just reset is dropped); flow control (a sender blocks at zero credit, a
+    `WINDOW` releases it, a frame over the credit resets with `flow_violation`, a `WINDOW` over the window
+    resets the same); fairness (a stream with a full window of `DATA` does not delay a `PING` by more than one
+    frame, nor the first byte of another stream by more than one frame per busy stream); the stream cap
+    (`RESET refused` at the 65th, and the slot is free again after a reset); the open timeout; the heartbeat
+    (a `PING` every interval, a close after three silent intervals, with the fake clock), `GOAWAY` (no new
+    `Open`, open streams finish, the connection closes after the last stream or 30 s); a close of the
+    connection resets every stream with the same error on both sides; the `HELLO` negotiation (the minimum, an
+    unknown field ignored, an unknown type closes with 1002).
+  - **Leaks:** every test ends with both sessions closed and checks that no goroutine of the package is left.
+- **Fixtures.** `runner/protocol/fixtures/v1/tunnel/` holds frame sequences in a text format of their own
+  (`*.frames`, §13.1), **not** `*.json`: the HTTP harnesses glob `*/*.json` (`runner/internal/protocol/conformance_test.go`)
+  and `**/*.json` (`test/integration/runner_protocol_conformance_test.rb`), and would read a tunnel file as an HTTP
+  scenario. One file for each frame type (a byte-exact hex) and one per scenario above. The package's tests read them and
+  fail if a frame type or a scenario has no file. The Rails tests read none of them: the one Rails-side contract is the
+  ticket (`tunnel-ticket`'s fixtures, in the existing `ops`/`register` JSON format, task 16c).
+- **`runner-relay/` (Go):** the ticket verifier (valid, expired, replayed, wrong key, wrong version), the edge handler
+  with a fake machine (routing by token and surface, the header cross-check, the path strip, `ide` unstripped,
+  `503` for a disconnected machine, `404` for a stranger), signal handling (`machine_session`, `session_ended`,
+  `machine_revoked`, a lost signal repaired by the reconcile pass against a fake Rails), and a Redis test
+  instance for the subscriber, as `docker/otlp-ingest` tests its own HTTP surface.
+- **Rails:** `Runners::TunnelTicket` and the endpoint (every refusal of the check order, the ticket's claims, the
+  per-token throttle counting it); the publishers (a signal after commit, none on rollback, a failed publish
+  swallowed); `Api::V1::Internal::RunnerRelay::*` (the internal token, tenant isolation: another company's
+  session token answers `404`); 
+- **End to end,** against the `local` adapter in Compose with the dev Traefik: a runner session's terminal
+  opens, takes keystrokes and shows output; a second viewer gets the read-only terminal and not the owner-only
+  surfaces; the IDE loads; an upload works; killing the relay and restarting it brings the terminal back
+  with no session failure; ending the session or revoking the machine closes the stream within a pass. Playwright
+  (`test/playwright`) for the page.
+- **Staging validation** is a phase 4 check in the style of `DESIGN.md` §12.4, a QA task (row 16g), run on a real machine.
+
+## 13. The cut
+
+Each row merges on its own behind the flags, `develop` releasable after each. Row 16 of `DESIGN.md` §15 becomes 16a (this
+design) and 16b to 16g. The takeover rows 24 to 26 follow in the same table.
+
+| Task | Content | Depends on |
+| --- | --- | --- |
+| **16b** | **The tunnel package** (§13.1). `runner/protocol/tunnel`: codec, multiplexer, flow control, fairness, limits and heartbeat over an abstract connection, our own protocol of §5 and §5.8 (§5.7), with the in-memory test harness and the fixtures `fixtures/v1/tunnel/`. `PROTOCOL.md` gets a new section for the relay frames and removes the tunnel from "Not in protocol 1 yet". Go CI job unchanged (it already covers `runner/`). No service, no Rails | — |
+| **16c** | **The service skeleton and the runner's connection.** `runner-relay/` module, config, `/healthz` `/readyz` `/metrics`, the Dockerfile, a Go CI job (`runner-relay (Go)`, in the required `Checks`), the `images.yml` entry (a patch for Alex); the `Settings.runners.relay` keys; `Runners::TunnelTicket` and `POST /runner/v1/tunnel-ticket` with `PROTOCOL.md` §5.11 and fixtures; the ticket verifier and `jti` replay guard; `GET /runner/v1/tunnel` upgrade, `HELLO`, heartbeat, `replaced`, `GOAWAY`; the runner's `tunnel` manager (ticket, connect, reconnect with backoff); Compose and `Procfile.dev`. A machine connects while it holds a session; no browser path yet | 16b |
+| **16d** | **The platform's half.** `Runners::Tunnel.ports(session)` and `tunnel` in `container.start`'s payload (with the schema and the fixture change) and the `network: host` port variables; the `runner_relay` publishers (`machine_session`, `session_ended`, `machine_revoked`); the internal `holders` and `checks` endpoints and the relay's internal token. The relay does not consume them yet | 16c |
+| **16e** | **The browser path.** The relay's edge handler (routing by token and surface, the stream `Transport`, path rules, header cross-check), signal subscription, the reconcile pass, revocation; the runner's `Dialer`s (the sidecar's `dial.sock` and the `network: host` dial) and the port check at start (`ports_in_use`); the readiness measurement of §9. End to end on the `local` adapter in Compose. `external_runners` stays on the test company only | 16d |
+| **16f** | **`aixle-infra`.** The Deployment, Service, Secret and ConfigMap, the two ingress routes of §2.3 (on `TRAEFIK_ENTRYPOINT`; `/t/` on `route_domain_host`, the tunnel on the gateway's hosts; explicit priorities), the NetworkPolicy ingress rules, the scrape and the alerts. A separate repository's task, which can start once 16c's image exists. Requirements from 16e: the relay's edge listener trusts `X-Session-Id` as proof that `ws_auth` ran, so it must be reachable only through the ingress and `terminal-auth` (for example by a NetworkPolicy), and the admin port is never published; `RUNNER_RELAY_RAILS_URL` and `RUNNER_RELAY_INTERNAL_TOKEN` are required; `RUNNER_RELAY_TICKET_KEY` has the same value as the platform's `RUNNERS_RELAY_TICKET_KEY` | 16c |
+| **16g** | **Parity and the first customers.** Lift `interactive_terminal` (`Runners::Selection`, the capability table, the form's disabled runners and the builder); the session page; the user guide text; the staging validation of the interactive path on a real machine (QA); then `external_runners` can go to the first named companies (`DESIGN.md` §12.2, phase 4). `PROTOCOL.md` is checked against what was built | 16e, 16f |
+| **24** | **The ops long-poll moves into the relay** (§10.2): `X-Aixle-Runner-Wake` on the empty `wait=0` answer, the relay's `/runner/v1/ops` handler with the subscription, the per-machine subscription kept between polls, the replace rule, the trusted `X-Forwarded-For`, the ingress route; the gateway keeps answering the path until the ingress moves. **Decides first whether commands go over the runner's persistent WebSocket instead (§10.2.1); variant (a), a wake frame and one short `wait=0` read, is preferred (Alex, 2026-11-19), and the decision is made when this row is cut** | 16g |
+| **25** | **The callback proxy moves into the relay** (§10.3): `POST /runner/v1/proxy-authorizations`, the relay's streaming forward, the ingress route; `ProxiesController` keeps its forward for the rollout and loses it in 26 | 24 |
+| **26** | **Remove the `runner-gateway` deployment** (§10.4), with the `aixle-infra` part: the web app serves `/runner/v1/*`, the body cap in Traefik, the Puma file, the Procfile, the Compose port, the process-mode code, `ActionController::Live`, the chart and its doc | 25 |
+| 27 (deferred) | **More than one relay replica** (§11): the Redis registry and forwarding. Cut when a deployment needs it | 16g |
+
+16f runs in parallel with 16d and 16e. 24 to 26 are not part of the phase 4 release.
+
+### 13.1 Task 16b in detail
+
+The public API does not expose frames, so 16c to 16e are the same under any multiplexer (§5.7.4). Names are
+proposals for the developer to keep or refine; the behaviour is the contract.
+
+**Files** in `runner/protocol/tunnel/` (package `tunnel`; nothing from `runner/internal/`, and imports of the standard
+library and the WebSocket library only; the WebSocket library appears in `wsconn.go` alone):
+
+| File | Content |
+| --- | --- |
+| `frame.go` | `Type`, `Frame`, `Encode`, `Decode`, the JSON payload structs (`Hello`, `Open`) with their fixed key order, `ResetCode` and its names |
+| `conn.go` | `type Conn interface { ReadMessage(ctx) ([]byte, error); WriteMessage(ctx, []byte) error; Close(code int, reason string) error }`, the close codes of §5.4 |
+| `wsconn.go` | The adapter from `*websocket.Conn` to `Conn` (`coder/websocket`, binary messages; a close code maps to `CloseError`) |
+| `clock.go` | `Clock` (`Now`, `NewTicker`, `NewTimer`), the real one, and the fake one for tests |
+| `session.go` | `Session`: `NewRelay(conn, Config)` and `NewRunner(conn, Config)` (`Config` holds the limits offered, the clock and the logger), `Handshake`, `Open(ctx, sessionID, port) (*Stream, error)`, `Accept(ctx) (*Incoming, error)`, `GoAway()`, `Close()`, `Done()`, `Err()` |
+| `stream.go` | `Stream` implements `net.Conn` (`Read`, `Write`, `CloseWrite`, `Close`, deadlines), plus `Reset(code, text)` and `Err()`; `Incoming` has `SessionID`, `Port`, `Accept() (*Stream, error)` and `Reject(code, text)` |
+| `writer.go` | The one writer goroutine: a control queue (FIFO) and a ring of streams that have credit and data, one `DATA` frame per turn |
+| `window.go` | Credit accounting of one direction (the send side blocks, the receive side owes `WINDOW`) |
+| `errors.go` | `ResetError{Code, Text}`, `ErrSessionClosed`, `ErrStreamLimit`, `ErrGoAway` |
+| `*_test.go`, `testdata/` | §12; an in-memory `Conn` pair and the fixture reader |
+
+**Behaviour that is a decision, not a detail:**
+
+- **One writer goroutine and one reader goroutine per session;** a stream's `Write` hands its bytes to its own
+  queue and blocks until the writer takes them or the stream ends. The writer takes control frames first, then
+  one `DATA` frame (at most `max_frame`) of the next stream in the ring, so a control frame waits for one
+  data frame at most (§5.2).
+- **`Stream.Close` is a full close,** as `net.Conn`'s is: it sends `CLOSE` and, if the peer has not sent
+  `CLOSE`, `RESET cancelled`, which is §5.5's browser disconnect. `CloseWrite` is the half-close. A `Read` that meets the
+  peer's `CLOSE` returns `io.EOF` after the buffered data; a `RESET` returns `*ResetError`.
+- **The receive buffer** is a bounded queue of `window` bytes; `Read` takes from it and, when half the window is owed,
+  queues `WINDOW`. A frame that does not fit resets the stream with `flow_violation` and the bytes are dropped.
+- **`Open` waits for `OPEN_OK`** up to 10 s (the `ctx` or the timer, whichever is first, then `RESET timeout`), and
+  returns `ErrStreamLimit` without sending when the negotiated cap is reached (§5.3), `ErrGoAway` after a `GoAway`.
+- **The runner side applies the cap too:** an `OPEN` above `max_streams` is answered `RESET refused` and never
+  reaches `Accept`.
+- **A protocol error** (a malformed frame, an unknown type, a frame that breaks §5.8) closes the connection with 1002
+  through `Conn.Close` and resets every stream with `protocol`; `Session.Err()` returns the cause. A frame for a stream that
+  has finished is not an error: it is dropped (§5.1). A local `Close` resets every stream with `shutdown`; a lost
+  connection resets them with the read error.
+- **No logging of payloads;** `Config.Logger` (`*slog.Logger`, may be nil) receives frame types and ids at debug level.
+
+**Fixture format** (`fixtures/v1/tunnel/*.frames`, documented in `fixtures/README.md`): plain text, one directive per
+line, `#` starts a comment.
+
+```
+# a stream opens, carries "hi" and closes in both directions
+> 01 00000000 7b2276223a312c...      # the relay writes a message (hex, spaces ignored)
+< 01 00000000 7b2276223a312c...      # the runner writes a message
+@do open session=123 port=7681       # the harness calls the named action on the side that has it
+@advance 20s                         # the fake clock moves
+```
+
+A `>` or `<` line is one WebSocket message, written as hex. The test runs each file twice, with the package as the
+relay and as the runner, and drives the other end from the file: the lines of the other end are written, and each
+line of the end under test must be what it writes next. The `@do` verbs are a closed list in the test
+(`open`, `accept`, `reject`, `write`, `read`, `closewrite`, `close`, `reset`, `goaway`), each documented in the README.
+The sum of all the files' frame types must equal the ten of §5; the test fails otherwise.
+
+**`PROTOCOL.md`:** a new `## 8. The relay tunnel`, written before "Not in protocol 1 yet", which becomes §9 (every
+reference to the old §8 is updated in the same change: the two inside `PROTOCOL.md`, the comments in
+`app/services/runners/revocation.rb`, `app/services/runners/registration.rb` and
+`app/controllers/runner_gateway/v1/registrations_controller.rb`, and `DESIGN.md`, in its `DELETE registration` note) and loses its tunnel line. It holds the frames table, §5.8's encoding, the
+limits, the heartbeat, the stream rules and the close codes, as the package implements them and nothing it does not. 16c adds
+the ticket and the upgrade to it; the `tunnel-ticket` endpoint is its own `§5.11`.
+
+## 14. Edge cases and risks
+
+Harm levels are those of `DESIGN.md` §6.9.7 (H1 security or data loss, H2 a session that fails or hangs, H3 degraded with a workaround, H4 cosmetic).
+
+| Case | Harm (`DESIGN.md` §6.9.7) | Decision |
+| --- | --- | --- |
+| The relay restarts or is deployed: every tunnel drops | H3, often | Runners reconnect in seconds with jitter; a terminal reconnects through ttyd; the session is not affected (§3.2). `GOAWAY` and the rolling update make a planned restart a drain |
+| A ticket is stolen in its 60 s | H1, rare | Single use (`jti`), header-only transport, 60 s; stealing needs the runner's TLS session or its token request |
+| A browser, or any pod in the `aixle-app` namespace, reaches the runner-relay directly, skipping Traefik | H1 | The namespace's `allow-ingress-from-same-namespace` lets the platform's own pods in; agent session pods run in other namespaces and reach only `web` and `mcp`. The header cross-check (§7.1) is defence in depth. Same position as a hosted pod |
+| A malicious machine claims another company's session | H1 | The session-to-machine mapping comes from Rails only (§7.1); the runner enforces the session it created |
+| A viewer's access is removed while a terminal is open | H3 | The open terminal stays until it is closed, as on hosted (§6, item 3). Not re-checked; a separate task for hosted and runners together |
+| A signal is lost | H2, rare | The same pass (§8.3), and a re-sync after every resubscription |
+| Redis is down | H2 | `/readyz` fails for new connections; open streams continue; the reconcile pass cannot run until Redis answers, but it needs Rails, not Redis, so it still runs |
+| Rails is down | H3 | Open streams continue; new tunnel tickets cannot be minted and a reconnect fails until Rails returns |
+| ttyd not listening yet | H4 | `502` and the client retries; §9 measures it |
+| `network: host` ports taken | H2, rare | The runner probes and fails `container.start` with `ports_in_use` |
+| A rootless Docker's socket permissions for `dial.sock` | H2, sometimes | 16e verifies on the staging machine's configuration; the existing socket works with the same ownership approach in the other direction |
+| Memory: 16 MiB per machine at full windows | H2, rare | Sized in 16f from the metric `runner_relay_write_queue_bytes`; the caps are configuration. A session uses a few hundred KiB in practice |
+| A large IDE download stalls a terminal | H4 | Per-stream windows and the writer's fairness (§5.2) |
+| A bug in our multiplexer ships in customers' runners, and a fix needs a runner release | H2, rare | Own implementation is the cost of option A (§5.7.3). `go test -race`, byte-exact fixtures, the fuzz test, one implementation for both ends; `min_version` and self-update (`DESIGN.md` §14.4) roll a fix out |
+| The tunnel fixtures are read as HTTP scenarios by the existing harnesses | H4 | They use `*.frames`, not `*.json` (§12, §13.1) |
+| Two runner versions in the field speak different versions of the wire | H3 | `v`, the subprotocol and `features` (§5.8); the relay serves `[N-1, N]` |
+| The time skew between Rails and the relay, over 60 s | H2, rare | The ticket's `exp` is checked with 5 s tolerance; `runner_relay_tunnel_connects_total{result="bad_ticket"}` shows it |
+| Hosted routes for a session not yet created fall to the relay | H4 | `404` for an unknown token (§7.1), which a hosted pod's route replaces as soon as it exists |
+| The takeover's two short requests per poll cycle (three after a gap) | H3 | Within the limits (§10.2); revisit with real load |
+
+## 15. Decisions and assumptions
+
+| # | Decision | Source |
+| --- | --- | --- |
+| 1 to 4 | The four decisions of §1 | Alex, 2026-11-15 (the task) |
+| 5 | The task's hold was lifted and the task was started on 2026-11-19, after #255 to #261 merged. The design is under review in PR #796; it is approved by the merge | Alex, 2026-11-19 (task comment) |
+| 6 | `runner-relay/` is a top-level module, not part of `runner/`; the protocol package is public in `runner/protocol/tunnel` | §2.1; `runner/` is extracted (`DESIGN.md` §14.1) and must not carry platform code |
+| 7 | A runner connects while it holds a session in v1; the protocol allows a permanent connection | §3.2; the takeover's ops do not need the tunnel (§10.2) |
+| 8 | The tunnel is authenticated by a gateway-minted ticket | §3.1; keeps the check order and `Rack::Attack` where they are |
+| 9 | Streams are raw TCP; the relay speaks HTTP and WebSocket | §4; the runner stays small and needs no change for a new surface |
+| 10 | The platform assigns the per-session ports, the runner verifies them | §3.3, following 8b's `proxy_port`; refines `DESIGN.md` §6.9.5 |
+| 11 | A viewer's authorization is checked when a browser connection opens (`terminal-auth`), not again while it stays open; an open terminal outlives a removed access, as on hosted. Machine- and session-level revocation is kept | Alex, 2026-11-19 (review of PR #796, Q3); §6 |
+| 12 | The reconcile pass is the guarantee; pub/sub is the fast path | §8.1 |
+| 13 | The takeover keeps the token check and the throttles in Rails by forwarding short requests | §10.2 |
+| 14 | `runner-relay.md` specifies the wire; `PROTOCOL.md` is written task by task as each piece is built | `PROTOCOL.md`'s own rule (it describes only what the gateway implements); this design PR changes no file but the design documents |
+| 15 | The live view needs no new transport | §9; `websocket_url` already exists for every session with a route token |
+| 16 | The service is named `runner-relay` everywhere; it lives in a separate Go module outside `runner/`, and the protocol package `runner/protocol/tunnel` is shared with `aixle-runner` (option A) | Alex, 2026-11-19 (review of PR #796, Q2; §2.1) |
+| 17 | The runner authenticates to the relay with a gateway-minted ticket (option A) | Alex, 2026-11-19 (Q1; §3.1) |
+| 18 | The ops takeover forwards short `wait=0` reads to Rails; the count is two requests per idle cycle with the subscription kept between polls (three after a gap). Commands over the persistent WebSocket are an option decided when row 24 is cut, variant (a) preferred | Alex, 2026-11-19 (Q4; §10.2, §10.2.1) |
+| 19 | The cut of §13 is accepted for now and is adjusted as the tasks are cut | Alex, 2026-11-19 (Q5; §13) |
+| 20 | The `/t/` route has an explicit low priority (2, above the catch-all's 1) and the one host the hosted routes use (`route_domain_host`); the tunnel route has an explicit priority above 100 | Alex, 2026-11-19 (Q6; §2.3) |
+| 21 | Both routes use `TRAEFIK_ENTRYPOINT` (`websecure` by default, `intwebsecure` on staging), never a hard-coded `websecure` | Alex, 2026-11-19 (Q7; §2.3) |
+| 22 | The NetworkPolicy adds Traefik's namespace; the platform's own pods in the namespace reach the relay too, which is accepted | Alex, 2026-11-19 (Q8; §2.3) |
+| 23 | No per-IP limit on tunnel connections: a bad ticket costs one signature check, and minting tickets is throttled by `Rack::Attack` | Alex, 2026-11-19 (Q9; §5.3) |
+| 24 | The `aixle-infra` facts (priorities, single host, `TRAEFIK_ENTRYPOINT`, same-namespace policy) are taken as stated in the review comments; §2.3 is fixed now | Alex, 2026-11-19 (round instructions) |
+| 25 | The tunnel route matches the gateway's hosts, not `route_domain_host`, with an explicit priority above 100; no cap on waiting polls per client IP | Alex, 2026-11-19 (design review, round 2; §2.3, §10.2) |
+| 25 | `PROTOCOL.md` stays unedited by this design (accepted); each building task writes its section | Alex, 2026-11-19 (round instructions); §1 |
+| 26 | **Recommended, for Alex's choice:** the multiplexer is our own protocol (option A); smux v2 is the runner-up. The public API of the package hides the choice from 16c to 16e | Task #267, comment of 2026-11-19; §5.7 |
+| 27 | The wire's evolution rules (`features`, the minimum of each limit, floors for the limits, ids that only rise) and the `*.frames` fixture format are the design's, written to remove choices from 16b | §5.8, §13.1; the HTTP harnesses glob `*.json` |
+
+## 16. Deferred, and what to check
+
+- **More than one replica** (§11, row 27).
+- **Switching to a multiplexer library later** (§5.7): possible behind the package's API without touching 16c to 16e; not planned. QUIC and HTTP/2 were not carried further (§5.7.1).
+- **Measuring** the terminal's latency next to a busy IDE stream on a real machine: 16e's end-to-end check, not 16b's tests (16b proves the frame order, not the milliseconds).
+- **Sentry in the relay**, a per-viewer stream cap, per-viewer re-authorization of open terminals (a separate task for hosted and runners together), WebSocket compression on the stream: not needed for phase 4.
+- **`kubernetes` and `coder` specifics** beyond the `Dialer` seam (§3.3): rows 17 and 19.
+- **Commands over the persistent WebSocket** (§10.2.1): decided when row 24 is cut; (a) is preferred.
+- **Whether the ops long-poll's two short requests per cycle are acceptable** at the fleet size customers reach.
+  If not, the cached-check variant of §10.2 is the next option, and it needs the `Rack::Attack` windows in Go.
+- **Readiness of the ports before `ready`** (§9): measured in 16e.

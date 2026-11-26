@@ -54,7 +54,7 @@ module PersonalTools
     def install_url(version)
       Rails.application.routes.url_helpers.new_company_template_install_url(
         namespace: version.namespace, slug: version.slug, version: version.version, source: "company",
-        host: Settings.domain, protocol: Settings.protocol
+        company_slug: version.company.slug, host: Settings.domain, protocol: Settings.protocol
       )
     end
   end

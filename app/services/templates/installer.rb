@@ -660,7 +660,7 @@ module Templates
         unless server.reviewed?
           install.setup_items.create!(kind: "review", ref: "review:#{server.id}", position: @plan.checklist.size,
                                       detail: { "server_id" => server.id, "name" => server.name,
-                                                "review_path" => Rails.application.routes.url_helpers.company_project_mcp_servers_path(@project, review: server.id) })
+                                                "review_path" => Rails.application.routes.url_helpers.company_project_mcp_servers_path(@project, review: server.id, company_slug: @project.company.slug) })
         end
         next unless server.auth_type_oauth?
 

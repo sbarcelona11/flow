@@ -146,6 +146,11 @@ module Api
               render json: { errors: [ result[:error] ], resendableActions: result[:resendable_actions] }.compact,
                      status: :unprocessable_entity
             else
+              ActiveRecord::Associations::Preloader.new(
+                records: [ result ],
+                associations: { step_runs: [ { sub_step_runs: :sub_step }, :step, :terminal_session, :workflow_version, :action_jobs,
+                                             { action_calls: [ :mcp_server, :tool, { api_operation: :api_connector } ] } ] }
+              ).call
               render json: WorkflowRunResource.new(result, params: { viewer: current_user }).to_h
             end
           end

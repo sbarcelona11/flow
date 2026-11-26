@@ -14,6 +14,8 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- Runners: **Add machine** shows one command per tab. **Docker** (the default) is a single `docker run` that registers the machine on its first start, keeps nothing and unregisters the machine when it stops, with boxes for a private registry and for keeping the registration in a volume or a directory. **Linux service** is one `curl … | sudo sh` line that runs the platform's new public `machine-install.sh`, which checks the binary's SHA-256 before it runs it. Removal and the step-by-step install are collapsed sections. The Docker command needs Docker 26 or later, or the directory box on older Docker. The platform now recommends `aixle-runner` 0.6.0 and pins the `linux-amd64` and `linux-arm64` binaries of [runner-v0.6.0](https://github.com/AixleHQ/flow/releases/tag/runner-v0.6.0) by their SHA-256. No minimum runner version: older runners keep working.
+- **Tasks**: a card's Assets tab has a drop zone that takes several files at once, dropped or picked, so many files can be attached to a card in one go.
 - **Workflows**: Operators: deploy the Temporal workers no later than the web app for the release that adds **Request another version**; a request that reaches an old worker first leaves that approval unable to be decided. Run `bin/rails db:migrate`; it adds the revision columns on `step_runs` and an index on `workflow_run_assets.edited_by_id`.
 - **Workflows**: A reviewer can ask for another version from an approval: the step before it runs again with the reviewer's feedback and its previous text, then the same approval opens again, up to the limit set on the approval (0 to 5, off by default; the builder shows the field when the approval follows exactly one agent step).
 - **Workflows**: An approval step can let the reviewer edit the text: tick **Allow the reviewer to edit the text** in the builder, and the reviewer changes the step's `.md` and `.txt` outputs (up to 200 KB each) from the run page before approving. Packages set `allow_edit: true` on the approval step.
@@ -38,6 +40,341 @@ governance, community health — carry none.
 - **Workflows**: Save a group of steps as a composite block and reuse it, and let the Aixle Builder propose services. On the canvas, Shift+click steps (or tick them in the Save as block dialog, which also works from the keyboard), name the block, and insert it from the palette or "Add from a block"; it arrives as ordinary steps shown as one collapsible group, which you can expand or ungroup, and a later version of the block never changes it. The Aixle Builder and personal tokens get eight tools to preview an API, propose a connector, operations and blocks, try an approved read operation and add a block step; they can only propose, and credential values and look-alike text are refused or labelled. Saving a block needs the `automations_canvas` flag and the tools and list-view insertion need `workflow_action_steps`.
 - **Workflows**: Set a budget cap on a step or a whole run: when its spend reaches the cap the step ends as "budget exceeded" with what it spent, and no further session, retry or paid action call starts. The run page shows spend against each cap, and the builder warns when a capped step's agent runtime does not report cost while it runs.
 - **Workflows**: Add an approval step that waits for a person to approve or reject before the run continues, with an expiry, and a wait step that pauses the run for a duration or until a time given in the run's shared context.
+- **Connectors**: Review the MCP servers that the Aixle Builder or a personal token adds. A server an agent creates, installs from the catalog or copies arrives disabled and shows **Waiting for review** on **Connectors → MCP servers**; nothing connects to it, offers its tools or runs it until a project member approves it in their own signed-in session (no token and no impersonated session can). The drawer shows the address or command line, where each secret goes, every value the agent typed into a header or variable, and who proposed it; approving loads the server's tools, and a server that changed while you read it must be looked at again. Changing an approved server's address, command, headers or variables sends it back to review. Operators: the migration adds `origin` (no default; a script that inserts servers must set it and stamp a review for the row to be enabled) and review columns to `mcp_servers`; existing servers count as reviewed, so enabled servers an agent created earlier stay approved and are marked as such.
+- **Connectors**: Updating a catalog MCP server now shows where the new version connects or what it runs, and applies only that: if the registry changes it before you click Update, you are shown the new plan instead. When the destination changes, each stored header or variable is sent there only if you tick it; the rest are cleared for you to enter again. Installing from the catalog is refused when the registry now serves something other than the entry the catalog showed.
+- **Connectors**: A block remembers the REST connector or MCP server it was reviewed against. If another connector later takes its name, the block shows as invalid and agents and the builder can't add it until you review a new version.
+- **Templates**: Revoke a package version, from your company's catalog or the public repository's revocation list, and everything installed from it — REST connectors, operations, blocks and MCP servers — is switched off; runs and pending actions that use them stop with the publisher's reason before anything is sent. A version that is only withdrawn keeps working. Uninstall a package from its install's checklist page to archive what it created; it is refused, with the list, while a workflow step still uses any of it. Behind the `workflow_action_steps` flag.
+
+### Changed
+- **Tasks**: the task drawer shows the ticket title in its top bar on every tab, truncated with the full title on hover.
+- **Tasks**: a task's Details are read-only until you press Edit, so text can be selected and copied without opening a field. Save applies all changes in one request and Cancel discards them. In Activity, an edit names the fields it changed, and **Show changes** opens their old and new values.
+- **Connectors**: Moving a project to another company switches its approved MCP servers, REST connectors, operations and blocks off until someone in the new company approves them again; the move page lists how many.
+- **Connectors**: An assistant can no longer create, change or delete a Config Item (secret or variable) that an approved MCP server uses; it is told to ask you to change it under **Config Items**. Config Items that REST connectors use are not covered yet.
+- **Connectors**: The scheduled tool check no longer switches a server to OAuth sign-in, which took approved servers out of use; it shows **Needs sign-in** on the server instead.
+
+### Removed
+- **Tasks**: the **Upload new** button in a card's Assets tab. The drop zone remains: drop files on it, or click it to select several files.
+
+### Fixed
+- **Assets**: the file drop zone, in the Assets upload dialog and on a card's Assets tab, can be reached with Tab and opens the file picker with Enter or Space.
+- **Tasks**: pressing `n` or `/` while a task's drawer is open, with the cursor outside a field, no longer opens Create task over it or jumps to the board search.
+- **Tasks**: Retrying a failed task from the board ("Retry run" on a card or in the Runs tab) now asks first when the retry would send actions again, such as a call to a connected tool whose outcome succeeded, is unknown or never finished. The dialog lists those calls and the retry starts only once you confirm; the board endpoint refuses an unconfirmed retry (`confirm_resend`).
+- **Companies & projects**: A project that has a REST connector or a block could not be moved to another company (a database error); it moves now. Operators: the migration `make_authored_project_keys_deferrable` changes two foreign keys, and `db:migrate` also works again for the MCP review migration, whose class name made it abort.
+- **Templates**: Installing a template with **Install for review** no longer approves the MCP servers it brings: they stay off until a project writer approves them, and only **Install and enable** approves them, as you, for the address or command and the Config Items the install page now shows. A secret or variable the project already has under the template's name is no longer used without your choice. A company package can no longer bring an MCP server other than a built-in one.
+- **Templates**: A public template revoked by the maintainers stays revoked if the revocation list later becomes unreadable or drops it.
+
+## [1.20.0] - 2026-11-26
+
+### Added
+- **Integrations**: AWS. A workflow step can assume an IAM role in your AWS
+  account with no access key: Flow is an OpenID Connect provider the account trusts, and the step gets
+  credentials that last at most an hour through a profile in `~/.aws/config`. Connect it per project, add
+  roles, check them with Verify, and attach them to steps in the builder.
+- **Sessions & Runs**: a workflow run started for a board task names that task in the Sessions & Runs list and in the run's header, with a link to the task, and the list filters by task. Over MCP, `list_workflow_runs` and `get_workflow_run` return it as `task_number` and `task_title`, and `list_workflow_runs` filters by `task_number`.
+
+### Changed
+- **Integrations**: for GitHub, GitLab and Bitbucket, only connections made with the OAuth client the deployment is configured with now count. After an operator changes a provider's client id (or GitLab's endpoint), connections made with the previous client are no longer shown, handed to agents or refreshed, and people connect again (docs/operations/rotating-oauth-clients.md).
+
+### Fixed
+- **Repositories**: a session whose attached repository does not clone now fails before its agent starts,
+  with git's error on the session and its run, instead of starting without the repository. Adding a GitHub
+  repository through a token that can see it but not read its contents is refused with what to grant, and an
+  empty repository is checked out empty instead of failing the clone.
+- **Integrations**: a GitHub, GitLab or Bitbucket connect whose account lookup fails stores nothing, and a failed reconnect keeps the connection that worked.
+- **Integrations**: with `GITHUB_APP_VERIFY_INSTALLATION_OWNER` on, a company can connect a GitHub organization that already has the app installed for another company: after **Configure** on GitHub, Flow asks the person to authorize the app and checks that they can see the installation. Operators add `https://<domain>/company/integrations/github_setup` to the app's Redirect URIs before turning the setting on; "Request user authorization (OAuth) during installation" is no longer needed.
+- **Admin**: moving a project whose GitHub installation the source company still uses elsewhere now says the target company cannot connect that installation again while the source keeps it.
+- **Sign-in & onboarding**: an email address without a dotted domain (like name@2005) is
+  refused when a workspace is created or a person is invited, instead of being accepted and
+  the email never arriving.
+
+## [1.19.0] - 2026-11-25
+
+### Added
+- **Integrations**: the `pull_request_*` tools can act as a person. Pass `user_id` to `pull_request_create`,
+  `_update`, `_add_comment`, `_review` or `_merge` and the pull request, comment, review or merge is that
+  member's own, under the same conditions as `github_user_token_for` (a connected account and the consent for
+  the project). Without it the tools act as the connection, as before.
+- Runners: an interactive session can run on a runner. The new-session form no longer
+  disables runners in interactive mode, and the session page has the terminal, the read-only
+  view, the file panel, uploads and the IDE, as for a hosted session. A machine needs
+  `aixle-runner` 0.5.0 or later for this; on an older one the session starts and its terminal
+  does not open. The platform now recommends 0.5.0 and pins the `linux-amd64` and
+  `linux-arm64` binaries of
+  [runner-v0.5.0](https://github.com/AixleHQ/flow/releases/tag/runner-v0.5.0) by their
+  SHA-256. No minimum runner version: older runners keep working.
+
+### Changed
+- **Workflows**: the `pull_request_*` tools are a tool group, **Pull requests**, that a workflow or a step can
+  add or remove. Existing workflows keep them through a migration; sessions no longer get them just because
+  they hold a GitHub, GitLab or Bitbucket repository, and the session context no longer tells agents to use
+  them.
+- **Companies & projects**: each company in the switcher on the far left is a link, so
+  Cmd/Ctrl+click opens it in a new tab and leaves the current tab where it is.
+
+## [1.18.0] - 2026-11-24
+
+### Added
+- **Workflows**: change a workflow that is in use through a draft. **Edit in draft** (or
+  **Save as draft** when a Save would go live) opens a copy that you edit and test-run while
+  triggers and board columns keep running the live version; **Apply** makes it live as one
+  new version, **Discard draft** drops it. The personal MCP has the same flow:
+  `create_workflow_draft`, `get_workflow_draft_diff`, `apply_workflow_draft`,
+  `discard_workflow_draft`.
+- **Sessions & Runs**: an interactive session can be suspended instead of finished, by its
+  owner with **Suspend** or by the 23-hour limit, which used to finish it. Its files, each
+  repository's unpushed commits and uncommitted changes, and the agent's conversation are
+  kept for 30 days, and **Restore** starts a new session that picks up the same
+  conversation. An interactive workflow step can be suspended too: its run waits for it, and
+  **Restore** on the run page continues the same step. A suspended session holds no slot;
+  its owner is emailed when it is suspended and three days before it expires. Operators: a
+  workflow run may now last 40 days instead of 7.
+- **Integrations**: agents can act as you on Bitbucket, as they can on GitHub and GitLab.
+  Connect your Bitbucket account under **Profile → Connected accounts**, allow it per
+  project, and give a step the `bitbucket_user_token` or `bitbucket_user_token_for` tool.
+  Like GitLab's, the token is not limited to the session's repositories (Bitbucket cannot do
+  that), and the user guide says what bounds it instead. Commits use your primary confirmed
+  Bitbucket email, and disconnecting cannot revoke the grant at Bitbucket. The operator
+  registers a Bitbucket OAuth client with the callback `<PROTOCOL>://<DOMAIN>/oauth/callback`
+  and sets `BITBUCKET_OAUTH_CLIENT_ID` and `BITBUCKET_OAUTH_CLIENT_SECRET`.
+
+### Changed
+- **Company settings**: a self-hosted installation bought through AWS Marketplace
+  reports its usage under the dimension `worker_minute`, the same word as the SaaS
+  product, instead of `queue_minute`. Operators: from this version an installation meters
+  only against the new self-hosted listing; an installation subscribed to the first listing
+  (dimension `queue_minute`) keeps running and reports no usage once upgraded.
+- **Profile**: the consent switches on **Connected accounts** now refuse a request that names
+  no switch, an unknown field, or a value that is not true or false, for every provider.
+- **Companies & projects**: every page of a company carries it in its address,
+  `/company/<company>/…`, so a link to a project, a workflow or any company page opens in
+  the right company, and two tabs can stay on two companies. Links from before keep
+  working and open in the project's company, or in the one you used last. A company's short
+  name in the address comes from its email domain (`acme.com` → `acme`).
+- **Admin**: the dashboard opens on the current week, shows Utilization, Average wait and
+  p95 wait right after Company, keeps the table's header and Company column in view while
+  it scrolls, and folds its explanation into a "How to read this dashboard" section.
+- **Sessions & Runs**: a session's HTTP log records each call's method, address, status,
+  headers and size, and keeps a request or response body only where Flow reads the
+  session's usage from it. Before, most of the log was the conversation the agent re-sent
+  to the model on every turn.
+- **Sessions & Runs**: the HTTP log of an Antigravity, Gemini or Copilot session records only
+  the agent's own model and sign-in traffic. Gemini's used to record everything the agent
+  downloaded or called, and a Copilot session now keeps this log at all.
+
+### Fixed
+- **Docs**: the in-app documentation matches the product: a quick start whose first run
+  starts, the Stripe key's Invoices permission, immediate cancellation, the hosted AWS
+  Marketplace listing, project-only resources, gates, GitLab trackers, and the pages that
+  had drifted from their repository copies (drafts, passwords, runner status, usage limits).
+- **Profile**: connecting Amazon Bedrock through IAM Identity Center keeps the sign-in in
+  progress (the client registration and the tokens) encrypted in the cache. A connect left
+  open across the upgrade has to be started again.
+- **Sign-in & onboarding**: `AUTH_ENABLED_KINDS` now narrows the sign-in methods an
+  installation offers. It was ignored, so every configured method was offered. If you set it,
+  check the value before upgrading: a method it leaves out stops being offered.
+- **Sessions & Runs**: a running session shows an amber "Running" status in the all-projects
+  and project lists, on its page and in Usage. It used to read green, like a finished one.
+- **Analytics**: token counts of a billion or more read as `1.1B` instead of `1069.7M`, and
+  every page writes token counts the same way (`12.5k`, `2.0M`): Usage, Sessions & Runs, the
+  project overview and task cards.
+- **Admin**: deleting a company that has set up SCIM provisioning works again. It used to
+  end in an error page and leave the company in place.
+- **Repositories**: adding a GitLab repository no longer ends in an error page when GitLab
+  does not answer; the picker comes up empty after at most a few seconds instead of hanging.
+- **Tasks**: a collapsed board column no longer flickers a horizontal scrollbar while a card
+  in it has an active run.
+- **Wrappers**: a wrapper with a parameter named like `max`, `min`, `count` or `size` runs
+  again. Every call to it used to hang until it timed out after an hour.
+- **Triggers & gates**: a run started from a Slack message links back to that message, in
+  its thread when the message was a reply: the run page shows the link, and the agent gets
+  it, so a card it creates links to the right message.
+- **Sessions & Runs**: when the cluster stops answering while files are copied into an
+  agent's container, the copy gives up within seconds. It used to hold the session at
+  setup for ten minutes and then fail the step with "Unresolved exec".
+- **Sessions & Runs**: a session log over 1 GB no longer fails the step and loses its
+  outputs. The session keeps the end of that log, and its log collection report says why.
+- **Sessions & Runs**: a Kiro session's HTTP log now records only Kiro's own traffic. It
+  used to record every request the agent made to AWS, response bodies included, which
+  could push the log past 1 GB.
+- **Profile**: a Kiro login made with AWS Builder ID or IAM Identity Center no longer
+  refuses a launch with "Your Kiro Cli login has expired" while another session uses the
+  same login. A retry a few minutes later used to work, with nobody signing in again.
+- **Connectors**: the daily check that warns when a catalog connector changes the tools it
+  offers checks every connector again. A connector deleted and then installed again under
+  the same name used to stop the check, so the connectors after it were not checked.
+
+## [1.17.0] - 2026-11-23
+
+### Added
+- **Tasks**: a workflow agent can put the card it moves at a chosen place in the column
+  (`position`, 0 = top) instead of always at the bottom.
+- **Docs**: the Tools page explains how agents list archived tasks with
+  `include_archived`, how to tell them apart in the results, and how to read one.
+- **Tasks**: every task has a page of its own, at `/company/projects/<id>/tasks/<number>`,
+  with the drawer's tabs and the properties beside the description. **Open as page** in the
+  task drawer goes there, and the drawer's new **Copy link** button copies that address.
+  The page opens archived tasks too.
+- **Sessions & Runs**: agents using personal access can page through every session and
+  workflow run they can see with `list_sessions` and `list_workflow_runs` (`offset`, `total`,
+  `has_more`), no longer stopping at the latest 100. Both take the Sessions & Runs filters
+  (dates, status, agent, owner, workflow, search) and its sort by tokens, cost or duration.
+  `list_sessions` also returns the tokens and cost summed over every match, and run rows
+  carry each run's tokens and cost. Agent logins and tool setups are no longer listed.
+- **Admin**: the dashboard has an **Average workers** tile: how many workers the companies
+  shown were offered on average over the selected period, which is what they are billed for,
+  split into paying, trial and managed, with the change from the period before. A managed
+  company without a worker limit counts at the most workers it ran at once.
+
+### Fixed
+- The `flow-web` image runs Ruby 4.0.10, which fixes the seven memory-safety bugs in
+  Ruby's strings and regular expressions announced on 2026-11-18 (among them
+  GHSA-34m4-m9fh-gqp5). One of them lets anyone who can reach the server run code on it
+  without signing in. Self-hosted installations: upgrade to this release.
+- The `flow-web` image runs Puma 8.1.2, which fixes seven advisories in Puma 8.0.2 (among
+  them GHSA-m5xw-3hrw-qcmf). Puma now answers `400` to a request without a `Host` header or
+  with an unescaped `{`, `}`, `` ` `` or `\` in its path.
+- **Sessions & Runs**: an automatic step whose agent CLI exits — because it refused its
+  model or a flag, crashed, quit, or was killed — now fails within a minute or two with the
+  CLI's own message, such as `Cannot use this model: …`, or the signal that killed it. It
+  used to sit at an idle shell until someone cancelled the run, or fail after 30 minutes
+  saying it may be blocked on a prompt.
+- **Workflows**: a Grok account signed in with grok.com sees its own models in the model
+  pickers. The picker used to fall back to a fixed list the account could not use, and the
+  step then ran Grok's default model instead. A Grok or Antigravity step whose model the
+  account does not offer now fails before it starts, naming the models it does offer.
+- **Workflows**: the reasoning-effort select offers the levels the vendor says each model
+  takes, read from the account's own model catalogue (Claude Code, Codex, Copilot CLI,
+  Grok, Kiro CLI, Gemini CLI), instead of one list per runtime that the CLI then lowered or
+  ignored on some models.
+- **Sessions & Runs**: Antigravity CLI usage is priced right. Its input tokens never included
+  the cached ones, but were priced as if they did, which undercounted the cost of sessions
+  that read from the cache.
+- **Sessions & Runs**: Grok sessions record their tokens and cost. Since Grok CLI 1.0.89
+  downloads a binary archive through the logged proxy, reading the log failed and no
+  session got any usage; the cost is now the one xAI reports for each response.
+- **Sessions & Runs**: Copilot CLI sessions count every model call. The CLI's telemetry for
+  a session's last calls was lost when its container stopped (a short step recorded none);
+  the calls are now read from the CLI's own transcript at the end of the session.
+- **Triggers & gates**: a column trigger in auto mode is refused for a workflow with a step
+  that has auto-run off, and the error names the steps — such a trigger never started
+  anything. When a column trigger cannot start its run, the card gets a comment saying why
+  instead of nothing happening. Templates that ship such a trigger ask for auto-run on
+  those steps before they switch it to auto.
+- **Tasks**: a card dragged to another column no longer jumps back to its old column for a
+  moment when the board refreshes just after the drop, which made moving several cards in a
+  row flicker.
+- **Profile**: signing in to Antigravity again is no longer undone by a session that
+  started before the new login. When that session ended it wrote its older token back
+  over the new one, and the next session was refused with the old login's error.
+- **Tasks**: editing a task description no longer shrinks the field to three lines — it opens
+  at the height of the text and grows as you type.
+- Runners: starting a session through the API on a runner the project cannot use (another
+  project's, or another company's) answers `403` instead of `422`. A machine revoked from its row
+  on the runner page reads **Revoked**; one that ran `aixle-runner unregister` still reads
+  **Unregistered**. Machines revoked before this change keep reading **Unregistered**.
+- **Tasks**: the tooltip of a task in a collapsed column wraps within a bounded width and shows
+  the status on its own line, so a long title stays on screen. The time in `Running — …` and
+  `Waiting — …` counts up while the tooltip is open.
+- Runners: a machine whose Docker daemon is down now checks in and shows **Failed**
+  with the reason, instead of showing Offline while its service restarts in a loop.
+  The runner no longer exits when Docker is unreachable: it waits for Docker with
+  a growing delay, and reports the machine again once Docker answers. Press
+  **Return to service** on the machine to bring it back to idle.
+- Runners: a session waiting for a machine of its runner keeps waiting while the machine is
+  offline, and starts when it is back, instead of failing after about 90 seconds. It fails with
+  the "has no machine online" message once no machine has been heard for 15 minutes. A new
+  launch with no machine online still fails at once.
+- Runners: on a `manual` machine under the `reuse` policy, a session fetches a
+  repository checkout the scrub kept and puts it on the repository's source
+  branch at the remote's current tip, instead of failing to clone into the
+  existing directory and working on a stale checkout. A path that holds
+  another repository or a broken clone is cloned again. A kept checkout keeps
+  only its objects and refs: its config and hooks are rebuilt, never reused.
+- Runners: runner sessions record their tokens and cost. Claude Code, Gemini CLI, Codex,
+  Kiro CLI, Copilot CLI and Grok sessions on a machine got no telemetry endpoint, so they
+  showed no usage.
+
+### Changed
+- **Docs**: *Session queues* describes workers as the company's own number,
+  set on Settings → General, instead of an installation ceiling, and gains a
+  *Prioritising projects* section: how reserving workers keeps the projects that
+  matter most from waiting, and what a reservation costs.
+- **Workflows**: Cursor CLI and Antigravity CLI no longer offer a separate reasoning effort.
+  Both take the effort as part of the model, so pick the model's Low, Medium, High (or Max)
+  variant. A level on top of it made Cursor CLI refuse the model and exit, and made
+  Antigravity CLI quietly run its default model instead. Steps on these runtimes that had a
+  level lose it.
+- **Sessions & Runs**: automatic Antigravity CLI steps run in its terminal UI, like
+  interactive ones, so the live terminal shows the conversation and a turn that ends
+  without `finish_session` gets the usual reminder.
+- **Sign-in & onboarding**: onboarding asks which area of the company you work in —
+  Engineering, Product Management, Design, QA, Marketing, Operations, Finance / Accounting,
+  Executive Leadership or Other — instead of a software-delivery role. Earlier answers move to
+  the matching area (a CTO becomes Executive Leadership), and a member's page shows the area by
+  name instead of its internal code.
+- **Connectors**: the Connection column only shows where a connector stands (Connected,
+  Expiring, Not connected, Connection failed). **Connect** and **Reconnect** are now regular
+  buttons in the row's actions, so they no longer look like one more status badge.
+- **Tasks**: an expanded task drawer is wider (up to 1200px, never narrower than the
+  default) and stays expanded for the next task you open.
+- Runners: a machine recovers from a network outage within about a minute. The
+  runner closes a connection that stopped answering instead of reusing it, which
+  needs the next runner release (0.4.1), and a machine whose reset goes
+  unanswered while it is away after a lost-contact session is reset when it is
+  heard again, not marked Failed. A machine that is heard and still does not
+  answer the reset is marked Failed.
+- Runners: the platform now recommends `aixle-runner` 0.4.1 and serves it next to the
+  earlier versions. It pins the `linux-amd64` and `linux-arm64` binaries of
+  [runner-v0.4.1](https://github.com/AixleHQ/flow/releases/tag/runner-v0.4.1) by their
+  SHA-256. "Add machine" now offers 0.4.1, the binary and the
+  `ghcr.io/aixlehq/aixle-runner:0.4.1` image, and an idle machine on an older version that
+  has not opted out is offered the update. 0.4.1 reconnects within about a minute after a
+  network outage, reports cost and token usage of runner sessions, and checks in a machine
+  whose Docker daemon is down, which then shows **Failed** with the reason. No minimum runner
+  version: older runners keep working.
+- **Sessions & Runs**: agent CLIs raised to Claude Code 2.1.329, Codex 0.171.0,
+  Cursor CLI 2026.11.19-f005e9d, Grok 1.0.89, Antigravity CLI 1.5.13, Kiro CLI 3.5.0
+  and Copilot CLI 1.0.114. In an automatic run, a Claude Code tool call that asks
+  for approval despite the permission bypass (a dangerous `rm`, an MCP sign-in) is
+  denied at once and the run goes on, instead of waiting for an answer. Kiro's
+  code-analysis tools stay off. GPT-6.2 Sol and Astra offer the max and ultra effort
+  levels in Codex. A Grok step that stops on its "free Grok Build usage limit" message
+  fails with that message instead of waiting for the no-output watchdog. Gemini CLI stays at 0.60.0: 0.70.0 still stops `--yolo` at a prompt
+  when the agent edits a build file or runs a workspace script.
+
+## [1.16.0] - 2026-11-19
+
+### Added
+- A page that does not exist shows the app's own 404 page, in the scheme you picked, with the
+  way back to the app, the docs and the home page, instead of a blank or stock error page. A
+  page a feature flag hides shows it too.
+- **Profile**: apps that sign in — Claude (claude.ai, Claude Desktop and Cowork),
+  Claude Code, ChatGPT, VS Code — can connect to your personal MCP server with
+  just its URL: they send you to Aixle to allow access, with no token to copy.
+  A Claude Team or Enterprise owner can add it once as a custom connector for
+  the whole organization, and each member connects with their own account.
+  **Profile → MCP** lists the connected apps and disconnects them one by one;
+  **Disable all MCP access** ends the token and every app at once. The token
+  keeps working for clients that cannot sign in.
+- **Triggers & gates**: a pull request trigger starts a workflow when someone
+  submits a review on, or comments on, a pull request of a repository attached
+  through GitHub, GitLab, Bitbucket or Azure DevOps — for example, an agent that
+  picks up a request for changes on the pull request's branch. It filters on the
+  verdict, a mention of the app or the text, can land on the task whose run opened
+  the pull request, and ignores reviews and comments Aixle wrote. On Azure DevOps a
+  vote is the review. Operators: subscribe the GitHub app to the
+  **Pull request review** and **Pull request review comment** events, and deploy
+  the Bitbucket Forge app again for its two new pull-request events.
+- **Profile**: a connected Cursor account now shows its remaining quota in the
+  Usage limits card — the plan allowance, the Cursor Models / Other Models
+  split, and any on-demand spend, each with when the billing period resets.
+- **Profile**: a signed-in Grok account now shows its remaining quota in the
+  Usage limits card — the weekly credit window and the monthly spend limit, each
+  with when it resets.
+- **Profile**: a connected Antigravity account now shows its remaining quota in
+  the Usage limits card, read from the CLI's own `/usage` view at the end of each
+  session (its quota is not reachable by the server, so the card shows the last
+  session's reading).
 - **Integrations**: agents can act as you on GitLab, as they can on GitHub.
   Connect your GitLab account under **Profile → Connected accounts**, allow it
   per project, and give a step the `gitlab_user_token` or `gitlab_user_token_for`
@@ -46,50 +383,117 @@ governance, community health — carry none.
   operator adds `<PROTOCOL>://<DOMAIN>/oauth/callback` as a redirect URI to the
   deployment's GitLab OAuth application. Your concurrent sessions share one
   GitLab token, which Flow replaces only in its last ten minutes.
-- **Connectors**: Review the MCP servers that the Aixle Builder or a personal token adds. A server an agent creates, installs from the catalog or copies arrives disabled and shows **Waiting for review** on **Connectors → MCP servers**; nothing connects to it, offers its tools or runs it until a project member approves it in their own signed-in session (no token and no impersonated session can). The drawer shows the address or command line, where each secret goes, every value the agent typed into a header or variable, and who proposed it; approving loads the server's tools, and a server that changed while you read it must be looked at again. Changing an approved server's address, command, headers or variables sends it back to review. Operators: the migration adds `origin` (no default; a script that inserts servers must set it and stamp a review for the row to be enabled) and review columns to `mcp_servers`; existing servers count as reviewed, so enabled servers an agent created earlier stay approved and are marked as such.
-- **Connectors**: Updating a catalog MCP server now shows where the new version connects or what it runs, and applies only that: if the registry changes it before you click Update, you are shown the new plan instead. When the destination changes, each stored header or variable is sent there only if you tick it; the rest are cleared for you to enter again. Installing from the catalog is refused when the registry now serves something other than the entry the catalog showed.
-- **Connectors**: A block remembers the REST connector or MCP server it was reviewed against. If another connector later takes its name, the block shows as invalid and agents and the builder can't add it until you review a new version.
-- **Templates**: Revoke a package version, from your company's catalog or the public repository's revocation list, and everything installed from it — REST connectors, operations, blocks and MCP servers — is switched off; runs and pending actions that use them stop with the publisher's reason before anything is sent. A version that is only withdrawn keeps working. Uninstall a package from its install's checklist page to archive what it created; it is refused, with the list, while a workflow step still uses any of it. Behind the `workflow_action_steps` flag.
+- **Integrations**: connect the company to an Aixle Insights organization with
+  the one-time pairing code an Insights owner creates, then switch on the
+  projects whose agents Insights should see. From their next session those
+  agents send their full telemetry, and everything they report over
+  OpenTelemetry — usage, prompts, replies, tool calls — is forwarded within a
+  minute, tagged with the person, project and session; only the session's own
+  secrets are masked. The connection is a row of the Integrations list; its
+  **This project** dialog holds the switch and shows what is still waiting and
+  the last problem.
+  Operators: set `INSIGHTS_URL`, `INSIGHTS_DEPLOYMENT_ID` and
+  `INSIGHTS_DEPLOYMENT_SECRET` (issued by Insights); the integration stays hidden
+  until all three are set. Insights' answer to a batch is final unless
+  `INSIGHTS_RESEND=true`, which sends again what it failed to take.
+- **Admin**: the admin dashboard can be opened to people who are not superadmins.
+  Tick **Dashboard viewer** on a user in the admin, and the same dashboard opens
+  to them at `/dashboard`, linked from their user menu, without the rest of the
+  admin. Nobody has it until a superadmin ticks it.
+- **Members**: **Add Collaborator** takes several people at once — pick them one
+  after another, or **Select all** for everyone in the company not yet on the
+  project — instead of adding each person separately.
+- **Company members**: invite someone straight into projects — pick them under
+  **Projects** in **Invite Member**, and they are on those projects the moment
+  they accept, with no second step. **Add Collaborator** on a project offers
+  people whose invitation is still pending too, marked **Pending**, and the
+  invitation email and page list the projects waiting for them.
+- Runners: a company admin, or a project admin or owner for a project runner,
+  can revoke a single machine from the Machines list. Its credentials stop
+  working, the machine shows **Gone**, and the session it held ends at once and
+  frees its slot. Revoking or deleting a runner now also ends its sessions: a
+  running one fails with the revoked message and one waiting for a machine ends,
+  instead of staying in **Finishing** or waiting. The Machines list shows the
+  first-seen IP and who added each machine, and the runners list shows machines
+  busy/total for a manual runner.
+- Runners: a manual runner has a reuse policy. **Reuse** scrubs the machine
+  after every session and keeps repository checkouts, package caches and pulled
+  images; **Reset** also removes the workspace and cache volumes, so the next
+  session clones again. A failed session or scrub is followed by a reset. A
+  machine whose reset fails, or that fails 3 sessions in a row, shows **Failed**
+  with the reason and gets no sessions until **Return to service** in the
+  Machines list resets it. A migration moves existing manual runners from
+  `fresh` to **Reset**.
 
 ### Changed
+- **Sign-in & onboarding**: a viewer's onboarding is the profile step alone —
+  **Get started** there takes them into the app. The read-only workflow preview
+  step that followed it is gone.
+- The remaining sign-in pages, invitations, integration pages, the legal pages, the public site
+  and emails show the Aixle Flow lockup, Flow in the brand orange, as sign-in already did.
+- **Admin**: the admin's sidebar and `/dashboard` show the Aixle Flow lockup, Flow in the brand
+  orange, as sign-in and the public pages already do.
+- **Sessions & Runs**: the live terminal no longer lets the agent's output read
+  your clipboard.
+- **Sessions & Runs**: an automatic Claude Code session writes its prompt cache
+  for 5 minutes instead of an hour, which costs less of the connected
+  subscription: its requests come seconds apart, so the cache stays warm.
+  Interactive sessions keep the one-hour cache.
 - Runners: the runner pulls the agent images for its machine's own platform
   and falls back to `linux/amd64` when an image has no build for it, so a
   machine on arm64 runs an image built for arm64 natively. `images.yml` builds
-  the agent images for `linux/amd64` and `linux/arm64`, so the published images
-  are multi-arch from the next image build.
-- Runners: the platform now recommends `aixle-runner` 0.4.0 and serves it next
-  to 0.1.0 to 0.3.0. It pins the `linux-amd64` and `linux-arm64` binaries of
-  [runner-v0.4.0](https://github.com/AixleHQ/flow/releases/tag/runner-v0.4.0)
+  the agent images for `linux/amd64` and `linux/arm64`, so the agent images
+  published from this release on are multi-arch.
+- Runners: the platform now recommends `aixle-runner` 0.4.0 and serves 0.3.0
+  and 0.4.0 next to 0.1.0 and 0.2.0. It pins the `linux-amd64` and
+  `linux-arm64` binaries of
+  [runner-v0.3.0](https://github.com/AixleHQ/flow/releases/tag/runner-v0.3.0)
+  and [runner-v0.4.0](https://github.com/AixleHQ/flow/releases/tag/runner-v0.4.0)
   by their SHA-256. "Add machine" now offers 0.4.0, the binary and the
   `ghcr.io/aixlehq/aixle-runner:0.4.0` image, and an idle machine on an older
-  version that has not opted out is offered the update. 0.4.0 pulls and runs
-  the agent, sidecar and scrub containers for the machine's own platform when
-  the agent image has it, and `linux/amd64` otherwise, and bounds the removal of
-  the scrub helper container. Until the multi-arch agent images are published
-  (the application release with the arm64 build), it uses `linux/amd64` on
-  every machine, as 0.3.0 does. Runner protocol 1 only, and no minimum runner
-  version: 0.3.0 keeps working, but always runs `linux/amd64` images, under
-  emulation on an arm64 machine.
-- Runners: the platform now recommends `aixle-runner` 0.3.0 and
-  serves it next to 0.1.0 and 0.2.0. It pins the `linux-amd64` and `linux-arm64`
-  binaries of [runner-v0.3.0](https://github.com/AixleHQ/flow/releases/tag/runner-v0.3.0)
-  by their SHA-256. "Add machine" now offers 0.3.0, the binary and the
-  `ghcr.io/aixlehq/aixle-runner:0.3.0` image, and an idle machine on 0.2.0 that
-  has not opted out is offered the update. 0.3.0 sends a heartbeat while an
-  operation runs, so its machine stays online through a long one, such as a first
-  image pull, and stops on a terminal heartbeat refusal. It no longer sends
-  `ephemeral` when it registers. Runner protocol 1 only, and no minimum runner
-  version: 0.2.0 keeps working, but shows offline during an operation longer
-  than 90 seconds because it sends no heartbeat.
-- **Connectors**: Moving a project to another company switches its approved MCP servers, REST connectors, operations and blocks off until someone in the new company approves them again; the move page lists how many.
-- **Connectors**: An assistant can no longer create, change or delete a Config Item (secret or variable) that an approved MCP server uses; it is told to ask you to change it under **Config Items**. Config Items that REST connectors use are not covered yet.
-- **Connectors**: The scheduled tool check no longer switches a server to OAuth sign-in, which took approved servers out of use; it shows **Needs sign-in** on the server instead.
+  version that has not opted out is offered the update. From 0.3.0 the runner
+  sends a heartbeat while an operation runs, so its machine stays online through
+  a long one, such as a first image pull, and it no longer sends `ephemeral`
+  when it registers. 0.4.0 pulls and runs the agent, sidecar and scrub
+  containers for the machine's own platform when the agent image has it, and
+  `linux/amd64` otherwise, and bounds the removal of the scrub helper container.
+  Runner protocol 1 only, and no minimum runner version: 0.3.0 keeps working
+  but always runs `linux/amd64` images, under emulation on an arm64 machine, and
+  0.2.0 shows offline during an operation longer than 90 seconds because it
+  sends no heartbeat.
+- Runners: a session whose machine has not been heard from for 15 minutes
+  fails with "Runner environment lost contact for 15 minutes.", on a revoked or
+  deleted runner too. The machine keeps its slot until it answers again, and is
+  then reset and freed; on a revoked or deleted runner the slot is freed at
+  once.
 
 ### Fixed
-- **Tasks**: Retrying a failed task from the board ("Retry run" on a card or in the Runs tab) now asks first when the retry would send actions again, such as a call to a connected tool whose outcome succeeded, is unknown or never finished. The dialog lists those calls and the retry starts only once you confirm; the board endpoint refuses an unconfirmed retry (`confirm_resend`).
-- **Companies & projects**: A project that has a REST connector or a block could not be moved to another company (a database error); it moves now. Operators: the migration `make_authored_project_keys_deferrable` changes two foreign keys, and `db:migrate` also works again for the MCP review migration, whose class name made it abort.
-- **Templates**: Installing a template with **Install for review** no longer approves the MCP servers it brings: they stay off until a project writer approves them, and only **Install and enable** approves them, as you, for the address or command and the Config Items the install page now shows. A secret or variable the project already has under the template's name is no longer used without your choice. A company package can no longer bring an MCP server other than a built-in one.
-- **Templates**: A public template revoked by the maintainers stays revoked if the revocation list later becomes unreadable or drops it.
+- **Sign-in & onboarding**: someone invited into a workspace from an email domain
+  that has no workspace of its own can sign in again after signing out. Entering
+  their address now asks for their password, or offers an emailed link, instead of
+  offering to create a new workspace.
+- A tab left open across a release now reloads into the new version when it
+  opens a page, instead of failing to load it. A live page that can no longer
+  update says a new version is out, and a link clicked while offline says the
+  server can't be reached instead of doing nothing.
+- **Sessions & Runs**: a copy the agent asks for in the live terminal no longer
+  fails when the tab is not focused, and never reaches the clipboard of someone
+  only watching the session. The sessions list keeps updating after a dropped
+  connection.
+- **Profile**: connecting AWS Bedrock through IAM Identity Center says when the
+  server can't be reached, and keeps waiting for your approval through a
+  dropped connection.
+- **Assets**: a step can promote a file it wrote to `/workspace/outputs` to a
+  project asset while it is still running. Before, `promote_asset` found only
+  outputs of earlier steps and failed with "No workflow output asset named …".
+- **Sessions & Runs**: a session whose cleanup cannot reach the Kubernetes API
+  for a moment is cleaned up on the next try 15 seconds later, and gives its
+  slot back then. Before, the cleanup failed and the slot waited for the
+  reconciler.
+- The error tracker no longer gets an "Admission queue is not moving" warning
+  for a slot released seconds before the check and still being handed on, or an
+  error for an agent login that expired while a step waited for its slot; the
+  step already tells its owner to sign in again.
 
 ## [1.15.0] - 2026-11-14
 
@@ -103,14 +507,6 @@ governance, community health — carry none.
   seconds is offline and gets no sessions; when every machine is offline, a
   launch is refused naming the runner. The runner's status now follows its
   machines' health, checked every minute.
-- Runners: a company admin, or a project admin or owner for a project runner,
-  can revoke a single machine from the Machines list. Its credentials stop
-  working, the machine shows **Gone**, and the session it held ends at once and
-  frees its slot. Revoking or deleting a runner now also ends its sessions: a
-  running one fails with the revoked message and one waiting for a machine ends,
-  instead of staying in **Finishing** or waiting. The Machines list shows the
-  first-seen IP and who added each machine, and the runners list shows machines
-  busy/total for a manual runner.
 - Runners: a session waiting for a busy runner shows "Waiting for a free
   machine" instead of "Waiting for cluster capacity". The platform accepts a
   runner heartbeat (`POST /runner/v1/heartbeat`), which keeps a machine online
@@ -1525,7 +1921,12 @@ For deployments that ran a build from before this release:
   no effect; they can be dropped from ConfigMaps, compose files and CI build
   args.
 
-[Unreleased]: https://github.com/AixleHQ/flow/compare/v1.15.0...develop
+[Unreleased]: https://github.com/AixleHQ/flow/compare/v1.20.0...develop
+[1.20.0]: https://github.com/AixleHQ/flow/compare/v1.19.0...v1.20.0
+[1.19.0]: https://github.com/AixleHQ/flow/compare/v1.18.0...v1.19.0
+[1.18.0]: https://github.com/AixleHQ/flow/compare/v1.17.0...v1.18.0
+[1.17.0]: https://github.com/AixleHQ/flow/compare/v1.16.0...v1.17.0
+[1.16.0]: https://github.com/AixleHQ/flow/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/AixleHQ/flow/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/AixleHQ/flow/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/AixleHQ/flow/compare/v1.13.0...v1.13.1

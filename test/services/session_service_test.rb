@@ -313,6 +313,41 @@ class SessionServiceTest < ActiveSupport::TestCase
     assert_equal 0, @user.terminal_sessions.count
   end
 
+  # Task #324: Antigravity CLI, asked for a model the account lacks, quietly ran its default
+  # model; the step said nothing about it.
+  test "create_and_start refuses a model the account's live catalogue does not offer, on a CLI that would run another" do
+    AgentCredential.from_artifacts(@user.id, @company.id, "antigravity_cli",
+                                   { "access_token" => "at", "auth_method" => "consumer" })
+    stub_request(:post, Antigravity::Api::MODELS_URL).to_return(status: 200, body: {
+      models: { "gemini-3.8-flash-high" => { displayName: "Gemini 3.8 Flash (High)" } },
+      agentModelSorts: [ { groups: [ { modelIds: [ "gemini-3.8-flash-high" ] } ] } ]
+    }.to_json)
+
+    error = assert_raises(AgentCredential::ModelUnavailable) do
+      SessionService.create_and_start(user: @user, project: @project, session_type: "agent_session",
+                                       agent_type: "antigravity_cli", params: { requested_model: "gemini-3.7-flash-high" })
+    end
+
+    assert_equal "Antigravity CLI does not offer the model gemini-3.7-flash-high on this account " \
+                 "(it offers gemini-3.8-flash-high). Choose another model.", error.message
+    assert_kind_of AgentCredential::PreflightError, error
+    assert_equal 0, @user.terminal_sessions.count
+  end
+
+  # A fallback list says nothing about the account, and an unreachable catalogue must not
+  # stop a launch.
+  test "create_and_start does not hold a model against a catalogue the vendor did not answer" do
+    mock_temporal_start
+    AgentCredential.from_artifacts(@user.id, @company.id, "antigravity_cli",
+                                   { "access_token" => "at", "auth_method" => "consumer" })
+    stub_request(:post, Antigravity::Api::MODELS_URL).to_return(status: 403, body: "{}")
+
+    session = SessionService.create_and_start(user: @user, project: @project, session_type: "agent_session",
+                                              agent_type: "antigravity_cli", params: { requested_model: "gemini-3.7-flash-high" })
+
+    assert session.persisted?
+  end
+
   # The production shape (2026-09-17): a token that died while a live session pinned it
   # out of the refresh sweep. The row is still `active` — no refresh was ever attempted,
   # so nothing recorded an error — and the container it would launch could only print
@@ -477,212 +512,142 @@ class SessionServiceTest < ActiveSupport::TestCase
     assert_nil @user.terminal_sessions.last, "session must not be created when a selected MCP URL is unsafe"
   end
 
-  # == finish ==
+  # == suspend and restore (Sessions::Suspension) ==
 
-  test "finish transitions session to finishing and sends container_finished signal" do
-    session = create(:terminal_session, :running, user: @user, temporal_workflow_id: "wf-123")
+  include CheckpointStorageHelper
 
-    TemporalService.expects(:send_signal).with(session.workflow_id, :container_finished, nil).once
-
-    SessionService.finish(session: session)
-
-    session.reload
-    assert_equal "finishing", session.state
-    assert_not_nil session.finishing_at
+  def interactive_session(**attrs)
+    create(:terminal_session, :running, :agent_session, user: @user, project: @project, mode: "interactive",
+                                                        state: "ready", temporal_workflow_id: "wf-1", **attrs)
   end
 
-  test "finish is idempotent across repeated calls on a running session" do
-    session = create(:terminal_session, :running, user: @user, temporal_workflow_id: "wf-123")
-
-    # A duplicate user click (or simultaneous web + mobile invocations) must
-    # send the container_finished signal exactly once — extra signals would
-    # cause double cleanup on the Temporal worker side.
-    TemporalService.expects(:send_signal).with(session.workflow_id, :container_finished, nil).once
-
-    SessionService.finish(session: session)
-    session.reload
-    first_finishing_at = session.finishing_at
-
-    SessionService.finish(session: session)
-    session.reload
-
-    assert_equal "finishing", session.state
-    assert_equal first_finishing_at.to_i, session.finishing_at.to_i
-  end
-
-  test "finish is a no-op when session is already finishing" do
-    session = create(:terminal_session, :finishing, user: @user, temporal_workflow_id: "wf-123")
-    original_finishing_at = session.finishing_at
-
-    TemporalService.expects(:send_signal).never
-
-    SessionService.finish(session: session)
-
-    session.reload
-    assert_equal "finishing", session.state
-    assert_equal original_finishing_at.to_i, session.finishing_at.to_i
-  end
-
-  test "finish signals container workflow for workflow_step sessions" do
-    workflow_run = create(:workflow_run, project: @project, user: @user)
-    step = create(:step, workflow: workflow_run.workflow)
-    step_run = create(:step_run, workflow_run: workflow_run, step: step)
-    session = create(:terminal_session, :running, user: @user, session_type: "workflow_step",
-                     temporal_workflow_id: "wf-456", project: @project)
-    step_run.update!(terminal_session: session)
-
-    # Only signals the container workflow; execution workflow is notified by before_cleanup
-    TemporalService.expects(:send_signal).with(session.workflow_id, :container_finished, step_run.id).once
-
-    SessionService.finish(session: session)
-
-    session.reload
-    assert_equal "finishing", session.state
-  end
-
-  test "finish raises InvalidStateError for non-finishable session" do
-    session = create(:terminal_session, user: @user, state: "finished")
-
-    assert_raises(TerminalSession::InvalidStateError) do
-      SessionService.finish(session: session)
-    end
-  end
-
-  test "finish without temporal workflow transitions through finishing to finished" do
-    session = create(:terminal_session, :running, user: @user, temporal_workflow_id: nil)
-
-    SessionService.finish(session: session)
-
-    session.reload
-    assert_equal "finished", session.state
-    assert_not_nil session.finishing_at
-    assert_not_nil session.finished_at
-  end
-
-  # == cancel ==
-
-  test "cancel stops the admission and cancels its container workflow" do
+  test "restore starts a session that continues the suspended one with its configuration" do
+    use_checkpoint_storage
     mock_temporal_start
     create(:agent_credential, user: @user, company: @company, agent_type: "claude_code")
-    session = SessionService.create_and_start(user: @user, project: @project,
-                                              session_type: "agent_session", agent_type: "claude_code")
+    skill = create(:skill, scope: @project)
+    origin = interactive_session(skill_ids: [ skill.id ])
+    Sessions::Lifecycle.suspended(origin)
+    create_checkpoint(origin)
 
-    TemporalService.expects(:cancel_workflow).with(session.workflow_id).once
+    restored = SessionService.restore(session: origin, user: @user)
 
-    SessionService.cancel(session: session)
-
-    assert_equal "cancelled", session.reload.state
-    assert session.session_admission.reload.stop_requested_at
+    assert restored.persisted?
+    assert_equal origin.id, restored.restored_from_session_id
+    assert_equal [ skill.id ], restored.skill_ids
+    assert_equal "interactive", restored.mode
+    assert_equal restored, SessionService.restore(session: origin, user: @user), "a restore on its way is not started twice"
+  ensure
+    restore_checkpoint_storage
   end
 
-  test "cancel closes a session still waiting in the queue without touching Temporal" do
-    with_scope_defaults(project: 1)
-    create(:terminal_session, user: @user, project: @project).then { |s| SessionAdmissionService.enqueue!(s) }
-    SessionAdmissionService.drain!
-    waiting = create(:terminal_session, user: @user, project: @project)
-    SessionAdmissionService.enqueue!(waiting)
+  test "only the owner can restore a suspended session" do
+    use_checkpoint_storage
+    origin = interactive_session
+    Sessions::Lifecycle.suspended(origin)
+    create_checkpoint(origin)
+    stranger = create(:user, :with_company)
 
-    TemporalService.expects(:cancel_workflow).never
-
-    SessionService.cancel(session: waiting)
-
-    assert_equal "cancelled", waiting.reload.state
-    assert waiting.session_admission.reload.released_at
+    assert_raises(TerminalSession::InvalidStateError) { SessionService.restore(session: origin, user: stranger) }
+  ensure
+    restore_checkpoint_storage
   end
 
-  # == reset_auth ==
+  # == suspended workflow steps ==
 
-  test "reset_auth cancels a login in progress and its container workflow" do
+  def suspended_step(run_state: "running")
+    workflow = create(:workflow, scope: @project)
+    run = create(:workflow_run, workflow: workflow, project: @project, user: @user, state: run_state)
+    step_run = create(:step_run, workflow_run: run, step: create(:step, workflow: workflow), state: "running")
+    origin = create(:terminal_session, :running, user: @user, project: @project, session_type: "workflow_step",
+                                                 mode: "interactive", state: "ready", temporal_workflow_id: "wf-step",
+                                                 metadata: { "step_run_id" => step_run.id })
+    step_run.update!(terminal_session: origin)
+    Sessions::Lifecycle.suspended(origin)
+    create_checkpoint(origin)
+    [ origin.reload, step_run.reload ]
+  end
+
+  test "suspending a workflow step marks the step suspended for its run to wait on" do
+    use_checkpoint_storage
+    origin, step_run = suspended_step
+
+    assert_equal "suspended", step_run.state
+    assert origin.suspended?
+    assert Sessions::Suspension.restorable?(origin)
+  ensure
+    restore_checkpoint_storage
+  end
+
+  # The run reads the step's current session, so the restored one has to become it.
+  test "restoring a step builds its next session on the same step run, which the run then waits on" do
+    use_checkpoint_storage
     mock_temporal_start
-    session = SessionService.create_and_start(user: @user, company: @company,
-                                              session_type: "auth_setup", agent_type: "claude_code")
-    session.start!
-    session.mark_ready!
+    create(:agent_credential, user: @user, company: @company, agent_type: "claude_code")
+    origin, step_run = suspended_step
 
-    TemporalService.expects(:cancel_workflow).with(session.workflow_id).once
+    restored = SessionService.restore(session: origin, user: @user)
 
-    SessionService.reset_auth(session: session)
-
-    assert_equal "cancelled", session.reload.state
-    assert session.session_admission.reload.stop_requested_at
+    step_run.reload
+    assert_equal "workflow_step", restored.session_type
+    assert_equal origin.id, restored.restored_from_session_id
+    assert_equal restored.id, step_run.terminal_session_id
+    assert_equal "running", step_run.state
+    assert_equal [ restored.id, origin.id ], step_run.session_history.map(&:id)
+    assert_equal step_run, origin.reload.owning_step_run, "the earlier session still knows its step"
+    assert_equal restored, SessionService.restore(session: origin, user: @user), "a restore on its way is not started twice"
+  ensure
+    restore_checkpoint_storage
   end
 
-  test "reset_auth leaves a login that already ended as it is" do
-    session = create(:terminal_session, :auth_setup, user: @user, company: @company, state: "failed")
+  test "a step its run no longer waits on cannot be restored" do
+    use_checkpoint_storage
+    origin, step_run = suspended_step
+    step_run.mark_skipped!("Skipped by user")
 
-    TemporalService.expects(:cancel_workflow).never
-
-    SessionService.reset_auth(session: session)
-
-    assert_equal "failed", session.reload.state
+    refute Sessions::Suspension.restorable?(origin.reload)
+    assert_raises(TerminalSession::InvalidStateError) { SessionService.restore(session: origin, user: @user) }
+  ensure
+    restore_checkpoint_storage
   end
 
-  # == fail_session ==
+  # A run lasts TemporalWorkflowRegistry::RUN_TIMEOUT from its start; a step it waits on
+  # cannot be restored after the run has given up.
+  test "a step's restore window ends before its run does" do
+    use_checkpoint_storage
+    travel_to(Time.current) do
+      workflow = create(:workflow, scope: @project)
+      run = create(:workflow_run, workflow: workflow, project: @project, user: @user, state: "running",
+                                  created_at: 35.days.ago)
+      step_run = create(:step_run, workflow_run: run, step: create(:step, workflow: workflow), state: "running")
+      origin = create(:terminal_session, :running, user: @user, project: @project, session_type: "workflow_step",
+                                                   mode: "interactive", state: "ready")
+      step_run.update!(terminal_session: origin)
 
-  test "fail_session records the error, fails the session and signals its container workflow" do
-    session = create(:terminal_session, :running, user: @user, temporal_workflow_id: "wf-dead")
+      Sessions::Lifecycle.suspended(origin)
 
-    # The container workflow ("agent-session-<id>") is the execution that owns the
-    # pod: without this signal it waits out its 23-hour `container_finished`
-    # timeout, its cleanup phase never runs, and the pod, Service, IngressRoute and
-    # Middlewares leak for a day.
-    TemporalService.expects(:send_signal).with(session.workflow_id, :container_finished, nil).once
-
-    SessionService.fail_session(session: session, error_message: "Agent container vanished")
-
-    session.reload
-    assert_equal "failed", session.state
-    assert_equal "Agent container vanished", session.error_message
-    assert_not_nil session.finished_at
-  end
-
-  test "fail_session signals the container workflow as well as the parent workflow run" do
-    workflow_run = create(:workflow_run, project: @project, user: @user)
-    step = create(:step, workflow: workflow_run.workflow)
-    step_run = create(:step_run, workflow_run: workflow_run, step: step)
-    session = create(:terminal_session, :running, user: @user, session_type: "workflow_step",
-                     project: @project, temporal_workflow_id: "wf-step")
-    step_run.update!(terminal_session: session)
-
-    # TerminalSession#on_failed only reaches the parent run, which completes the
-    # step. That is not enough on its own — both executions must hear about it.
-    TemporalService.expects(:send_signal)
-      .with("workflow-execution-#{workflow_run.id}", :container_finished, step_run.id).once
-    TemporalService.expects(:send_signal)
-      .with(session.workflow_id, :container_finished, step_run.id).once
-
-    SessionService.fail_session(session: session, error_message: "Agent container vanished")
-
-    assert_equal "failed", session.reload.state
-  end
-
-  test "fail_session fails a session that has no temporal workflow without signalling" do
-    session = create(:terminal_session, :running, user: @user, temporal_workflow_id: nil)
-
-    TemporalService.expects(:send_signal).never
-
-    SessionService.fail_session(session: session, error_message: "Agent container vanished")
-
-    session.reload
-    assert_equal "failed", session.state
-    assert_equal "Agent container vanished", session.error_message
-  end
-
-  test "fail_session on an already failed session keeps its original error and still signals" do
-    session = create(:terminal_session, :failed, user: @user, temporal_workflow_id: "wf-dead")
-
-    # A second sweep must still be able to nudge a container workflow that is
-    # somehow still running — the state transition is what is idempotent here.
-    TemporalService.expects(:send_signal).with(session.workflow_id, :container_finished, nil).once
-
-    SessionService.fail_session(session: session)
-
-    session.reload
-    assert_equal "failed", session.state
-    assert_equal "Container failed to start", session.error_message
+      assert_equal run.created_at + TemporalWorkflowRegistry::RUN_TIMEOUT.seconds - 12.hours, origin.reload.restore_expires_at
+    end
+  ensure
+    restore_checkpoint_storage
   end
 
   # == create_for_workflow_step ==
+
+  test "create_for_workflow_step refuses a step model the Grok account does not offer, before any container" do
+    login = { Agents::GrokAdapter::OAUTH_SCOPE => { "key" => "session", "token_type" => "Bearer" } }.to_json
+    create(:agent_credential, user: @user, company: @company, agent_type: "grok",
+                              config_data: AgentCredentialsService.for("grok").adapter.extract_credentials(login))
+    stub_request(:get, Grok::Api::MODELS_URL).to_return(status: 200, body: { data: [ { id: "grok-4.7" } ] }.to_json)
+    workflow = create(:workflow, scope: @project)
+    step = create(:step, workflow: workflow, required_agent_runtime: "grok", preferred_model: "grok-4.6")
+    step_run = create(:step_run, workflow_run: create(:workflow_run, workflow: workflow, project: @project, user: @user), step: step)
+
+    error = assert_raises(AgentCredential::ModelUnavailable) { SessionService.create_for_workflow_step(step_run: step_run) }
+
+    assert_equal "Grok does not offer the model grok-4.6 on this account (it offers grok-4.7). Choose another model.", error.message
+    assert_equal 0, TerminalSession.where(user: @user).count
+  end
 
   test "create_for_workflow_step creates session bound to step_run" do
     mock_temporal_start

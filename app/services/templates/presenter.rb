@@ -34,7 +34,7 @@ module Templates
         identifier: version.identifier, namespace: version.namespace, slug: version.slug,
         publisher: { name: version.namespace, display_name: version.company.name, url: nil, verified: false },
         trust: "company", source: "company", published_by: version.published_by&.name,
-        path: Rails.application.routes.url_helpers.company_company_package_path(version.slug),
+        path: Rails.application.routes.url_helpers.company_company_package_path(version.slug, company_slug: version.company.slug),
         name: version.name, summary: version.summary, kind: version.kind,
         version: version.version, commit_sha: nil, categories: [],
         install_count: version.install_count, requires: requires(package), includes: includes(package)

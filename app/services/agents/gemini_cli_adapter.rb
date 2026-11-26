@@ -156,6 +156,15 @@ module Agents
 
     # The effort is not a flag: Gemini CLI sets the thinking level in settings.json
     # (#generate_settings), so `effort` is unused here.
+    # Resume, measured 2026-11-20. The chat file's name carries only a prefix of the
+    # session id; the whole id is on its first line.
+    def conversation_paths = %w[.gemini/tmp/workspace]
+    def conversation_id_command
+      "f=$(ls -t .gemini/tmp/workspace/chats/session-*.jsonl 2>/dev/null | head -1); " \
+        "[ -n \"$f\" ] && head -1 \"$f\" | grep -oE 'sessionId\": *\"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'"
+    end
+    def resume_arguments(id) = "--resume #{id}"
+
     def session_command(mode:, model: nil, effort: nil)
       model ? "gemini --model #{Shellwords.shellescape(model)} --yolo" : "gemini --yolo"
     end
@@ -195,6 +204,12 @@ module Agents
 
     def mcp_merge_strategy
       :merge_json
+    end
+
+    # The API-key host, the Code Assist service a Google login talks to, and the token
+    # endpoint. Nothing parses this log, so it keeps no body.
+    def mitm_tracked_domains
+      %w[generativelanguage.googleapis.com cloudcode-pa.googleapis.com oauth2.googleapis.com]
     end
 
     def session_log_paths
@@ -253,7 +268,11 @@ module Agents
 
         next unless methods.include?("createCachedContent")
 
-        { model_id: model_id, display_name: display_name, description: m["description"].to_s.truncate(120) }
+        # The catalogue says only whether a model thinks (`thinking`, absent when it does
+        # not), not at which levels: one that does not takes none, and the registry's rule
+        # decides the rest.
+        { model_id: model_id, display_name: display_name, description: m["description"].to_s.truncate(120),
+          reasoning_effort_levels: ([] unless m["thinking"]) }
       end
 
       if models.present?

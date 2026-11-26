@@ -60,13 +60,31 @@ the numbers come from depends on the runtime:
 | `cursor_cli`      | Cursor's usage API, matched to the requests in the session's MITM log at cleanup.          |
 | `codex`           | OpenTelemetry, streamed; the MITM log at cleanup as a fallback.                            |
 | `gemini_cli`      | OpenTelemetry, streamed.                                                                   |
-| `antigravity_cli` | The cumulative usage in an automatic session's terminal `result` event, priced from the selected model's configured pricing. |
+| `antigravity_cli` | Per-model token totals from `agy`'s conversation transcripts, read at cleanup, priced from each model's configured pricing. |
 | `grok`            | The session's MITM log, priced from the xAI model catalogue.                              |
 | `kiro_cli`        | Credits: the CLI's own credit telemetry, else the usage summaries in the MITM log, else the change in the account's credit counter. |
 | `copilot_cli`     | GitHub AI credits per model call, from the CLI's OpenTelemetry traces, streamed (`COPILOT_AI_CREDIT_USD` per credit). |
 
 If `cost_cents` is `null` on a finished session, the runtime didn't emit
 usage events; check **Admin → Session Logs**.
+
+## Usage limits
+
+The Usage limits card on the Profile page shows each runtime's *remaining*
+subscription quota. A runtime whose login bills per token (an API key, a
+Bedrock connection) has no subscription window, so it is omitted from the card.
+The source depends on the runtime:
+
+| Runtime           | Remaining-quota source                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| `claude_code`     | Anthropic's OAuth usage endpoint — 5-hour and weekly windows (subscription logins only). |
+| `codex`           | ChatGPT's usage endpoint — primary/secondary windows and monthly spend (ChatGPT logins only). |
+| `cursor_cli`      | Cursor's dashboard `usage-summary` — plan allowance, Cursor Models / Other Models, on-demand. |
+| `grok`            | The CLI's billing endpoint — weekly credit and monthly spend (signed-in sessions only). |
+| `kiro_cli`        | Kiro's credit allowance for the billing period, from its control-plane API.            |
+| `antigravity_cli` | A snapshot of `agy`'s own `/usage` view, captured at the end of each session.          |
+| `gemini_cli`      | — (API-key only; no subscription quota to read).                                       |
+| `copilot_cli`     | — (one Copilot plan, no per-window quota reading).                                     |
 
 ## MCP support
 

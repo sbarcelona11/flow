@@ -2,10 +2,13 @@ package protocol
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -95,6 +98,12 @@ func TestClassify(t *testing.T) {
 		{"400 without the JSON shape", refusal(EndpointResult, 400, ""), ActionBug},
 		{"invalid_registration", refusal(EndpointRegister, 422, "invalid_registration"), ActionFixConfiguration},
 		{"result not_found", refusal(EndpointResult, 404, "not_found"), ActionDrop},
+		{"tunnel-ticket no_session", refusal(EndpointTunnelTicket, 409, "no_session"), ActionBackoff},
+		{"tunnel-ticket not offered", refusal(EndpointTunnelTicket, 404, "not_found"), ActionBackoff},
+		{"tunnel-ticket invalid_token", refusal(EndpointTunnelTicket, 401, "invalid_token"), ActionRefresh},
+		{"tunnel invalid_ticket", refusal(EndpointTunnel, 401, "invalid_ticket"), ActionBackoff},
+		{"tunnel ticket_replayed", refusal(EndpointTunnel, 403, "ticket_replayed"), ActionBackoff},
+		{"tunnel unsupported_protocol", refusal(EndpointTunnel, 400, "unsupported_protocol"), ActionUpdate},
 		{"502 from a proxy", refusal(EndpointOps, 502, ""), ActionBackoff},
 		{"network", &NetworkError{Endpoint: EndpointOps, Err: errors.New("reset")}, ActionBackoff},
 	}
@@ -228,5 +237,244 @@ func TestCheckInRefusalIsClassified(t *testing.T) {
 	r, ok := AsRefusal(err)
 	if !ok || r.Endpoint != EndpointCheckIn || r.Code != "runner_version_unsupported" || Classify(err) != ActionUpdate {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestCheckInReadsTheTunnelConfig(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"environment":{"id":42,"key":"k","display_name":"d","state":"registered"},` +
+			`"config":{"upload_max_bytes":1,"tunnel":{"mode":"session","path":"/runner/v1/tunnel","future":true}}}`))
+	}))
+	defer server.Close()
+	c, _ := NewClient(server.URL, "1.4.0", nil)
+
+	got, err := c.CheckIn(context.Background(), "aracc_one", CheckInRequest{})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Config.Tunnel == nil || got.Config.Tunnel.Mode != "session" || got.Config.Tunnel.Path != "/runner/v1/tunnel" {
+		t.Fatalf("tunnel config %+v", got.Config.Tunnel)
+	}
+}
+
+func TestTunnelTicketPostsWithTheAccessTokenAndReadsTheTicket(t *testing.T) {
+	var method, path, auth, version, proto, body string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method, path, auth = r.Method, r.URL.Path, r.Header.Get("Authorization")
+		version, proto = r.Header.Get("X-Aixle-Runner-Version"), r.Header.Get("X-Aixle-Runner-Protocol")
+		raw := make([]byte, 16)
+		n, _ := r.Body.Read(raw)
+		body = string(raw[:n])
+		_, _ = w.Write([]byte(`{"ticket":"artun_abc.def","expires_at":"2026-11-20T15:00:00Z"}`))
+	}))
+	defer server.Close()
+	c, _ := NewClient(server.URL, "1.4.0", nil)
+
+	got, err := c.TunnelTicket(context.Background(), "aracc_one")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodPost || path != "/runner/v1/tunnel-ticket" || auth != "Bearer aracc_one" || version != "1.4.0" || proto != "1" || body != "" {
+		t.Errorf("%s %s auth %q version %q protocol %q body %q", method, path, auth, version, proto, body)
+	}
+	if got.Ticket != "artun_abc.def" || !got.ExpiresAt.Equal(time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC)) {
+		t.Errorf("answer %+v", got)
+	}
+}
+
+func TestTunnelTicketRefusalWhileNoSessionIsHeld(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"no_session","message":"This machine holds no session, so it opens no tunnel."}`))
+	}))
+	defer server.Close()
+	c, _ := NewClient(server.URL, "1.4.0", nil)
+
+	_, err := c.TunnelTicket(context.Background(), "aracc_one")
+
+	r, ok := AsRefusal(err)
+	if !ok || r.Status != 409 || r.Code != "no_session" || Classify(err) != ActionBackoff {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestTunnelURLKeepsTheHostAndAnyPrefix(t *testing.T) {
+	for platform, want := range map[string]string{
+		"https://flow.aixle.com":     "wss://flow.aixle.com/runner/v1/tunnel",
+		"https://flow.aixle.com/":    "wss://flow.aixle.com/runner/v1/tunnel",
+		"http://127.0.0.1:4003":      "ws://127.0.0.1:4003/runner/v1/tunnel",
+		"https://example.com/aixle/": "wss://example.com/aixle/runner/v1/tunnel",
+	} {
+		c, err := NewClient(platform, "1.4.0", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.TunnelURL(DefaultTunnelPath); got != want {
+			t.Errorf("%s: %s, want %s", platform, got, want)
+		}
+	}
+}
+
+// silentProxy forwards TCP to a server until cut: from then on the connections
+// it holds go quiet, as the ones of a machine whose packets are dropped do. It
+// reads what they send, answers nothing and closes nothing, so the client is left
+// with a socket that looks open. A connection made after heal goes through again.
+type silentProxy struct {
+	listener net.Listener
+	target   string
+
+	mu    sync.Mutex
+	conns []*silentConn
+}
+
+type silentConn struct {
+	mu   sync.Mutex
+	dead bool
+}
+
+func (c *silentConn) isDead() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dead
+}
+
+func newSilentProxy(t *testing.T, target string) *silentProxy {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &silentProxy{listener: l, target: target}
+	go p.serve()
+	return p
+}
+
+func (p *silentProxy) addr() string { return p.listener.Addr().String() }
+
+func (p *silentProxy) close() { _ = p.listener.Close() }
+
+// cut silences every connection open now.
+func (p *silentProxy) cut() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.conns {
+		c.mu.Lock()
+		c.dead = true
+		c.mu.Unlock()
+	}
+}
+
+func (p *silentProxy) serve() {
+	for {
+		client, err := p.listener.Accept()
+		if err != nil {
+			return
+		}
+		upstream, err := net.Dial("tcp", p.target)
+		if err != nil {
+			_ = client.Close()
+			continue
+		}
+		state := &silentConn{}
+		p.mu.Lock()
+		p.conns = append(p.conns, state)
+		p.mu.Unlock()
+		go pipe(upstream, client, state)
+		go pipe(client, upstream, state)
+	}
+}
+
+func pipe(dst, src net.Conn, state *silentConn) {
+	defer dst.Close()
+	defer src.Close()
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 && !state.isDead() {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// The clients NewClient builds for production (no http.Client given) check their
+// HTTP/2 connections, and the platform client and the proxy client never share a
+// transport, so a dead connection of one is not the other's.
+func TestNewClientBuildsTheHealthCheckedTransports(t *testing.T) {
+	c, err := NewClient("https://platform.example", "0.0.0-dev", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform, ok := c.http.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("platform client transport is %T, want *http.Transport", c.http.Transport)
+	}
+	proxy, ok := c.proxy.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("proxy client transport is %T, want *http.Transport", c.proxy.Transport)
+	}
+	if platform == proxy {
+		t.Fatal("the platform client and the proxy client share one transport")
+	}
+	for name, tr := range map[string]*http.Transport{"platform": platform, "proxy": proxy} {
+		if tr.HTTP2 == nil {
+			t.Fatalf("%s transport has no HTTP/2 config", name)
+		}
+		if tr.HTTP2.SendPingTimeout != healthCheckAfter || tr.HTTP2.PingTimeout != healthCheckTimeout {
+			t.Errorf("%s transport pings after %v and waits %v, want %v and %v", name,
+				tr.HTTP2.SendPingTimeout, tr.HTTP2.PingTimeout, healthCheckAfter, healthCheckTimeout)
+		}
+	}
+}
+
+// A connection that stops answering without being closed is not reused: the poll
+// that finds it dead fails, and the next one dials again and reaches the server
+// (DESIGN.md §6.7).
+func TestARequestAfterAConnectionDiedSilentlyDialsAgain(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ops":[]}`))
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	proxy := newSilentProxy(t, strings.TrimPrefix(server.URL, "https://"))
+	defer proxy.close()
+
+	transport := newTransport(200*time.Millisecond, 200*time.Millisecond)
+	transport.TLSClientConfig = &tls.Config{RootCAs: server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
+	c, err := NewClient("https://"+proxy.addr(), "0.0.0-dev", &http.Client{Transport: transport, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	if _, err := c.PollOps(ctx, "aracc_x", 0, 0); err != nil {
+		t.Fatalf("the first poll: %v", err)
+	}
+	proxy.cut()
+	started := time.Now()
+	_, err = c.PollOps(ctx, "aracc_x", 0, 0)
+	var netErr *NetworkError
+	if !errors.As(err, &netErr) {
+		t.Fatalf("a poll on the dead connection: %v", err)
+	}
+	if took := time.Since(started); took > 3*time.Second {
+		t.Errorf("the dead connection was found after %s, not by its health check", took)
+	}
+
+	// The network is back: the connection that died is not the one used.
+	started = time.Now()
+	if _, err := c.PollOps(ctx, "aracc_x", 0, 0); err != nil {
+		t.Fatalf("the poll after the network came back: %v", err)
+	}
+	if took := time.Since(started); took > 3*time.Second {
+		t.Errorf("the poll after the network came back took %s", took)
 	}
 }

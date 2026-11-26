@@ -2,6 +2,7 @@ import { Head, InfiniteScroll, Link, router } from '@inertiajs/react';
 import { Button, Center, Loader, Select, TextInput, Tooltip } from '@mantine/core';
 import { useDebouncedCallback } from '@mantine/hooks';
 import {
+  IconCheckbox,
   IconChevronRight,
   IconExternalLink,
   IconLock,
@@ -19,7 +20,14 @@ import { apiFetch } from 'shared/lib/apiFetch';
 import { type RowChanges, useCableRowUpdates } from 'shared/lib/hooks/useCableRowUpdates';
 import { useProjectPermissions } from 'shared/lib/hooks/useProjectPermissions';
 import { costColor, formatCost, formatDuration, formatTokens } from 'shared/lib/sessionFormat';
-import { rowsCompanyProjectSessionsPath, userPath } from 'shared/routes';
+import {
+  companyProjectSessionPath,
+  companyProjectSessionsPath,
+  companyProjectTaskPath,
+  companyProjectWorkflowRunPath,
+  rowsCompanyProjectSessionsPath,
+  userPath,
+} from 'shared/routes';
 import { AGENT_SELECT_OPTIONS } from 'shared/ui/agentRuntimes';
 import {
   DateRangeFilter,
@@ -29,7 +37,7 @@ import {
   parseListSort,
   SortableHeader,
 } from 'shared/ui/list-controls';
-import { AgentLogo, agentLabel, ModeTag, StatusTag } from 'shared/ui/sessions';
+import { AgentLogo, agentLabel, ModeTag, RestoreSessionButton, StatusTag } from 'shared/ui/sessions';
 
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
 
@@ -61,6 +69,7 @@ interface Filters {
   status?: string;
   userId?: string;
   workflowId?: string;
+  taskNumber?: string;
 }
 
 /** The ransack `q` the list honours: a date range and a sort. */
@@ -78,6 +87,7 @@ export interface SessionsRunsPageProps {
   total: number;
   userOptions: { id: number; name: string }[];
   workflowOptions?: { id: number; name: string }[];
+  taskOptions?: { number: number; title: string }[];
   /** Signed stream the page hands out; it names the sessions and runs that changed. */
   cableStream?: string;
 }
@@ -95,15 +105,26 @@ const STATUS_OPTIONS = [
   { value: 'completed', label: 'Completed' },
   { value: 'failed', label: 'Failed' },
   { value: 'cancelled', label: 'Cancelled' },
+  { value: 'suspended', label: 'Suspended' },
   { value: 'pending', label: 'Pending' },
 ];
 
 // A run's session is never opened straight from the list while it is still
 // being provisioned — there is nothing to show yet.
-const OPENABLE_SESSION_STATES = new Set(['queued', 'cancelled', 'ready', 'finished', 'failed', 'finishing']);
+const OPENABLE_SESSION_STATES = new Set([
+  'queued',
+  'cancelled',
+  'ready',
+  'finished',
+  'failed',
+  'finishing',
+  'suspended',
+  'restored',
+]);
 
 const NO_QUERY: ListQuery = {};
 const NO_OPTIONS: { id: number; name: string }[] = [];
+const NO_TASK_OPTIONS: { number: number; title: string }[] = [];
 
 /** Router params for the list's `q`; the default sort stays out of the URL. */
 function listQueryParams({ s, createdFrom, createdUntil }: ListQuery): Record<string, string> | null {
@@ -135,6 +156,8 @@ function stateLabel(entry: ListEntry): string {
       finished: 'Finished',
       failed: 'Failed',
       not_started: 'Pending',
+      suspended: 'Suspended',
+      restored: 'Restored',
     }[entry.state] ?? ''
   );
 }
@@ -147,6 +170,7 @@ const SessionsRunsPage = ({
   total,
   userOptions,
   workflowOptions = NO_OPTIONS,
+  taskOptions = NO_TASK_OPTIONS,
   cableStream,
 }: SessionsRunsPageProps) => {
   const { canExecute } = useProjectPermissions();
@@ -231,7 +255,7 @@ const SessionsRunsPage = ({
 
   const orderedEntries = useMemo(() => Array.from(entryMap.values()), [entryMap]);
 
-  const listUrl = `/company/projects/${project.id}/sessions`;
+  const listUrl = companyProjectSessionsPath(project.id);
 
   const sort = parseListSort(query.s);
 
@@ -268,6 +292,7 @@ const SessionsRunsPage = ({
     filters.status ||
     filters.userId ||
     filters.workflowId ||
+    filters.taskNumber ||
     query.createdFrom
   );
 
@@ -279,6 +304,10 @@ const SessionsRunsPage = ({
   const workflowSelectData = useMemo(
     () => workflowOptions.map((w) => ({ value: String(w.id), label: w.name })),
     [workflowOptions],
+  );
+  const taskSelectData = useMemo(
+    () => taskOptions.map((t) => ({ value: String(t.number), label: `#${t.number} ${t.title}` })),
+    [taskOptions],
   );
 
   return (
@@ -382,6 +411,19 @@ const SessionsRunsPage = ({
             w={180}
           />
         )}
+        {taskSelectData.length > 0 && filters.type !== 'solo' && (
+          <Select
+            placeholder="Task"
+            aria-label="Filter by task"
+            data={taskSelectData}
+            value={filters.taskNumber ?? null}
+            onChange={(v) => navigate({ taskNumber: v ?? undefined })}
+            clearable
+            searchable
+            w={180}
+            comboboxProps={{ width: 360, position: 'bottom-end' }}
+          />
+        )}
         <DateRangeFilter
           from={query.createdFrom}
           until={query.createdUntil}
@@ -457,13 +499,14 @@ function EntryRow({
 }) {
   const isRun = entry.kind === 'run';
   const href = isRun
-    ? `/company/projects/${projectId}/workflow_runs/${entry.id}`
-    : `/company/projects/${projectId}/sessions/${entry.id}`;
+    ? companyProjectWorkflowRunPath(projectId, entry.id)
+    : companyProjectSessionPath(projectId, entry.id);
   const openable = isRun || (entry.viewable !== false && OPENABLE_SESSION_STATES.has(entry.state));
   const childSessions = entry.sessions ?? [];
   const finishedAt = isRun ? entry.completedAt : entry.finishedAt;
   const executionStartedAt = isRun ? entry.executionStartedAt : entry.startedAt;
   const teamName = 'teamName' in entry ? entry.teamName : null;
+  const task = 'task' in entry ? entry.task : null;
 
   return (
     <>
@@ -511,6 +554,21 @@ function EntryRow({
                 {entry.stepsCompleted}/{entry.stepsTotal} steps
               </>
             )}
+            {task && (
+              <>
+                <span className={classes.nameSubSep}>·</span>
+                <Link
+                  href={companyProjectTaskPath(projectId, task.number)}
+                  className={classes.taskLink}
+                  aria-label={`Task #${task.number} ${task.title}`}
+                  title={`#${task.number} ${task.title}`}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <IconCheckbox size={12} aria-hidden />#{task.number}
+                  <span className={classes.taskTitle}>{task.title}</span>
+                </Link>
+              </>
+            )}
           </div>
         </div>
 
@@ -542,7 +600,9 @@ function EntryRow({
           {formatDistanceToNow(new Date(entry.startedAt ?? entry.createdAt), { addSuffix: true })}
         </span>
 
-        {openable ? (
+        {!isRun && 'restorable' in entry && entry.restorable ? (
+          <RestoreSessionButton sessionId={entry.id} restoreExpiresAt={entry.restoreExpiresAt} />
+        ) : openable ? (
           <Tooltip label={isRun ? 'Open run' : 'Open session'}>
             <Link
               href={href}
@@ -565,7 +625,7 @@ function EntryRow({
       {isRun && expanded && childSessions.length > 0 && (
         <div className={classes.subRows}>
           {childSessions.map((child) => {
-            const childHref = `/company/projects/${projectId}/sessions/${child.id}`;
+            const childHref = companyProjectSessionPath(projectId, child.id);
             const childOpenable = OPENABLE_SESSION_STATES.has(child.state);
             return (
               <div

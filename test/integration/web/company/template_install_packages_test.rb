@@ -51,8 +51,9 @@ class Web::Company::TemplateInstallPackagesTest < ActionDispatch::IntegrationTes
     assert_inertia_props do |shipped|
       props = plain(shipped)
       permissions = props[:plan][:permissions]
-      permissions[:hosts] == [ { host: "api.example.com", connector: "Acme", authType: "bearer", resultHost: false, newToProject: true },
-                               { host: "files.acme-cdn.com", connector: "Acme", resultHost: true, newToProject: true } ] &&
+      permissions[:hosts] == [ { host: "api.example.com", connector: "Acme", authType: "bearer", authHost: false, resultHost: false,
+                                 newToProject: true },
+                               { host: "files.acme-cdn.com", connector: "Acme", authHost: false, resultHost: true, newToProject: true } ] &&
         permissions[:secrets] == [ { name: "ACME_TOKEN", host: "api.example.com", connector: "Acme",
                                      binding: { kind: "config_item", installName: "BILLING_KEY", configItemId: secret.id } } ] &&
         permissions[:operations].pluck(:label, :effect, :costCents) == [ [ "POST /v1/clients/{client_id}/invoices", "write", 2 ],

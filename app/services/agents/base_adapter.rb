@@ -108,6 +108,15 @@ module Agents
       raise NotImplementedError, "#{self.class} must implement #generate_config"
     end
 
+    # Whether config_files writes ~/.aws/config itself for these credentials. When it
+    # does, the session's AWS OIDC role profiles arrive in workflow_config[:aws_oidc_config]
+    # and go into that file, rather than a second writer replacing it.
+    def writes_aws_config?(_credentials) = false
+
+    # Whether the agent's own settings put AWS_* variables into its environment. The
+    # agent's shell inherits them, and they would shadow a [default] profile.
+    def sets_aws_env?(_credentials) = false
+
     # List of config files to write to container (path => content)
     # Override if agent needs multiple config files
     # @param credentials [Hash] stored credentials from database
@@ -191,6 +200,41 @@ module Agents
     # @return [String] CLI command string
     def session_command(mode:, model: nil, effort: nil)
       raise NotImplementedError, "#{self.class} must implement #session_command"
+    end
+
+    # How an automatic session's prompt (`prompt`, already a shell word) follows
+    # #session_command: a positional argument unless the CLI wants a flag before it.
+    # Kept apart from #session_command so that nothing appended to the command can come
+    # between the flag and its value.
+    def prompt_argument(prompt) = prompt
+
+    # Whether the CLI, asked for a model the account does not offer, runs its default
+    # model instead of failing (SessionService#preflight_model! checks such a model first).
+    def runs_default_model_for_unknown? = false
+
+    # =================================================================
+    # Conversation resume (Sessions::Checkpoint, Sessions::Restore)
+    # =================================================================
+
+    # Where the CLI keeps its conversations, relative to #home_dir. A suspended session
+    # saves exactly these and Restore puts them back, so never the login: the new
+    # session writes its own. Empty when the runtime cannot resume.
+    def conversation_paths = []
+
+    # Shell run from #home_dir that prints the id of the newest conversation, or nothing.
+    def conversation_id_command = nil
+
+    # What #session_command needs added to resume conversation `id` (already escaped).
+    def resume_arguments(_id) = nil
+
+    def resumable?
+      conversation_paths.any? && conversation_id_command.present? && resume_arguments("id").present?
+    end
+
+    def resume_command(conversation_id, mode:, model: nil, effort: nil)
+      return nil unless resumable? && conversation_id.present?
+
+      "#{session_command(mode: mode, model: model, effort: effort)} #{resume_arguments(Shellwords.escape(conversation_id))}"
     end
 
     # =================================================================
@@ -530,6 +574,17 @@ module Agents
       { expiry: :none, refresh: :none, rotation: :static, nominal_ttl: nil }.freeze
     end
 
+    # Whether a refresh invalidates the grant it replaced, for THIS stored credential.
+    # Defaults to the runtime's declaration (#credential_lifecycle); a runtime whose
+    # login families differ overrides it (KiroCliAdapter). Everything that decides
+    # whether a live holder blocks a refresh asks here, through
+    # AgentCredential#rotating_refresh?.
+    # @param config [Hash] the credential's stored config_data
+    # @return [Symbol] :rotating or :static
+    def rotation_for(_config = nil)
+      credential_lifecycle[:rotation]
+    end
+
     # Expiry (epoch ms) of the login the CLI cannot run without, or nil when this agent
     # has none that expires. Distinct from #token_expires_at, which reports the SOONEST
     # expiry across every stored block so the refresh sweep fires early: an agent that
@@ -680,16 +735,28 @@ module Agents
     end
 
     # Rotations only. Returns `current` unchanged unless every rule holds.
-    def merge_container_credentials(current, incoming)
+    def merge_container_credentials(current, incoming, credential_id:)
       keys = rotatable_credential_keys & current.keys & incoming.keys
-      return current if keys.empty?
+      return refuse_merge(:no_rotatable_keys, credential_id, current) if keys.empty?
 
-      candidate = merge_refreshed_credentials(current, incoming.slice(*keys))
+      # Judged as the credential the rotation would produce, not as the bare rotated keys:
+      # an adapter's expiry can depend on a key the container may not replace (Antigravity
+      # reads `auth_method`), and with no expiry to compare an older token would win.
+      candidate = merge_refreshed_credentials(current, current.merge(incoming.slice(*keys)))
       rotated = current.merge(candidate.slice(*keys))
-      return current if rotated == current
-      return current unless same_credential_identity?(current, rotated) && plausible_expiry?(rotated)
+      return refuse_merge(:not_fresher, credential_id, current) if rotated == current
+      return refuse_merge(:identity_changed, credential_id, current) unless same_credential_identity?(current, rotated)
+      return refuse_merge(:implausible_expiry, credential_id, current) unless plausible_expiry?(rotated)
 
       rotated
+    end
+
+    # Why a container's copy was not taken. The live write-back answers 204 either way,
+    # so without this line a refused post and an accepted one look the same in the logs.
+    def refuse_merge(reason, credential_id, current)
+      Rails.logger.info("[#{self.class.name.demodulize}] credential #{credential_id.inspect}: " \
+                        "merge_container_credentials kept the stored copy (#{reason})")
+      current
     end
 
     # Far enough past the runtime's nominal lifetime to be forged: a far-future expiry
@@ -808,11 +875,34 @@ module Agents
     # Usage Collection (called once at session cleanup)
     # =================================================================
 
-    # Domains tracked by MITM proxy for usage logging.
-    # Empty = log all traffic (default for agents without usage tracking).
+    MITM_LOG_PATH = "/var/log/mitm/http.log"
+
+    # The hosts whose traffic the container's proxy logs, matched as a suffix
+    # (`kiro.dev` covers `runtime.us-east-1.kiro.dev`). Empty logs nothing. Everything
+    # the agent itself does over HTTP goes through the same proxy, so a parent domain
+    # also logs the agent's own work on that vendor's cloud.
     # @return [Array<String>]
     def mitm_tracked_domains
       []
+    end
+
+    # The logged entries that keep their bodies, as `request:<host><path prefix>` or
+    # `response:<host><path prefix>`. Every other entry keeps its method, URL, status,
+    # headers and size, without the body. A body belongs here only when #collect_usage
+    # parses it: a model call re-sends the whole conversation on every turn.
+    # @return [Array<String>]
+    def mitm_logged_bodies
+      []
+    end
+
+    # What the proxy in the container logs (docker/base/logger/mitm_logger.py).
+    # MITM_LOG_BODIES is never empty: an image reads its absence as "keep every body".
+    def mitm_env
+      {
+        "MITM_LOG_PATH" => MITM_LOG_PATH,
+        "MITM_TRACKED_DOMAINS" => mitm_tracked_domains.join(","),
+        "MITM_LOG_BODIES" => mitm_logged_bodies.join(",").presence || "none"
+      }
     end
 
     # Log files inside container to collect as artifacts after session ends.
@@ -933,6 +1023,16 @@ module Agents
     # @return [Hash] merged into AgentCredential#metadata; empty to write nothing
     def collect_credential_metadata(_runtime, _container, _credential, _phase)
       {}
+    end
+
+    # Whether a workflow step's cleanup should also run #collect_credential_metadata.
+    # False by default: most runtimes only need it after a standalone session or at
+    # auth, and running it on every workflow step adds a CLI call (Kiro's
+    # `--list-models`, Copilot's models script) to each teardown. Antigravity
+    # overrides this — its remaining quota is read from the CLI in the container,
+    # and workflow steps are where it runs.
+    def collect_credential_metadata_on_workflow_step?
+      false
     end
 
     protected

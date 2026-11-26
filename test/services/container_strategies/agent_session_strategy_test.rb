@@ -108,7 +108,7 @@ module ContainerStrategies
 
     # The proxy hands the CLI's OAuth refresh to the platform (Agents::RefreshBroker), with
     # the same key the watcher uses.
-    test "a runner session is given its callback proxy's addresses, and no OTLP endpoint" do
+    test "a runner session is given its callback proxy's addresses, including the OTLP endpoint" do
       runner = create(:runner, :manual, company: @company)
       @session.update_columns(runner_id: runner.id)
 
@@ -116,7 +116,8 @@ module ContainerStrategies
 
       assert_includes env_vars, "CREDENTIAL_SYNC_URL=http://127.0.0.1:7690/agent-credentials"
       assert_includes env_vars, "CREDENTIAL_REFRESH_URL=http://127.0.0.1:7690/agent-credentials-refresh"
-      assert_empty env_vars.grep(/\AOTEL_EXPORTER_OTLP_ENDPOINT=|\ACLAUDE_CODE_ENABLE_TELEMETRY=/)
+      assert_includes env_vars, "OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:7690/otel"
+      assert_includes env_vars, "CLAUDE_CODE_ENABLE_TELEMETRY=1"
       assert_empty env_vars.grep(Regexp.new(Regexp.escape(Settings.agents.credential_sync_url)))
     end
 
@@ -199,6 +200,30 @@ module ContainerStrategies
       )
 
       strategy.before_exec(container_id: "container_ref")
+    end
+
+    test "before_exec stops the session when an attached repository did not clone, with git's error" do
+      @session.change_jsonb!(:metadata) do |doc|
+        doc["failed_repos"] = [ { "id" => 1, "full_name" => "acme/kb",
+                                  "error" => "git clone exited with 128: Cloning into '/workspace/repo/kb'...\n" \
+                                             "remote: Write access to repository not granted.\n" \
+                                             "fatal: unable to access 'https://github.com/acme/kb.git/': The requested URL returned error: 403\n" } ]
+      end
+      SessionContextService.stubs(:assemble_session_context)
+
+      error = assert_raises(AgentSessionStrategy::RepositoryCloneError) { run_before_exec(build_strategy) }
+
+      assert_equal "repository_clone_failed", error.code
+      assert_equal "Repository did not clone. acme/kb: remote: Write access to repository not granted. " \
+                   "fatal: unable to access 'https://github.com/acme/kb.git/': The requested URL returned error: 403",
+                   error.message
+      assert_equal [ "acme/kb" ], error.details[:repositories].map { |r| r["full_name"] }
+    end
+
+    test "before_exec starts the session when every attached repository cloned" do
+      SessionContextService.stubs(:assemble_session_context)
+
+      assert_nothing_raised { run_before_exec(build_strategy) }
     end
 
     # A session runs about as long as the token lives, so one handed a token with
@@ -725,6 +750,7 @@ module ContainerStrategies
       assert_includes env_vars, "HOME_DIR=/home/grok"
       assert_includes env_vars, "AUTH_WATCH_PATH=/home/grok/.grok/auth.json"
       assert_includes env_vars, "MITM_TRACKED_DOMAINS=x.ai,grok.com"
+      assert_includes env_vars, "MITM_LOG_BODIES=#{Agents::GrokAdapter.new.mitm_logged_bodies.join(',')}"
       assert_includes env_vars, "XAI_API_KEY=xai-company-key"
     end
 
@@ -784,13 +810,18 @@ module ContainerStrategies
 
     # The prompt is the whole task: in an environment variable it would sit in the
     # pod spec and in every process the agent starts.
-    test "a non_interactive prompt reaches the CLI from a file only the agent can read" do
+    #
+    # Task #324: the CLI then replaces the pane's shell, and the pane is kept once it exits,
+    # so tmux reports its exit (Sessions::Checks::AgentExited).
+    test "a non_interactive session's CLI becomes the agent pane's process, its prompt read from a file only the agent can read" do
       @session.update!(agent_type: "codex", mode: "non_interactive", initial_prompt: "Run tests")
       strategy = build_strategy(agent_type: "codex")
       container_mock = mock("container")
+      prompt = '"$(cat /tmp/.aixle-prompt)"'
 
       mock_adapter = mock("adapter")
       mock_adapter.expects(:session_command).with(mode: "non_interactive", model: nil, effort: nil).returns("codex --yolo")
+      mock_adapter.stubs(:prompt_argument).with(prompt).returns("-i #{prompt}")
       mock_adapter.stubs(:container_uid).returns(1001)
       mock_service = mock("service")
       mock_service.stubs(:adapter).returns(mock_adapter)
@@ -801,12 +832,14 @@ module ContainerStrategies
       runtime_mock.expects(:write_file)
                   .with(container_mock, "/tmp/.aixle-prompt", "Run tests", mode: 0o600, uid: 1001, gid: 1001)
                   .returns(true)
+      runtime_mock.expects(:write_file)
+                  .with(container_mock, "/tmp/.aixle-launch", "codex --yolo -i #{prompt}\n", mode: 0o700, uid: 1001, gid: 1001)
+                  .returns(true)
       runtime_mock.expects(:exec).with do |container, command|
-        send_keys = command[2].match(/tmux send-keys -t agent (.+?) Enter;/)&.[](0)
-        delivered_command = Shellwords.split(send_keys).fetch(4)
-
-        container == container_mock && command[0] == "sh" && command[1] == "-c" &&
-          delivered_command == 'codex --yolo "$(cat /tmp/.aixle-prompt)"'
+        script = command[2]
+        container == container_mock && command[0..1] == %w[sh -c] &&
+          script.include?("tmux set-option -w -t agent remain-on-exit on \\; respawn-pane -k -t agent ") &&
+          Shellwords.split(script).last == "bash -ic 'exec bash /tmp/.aixle-launch'"
       end
 
       strategy.send(:launch_agent_in_tmux, container_mock)

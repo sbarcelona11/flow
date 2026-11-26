@@ -17,7 +17,8 @@ module PersonalTools
     def waiting_for_review(project, server)
       { notice: Authoring::ToolText::NOTICE, id: server.id, name: untrusted(server.name, max: 80),
         status: "waiting for review", enabled: false, secret_goes_to: secret_lines(server),
-        review_url: url_helpers.company_project_mcp_servers_url(project, review: server.id, **URL_OPTIONS.call),
+        review_url: url_helpers.company_project_mcp_servers_url(project, review: server.id, company_slug: project.company.slug,
+                                                                                    **URL_OPTIONS.call),
         next_step: NEXT_STEP }
     end
 

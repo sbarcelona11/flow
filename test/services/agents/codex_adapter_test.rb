@@ -462,6 +462,19 @@ module Agents
     # collect_usage — OTLP metrics extraction
     # =========================================================================
 
+    # A protobuf export is binary: matched with its invalid bytes as they were, it raised
+    # and lost the session's usage.
+    test "collect_usage reads the batches around a binary body" do
+      session = create_terminal_session(agent_type: "codex")
+      binary = { "direction" => "request", "host" => "ab.chatgpt.com", "path" => "/otlp/v1/metrics",
+                 "body_encoding" => "base64", "body" => Base64.strict_encode64("\x0A\xFF\xFE\x00".b) }.to_json
+      mitm_log = "#{binary}\n" + build_otlp_mitm_log(token_data: { "input" => 1000, "output" => 200 }, model: "gpt-5.1-codex-mini")
+
+      @adapter.collect_usage(session, { "logs/http.log" => mitm_log })
+
+      assert_equal 1000, session.reload.usage_statistic.input_tokens
+    end
+
     test "collect_usage extracts tokens from OTLP metrics in MITM log" do
       session = create_terminal_session(agent_type: "codex")
       mitm_log = build_otlp_mitm_log(
@@ -834,7 +847,7 @@ module Agents
       current = tokens_for(account: "acct-1", exp: 1.hour.from_now.to_i)
       incoming = tokens_for(account: "acct-1", exp: 9.days.from_now.to_i, access: "new")
 
-      merged = @adapter.merge_container_credentials(current, incoming)
+      merged = @adapter.merge_container_credentials(current, incoming, credential_id: 42)
 
       assert_equal "rt-new", merged.dig("tokens", "refresh_token")
     end
@@ -844,7 +857,37 @@ module Agents
       attacker = tokens_for(account: "acct-evil", exp: 9.days.from_now.to_i, access: "evil")
                    .merge("OPENAI_API_KEY" => "sk-evil")
 
-      assert_equal current, @adapter.merge_container_credentials(current, attacker)
+      assert_equal current, @adapter.merge_container_credentials(current, attacker, credential_id: 42)
+    end
+
+    # The live write-back answers 204 whether or not it took the copy, so each refusal
+    # says why in the log, with the credential it concerned.
+    def assert_merge_refused(reason, current, incoming)
+      Rails.logger.expects(:info).with(regexp_matches(/credential 42: .*kept the stored copy \(#{reason}\)/))
+
+      assert_equal current, @adapter.merge_container_credentials(current, incoming, credential_id: 42)
+    end
+
+    test "a refused merge logs no_rotatable_keys" do
+      assert_merge_refused(:no_rotatable_keys, tokens_for(account: "acct-1", exp: 1.hour.from_now.to_i), { "OPENAI_API_KEY" => "sk" })
+    end
+
+    test "a refused merge logs not_fresher" do
+      current = tokens_for(account: "acct-1", exp: 2.hours.from_now.to_i)
+
+      assert_merge_refused(:not_fresher, current, tokens_for(account: "acct-1", exp: 1.hour.from_now.to_i, access: "old"))
+    end
+
+    test "a refused merge logs identity_changed" do
+      current = tokens_for(account: "acct-1", exp: 1.hour.from_now.to_i)
+
+      assert_merge_refused(:identity_changed, current, tokens_for(account: "acct-2", exp: 2.hours.from_now.to_i, access: "other"))
+    end
+
+    test "a refused merge logs implausible_expiry" do
+      current = tokens_for(account: "acct-1", exp: 1.hour.from_now.to_i)
+
+      assert_merge_refused(:implausible_expiry, current, tokens_for(account: "acct-1", exp: 1000.days.from_now.to_i, access: "far"))
     end
 
     private

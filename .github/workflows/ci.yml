@@ -59,7 +59,10 @@ jobs:
     # depends on. GHCR is unmetered for public repositories, and a public
     # package is readable anonymously, so a fork's pull request reads the same
     # cache we do without holding any token.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+    #
+    # Also runs on a manual dispatch of develop, to refresh the cache without waiting for a
+    # push (after a change to this job, or when the cache is suspected stale).
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -90,7 +93,18 @@ jobs:
           outputs: type=cacheonly
           build-args: |
             APP_VERSION=ci
-          cache-from: type=registry,ref=${{ env.BUILD_CACHE }}
+          # Always a full build, and no cache-from. The check jobs build with Docker's
+          # own builder (code-check.yml: driver docker, containerd image store) and match
+          # the cache on the keys it records. When the base image behind a tag moves
+          # (ruby:4.0.10-alpine got a new digest on 2026-11-22 with no Dockerfile change),
+          # this job's container builder still matched its previous cache by layer content
+          # and re-exported the old records, which carry the old digest. The check jobs
+          # resolve the new digest, match none of them, and have rebuilt every layer since
+          # (0 CACHED in run 45107450943). A build from scratch records the keys of the
+          # base image as it is now, and picks up package updates that a stale `apk add`
+          # layer would otherwise hold back. Nothing waits on this job, so the longer
+          # build costs no wall clock.
+          no-cache: true
           # image-manifest + oci-mediatypes: GHCR rejects the default cache
           # manifest shape and only accepts one written as an OCI image manifest.
           cache-to: type=registry,ref=${{ env.BUILD_CACHE }},mode=max,image-manifest=true,oci-mediatypes=true
@@ -172,7 +186,7 @@ jobs:
   checks:
     name: Checks
     if: ${{ !cancelled() }}
-    needs: [ lint, system, rails, vitest, coverage, secret-scan, runner ]
+    needs: [ lint, system, rails, vitest, coverage, secret-scan, runner, runner-relay ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -292,7 +306,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # The version pinned in go.mod's `go` line.
           go-version-file: runner/go.mod
@@ -323,6 +337,53 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
               -o "$RUNNER_TEMP/aixle-runner-linux-$arch" ./cmd/aixle-runner
           done
+
+  # The runner relay, the self-contained Go module under runner-relay/
+  # (docs/design/agent-runtimes/runner-relay.md §2.1). It requires the runner module's
+  # runner/protocol/tunnel package through `replace => ../runner`, so a change in that
+  # package is tested here too. No path filter, as for the runner job above: it is part of
+  # `Checks`, and takes about a minute.
+  runner-relay:
+    name: runner-relay (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: runner-relay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The version pinned in go.mod's `go` line.
+          go-version-file: runner-relay/go.mod
+          cache: false
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt would reformat these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      # go.mod and go.sum must be what `go mod tidy` would write: the Docker build
+      # downloads exactly what go.sum lists.
+      - name: go mod tidy
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
+      - name: go test
+        run: go test -race ./...
+
+      - name: Build
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/aixle-runner-relay" ./cmd/aixle-runner-relay
 
   secret-scan:
     name: Secret Scan

@@ -13,15 +13,16 @@ Three tabs:
 - **Standalone** — sessions started by hand. Only **New Session** here.
 - **Workflow runs** — runs. Only **Run workflow** here.
 
-Filter by agent, status, type, workflow, the person who started it, or the
-days it started on, or search by name. Click the **Tokens**, **Cost**,
+Filter by agent, status, type, workflow, board task, the person who started
+it, or the days it started on, or search by name. Click the **Tokens**, **Cost**,
 **Duration** or **Started** header to sort by that column — most expensive or
 longest first; click again to flip it. A run sorts by what its sessions add
 up to.
 A session from a workflow links back to the run it belongs to; a standalone
 session has nothing to expand. A run that a
 [team](/docs/project-teams) handed out names both:
-*Planner → Anna*.
+*Planner → Anna*. A run started for a board task names the task — *#12 Fix
+the login redirect* — and links to it, here and in the run's header.
 
 Sessions someone kept private show as locked. You can see that they exist and
 what they cost; you cannot read them.
@@ -32,6 +33,53 @@ what they cost; you cannot read them.
 disabled until you pick one you actually have a credential for — and drops you
 straight into the session it creates. Finished a session and want another like
 it? A finished session offers to start a fresh one from the same setup.
+
+## Suspending and restoring a session
+
+An interactive session you started by hand, an Aixle Builder session included,
+can be **suspended** instead of finished. Its container stops, and what it was
+working on is kept for 30 days:
+
+- the files under `/workspace`, apart from the repositories, the assets the
+  session was given, and rebuildable folders such as `node_modules`;
+- each repository's branch, its commits that were not pushed, its uncommitted
+  changes and its untracked files;
+- the agent's conversation.
+
+A session is suspended in two ways:
+
+- **Suspend** next to **Finish session**, when you want to come back to it
+  later;
+- **the 23-hour limit** an interactive session runs for, which used to finish it.
+  An hour before the limit the session warns you.
+
+You get an email when a session is suspended, and again three days before its 30
+days are up. A suspended session holds no slot and costs nothing while it waits.
+
+**Restore**, on the session page or on its row in the list, starts a new session
+with the same agent, model and resources. It puts the files and the
+repositories' work back, and the agent picks up the same conversation. The new
+session's page says what it continues and anything that could not be put back.
+A resource that has been archived since is left out. Work the agent could not
+reapply is left in `/workspace/.aixle-restore`.
+
+**What is not kept:** running processes (a dev server, a watcher), and anything
+outside `/workspace` — packages installed globally, caches, `/tmp`. The agent is
+told so and installs what it needs again.
+
+After 30 days the saved files are deleted and the session is finished. Anything
+the agent had put in `outputs` becomes an asset of the session, as when a session
+finishes.
+
+**An interactive workflow step** is suspended the same way, and its run waits for
+it: the next steps do not start. The run page shows the step as *Suspended* with the
+days left, and whoever the step's session belongs to can **Restore** it there. The
+restored session continues the same step, and when it finishes the run carries on.
+A step can be suspended and restored more than once; its session page links each
+session to the one before. **Skip** moves the run on without it. A suspended step
+that is not restored in time fails, and the run goes on as the step's *On failure*
+setting says. A run waits for a suspended step for at most as long as the run itself
+may last, so a step suspended late in a long run has a shorter window.
 
 ## Watching a run
 
@@ -73,9 +121,9 @@ The **Assets** tab of a run lists the files the agents produced, with download
 and **promote** controls — promoting lifts a file out of the run and into the
 project's [Assets](/docs/assets), where the rest of the team can find it.
 
-Back in the list, a run with unreviewed output offers **Review outputs**: tick
-what to keep and **Save selected**, or **Dismiss all** if the run produced
-nothing worth keeping.
+A finished session with files waiting for review shows an **Outputs** panel on
+its page, with **Review outputs**: tick what to keep and **Save selected**, or
+**Dismiss all** if the session produced nothing worth keeping.
 
 Every run keeps its status, log, artifacts, tokens, and cost — including the
 runs that failed. That record is what [Analytics](/docs/analytics) counts.

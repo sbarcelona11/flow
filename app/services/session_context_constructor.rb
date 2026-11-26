@@ -9,11 +9,13 @@ class SessionContextConstructor
     ContextBuilders::Workspace,
     ContextBuilders::WorkflowContext,
     ContextBuilders::TrackerContext,
+    ContextBuilders::PullRequestContext,
     ContextBuilders::WebhookContext,
     ContextBuilders::BoardContext,
     ContextBuilders::Tools,
     ContextBuilders::Resources,
     ContextBuilders::ConfigItems,
+    ContextBuilders::AwsProfiles,
     ContextBuilders::BmadMethod,
     ContextBuilders::OutputRules,
     # Last on purpose: ties in the renderer's sort are broken by this order, so

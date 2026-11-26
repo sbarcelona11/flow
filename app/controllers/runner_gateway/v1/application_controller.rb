@@ -37,7 +37,9 @@ module RunnerGateway
         "runner_revoked" => :unauthorized,
         "runner_version_unsupported" => :bad_request,
         "invalid_registration" => :unprocessable_entity,
-        "invalid_check_in" => :unprocessable_entity
+        "invalid_check_in" => :unprocessable_entity,
+        "not_found" => :not_found,
+        "no_session" => :conflict
       }.freeze
 
       wrap_parameters false
@@ -85,7 +87,7 @@ module RunnerGateway
 
       def runner_live?(runner_id)
         Rails.cache.fetch("runner_gateway/runner_live/#{runner_id}", expires_in: STATUS_TTL) do
-          Runner.where(id: runner_id, deleted_at: nil).where.not(status: "revoked").exists?
+          Runner.not_retired.exists?(id: runner_id)
         end
       end
 

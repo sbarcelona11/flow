@@ -67,6 +67,7 @@ the provider never reported (stale stops blocking). Step agents open gates with
 | `base_asset_ids` | files every step gets |
 | `base_repository_ids` | repositories every step gets |
 | `base_config_item_ids` | secrets/variables every step may read |
+| `base_aws_oidc_role_ids` | AWS roles every step may assume (the project's `aws_oidc` integration) |
 | `inherit_all_project_resources` | fall back to every project tool, skill, MCP server and repository |
 
 Unknown config keys are rejected.
@@ -92,11 +93,13 @@ Unknown config keys are rejected.
 | `asset_ids` | files for this step |
 | `repository_ids` | repositories cloned for this step |
 | `config_item_ids` | secrets/variables this step may read |
+| `aws_oidc_role_ids` | AWS roles this step may assume (the project's `aws_oidc` integration) |
 | `preferred_model` | model id override |
 | `reasoning_effort` | reasoning-effort level for the step's CLI (`low`, `medium`, `high`, …); unset is the CLI's default. Needs an explicit `required_agent_runtime` and `preferred_model` (a level without either is refused; clear it with them), and only a level that runtime takes for that model is accepted |
 | `required_agent_runtime` | pin to one runtime (see §5) |
 | `bmad_enabled` | install the BMAD Method in the step's container |
 | `input_asset_specs`, `output_asset_specs` | `[{name, description}]` — what the step expects and produces |
+| `origin_step_id` | on a draft's step only: the live step it was copied from (system-maintained) |
 
 Every id on a step or a workflow's config must belong to the workflow's project
 (platform tools, internal MCP servers and company assets excepted); the save is
@@ -118,6 +121,16 @@ the data-flow check reports `type_mismatch` when an argument that is exactly one
 
 **SubStep**: `name`, `instructions`, `position`, `required` — a checklist inside
 one session, ticked off by the agent with `mark_sub_step`.
+
+**Draft**: a hidden copy of a workflow, for changing one that is already in use.
+`create_workflow_draft` opens it (one per workflow) and returns its id; it is edited
+with the usual workflow, step and sub-step tools and test-run with `trigger_workflow`,
+by that id, while triggers and board columns keep running the live workflow. A draft
+takes no triggers, and a card its test run moves does not start the column's
+workflow. `apply_workflow_draft` writes it onto the live workflow as one new version
+(refused when the live workflow changed after the draft was made, unless
+`overwrite`); `discard_workflow_draft` drops it; `get_workflow_draft_diff` shows the
+difference.
 
 **WorkflowRun** mode: `interactive`, `non_interactive`, `mixed`. Each step gets a
 StepRun and a TerminalSession; files the step writes to `/workspace/outputs/`
@@ -144,6 +157,7 @@ a pending gate or an active run.
 | `webhook` | an inbound HTTP call; the response carries the URL and a secret shown once |
 | `event` | a custom platform event |
 | `tracker` | a task tracker event: `tracker.issue.created`, `tracker.issue.status_changed`, `tracker.issue.assigned`, `tracker.comment.created`; `project_tracker_id` picks a tracker, none means any |
+| `pull_request` | a review or comment on a pull request: `pull_request.review.submitted`, `pull_request.comment.created`; `repository_id` picks a repository, none means any repository of the project on GitHub, GitLab, Bitbucket or Azure DevOps |
 
 Fields: `name`, `event_type`, `filter_predicate` (JSON the event must contain;
 supports `{"op", "value"}` operators and dot-paths), `subject_policy` (`none`,
@@ -157,10 +171,15 @@ mention). Tracker triggers also take `aixle_changes`
 (`ignore`, `other_workflows`, `always`): what a change Aixle itself made does.
 Filter tracker events on `change.to.name` (the column), `change.to.category`,
 `issue.type`, `issue.labels` (`includes`), `comment.mentions_me`, `text`.
+Pull request triggers take `aixle_changes` too, and filter on `review.verdict`
+(`approved`, `changes_requested`, `commented`), `comment.mentions_me`,
+`comment.file`, `pull_request.target_branch`, `actor.name` and `text`. While one
+of a trigger's runs for a pull request is still going, its further events for
+that pull request start nothing.
 
 Rules enforced on save:
-- Chat, schedule, webhook, event and tracker triggers need `allow_non_interactive`
-  on every step.
+- Chat, schedule, webhook, event, tracker and pull request triggers, and column
+  triggers in `auto` mode, need `allow_non_interactive` on every step.
 - `schedule` needs a cron expression; give a timezone too, or it runs in UTC and
   drifts an hour across daylight saving.
 - `create_task` and `find_or_create_task` need `subject_column_id`.
@@ -175,9 +194,8 @@ agent's system prompt.
 
 **Runtimes** — the CLI that executes a session: `claude_code`, `cursor_cli`,
 `codex`, `gemini_cli`, `antigravity_cli`, `grok`, `kiro_cli`, `copilot_cli`. Each user connects
-their own credentials per runtime; a step can pin one with
-`required_agent_runtime` (`claude_code`, `cursor_cli`, `codex`, `gemini_cli`,
-`antigravity_cli`).
+their own credentials per runtime; a step can pin any of them with
+`required_agent_runtime`.
 
 ---
 
@@ -247,10 +265,18 @@ Bitbucket repository get the `pull_request_*` tools. Fields:
 **Config items**: `secret` (stored encrypted) or `variable`. Values are entered
 by users in the UI and never returned by any tool.
 
-**Integrations**: `github`, `gitlab`, `bitbucket`, `slack`, `teams`, `azure_devops`, `jira`, `coder`, `linear`, `youtrack`.
+**Integrations**: `github`, `gitlab`, `bitbucket`, `slack`, `teams`, `azure_devops`, `jira`, `coder`, `linear`, `youtrack`, `insights`, `aws_oidc`.
 Users connect them in the browser (`get_integration_setup_url`). Azure DevOps,
-`jira`, `linear` and `youtrack` connections, and GitHub Projects, map their
-projects (Linear: teams) in as task trackers.
+`jira`, `linear` and `youtrack` connections, GitHub Projects and GitLab issues map
+their projects (Linear: teams) in as task trackers. `insights` is the company's
+connection to Aixle Insights, made by a company admin with an Insights owner's
+pairing code; each project then chooses to forward its agents' telemetry there.
+`aws_oidc` lets a project's workflow steps assume IAM roles
+in the customer's AWS account with no stored key; a project admin adds the roles,
+and a step gets only the roles attached to it or to its workflow's base list.
+An AWS role is production access: attach only what the step needs.
+`inherit_all_project_resources` never adds roles, and duplicating a workflow into
+another project or exporting it as a template drops them.
 
 **Assets**: project or company files. Board-task attachments are separate
 files that live on the task.
@@ -280,10 +306,16 @@ repository. How the run started never changes this.
 with `inherit_all_project_resources`). The internal `aixle-tools` MCP server is
 always connected: session lifecycle, sub-steps, board tools, and integration
 tools (Slack and Microsoft Teams, Azure DevOps, Coder) when connected. Task tracker tools
-(`tracker_*`) are attached like other tools once the project has a tracker.
+(`tracker_*`) are attached like other tools once the project has a tracker; a run started
+by a tracker event gets them without attaching.
 
 **Secrets**: the step reads its config items with `get_config_item`; MCP
 credentials are resolved from config items at launch.
+
+**AWS roles**: each role attached to the step or to the workflow's base list is a
+named profile in `~/.aws/config`, holding credentials of an hour at most that the
+platform fetches when the AWS SDK or CLI first asks for them. Pass `--profile <name>` or
+`AWS_PROFILE=<name>`.
 
 **Context**: the platform writes the agent's instructions file (CLAUDE.md,
 AGENTS.md, GEMINI.md, … per runtime) with: the agent persona, session and
@@ -311,9 +343,11 @@ task, so tagged comments carry structured hand-offs.
 - Secrets: `get_config_item`
 - Async tools: `read_tool_result`
 - When connected: `chat_post_message`, `chat_read_thread`, `chat_update_message`,
-  `chat_delete_message` (Slack or Teams; the `slack_*` ones are deprecated),
+  `chat_delete_message` (Slack or Teams),
   `azure_devops_*`, `coder_*`, `refresh_github_token`
-- Task trackers (attached; the project needs a tracker): `tracker_list`, `tracker_describe`,
+- Task trackers (the project needs a tracker; attached, or present without attaching in a run
+  a tracker event started): `tracker_list`, `tracker_describe`,
   `tracker_search_issues`, `tracker_get_issue`, `tracker_list_comments`, `tracker_create_issue`,
   `tracker_update_issue`, `tracker_transition_issue`, `tracker_assign_issue`, `tracker_add_comment`,
-  `tracker_link_task`, `tracker_list_users` (Jira)
+  `tracker_link_task`, `tracker_list_attachments`, `tracker_download_attachments`,
+  `tracker_attach_files`, `tracker_list_users` (Jira)

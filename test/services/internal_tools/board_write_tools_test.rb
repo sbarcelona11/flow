@@ -229,6 +229,36 @@ class InternalTools::BoardWriteToolsTest < ActiveSupport::TestCase
     assert_equal @col2.id, @task.board_column_id
   end
 
+  test "board_move_task puts the task at the position it names, and at the bottom without one" do
+    TemporalService.stubs(:start_workflow)
+    TemporalService.stubs(:send_signal)
+    TemporalService.stubs(:cancel_workflow)
+    first = create(:board_task, board: @board, board_column: @col2, position: 1, title: "First")
+    second = create(:board_task, board: @board, board_column: @col2, position: 2, title: "Second")
+    last = create(:board_task, board: @board, board_column: @col1, position: 2, title: "Last")
+
+    to_top = InternalTools::BoardMoveTask.new(
+      params: { task_id: @task.id, column_name: "In Dev", position: 0 }, session: @session
+    ).execute
+    to_bottom = InternalTools::BoardMoveTask.new(
+      params: { task_id: last.id, column_name: "In Dev" }, session: @session
+    ).execute
+
+    assert_equal [ 0, 0 ], [ to_top[:exit_code], to_bottom[:exit_code] ]
+    assert_equal 0, JSON.parse(to_top[:stdout])["position"]
+    assert_equal [ @task.id, first.id, second.id, last.id ], @col2.board_tasks.order(:position).pluck(:id)
+  end
+
+  test "board_move_task refuses a negative position and leaves the task where it was" do
+    result = InternalTools::BoardMoveTask.new(
+      params: { task_id: @task.id, column_name: "In Dev", position: -1 }, session: @session
+    ).execute
+
+    assert_equal 1, result[:exit_code]
+    assert_includes result[:stderr], "position must be a non-negative integer"
+    assert_equal @col1.id, @task.reload.board_column_id
+  end
+
   test "board tools act on the task a #N names, not on a task whose id equals it" do
     TemporalService.stubs(:start_workflow)
     TemporalService.stubs(:send_signal)
@@ -253,6 +283,21 @@ class InternalTools::BoardWriteToolsTest < ActiveSupport::TestCase
     assert_equal 1, result[:exit_code]
     assert_match(/no task has id 99999.*task_number/, result[:stderr])
     assert_empty TaskComment.where(body: "x")
+  end
+
+  test "board_move_task in a draft's test run moves the card without starting the column's live workflow" do
+    live = create(:workflow, scope: @project, name: "Live")
+    create(:step, workflow: live, allow_non_interactive: true)
+    @workflow.update!(name: "Live", draft_of: live)
+    ColumnWorkflowBinding.create!(board_column: @col2, workflow: live, trigger_mode: :auto, cooldown_seconds: 0)
+
+    result = assert_no_difference(-> { TriggerEvent.count }) do
+      InternalTools::BoardMoveTask.new(params: { task_id: @task.id, column_name: "In Dev" }, session: @session).execute
+    end
+
+    assert_equal 0, result[:exit_code]
+    assert_equal @col2.id, @task.reload.board_column_id
+    assert_equal "not started: this is a test run of a workflow draft", JSON.parse(result[:stdout])["column_workflow"]
   end
 
   test "board_move_task returns error for unknown column" do
@@ -316,6 +361,7 @@ class InternalTools::BoardWriteToolsTest < ActiveSupport::TestCase
 
   test "board_move_task fires the next run for the session's user when the assignee cannot own runs" do
     @task.update!(assignee: assignee_on_card)
+    @workflow.steps.each { |step| step.update!(allow_non_interactive: true) }
     ColumnWorkflowBinding.create!(board_column: @col2, workflow: @workflow, trigger_mode: :auto, cooldown_seconds: 0)
     WorkflowService.expects(:enqueue).once.with(has_entries(user: @user))
                    .returns(create(:workflow_run, workflow: @workflow, project: @project, user: @user))

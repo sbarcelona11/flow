@@ -128,9 +128,9 @@ class Budgets::EnforcerTest < ActiveSupport::TestCase
     first = live_session(@step, spent: 100)
     broken = live_session(@other_step, spent: 60)
     last = live_session(@other_step, spent: 0)
-    SessionService.expects(:fail_session_if).with { |args| args[:session].id == first.id }.returns(true)
-    SessionService.expects(:fail_session_if).with { |args| args[:session].id == broken.id }.raises(ActiveRecord::LockWaitTimeout)
-    SessionService.expects(:fail_session_if).with { |args| args[:session].id == last.id }.returns(true)
+    Sessions::Lifecycle.expects(:fail_if).with { |session, *| session.id == first.id }.returns(true)
+    Sessions::Lifecycle.expects(:fail_if).with { |session, *| session.id == broken.id }.raises(ActiveRecord::LockWaitTimeout)
+    Sessions::Lifecycle.expects(:fail_if).with { |session, *| session.id == last.id }.returns(true)
 
     assert_equal :stopped, Budgets::Enforcer.enforce(first)
 

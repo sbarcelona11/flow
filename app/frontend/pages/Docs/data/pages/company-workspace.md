@@ -8,13 +8,14 @@ be reinvented per project live.
 The **Projects** page lists what you have access to and is where new ones are
 created. If you belong to more than one company, a switcher on the far left
 moves between workspaces — each with its own projects, members, and numbers.
+Cmd/Ctrl+click a company there to open it in a new tab.
 
 ## Workflow Catalog
 
 Workflows published from a project land in the catalog, with their publisher
-named. Anyone can search it and **Copy & Configure** one into a project of
-their choice — the copy is theirs to edit, so adjusting the steps does not
-touch the original.
+named. Anyone can search it, and **Duplicate to project** copies one into a
+project of their choice — the copy is theirs to edit, so adjusting the steps
+does not touch the original.
 
 If you are not on any project yet, the catalog says so instead of offering a
 project to copy into.

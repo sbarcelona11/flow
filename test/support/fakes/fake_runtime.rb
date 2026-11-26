@@ -149,6 +149,14 @@ module ContainerRuntime
       self
     end
 
+    # The agent pane's process as tmux reports it once it has exited: its status and what
+    # the kept pane shows (Sessions::Snapshot::Parts `agent_exit`). A process killed by a
+    # signal has no status, only the signal. Neither is a live pane.
+    def set_agent_exit(status, pane: "", signal: nil)
+      @agent_exit = (status || signal) && { status: status, signal: signal, pane: pane }
+      self
+    end
+
     # The clients `tmux list-clients` reports on the agent pane, as [read_only, last_input_at]
     # pairs, and the container clock that comes with them.
     def set_terminal_clients(clients, now: Time.current)
@@ -202,11 +210,24 @@ module ContainerRuntime
       self
     end
 
+    # Answers the next exec whose command contains `substring`, ahead of every other
+    # route: for a whole shell program whose effects the fake cannot model
+    # (Sessions::Checkpoint and Sessions::Restore run one script each). The test states
+    # what the script printed and how it exited.
+    def answer_exec(substring, stdout: "", stderr: "", exit_code: 0)
+      (@exec_answers ||= []) << { substring: substring, stdout: stdout, stderr: stderr, exit_code: exit_code }
+      self
+    end
+
     def exec(_id, cmd, _opts = {})
       @execs << cmd
       if (hook = @exec_hooks&.find { |substring, _| command_string(cmd).include?(substring) })
         @exec_hooks.delete(hook)
         hook.last.call
+      end
+      if (answer = @exec_answers&.find { |a| command_string(cmd).include?(a[:substring]) })
+        @exec_answers.delete(answer)
+        return [ [ answer[:stdout] ], [ answer[:stderr] ], answer[:exit_code] ]
       end
       raising = @raising_execs.find { |r| command_string(cmd).include?(r[:substring]) }
       raise raising[:error] if raising
@@ -453,6 +474,7 @@ module ContainerRuntime
       return terminal_clients if cmd_str.include?("tmux list-clients")
       return KIRO_MODEL_CATALOGUE if cmd_str.include?("--list-models")
       return COPILOT_MODEL_CATALOGUE if cmd_str.include?(Agents::CopilotCliAdapter::MODELS_SCRIPT)
+      return ANTIGRAVITY_USAGE_ENVELOPE if cmd_str.include?("/usage") && cmd_str.include?("--output-format json")
 
       if cmd_str.include?("find") && cmd_str.include?("/workspace/outputs")
         return @fs.keys.select { |k| k.start_with?("/workspace/outputs/") }.join("\n")
@@ -521,6 +543,9 @@ module ContainerRuntime
       when :scrollback then [ @terminal_pane.to_s, 0 ]
       when :log_mtime then @terminal_log_mtime ? [ "#{@terminal_log_mtime.to_i}\n", 0 ] : [ "", 1 ]
       when :clients then [ "#{terminal_clients}\n", 0 ]
+      when :agent_exit
+        dead = @agent_exit
+        [ dead ? "1:#{dead[:status]}:#{dead[:signal]}\n#{dead[:pane]}" : "0::\n", 0 ]
       else [ "", 127 ]
       end
     end
@@ -752,6 +777,14 @@ module ContainerRuntime
                  "state #{Agents::KiroCliAdapter::PROFILE_STATE_KEY} " \
                  '{"arn":"arn:aws:codewhisperer:us-east-1:1:profile/A"}'
       },
+      # Antigravity's OAuth token file, written by `agy` on login (see
+      # Agents::AntigravityCliAdapter's header comment). The quota probe the
+      # cleanup runs reads `/usage` through the command router, not this file.
+      "antigravity_cli" => {
+        path: "/home/antigravity/.gemini/antigravity-cli/antigravity-oauth-token",
+        content: { "token" => { "access_token" => "tok-123", "refresh_token" => "refresh-123" },
+                   "auth_method" => "consumer" }.to_json
+      },
       # What `copilot login` leaves in config.json with no keychain (1.0.108): the comment
       # lines the CLI writes at the top, the trusted folder seeded before login, and the
       # token stored under both of the keys it uses for one github.com account.
@@ -800,6 +833,46 @@ module ContainerRuntime
           "context_window_tokens" => 256_000, "rate_multiplier" => 0.05, "rate_unit" => "Credit" }
       ],
       "default_model" => "auto"
+    }.to_json
+
+    # A real `agy -p /usage --output-format json` success envelope, captured on
+    # agy 1.5.9. Note `num_turns: 0` and the zeroed `usage` — the probe spends no
+    # model turn. Each group carries one weekly bucket, so the group name is the
+    # label the adapter surfaces.
+    ANTIGRAVITY_USAGE_ENVELOPE = {
+      "conversation_id" => "",
+      "status" => "SUCCESS",
+      "response" => "Gemini Models\tWeekly Limit Remaining\t100%\t2026-11-23T00:49:24Z\n" \
+                    "Claude and GPT models\tWeekly Limit Remaining\t100%\t2026-11-23T00:49:24Z\n",
+      "duration_seconds" => 0,
+      "num_turns" => 0,
+      "usage" => { "input_tokens" => 0, "output_tokens" => 0, "thinking_tokens" => 0,
+                   "cache_read_tokens" => 0, "total_tokens" => 0 },
+      "command" => {
+        "name" => "usage",
+        "data" => {
+          "description" => "Within each group, models share a weekly limit. Quota is consumed " \
+                          "proportionally to the cost of the tokens.",
+          "groups" => [
+            {
+              "name" => "Gemini Models",
+              "description" => "Models within this group: Gemini 3.8 Flash",
+              "buckets" => [
+                { "id" => "gemini-weekly", "name" => "Weekly Limit Remaining", "window" => "weekly",
+                  "remaining_fraction" => 1, "reset_time" => "2026-11-23T00:49:24Z" }
+              ]
+            },
+            {
+              "name" => "Claude and GPT models",
+              "description" => "Models within this group: Claude Sonnet 4.6, Claude Opus 4.6, GPT-OSS 120B",
+              "buckets" => [
+                { "id" => "3p-weekly", "name" => "Weekly Limit Remaining", "window" => "weekly",
+                  "remaining_fraction" => 1, "reset_time" => "2026-11-23T00:49:24Z" }
+              ]
+            }
+          ]
+        }
+      }
     }.to_json
 
     MITM_LOGS = {

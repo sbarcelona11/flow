@@ -17,7 +17,7 @@ Either way, from then on:
 - agents clone, fetch and push them in their sessions, without a token ever
   sitting in the checkout;
 - agents open, review, comment on and merge pull requests with the
-  `pull_request_*` tools;
+  `pull_request_*` tools, when the workflow has them;
 - a CI gate on a board task waits for the pull request's builds.
 
 Bitbucket Data Center is not supported. Bitbucket issues are not a tracker —
@@ -134,12 +134,18 @@ anonymously, so agents can read it but cannot push or open pull requests.
 - Flow clones the source branch with every branch and the full commit history.
 - Every `git fetch` and `git push` asks Flow for a credential through the
   credential helper; nothing goes into `.git/config` or the remote URL.
-- There is no Bitbucket CLI. Agents use the `pull_request_*` tools.
+- There is no Bitbucket CLI. Agents use the `pull_request_*` tools, so add them
+  to the workflow (see below).
 
 ## Pull-request tools
 
-Sessions that hold a Bitbucket, GitHub or GitLab repository get these tools
-automatically — the same set on every host:
+The tools are one group, **Pull requests**, in the tool picker. Add the group to
+a workflow's base resources, or to a single step, as you add other tools, and
+remove it the same way; a session whose workflow does not have it has no
+`pull_request_*` tools. Workflows that existed before the group became
+attachable kept the tools. A session that isn't a workflow run, an interactive one for example, gets the tools only when the group **Pull requests** is picked in the new session form's Tools; they are no longer added on their own. The tools work on a session that holds a Bitbucket,
+GitHub or GitLab repository, and say so when it holds none. It is the same set
+on every host:
 
 | Tool | What it does |
 | --- | --- |
@@ -151,7 +157,7 @@ automatically — the same set on every host:
 | `pull_request_update` | Title, description, target branch, draft, close or reopen |
 | `pull_request_list_comments` | Comments, with threads and inline positions |
 | `pull_request_add_comment` | A comment, a reply, or an inline comment on a file and line |
-| `pull_request_review` | Approve, withdraw an approval, or request changes — never approve a pull request the same connection opened |
+| `pull_request_review` | Approve, withdraw an approval, or request changes — never approve a pull request the same identity opened |
 | `pull_request_merge` | Merges, only if the head commit is still the one the agent names |
 
 Each write is recorded, so an agent repeating a call after a timeout gets the
@@ -160,6 +166,16 @@ first result instead of a second pull request or comment.
 agent reviewed, never bypasses approvals or branch restrictions, and can be
 turned off for a connection. Bitbucket may finish a merge in the background;
 the tool then reports it as pending.
+
+### Acting as a person
+
+By default the write tools act as the connection: on Bitbucket, the app's bot (or the access token's bot). To make a pull request, comment, review or merge a person's own, the agent passes `user_id`, the id of a company member (`board_list_members` lists them). Flow then makes that one call with the person's own Bitbucket token, which the agent never sees. It works under the same conditions as `bitbucket_user_token_for`:
+
+- the person is a member of the project;
+- they connected their Bitbucket account under **Profile → Connected accounts**, and the connection is current;
+- they turned on the switch for this project: **in their own tasks** when they are the person the session runs for, otherwise **in tasks that aren't theirs**.
+
+Otherwise the call is refused with the same message as the token tools, and nothing is written. A retry with the same `operation_key` returns the first result and cannot change who it was made as. A person cannot approve, as themselves, a pull request they opened this way. Merging still obeys the connection's merge switch.
 
 ---
 
@@ -186,13 +202,113 @@ reconciliation sweep checks the gate: every five minutes, once a gate has been
 pending ten minutes. A gate with no result when its TTL runs out (12 hours by
 default) is marked **stale**.
 
+## Acting as yourself
+
+By default an agent's pushes, pull requests and comments are the Bitbucket
+connection's: the app's bot or the token's account. To have work in your own
+name, connect your own Bitbucket account and let agents use it. (GitHub and
+GitLab have the same:
+[GitHub](/docs/github#acting-as-yourself), [GitLab](/docs/gitlab#acting-as-yourself).)
+
+**Connect.** Open **Profile → Connected accounts** and press **Connect
+Bitbucket**. Bitbucket asks you to authorize the operator's OAuth client; Flow
+keeps the connection fresh for you. The button is offered only when the operator
+has registered that client (the
+procedure is `docs/operations/bitbucket-app.md` in the repository); otherwise
+the card says connecting Bitbucket accounts is not configured. Only Bitbucket
+Cloud is supported.
+
+**Disconnect.** It removes the connection and the permissions below, but
+**Bitbucket has no way to revoke the grant from outside**. The authorization stays
+listed in your Atlassian account until you remove it there, and a token already
+handed out works until it expires, at most two hours. Flow no longer holds a
+refresh token afterwards.
+
+**Allow it, per project.** The same tab lists your projects, with two switches
+for each connected account. Both start off.
+
+- **In my tasks:** agents may act as you in sessions you own.
+- **In tasks that aren't mine:** an agent working for someone else in that project
+  may take your token, when it names you.
+
+**Give the agent the tool.** Whoever configures a step, a workflow or a session
+adds the tool from the picker, under *Bitbucket as a user*. Flow never adds them
+on its own.
+
+| Tool | What it does |
+| --- | --- |
+| `bitbucket_user_token` | A token for the person the session runs for, and the identity to commit with |
+| `bitbucket_user_token_for` | The same for another member of the company, given their `user_id` (from `board_list_members` or a task's `assignee_id`) |
+
+Each tool returns the commit identity (`login`, `bitbucket_uuid`, `name` and
+`email`) and a token, with the `host`, the `api_url`, the `git_username`
+(`x-token-auth`) and the repositories it was checked for. Use the token for git
+over HTTPS (username `x-token-auth`) and, in REST calls, as
+`Authorization: Bearer` against `api_url`. The token expires within two hours;
+`expires_at` says when to ask again, and it is earlier than Bitbucket's own
+expiry. If Bitbucket refuses the token with 401, ask for it again. The agent
+should use it only in the command that needs it: it is masked in session logs,
+but it does enter the agent's context.
+
+**The commit address is your real email.** Bitbucket has no noreply address, so
+commits are made with your primary **confirmed** Bitbucket email, and anyone who
+can read the repository's history sees it. An account with no confirmed primary
+address cannot be used: the tool says so. If you do not want that, do not
+connect.
+
+**Your sessions share one token.** You have one Bitbucket token, not one per
+session, so your concurrent sessions are handed the same value. Flow replaces it
+only in the last ten minutes before it expires, because a refresh may end the
+previous token. A token handed out then may have only a few minutes left: the
+agent asks again.
+
+**The token is not limited to the session's repositories.** Bitbucket cannot
+narrow an OAuth token to chosen repositories: its scopes are fixed on the OAuth
+client (account, email, repository read and write, pull request read and write).
+So the token can do whatever you can do on Bitbucket, in every workspace you can
+reach. Allowing it in a project allows your whole Bitbucket account in that
+project's sessions. What bounds it instead: your own switches, your own access
+(it can do nothing you cannot), the two-hour lifetime, and a record and masking
+of every token handed out. Flow also checks, with your token, that you have
+**write** or **admin** access to each of the session's Bitbucket repositories; one
+you cannot push to is listed under `skipped` and left out of `repositories`.
+
+**Your own request quota is spent.** Bitbucket limits REST calls per person
+(1,000 an hour on repository endpoints, more on large paid workspaces), and calls
+made with your token count against yours, together with your own work and your
+other sessions. Agents should prefer git over HTTPS to the REST API.
+
+The tool answers with a plain error when the person has not connected an account,
+has not allowed it in this project, is not a member of the project, the session
+has no user or no Bitbucket repository on an active connection, the account has
+no confirmed primary email, or they cannot push to any of the repositories.
+
+Flow decides none of how the token is used. Your instructions do, for example:
+
+```bash
+# token, email and name come from bitbucket_user_token
+export GIT_AUTHOR_NAME="$NAME" GIT_AUTHOR_EMAIL="$EMAIL" \
+       GIT_COMMITTER_NAME="$NAME" GIT_COMMITTER_EMAIL="$EMAIL"
+git commit -s -m "feat: ..."
+git -c credential.helper= \
+    -c credential.helper='!f() { echo username=x-token-auth; echo "password=$TOKEN"; }; f' \
+    push origin HEAD:feature/x
+curl -sS -H "Authorization: Bearer $TOKEN" -X POST "$API_URL/repositories/$WORKSPACE/$REPO/pullrequests" \
+     -H "Content-Type: application/json" \
+     -d '{"title":"...","source":{"branch":{"name":"feature/x"}}}'
+```
+
 ## Limits
 
 - Bitbucket Cloud only.
 - The app reaches the whole workspace; per-repository narrowing needs
   repository access tokens.
-- No Bitbucket triggers: push and pull-request events do not start workflows.
-- Coder workspaces cannot clone Bitbucket repositories yet.
+- Pull request triggers ([Pull request events](/docs/triggers-and-gates#pull-request-events))
+  need the app: an approval, a request for changes or a comment starts them,
+  and a token connection sends no events. Pushes do not start workflows.
+- Coder workspaces clone Bitbucket repositories with the connection's
+  credential: a token connection hands over its own token, which reaches
+  everything the token reaches ([Coder](/docs/coder#limits)).
 - A repository renamed in Bitbucket while a session is running keeps its old
   address in that session's checkout, and its fetches and pushes stop
   authenticating. The next session clones it under the new name.

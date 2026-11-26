@@ -1,14 +1,15 @@
 import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { buildTenant, buildUsageDay } from 'test/factories/adminDashboard';
+import { buildDashboardPaths, buildTenant, buildUsageDay } from 'test/factories/adminDashboard';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
 import { render, screen, userEvent, within } from 'test/renderPage';
 
 import Dashboard from './Dashboard';
 import type { DashboardData } from './types';
 
-const now = new Date('2026-10-19T12:00:00Z');
+const now = new Date('2026-10-16T12:00:00Z');
+const paths = buildDashboardPaths();
 
 const data: DashboardData = {
   tenants: [
@@ -34,7 +35,7 @@ const data: DashboardData = {
       billingClass: 'managed',
     }),
   ],
-  measuredThrough: '2026-10-19T11:00:00Z',
+  measuredThrough: '2026-10-16T11:00:00Z',
   snapshot: { companies: 2, members: 14, projects: 5 },
 };
 
@@ -43,26 +44,66 @@ const tile = (name: string) => within(screen.getByRole('region', { name }));
 const sortBy = (name: string) => within(screen.getByRole('columnheader', { name })).getByRole('button');
 const filter = (name: string) =>
   within(screen.getByRole('group', { name: 'Filters' })).getByRole('button', { name: new RegExp(`^${name}`) });
+const showMonth = () => userEvent.click(screen.getByRole('button', { name: 'Month' }));
 
 describe('Dashboard', () => {
   beforeEach(() => {
     answerFetch({ 'GET /admin/dashboard/waits.json': [] });
   });
 
-  it('opens on the current month, one row per company, with when each was created and its status, type and billing method', () => {
-    render(<Dashboard data={data} now={now} />);
+  it('opens on the current week, one row per company, with when each was created and its status, type and billing method', () => {
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
-    expect(screen.getByRole('combobox', { name: 'Period' })).toHaveDisplayValue('October 2026 (current)');
+    expect(screen.getByRole('button', { name: 'Week' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('combobox', { name: 'Period' })).toHaveDisplayValue('Week of Oct 12, 2026 (current)');
     expect(screen.getByText('Oct 14 – Oct 15, 2026 · to date · 2 companies')).toBeInTheDocument();
-    const [acmeCreated, acmeStatus, acmeType, acmeMethod] = within(rowOf('Acme')).getAllByRole('cell');
+    const [, , , acmeCreated, acmeStatus, acmeType, acmeMethod] = within(rowOf('Acme')).getAllByRole('cell');
     expect(acmeCreated).toHaveTextContent('Mar 9, 2026');
     expect(acmeStatus).toHaveTextContent('Active Customer');
     expect(acmeType).toHaveTextContent('Paid Account');
     expect(acmeMethod).toHaveTextContent('SaaS – Stripe');
-    const [, , globexType, globexMethod] = within(rowOf('Globex')).getAllByRole('cell');
+    const [, , , , , globexType, globexMethod] = within(rowOf('Globex')).getAllByRole('cell');
     expect(globexType).toHaveTextContent('Managed by Aixle');
     expect(globexMethod).toHaveTextContent('—');
     expect(screen.getByRole('button', { name: 'Acme' })).toBeInTheDocument();
+  });
+
+  it('leads with utilization and the waits, keeping the other columns in their order', () => {
+    render(<Dashboard paths={paths} data={data} now={now} />);
+
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Company',
+      'Utilization',
+      'Average wait',
+      'p95 wait',
+      'Account created',
+      'Account status',
+      'Account type',
+      'Billing method',
+      'Worker hours',
+      'Busy hours',
+      'Min workers',
+      'Max workers',
+      'Peak workers',
+      'Successful sessions',
+      'Failed sessions',
+    ]);
+  });
+
+  it('puts every company and total cell under its own header', () => {
+    render(<Dashboard paths={paths} data={data} now={now} />);
+    const headers = screen.getAllByRole('columnheader').map((header) => header.textContent ?? '');
+    const under = (row: string, header: string) => within(rowOf(row)).getAllByRole('cell')[headers.indexOf(header) - 1];
+
+    expect(under('Acme', 'Utilization')).toHaveTextContent(/^50%/);
+    expect(under('Acme', 'Account created')).toHaveTextContent('Mar 9, 2026');
+    expect(under('Acme', 'Successful sessions')).toHaveTextContent(/^20/);
+    expect(under('Total, all companies', 'Utilization')).toBeEmptyDOMElement();
+    expect(under('Total, all companies', 'Worker hours')).toHaveTextContent(/^144/);
+    expect(under('Total, all companies', 'Busy hours')).toHaveTextContent(/^96/);
+    expect(under('Total, all companies', 'Peak workers')).toBeEmptyDOMElement();
+    expect(under('Total, all companies', 'Successful sessions')).toHaveTextContent(/^58/);
+    expect(under('Total, all companies', 'Failed sessions')).toHaveTextContent(/^4/);
   });
 
   it('sorts by account status', async () => {
@@ -70,7 +111,7 @@ describe('Dashboard', () => {
       ...data,
       tenants: [data.tenants[0], buildTenant({ id: 2, name: 'Globex', accountStatus: 'locked_nonpayment' })],
     };
-    render(<Dashboard data={locked} now={now} />);
+    render(<Dashboard paths={paths} data={locked} now={now} />);
     const companiesInOrder = () => screen.getAllByRole('rowheader').map((cell) => cell.textContent);
 
     await userEvent.click(sortBy('Account status'));
@@ -81,7 +122,7 @@ describe('Dashboard', () => {
   });
 
   it('shows the platform as it stands in tiles', () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     expect(tile('Companies').getByText('2')).toBeInTheDocument();
     expect(tile('Companies').getByText('1 paying · 1 managed')).toBeInTheDocument();
@@ -101,14 +142,15 @@ describe('Dashboard', () => {
       days: [...data.days, buildUsageDay({ companyId: 3, day: '2026-10-15' })],
       snapshot: { ...data.snapshot, companies: 5 },
     };
-    render(<Dashboard data={accounts} now={now} />);
+    render(<Dashboard paths={paths} data={accounts} now={now} />);
 
     expect(tile('Companies').getByText('5')).toBeInTheDocument();
     expect(tile('Companies').getByText('2 paying · 1 trial · 1 canceled · 1 managed')).toBeInTheDocument();
   });
 
-  it('shows what the period used in tiles, and how much of it nobody pays for', () => {
-    render(<Dashboard data={data} now={now} />);
+  it('shows what the period used in tiles, and how much of it nobody pays for', async () => {
+    render(<Dashboard paths={paths} data={data} now={now} />);
+    await showMonth();
 
     expect(tile('Busy hours').getByText('96')).toBeInTheDocument();
     expect(tile('Busy hours').getByText('50% not on a paid plan')).toBeInTheDocument();
@@ -121,9 +163,26 @@ describe('Dashboard', () => {
       ...data,
       days: [...data.days, buildUsageDay({ companyId: 1, day: '2026-10-16', billingClass: 'unlimited' as const })],
     };
-    render(<Dashboard data={unbilled} now={now} />);
+    render(<Dashboard paths={paths} data={unbilled} now={now} />);
 
     expect(tile('Companies').getByText(/1 not billed/)).toBeInTheDocument();
+    expect(tile('Average workers').getByText(/1\.3 not billed/)).toBeInTheDocument();
+  });
+
+  it('averages the workers offered in the period by billing class, for the companies the filters keep', async () => {
+    render(<Dashboard paths={paths} data={data} now={now} />);
+    await showMonth();
+
+    expect(tile('Average workers').getByText('5')).toBeInTheDocument();
+    expect(tile('Average workers').getByText('▲ +1')).toBeInTheDocument();
+    expect(tile('Average workers').getByText('2 paying · 3 managed')).toBeInTheDocument();
+
+    await userEvent.click(filter('Account type'));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Paid Account' }));
+
+    expect(tile('Average workers').getByText('2')).toBeInTheDocument();
+    expect(tile('Average workers').getByText('▼ −2')).toBeInTheDocument();
+    expect(tile('Average workers').getByText('2 paying')).toBeInTheDocument();
   });
 
   it("shows each company's p95 wait for the period, and its change from the period before", async () => {
@@ -134,7 +193,8 @@ describe('Dashboard', () => {
           String(input).includes('from=2026-10-01') ? [{ companyId: 1, p95: 600 }] : [{ companyId: 1, p95: 400 }],
         ),
       );
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
+    await showMonth();
 
     expect(await within(rowOf('Acme')).findByText('10 min')).toBeInTheDocument();
     expect(await within(rowOf('Acme')).findByText('▲ +50%')).toBeInTheDocument();
@@ -144,33 +204,46 @@ describe('Dashboard', () => {
     );
   });
 
+  it('reads the p95 wait from the copy of the page it is shown in', async () => {
+    const fetchSpy = answerFetch({ 'GET /dashboard/waits.json': [{ companyId: 1, p95: 600 }] });
+    render(<Dashboard paths={{ base: '/dashboard' }} data={data} now={now} />);
+
+    expect(await within(rowOf('Acme')).findByText('10 min')).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/dashboard/waits.json?from=2026-10-12&to=2026-10-18',
+      expect.objectContaining({ headers: { Accept: 'application/json' } }),
+    );
+  });
+
   it('says so when the p95 wait cannot be loaded', async () => {
     answerFetch({ 'GET /admin/dashboard/waits.json': jsonResponse({ error: 'boom' }, 500) });
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('p95 wait could not be loaded');
   });
 
   it('shows a company without a limit as unlimited and fully used', () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     const globex = within(rowOf('Globex'));
     expect(globex.getAllByText('∞')).toHaveLength(2);
-    const [, , , , workerHours, busyHours, , , , utilization] = globex.getAllByRole('cell');
+    const [utilization, , , , , , , workerHours, busyHours] = globex.getAllByRole('cell');
     expect(workerHours).toHaveTextContent(/^48/);
     expect(busyHours).toHaveTextContent(/^48/);
     expect(utilization).toHaveTextContent(/^100%/);
   });
 
-  it('compares with the same days of the month before', () => {
-    render(<Dashboard data={data} now={now} />);
+  it('compares with the same days of the month before', async () => {
+    render(<Dashboard paths={paths} data={data} now={now} />);
+    await showMonth();
 
     expect(screen.getByText('Change vs Sep 1 – Sep 15, 2026')).toBeInTheDocument();
     expect(within(rowOf('Acme')).getByText('▲ +100%')).toBeInTheDocument();
   });
 
   it('steps back to the previous month', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
+    await showMonth();
 
     await userEvent.click(screen.getByRole('button', { name: 'Previous period' }));
 
@@ -181,7 +254,7 @@ describe('Dashboard', () => {
   });
 
   it('switches to a single day', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Day' }));
 
@@ -191,17 +264,17 @@ describe('Dashboard', () => {
   });
 
   it('sums a custom range', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Custom' }));
 
     expect(screen.getByLabelText('From')).toHaveValue('2026-10-01');
-    expect(screen.getByLabelText('To')).toHaveValue('2026-10-19');
-    expect(screen.getByText('Oct 1 – Oct 19, 2026 · custom range · 2 companies')).toBeInTheDocument();
+    expect(screen.getByLabelText('To')).toHaveValue('2026-10-16');
+    expect(screen.getByText('Oct 1 – Oct 16, 2026 · custom range · 2 companies')).toBeInTheDocument();
   });
 
   it('filters companies by name, and the tiles with them', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search companies' }), 'glo');
 
@@ -211,7 +284,7 @@ describe('Dashboard', () => {
   });
 
   it('sorts by when the account was created, newest first', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
     const companiesInOrder = () => screen.getAllByRole('rowheader').map((cell) => cell.textContent);
 
     await userEvent.click(sortBy('Account created'));
@@ -222,7 +295,7 @@ describe('Dashboard', () => {
   });
 
   it('keeps every filter folded until it is opened, one at a time, and folds it on Escape', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
 
@@ -240,7 +313,7 @@ describe('Dashboard', () => {
   });
 
   it('names how many values a filter has once it has more than one', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     await userEvent.click(filter('Account status'));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Trial – Active' }));
@@ -250,7 +323,7 @@ describe('Dashboard', () => {
   });
 
   it('filters by account fields, narrowing the tiles and the total to the companies shown', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     await userEvent.click(filter('Account type'));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Managed by Aixle' }));
@@ -274,7 +347,8 @@ describe('Dashboard', () => {
         buildUsageDay({ companyId: 2, day: '2026-09-10', sessionsSucceeded: 19, billingClass: 'managed' as const }),
       ],
     };
-    render(<Dashboard data={both} now={now} />);
+    render(<Dashboard paths={paths} data={both} now={now} />);
+    await showMonth();
 
     await userEvent.click(filter('Account type'));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Managed by Aixle' }));
@@ -284,7 +358,7 @@ describe('Dashboard', () => {
   });
 
   it('filters by the day the account was created', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     await userEvent.click(filter('Account created'));
     await userEvent.type(screen.getByLabelText('Created from'), '2026-10-01');
@@ -295,7 +369,7 @@ describe('Dashboard', () => {
   });
 
   it('clears the filters, keeping the search', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search companies' }), 'a');
     await userEvent.click(filter('Account status'));
@@ -311,7 +385,7 @@ describe('Dashboard', () => {
   });
 
   it('sorts by a column, and reverses on a second click', async () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
     const companiesInOrder = () => screen.getAllByRole('rowheader').map((cell) => cell.textContent);
 
     await userEvent.click(screen.getByRole('button', { name: 'Successful sessions' }));
@@ -323,13 +397,28 @@ describe('Dashboard', () => {
   });
 
   it('totals the period across companies', () => {
-    render(<Dashboard data={data} now={now} />);
+    render(<Dashboard paths={paths} data={data} now={now} />);
 
     expect(within(rowOf('Total, all companies')).getByText('58')).toBeInTheDocument();
   });
 
+  it('explains the dashboard in headed sections under the table, and says how fresh the data is', () => {
+    render(<Dashboard paths={paths} data={data} now={now} />);
+
+    expect(screen.getByText('How to read this dashboard')).toBeInTheDocument();
+    for (const section of ['Metrics', 'Company attributes', 'Filters and totals', 'Periods and comparison']) {
+      expect(screen.getByText(section)).toBeInTheDocument();
+    }
+    expect(screen.getByText('The limit (∞ when none was set).')).toBeInTheDocument();
+    expect(screen.getByText(/sessions started within the p95 wait/)).toBeInTheDocument();
+    expect(screen.getByText('People and Projects always count the whole platform.')).toBeInTheDocument();
+    expect(screen.getByText(/^“Not billed” in the Companies and Average workers tiles/)).toBeInTheDocument();
+    expect(screen.getByText('Weeks run Monday to Sunday.')).toBeInTheDocument();
+    expect(screen.getByText(/^Measured through Oct 16, 2026.*11:00 UTC\. Open a company/)).toBeInTheDocument();
+  });
+
   it('shows the platform tiles and says so when no usage has been measured yet', () => {
-    render(<Dashboard data={{ ...data, tenants: [], days: [], measuredThrough: null }} now={now} />);
+    render(<Dashboard paths={paths} data={{ ...data, tenants: [], days: [], measuredThrough: null }} now={now} />);
 
     expect(screen.getByText(/No usage has been measured yet/)).toBeInTheDocument();
     expect(tile('People').getByText('14')).toBeInTheDocument();

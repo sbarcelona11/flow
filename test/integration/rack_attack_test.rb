@@ -51,6 +51,16 @@ class RackAttackTest < ActionDispatch::IntegrationTest
     assert_equal "b@example.com", Rack::Attack.login_email(nested)
   end
 
+  test "self-registration of MCP clients is capped per address" do
+    body = { client_name: "Flood", redirect_uris: [ "http://localhost/cb" ] }
+    30.times { post "/mcp-oauth/register", params: body, as: :json }
+    assert_response :created
+
+    post "/mcp-oauth/register", params: body, as: :json
+
+    assert_response :too_many_requests
+  end
+
   test "a query string shaped to break the sign-in throttles is answered, not a server error" do
     get "/mobileredir/openApp.jsp?user=x"
     assert_response :not_found
@@ -148,15 +158,42 @@ class RackAttackTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # The two runner-gateway caps are exercised at a lower limit: 600 and 3000 requests through the
+  # whole stack took 76 s and 12 s. The numbers themselves are pinned by the next test.
+  test "the runner gateway's caps are 600 a minute per credential and 3000 per address" do
+    credential = Rack::Attack.throttles.fetch("runner-gateway/credential")
+    address = Rack::Attack.throttles.fetch("runner-gateway/ip")
+
+    assert_equal [ 600, 60 ], [ credential.limit, credential.period ]
+    assert_equal [ 3000, 60 ], [ address.limit, address.period ]
+  end
+
   test "the runner gateway is capped per credential, whichever address it calls from" do
     with_process_mode("runner_gateway") do
-      600.times { |i| post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_one" }, env: { "REMOTE_ADDR" => "203.0.113.#{i % 250}" } }
+      with_throttle_limit("runner-gateway/credential", 6) do
+        6.times { |i| post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_one" }, env: { "REMOTE_ADDR" => "203.0.113.#{i}" } }
+        assert_not_equal 429, response.status
+
+        post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_one" }
+        assert_response :too_many_requests
+
+        post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_other" }
+        assert_not_equal 429, response.status
+      end
+    end
+  end
+
+  # The tunnel's ticket is a gateway request (runner-relay.md §3.1): the relay's own
+  # upgrade is not throttled, so this is where minting tickets is bounded.
+  test "tunnel tickets count against the runner gateway's per-credential cap" do
+    with_process_mode("runner_gateway") do
+      600.times { |i| post "/runner/v1/tunnel-ticket", headers: { "Authorization" => "Bearer aracc_one" }, env: { "REMOTE_ADDR" => "203.0.113.#{i % 250}" } }
       assert_not_equal 429, response.status
 
-      post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_one" }
+      post "/runner/v1/tunnel-ticket", headers: { "Authorization" => "Bearer aracc_one" }
       assert_response :too_many_requests
 
-      post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_other" }
+      post "/runner/v1/tunnel-ticket", headers: { "Authorization" => "Bearer aracc_other" }
       assert_not_equal 429, response.status
     end
   end
@@ -166,14 +203,16 @@ class RackAttackTest < ActionDispatch::IntegrationTest
   # lookup, which keeps the burst cheap, and the throttle runs ahead of it.
   test "the runner gateway is capped per address, whatever bearer value each request sends" do
     with_process_mode("runner_gateway") do
-      3000.times { |i| post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_guess#{i}" } }
-      assert_not_equal 429, response.status
+      with_throttle_limit("runner-gateway/ip", 30) do
+        30.times { |i| post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_guess#{i}" } }
+        assert_not_equal 429, response.status
 
-      post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_one-more" }
-      assert_response :too_many_requests
+        post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_one-more" }
+        assert_response :too_many_requests
 
-      post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_one-more" }, env: { "REMOTE_ADDR" => "198.51.100.7" }
-      assert_not_equal 429, response.status
+        post "/runner/v1/token", headers: { "Authorization" => "Bearer arref_one-more" }, env: { "REMOTE_ADDR" => "198.51.100.7" }
+        assert_not_equal 429, response.status
+      end
     end
   end
 
@@ -186,13 +225,22 @@ class RackAttackTest < ActionDispatch::IntegrationTest
   end
 
   test "member invites and re-sends are what the invite limit counts" do
-    assert Rack::Attack.member_invite?(rack_request({}, method: "POST", path: "/company/members"))
-    assert Rack::Attack.member_invite?(rack_request({}, method: "POST", path: "/company/members/12/resend"))
-    assert_not Rack::Attack.member_invite?(rack_request({}, method: "PATCH", path: "/company/members/12"))
-    assert_not Rack::Attack.member_invite?(rack_request({}, method: "GET", path: "/company/members"))
+    assert Rack::Attack.member_invite?(rack_request({}, method: "POST", path: "/company/acme/members"))
+    assert Rack::Attack.member_invite?(rack_request({}, method: "POST", path: "/company/acme/members/12/resend"))
+    assert_not Rack::Attack.member_invite?(rack_request({}, method: "PATCH", path: "/company/acme/members/12"))
+    assert_not Rack::Attack.member_invite?(rack_request({}, method: "GET", path: "/company/acme/members"))
   end
 
   private
+
+  # Runs the block with one throttle's limit lowered, keeping its discriminator and period.
+  def with_throttle_limit(name, limit)
+    original = Rack::Attack.throttles.fetch(name)
+    Rack::Attack.throttle(name, limit: limit, period: original.period, &original.block)
+    yield
+  ensure
+    Rack::Attack.throttles[name] = original
+  end
 
   def rack_request(headers, method: "POST", path: "/mcp")
     Rack::Attack::Request.new(Rack::MockRequest.env_for(path, { method: method }.merge(headers)))

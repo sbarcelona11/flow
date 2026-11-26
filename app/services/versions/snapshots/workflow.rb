@@ -10,13 +10,13 @@ module Versions
     class Workflow < Base
       FIELDS = %w[name description config runner_id budget_cents].freeze
       EXCLUDED = %w[id scope_type scope_id project_id company_id published_at published_by_id deleted_at
-                    current_version_number created_at updated_at].freeze
+                    current_version_number created_at updated_at draft_of_id draft_base_version].freeze
       STEP_FIELDS = %w[id name instructions position agent_id preferred_model reasoning_effort required_agent_runtime
                        skip_policy on_failure max_retries bmad_enabled allow_non_interactive input_asset_specs
                        output_asset_specs depends_on_step_ids kind kind_config canvas_position budget_cents composite].freeze
-      STEP_EXCLUDED = %w[workflow_id deleted_at created_at updated_at].freeze
+      STEP_EXCLUDED = %w[workflow_id deleted_at created_at updated_at origin_step_id].freeze
       SUB_STEP_FIELDS = %w[id name instructions position required].freeze
-      SUB_STEP_EXCLUDED = %w[step_id deleted_at created_at updated_at].freeze
+      SUB_STEP_EXCLUDED = %w[step_id deleted_at created_at updated_at origin_sub_step_id].freeze
 
       # Step id lists and the resource model each one names. Ids of rows that no
       # longer exist at all are dropped on restore; archived ones are kept (the
@@ -24,11 +24,13 @@ module Versions
       # restores empty.
       STEP_REFERENCES = {
         "tool_ids" => "Tool", "skill_ids" => "Skill", "mcp_server_ids" => "MCPServer",
-        "asset_ids" => "Asset", "repository_ids" => "Repository", "config_item_ids" => "ConfigItem"
+        "asset_ids" => "Asset", "repository_ids" => "Repository", "config_item_ids" => "ConfigItem",
+        "aws_oidc_role_ids" => "AwsOidcRole"
       }.freeze
       CONFIG_REFERENCES = {
         "base_tool_ids" => "Tool", "base_skill_ids" => "Skill", "base_mcp_server_ids" => "MCPServer",
-        "base_asset_ids" => "Asset", "base_repository_ids" => "Repository", "base_config_item_ids" => "ConfigItem"
+        "base_asset_ids" => "Asset", "base_repository_ids" => "Repository", "base_config_item_ids" => "ConfigItem",
+        "base_aws_oidc_role_ids" => "AwsOidcRole"
       }.freeze
 
       class << self
@@ -73,7 +75,18 @@ module Versions
         def restorable_step(step)
           sub_steps = Array(step["sub_steps"]).map { |sub| with_column_defaults(::SubStep, SUB_STEP_FIELDS, sub) }
           lists = STEP_REFERENCES.keys.index_with { [] }
-          with_column_defaults(::Step, STEP_FIELDS, lists.merge(step)).merge("sub_steps" => sub_steps)
+          attrs = with_column_defaults(::Step, STEP_FIELDS, lists.merge(step)).merge("sub_steps" => sub_steps)
+          attrs.merge("reasoning_effort" => restorable_effort(attrs))
+        end
+
+        # A level the step's runtime no longer takes (task #324: Cursor CLI and Antigravity
+        # CLI stopped taking any) restores as none, as the migration that dropped it from
+        # the step itself did; otherwise the step, and the whole revert with it, would fail
+        # validation.
+        def restorable_effort(attrs)
+          level = attrs["reasoning_effort"]
+          runtime = AgentRuntime.all.find { |candidate| candidate.id == attrs["required_agent_runtime"].to_s }
+          level if level.blank? || runtime.nil? || runtime.reasoning_effort?(level)
         end
 
         # A snapshot holds the columns its version had. A column added since then

@@ -31,6 +31,9 @@ const (
 	// ClassContainerNotOwned: a container has the session's name but not the
 	// environment's and the session's labels.
 	ClassContainerNotOwned = "container_not_owned"
+	// ClassPortsInUse: with `network: host`, one of the session's five tunnel ports is
+	// in use on the machine. Nothing is created (PROTOCOL.md §6.2).
+	ClassPortsInUse = "ports_in_use"
 )
 
 // volumeName is what a cache mount's `name` may be: what Docker accepts in a
@@ -60,11 +63,49 @@ type ContainerStartPayload struct {
 	PrivilegeEscalation bool       `json:"privilege_escalation"`
 	// ProxyPort is the session's port of the callback proxy on 127.0.0.1: the
 	// sidecar's, in the session's own network namespace, or with `network:
-	// host` the host runner's listener's, on the machine. The platform
-	// configures it and sends it; the host runner has no port of its own.
+	// host` the machine runner's listener's, on the machine. The platform
+	// configures it and sends it; the machine runner has no port of its own.
 	// Required whenever the environment runs the proxy, and with `network:
 	// host`.
 	ProxyPort int `json:"proxy_port"`
+	// Tunnel is the five ports of the session's interactive surfaces, which the tunnel
+	// reaches and serves for this session alone (PROTOCOL.md §6.2, §8.12). Absent from
+	// a platform that has no tunnel.
+	Tunnel *TunnelPayload `json:"tunnel"`
+}
+
+// TunnelPayload is `container.start`'s `tunnel`.
+type TunnelPayload struct {
+	Ports map[string]int `json:"ports"`
+}
+
+// TunnelSurfaces are the five surfaces of `tunnel.ports`, in the order of the
+// session's consecutive ports.
+var TunnelSurfaces = []string{"tty", "view", "fs", "upload", "ide"}
+
+// list is the ports in the order of TunnelSurfaces, or the refusal of a payload that is
+// not the five distinct ports of 1024 to 65535.
+func (t *TunnelPayload) list() ([]int, *protocol.Result) {
+	if len(t.Ports) != len(TunnelSurfaces) {
+		return nil, invalid("`tunnel.ports` must have exactly the keys %s", strings.Join(TunnelSurfaces, ", "))
+	}
+	seen := map[int]bool{}
+	ports := make([]int, 0, len(TunnelSurfaces))
+	for _, surface := range TunnelSurfaces {
+		port, ok := t.Ports[surface]
+		if !ok {
+			return nil, invalid("`tunnel.ports` must have exactly the keys %s", strings.Join(TunnelSurfaces, ", "))
+		}
+		if port < MinProxyPort || port > MaxProxyPort {
+			return nil, invalid("`tunnel.ports.%s` must be an integer from %d to %d, got %d", surface, MinProxyPort, MaxProxyPort, port)
+		}
+		if seen[port] {
+			return nil, invalid("`tunnel.ports` must name five different ports, %d is named twice", port)
+		}
+		seen[port] = true
+		ports = append(ports, port)
+	}
+	return ports, nil
 }
 
 // Mount is one entry of `container.start`'s `mounts`: a cache volume of the
@@ -129,7 +170,9 @@ func resolve(p string) (string, error) {
 // checkBind refuses a bind source that would show the runner's state directory,
 // where its credentials are, inside the container: the directory itself, a
 // directory inside it, or one that contains it. Symlinks are resolved first, as
-// the daemon resolves them.
+// the daemon resolves them. A runner in a container also protects where its
+// state directory is on the machine: a directory's `Source`, and for a volume
+// the daemon's data root, which holds the volume's files (StateLocation).
 func (e *Environment) checkBind(source string) *protocol.Result {
 	refused := func(format string, args ...any) *protocol.Result {
 		r := protocol.ErrorResult(ClassForbiddenMount, fmt.Sprintf(format, args...))
@@ -151,6 +194,14 @@ func (e *Environment) checkBind(source string) *protocol.Result {
 	}
 	if within(src, state) || within(state, src) {
 		return refused("the bind source %s would expose the runner's state directory %s, which holds its credentials", source, state)
+	}
+	for _, protected := range e.stateLocation().protectedPaths() {
+		if resolved, err := resolve(protected); err == nil {
+			protected = resolved
+		}
+		if within(src, protected) || within(protected, src) {
+			return refused("the bind source %s would expose %s, where the runner's state directory is on this machine, and its credentials", source, protected)
+		}
 	}
 	return nil
 }
@@ -298,6 +349,21 @@ func (e *Environment) ContainerStart(ctx context.Context, sessionID int64, raw j
 	if r != nil {
 		return *r
 	}
+	// The tunnel's five ports, when the platform sent them and turned the tunnel on for
+	// this machine (the runner's Serving exists only then).
+	var tunnelPorts []int
+	if p.Tunnel != nil {
+		var r *protocol.Result
+		if tunnelPorts, r = p.Tunnel.list(); r != nil {
+			return *r
+		}
+		if e.Tunnel == nil {
+			tunnelPorts = nil
+		}
+	}
+	if len(tunnelPorts) > 0 {
+		config.Labels[LabelTunnelPorts] = joinPorts(tunnelPorts)
+	}
 	name := e.ContainerName(sessionID)
 
 	existing, err := e.containers(ctx)
@@ -317,6 +383,16 @@ func (e *Environment) ContainerStart(ctx context.Context, sessionID int64, raw j
 		}
 		return protocol.ErrorResult(ClassContainerExists, fmt.Sprintf(
 			"environment %s already has a container (%s): run container.stop or env.scrub first", e.Key, strings.Join(names, ", ")))
+	}
+
+	// With `network: host` the session's ports are the machine's own: they must be free
+	// before anything is created (the platform chose them; this side verifies, §3.3).
+	if len(tunnelPorts) > 0 && host.NetworkMode == "host" {
+		if busy := portsInUse(tunnelPorts); len(busy) > 0 {
+			return protocol.ErrorResult(ClassPortsInUse, fmt.Sprintf(
+				"with network: host the session's tunnel ports %s are needed on this machine, and %s in use (%s), so the session cannot start here. Nothing was created",
+				joinPorts(tunnelPorts), plural(len(busy), "port is", "ports are"), joinPorts(busy)))
+		}
 	}
 
 	// Pulled once the cheap refusals above are out of the way, so a session
@@ -349,16 +425,17 @@ func (e *Environment) ContainerStart(ctx context.Context, sessionID int64, raw j
 
 	// The callback proxy (PROTOCOL.md §5.8): the sidecar is created first and
 	// owns the network namespace the agent joins, so that it outlives the
-	// agent's last call; with `network: host` the host runner listens itself.
+	// agent's last call; with `network: host` the machine runner listens itself.
 	sidecar := ""
+	hostNetwork := host.NetworkMode == "host"
 	if e.Proxy != nil {
-		if host.NetworkMode == "host" {
+		if hostNetwork {
 			if r := e.openListener(sessionID, p.ProxyPort); r != nil {
 				return *r
 			}
 			config.Labels[LabelProxyPort] = strconv.Itoa(p.ProxyPort)
 		} else {
-			id, r := e.startSidecar(ctx, sessionID, config.Image, host.NetworkMode, p.ProxyPort)
+			id, r := e.startSidecar(ctx, sessionID, config.Image, host.NetworkMode, p.ProxyPort, tunnelPorts)
 			if r != nil {
 				return *r
 			}
@@ -375,6 +452,12 @@ func (e *Environment) ContainerStart(ctx context.Context, sessionID int64, raw j
 	}
 	if sidecar != "" {
 		e.watchSidecar(sessionID, sidecar)
+	}
+	if dialer := e.tunnelDialer(sessionID, hostNetwork, sidecar, tunnelPorts); dialer != nil {
+		if r := e.serveTunnel(ctx, sessionID, name, tunnelPorts, dialer); r != nil {
+			e.abandonAgent(ctx, sessionID, name, sidecar)
+			return *r
+		}
 	}
 	return result
 }
@@ -447,7 +530,7 @@ func (e *Environment) removeTimeout() time.Duration {
 
 // pastDeadline is the answer of a `container.start` whose deadline_at passed
 // during step, or nil while it has not. A context that ended because the runner
-// is stopping is not a deadline: the loop discards that result (host.Loop).
+// is stopping is not a deadline: the loop discards that result (machine.Loop).
 func pastDeadline(ctx context.Context, step string) *protocol.Result {
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil
@@ -497,6 +580,11 @@ func (e *Environment) ContainerStop(ctx context.Context, sessionID int64, raw js
 		return protocol.ErrorResult(ClassContainerNotOwned, fmt.Sprintf(
 			"the container %s does not carry the labels %s=%s and %s=%s, so it is not this session's; it was not stopped or removed",
 			name, LabelEnvironment, e.Key, LabelSession, session))
+	}
+	// The streams of the session end with `session_changed` before its container goes
+	// (PROTOCOL.md §8.7), and nothing more is served for it.
+	if e.Tunnel != nil {
+		e.Tunnel.Clear(sessionID)
 	}
 	// By ID, so that what is removed is the container whose labels were checked.
 	removed, err := e.removeContainer(ctx, inspected.Container.ID, true)

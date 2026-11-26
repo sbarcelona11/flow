@@ -5,7 +5,9 @@ import type { Integration, Project } from '@/types/generated';
 import type { AzureDevopsProps } from 'shared/resources/integrations/AzureDevopsConnectModal';
 import type { GithubProps } from 'shared/resources/integrations/GithubConnectModal';
 import {
+  type AwsOidcProps,
   type BitbucketProps,
+  type InsightsProps,
   IntegrationsContent,
   type SlackProps,
   type TeamsProps,
@@ -13,6 +15,7 @@ import {
 import type { JiraProps } from 'shared/resources/integrations/JiraConnectModal';
 import type { LinearProps } from 'shared/resources/integrations/LinearConnectModal';
 import type { YoutrackProps } from 'shared/resources/integrations/YoutrackConnectModal';
+import { companyProjectIntegrationsPath } from 'shared/routes';
 
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
 
@@ -28,20 +31,35 @@ interface Props {
   youtrack?: YoutrackProps;
   slack?: SlackProps;
   teams?: TeamsProps;
+  insights?: InsightsProps;
+  awsOidc?: AwsOidcProps;
 }
 
 const IntegrationsPage = () => {
-  const { project, integrations, azureDevops, github, bitbucket, jira, gitlab, linear, youtrack, slack, teams } =
-    usePage<{
-      props: Props;
-    }>().props as unknown as Props;
+  const {
+    project,
+    integrations,
+    azureDevops,
+    github,
+    bitbucket,
+    jira,
+    gitlab,
+    linear,
+    youtrack,
+    slack,
+    teams,
+    insights,
+    awsOidc,
+  } = usePage<{
+    props: Props;
+  }>().props as unknown as Props;
 
   return (
     <>
       <Head title={`Integrations — ${project.name}`} />
       <IntegrationsContent
         integrations={integrations}
-        basePath={`/company/projects/${project.id}/integrations`}
+        basePath={companyProjectIntegrationsPath(project.id)}
         title="Integrations"
         projectId={project.id}
         azureDevops={azureDevops}
@@ -53,6 +71,8 @@ const IntegrationsPage = () => {
         youtrack={youtrack}
         slack={slack}
         teams={teams}
+        insights={insights}
+        awsOidc={awsOidc}
       />
     </>
   );
