@@ -63,13 +63,15 @@ class Rest::OauthTokensTest < ActiveSupport::TestCase
   end
 
   test "token_auth basic sends the client in the header only" do
+    @project.config_items.find_by!(name: "CRM_CLIENT_ID").update!(value: "id:with space")
+    @project.config_items.find_by!(name: "CRM_CLIENT_SECRET").update!(value: "s+e%c/ret:1")
     conn = connector(token_auth: "basic")
     @provider.issue(access_token: "at-1")
 
     Rest::OauthTokens.access_token(conn)
 
     request = @provider.token_requests.sole
-    expected = "Basic #{Base64.strict_encode64("cid-1:#{CLIENT_SECRET}")}"
+    expected = "Basic #{Base64.strict_encode64('id%3Awith+space:s%2Be%25c%2Fret%3A1')}"
     assert_equal expected, request[:authorization]
     assert_not request[:params].key?("client_id")
     assert_not request[:params].key?("client_secret")
@@ -184,6 +186,108 @@ class Rest::OauthTokensTest < ActiveSupport::TestCase
     assert_equal [ "error", "status=400" ], Rest::OauthTokens.status(conn).values_at(:state, :last_error)
   end
 
+  test "a flow switch to client credentials drops the user's authorization-code credential" do
+    conn = connector(flow: "authorization_code")
+    connect(conn)
+    conn.update!(auth_config: { "flow" => "client_credentials", "token_url" => TOKEN_URL, "client_id_item" => "CRM_CLIENT_ID",
+                                "client_secret_item" => "CRM_CLIENT_SECRET" })
+    @provider.issue(access_token: "machine-1")
+
+    assert_equal "machine-1", Rest::OauthTokens.access_token(conn)
+
+    cred = OauthCredential.current_for_connector(conn)
+    assert_equal [ "client_credentials", nil ], [ cred.grant_type, cred.refresh_token ]
+    assert_equal "client_credentials", @provider.token_requests.sole[:grant_type]
+  end
+
+  test "a flow switch back to authorization code needs a new connection" do
+    conn = connector
+    @provider.issue(access_token: "machine-1")
+    Rest::OauthTokens.access_token(conn)
+    conn.update!(auth_config: { "flow" => "authorization_code", "token_url" => TOKEN_URL, "authorization_url" => "https://auth.example.com/authorize",
+                                "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET" })
+
+    assert_raises(Rest::OauthTokens::NotConnected) { Rest::OauthTokens.access_token(conn) }
+  end
+
+  test "a stale authorization-code row left by a write that skipped the model is never served as the machine token" do
+    conn = connector
+    stale = connect(conn, access_token: "user-token", refresh_token: "user-rt")
+    @provider.issue(access_token: "machine-1")
+
+    assert_equal "machine-1", Rest::OauthTokens.access_token(conn)
+
+    assert_equal [ stale.id, "client_credentials", nil ], stale.reload.then { |c| [ c.id, c.grant_type, c.refresh_token ] }
+  end
+
+  test "a stale expired authorization-code row is reset before a client credentials token is stored" do
+    conn = connector
+    stale = connect(conn, access_token: "user-token", refresh_token: "user-rt", expires_at: 1.minute.ago)
+    @provider.issue(access_token: "machine-1")
+    @provider.issue(access_token: "machine-2")
+
+    assert_equal "machine-1", Rest::OauthTokens.access_token(conn)
+    assert_equal "machine-2", Rest::OauthTokens.refresh_after_rejection!(conn, "machine-1")
+    assert_equal [ "client_credentials", nil ], stale.reload.then { |c| [ c.grant_type, c.refresh_token ] }
+  end
+
+  test "a status reports who connected as an id and name" do
+    conn = connector(flow: "authorization_code")
+    user = create(:user)
+    connect(conn).update!(connected_by: user)
+
+    assert_equal({ id: user.id, name: user.name }, Rest::OauthTokens.status(conn)[:connected_by])
+
+    user.destroy!
+    assert_equal({ id: nil, name: User::DELETED_DISPLAY_NAME }, Rest::OauthTokens.status(conn)[:connected_by])
+  end
+
+  test "creating the client credentials row inside a transaction survives a concurrent insert" do
+    conn = connector
+    @provider.issue(access_token: "machine-1")
+    real = OauthCredential.method(:for_api_connector)
+    raced = false
+    OauthCredential.singleton_class.send(:define_method, :for_api_connector) do |c|
+      unless raced
+        raced = true
+        winner = new(owner: c.scope, api_connector: c, provider: OauthCredential::CONNECTOR_PROVIDER, grant_type: "client_credentials", resource: "https://api.example.com")
+        winner.save!
+        next OauthCredential.none
+      end
+      real.call(c)
+    end
+
+    token = OauthCredential.transaction { Rest::OauthTokens.access_token(conn) }
+
+    assert_equal "machine-1", token
+  ensure
+    OauthCredential.singleton_class.send(:define_method, :for_api_connector, real) if real
+  end
+
+  test "exchange_code! reuses a row a concurrent connection created" do
+    conn = connector(flow: "authorization_code")
+    existing = nil
+    real = OauthCredential.method(:for_api_connector)
+    raced = false
+    OauthCredential.singleton_class.send(:define_method, :for_api_connector) do |c|
+      unless raced
+        raced = true
+        existing = new(owner: c.scope, api_connector: c, provider: OauthCredential::CONNECTOR_PROVIDER, grant_type: "authorization_code", resource: "https://api.example.com")
+        existing.save!
+        next OauthCredential.none
+      end
+      real.call(c)
+    end
+    @provider.issue(access_token: "at-1", refresh_token: "rt-1")
+
+    cred = Rest::OauthTokens.exchange_code!(conn, code: "c", code_verifier: "v", connected_by: create(:user))
+
+    assert_equal [ "authorization_code", "at-1" ], [ cred.grant_type, cred.access_token ]
+    assert_equal 1, OauthCredential.for_api_connector(conn).count
+  ensure
+    OauthCredential.singleton_class.send(:define_method, :for_api_connector, real) if real
+  end
+
   test "a token URL that now resolves to a private address sends nothing" do
     conn = connector
     UrlSafetyValidator.stubs(:resolved_addresses).returns([ IPAddr.new("10.0.0.5") ])
@@ -219,11 +323,12 @@ class Rest::OauthTokensTest < ActiveSupport::TestCase
     @provider.reject_next(status: 400, body: "invalid request for #{CLIENT_SECRET} with #{REFRESH_SECRET}")
     io = StringIO.new
     previous = Rails.logger
-    Rails.logger = ActiveSupport::Logger.new(io)
-
-    error = assert_raises(Rest::OauthTokens::NotConnected) { Rest::OauthTokens.access_token(conn) }
-
-    Rails.logger = previous
+    error = begin
+      Rails.logger = ActiveSupport::Logger.new(io)
+      assert_raises(Rest::OauthTokens::NotConnected) { Rest::OauthTokens.access_token(conn) }
+    ensure
+      Rails.logger = previous
+    end
     [ error.message, cred.reload.refresh_error, io.string ].each do |text|
       assert_no_secret text, CLIENT_SECRET
       assert_no_secret text, REFRESH_SECRET

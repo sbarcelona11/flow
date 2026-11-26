@@ -217,10 +217,6 @@ module Oauth
       parsed
     end
 
-    # GitHub answers a bad code or a bad refresh token with HTTP 200 and an `error`
-    # field instead of 4xx. Without this check the blank token would be stored and
-    # the credential marked active. A standards-compliant server answers 400, so
-    # other providers never reach the `error` branch.
     def post_token!(spec, params)
       errors = UrlSafetyValidator.errors_for(spec.token_endpoint, require_https: true, trusted_hosts_override: spec.trusted_hosts)
       raise Oauth::TokenExchangeError, "unsafe token_endpoint" if errors.any?
@@ -254,6 +250,10 @@ module Oauth
       body
     end
 
+    # GitHub answers a bad code or a bad refresh token with HTTP 200 and an `error`
+    # field instead of 4xx. Without this check the blank token would be stored and
+    # the credential marked active. A standards-compliant server answers 400, so
+    # other providers never reach the `error` branch.
     def token_granted?(response)
       response.is_a?(Hash) && response["error"].blank? && response["access_token"].present?
     end

@@ -131,7 +131,7 @@ module Packages
 
       { "origin" => MCPServer.origin_of(base_url), "token_host" => url_host(auth_config["token_url"]),
         "authorization_host" => url_host(auth_config["authorization_url"]), "scopes" => Array(auth_config["scopes"]).sort,
-        "client_id_item" => auth_config["client_id_item"] }
+        "client_id_item" => auth_config["client_id_item"], "flow" => auth_config["flow"] }
     end
 
     def url_host(url)

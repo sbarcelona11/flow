@@ -138,9 +138,9 @@ class Packages::ConnectorRulesTest < ActiveSupport::TestCase
     assert_equal %w[CID], Rules.secret_names("oauth2", OAUTH_CODE.except("client_secret_item"))
   end
 
-  test "oauth_identity names the origin, the hosts, the sorted scopes and the client id item" do
+  test "oauth_identity names the origin, the hosts, the sorted scopes, the client id item and the flow" do
     assert_equal({ "origin" => "https://api.example.com", "token_host" => "auth.example.com", "authorization_host" => "login.example.com",
-                   "scopes" => %w[read write], "client_id_item" => "CID" },
+                   "scopes" => %w[read write], "client_id_item" => "CID", "flow" => "authorization_code" },
                  Rules.oauth_identity("oauth2", OAUTH_CODE.merge("authorization_url" => "https://Login.example.com/a", "scopes" => %w[write read]),
                                       "https://api.example.com/v1"))
     assert_nil Rules.oauth_identity("oauth2", OAUTH_CLIENT, "https://api.example.com")["authorization_host"]

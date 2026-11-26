@@ -35,7 +35,7 @@ module Rest
       params = { grant_type: "authorization_code", code: code, redirect_uri: Oauth::Callback.redirect_uri,
                  code_verifier: code_verifier }
       response = Oauth::TokenService.post_token!(OauthSettings.new(connector).client_spec, params)
-      cred = find_or_build_row(connector, "authorization_code")
+      cred = row_for(connector, "authorization_code")
       cred.connected_by = connected_by
       cred.apply_token_response!(response)
       cred
@@ -53,8 +53,15 @@ module Rest
       flow = OauthSettings.new(connector).flow
       cred = OauthCredential.current_for_connector(connector)
       cred = nil if cred && !credential_matches?(cred, connector, flow)
-      { state: state_of(cred, flow), flow: flow, connected_by: cred&.connected_by&.email,
+      { state: state_of(cred, flow), flow: flow, connected_by: connected_by_of(cred),
         connected_at: cred&.created_at, expires_at: cred&.expires_at, last_error: cred&.refresh_error }
+    end
+
+    def connected_by_of(cred)
+      return unless cred
+
+      user = cred.connected_by
+      { id: user&.id, name: user&.name || User::DELETED_DISPLAY_NAME }
     end
 
     def needs_connection?(connector)
@@ -112,22 +119,28 @@ module Rest
     end
 
     def client_credentials_row(connector)
-      cred = find_or_build_row(connector, OauthCredential::GRANT_CLIENT_CREDENTIALS)
-      cred.save! if cred.new_record?
-      cred
-    rescue ActiveRecord::RecordNotUnique
-      OauthCredential.for_api_connector(connector).for_owner(connector.scope).first!
+      row_for(connector, OauthCredential::GRANT_CLIENT_CREDENTIALS)
     end
 
-    def find_or_build_row(connector, grant_type)
-      cred = OauthCredential.for_api_connector(connector).for_owner(connector.scope).first ||
-             OauthCredential.new(owner: connector.scope, api_connector: connector, provider: OauthCredential::CONNECTOR_PROVIDER)
-      if cred.grant_type != grant_type
-        cred.assign_attributes(grant_type: grant_type, access_token: nil, refresh_token: nil, expires_at: nil, status: :pending,
-                               refresh_error: nil, refresh_failure_count: 0)
+    def row_for(connector, grant_type)
+      attempts = 0
+      begin
+        OauthCredential.transaction(requires_new: true) do
+          cred = OauthCredential.for_api_connector(connector).for_owner(connector.scope).first ||
+                 OauthCredential.new(owner: connector.scope, api_connector: connector, provider: OauthCredential::CONNECTOR_PROVIDER)
+          if cred.persisted? && cred.grant_type != grant_type
+            cred.assign_attributes(access_token: nil, refresh_token: nil, expires_at: nil, status: :pending,
+                                   refresh_error: nil, refresh_failure_count: 0)
+          end
+          cred.grant_type = grant_type
+          cred.resource = MCPServer.origin_of(connector.base_url)
+          cred.save! if cred.new_record? || cred.changed?
+          cred
+        end
+      rescue ActiveRecord::RecordNotUnique
+        retry if (attempts += 1) < 2
+        raise
       end
-      cred.resource = MCPServer.origin_of(connector.base_url)
-      cred
     end
 
     def fetch_client_credentials!(cred, connector)
