@@ -62,7 +62,8 @@ class ApiConnector < ApplicationRecord
   private
 
   def oauth_identity_changed?
-    oauth_identity != Packages::ConnectorRules.oauth_identity(auth_type_was, auth_config_was, base_url_was)
+    Packages::ConnectorRules.oauth_binding(auth_type, auth_config, base_url) !=
+      Packages::ConnectorRules.oauth_binding(auth_type_was, auth_config_was, base_url_was)
   end
 
   def forget_oauth_credentials

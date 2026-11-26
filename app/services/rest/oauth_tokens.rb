@@ -47,11 +47,22 @@ module Rest
                                       { grant_type: "refresh_token", refresh_token: cred.refresh_token })
     end
 
-    def status(connector)
+    def verify_client_credentials!(connector)
+      settings = OauthSettings.new(connector)
+      params = { grant_type: "client_credentials" }
+      params[:scope] = settings.scope_param if settings.scope_param
+      response = Oauth::TokenService.post_token!(settings.client_spec, params)
+      cred = client_credentials_row(connector)
+      cred.with_refresh_lease { cred.apply_token_response!(response) }
+    rescue Oauth::TokenExchangeError, OauthSettings::MissingClient => e
+      raise unavailable(connector, e.message)
+    end
+
+    def status(connector, **preloaded)
       return unless connector.auth_type == "oauth2"
 
       flow = OauthSettings.new(connector).flow
-      cred = OauthCredential.current_for_connector(connector)
+      cred = preloaded.key?(:credential) ? preloaded[:credential] : OauthCredential.current_for_connector(connector)
       cred = nil if cred && !credential_matches?(cred, connector, flow)
       { state: state_of(cred, flow), flow: flow, connected_by: connected_by_of(cred),
         connected_at: cred&.created_at, expires_at: cred&.expires_at, last_error: cred&.refresh_error }

@@ -83,6 +83,18 @@ class ApiConnectorTest < ActiveSupport::TestCase
     end
   end
 
+  test "changing the client secret item or the token auth forgets the credential" do
+    { "client_secret_item" => "OTHER_SECRET", "token_auth" => "basic" }.each do |field, value|
+      connector = connected_oauth_connector
+      connector.update_column(:auth_config, OAUTH_CONFIG.merge("client_secret_item" => "SECRET1"))
+
+      connector.update!(auth_config: OAUTH_CONFIG.merge("client_secret_item" => "SECRET1").merge(field => value))
+
+      assert_equal 0, OauthCredential.for_api_connector(connector).count, field
+      OauthCredential.delete_all
+    end
+  end
+
   test "changing the description or the token path keeps the credential" do
     connector = connected_oauth_connector
 

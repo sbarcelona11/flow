@@ -26,7 +26,8 @@ module Rest
     end
 
     def identity_digest
-      Digest::SHA256.hexdigest(Packages::ConnectorRules.oauth_identity(@connector.auth_type, @config, @connector.base_url).to_json)
+      binding = Packages::ConnectorRules.oauth_binding(@connector.auth_type, @config, @connector.base_url)
+      Digest::SHA256.hexdigest(binding&.merge("token_url" => token_url).to_json)
     end
 
     private

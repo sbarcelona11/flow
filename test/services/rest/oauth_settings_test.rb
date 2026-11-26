@@ -44,6 +44,16 @@ class Rest::OauthSettingsTest < ActiveSupport::TestCase
     assert_equal %w[CRM_CLIENT_ID CRM_CLIENT_SECRET], settings.item_names
   end
 
+  test "identity_digest changes with the full token URL, the secret item and the token auth" do
+    before = Rest::OauthSettings.new(@connector).identity_digest
+
+    { "token_url" => "https://auth.example.com/other/token", "client_secret_item" => "OTHER_SECRET", "token_auth" => "body" }.each do |key, value|
+      changed = @connector.dup.tap { |c| c.auth_config = @connector.auth_config.merge(key => value) }
+
+      assert_not_equal before, Rest::OauthSettings.new(changed).identity_digest, key
+    end
+  end
+
   test "identity_digest changes with the OAuth identity" do
     before = Rest::OauthSettings.new(@connector).identity_digest
     @connector.auth_config = @connector.auth_config.merge("scopes" => %w[a])

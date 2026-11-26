@@ -134,6 +134,13 @@ module Packages
         "client_id_item" => auth_config["client_id_item"], "flow" => auth_config["flow"] }
     end
 
+    def oauth_binding(auth_type, auth_config, base_url)
+      identity = oauth_identity(auth_type, auth_config, base_url)
+      return unless identity
+
+      identity.merge("client_secret_item" => auth_config["client_secret_item"], "token_auth" => auth_config["token_auth"] || "body")
+    end
+
     def url_host(url)
       URI.parse(url.to_s).host&.downcase&.chomp(".").presence
     rescue URI::InvalidURIError

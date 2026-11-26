@@ -204,6 +204,14 @@ class OauthCredential < ApplicationRecord
                                 .order(updated_at: :desc).first
   end
 
+  def self.current_for_connectors(connectors, owner:)
+    return {} if connectors.empty?
+
+    for_owner(owner).where(api_connector_id: connectors.map(&:id)).where.not(status: :revoked)
+                                     .includes(:connected_by).order(updated_at: :desc)
+                                     .group_by(&:api_connector_id).transform_values(&:first)
+  end
+
   # The credential a server uses for `owner`: the newest live one issued for the
   # server's current origin. Every reader — token injection, the session-start
   # preflight and refresh, the status badge — picks through here.

@@ -21,7 +21,6 @@ class Web::OauthController < Web::ApplicationController
   MCP_NOT_REVIEWED_ALERT = "Approve this server before connecting it or loading its tools."
   CONNECTOR_NOT_CONNECTABLE_ALERT = "This connector can't be connected until it is approved and active."
   CONNECTOR_SETTINGS_CHANGED_ALERT = "This connector's sign-in settings changed while you were connecting. Connect again."
-  CONNECTOR_AUTHORIZE_PARAMS = %w[response_type client_id redirect_uri scope state code_challenge code_challenge_method].freeze
 
   before_action :require_auth, except: :client_metadata
   # The OAuth return must land here even for super-admins (who are otherwise
@@ -286,7 +285,7 @@ class Web::OauthController < Web::ApplicationController
       resource_kind: "api_connector", resource_id: connector.id,
       context: { "identity" => settings.identity_digest }
     )
-    extra = settings.extra_authorize_params.stringify_keys.except(*CONNECTOR_AUTHORIZE_PARAMS)
+    extra = settings.extra_authorize_params.stringify_keys
 
     redirect_to authorize_url(settings.authorization_url,
                               extra.merge("response_type" => "code", "client_id" => spec.client_id,

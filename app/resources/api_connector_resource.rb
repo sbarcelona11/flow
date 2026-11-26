@@ -42,7 +42,8 @@ class ApiConnectorResource < ApplicationResource
 
   typelize "{ state: 'connected' | 'not_connected' | 'expired' | 'error', flow: 'authorization_code' | 'client_credentials', connectedBy: { id: number | null, name: string } | null, connectedAt: string | null, expiresAt: string | null, lastError: string | null } | null"
   attribute :oauth_connection do |connector|
-    Rest::OauthTokens.status(connector)
+    preloaded = params[:oauth_credentials]
+    preloaded ? Rest::OauthTokens.status(connector, credential: preloaded[connector.id]) : Rest::OauthTokens.status(connector)
   end
 
   typelize :string

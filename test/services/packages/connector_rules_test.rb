@@ -147,6 +147,14 @@ class Packages::ConnectorRulesTest < ActiveSupport::TestCase
     assert_nil Rules.oauth_identity("bearer", { "config_item_name" => "K" }, "https://api.example.com")
   end
 
+  test "oauth_binding adds the client secret item and the token auth to the identity" do
+    binding = Rules.oauth_binding("oauth2", OAUTH_CODE.merge("token_auth" => "basic"), "https://api.example.com/v1")
+
+    assert_equal [ "CSECRET", "basic" ], binding.values_at("client_secret_item", "token_auth")
+    assert_equal "body", Rules.oauth_binding("oauth2", OAUTH_CODE, "https://api.example.com/v1")["token_auth"]
+    assert_nil Rules.oauth_binding("bearer", { "config_item_name" => "K" }, "https://api.example.com")
+  end
+
   test "a package's unit cost and quantity path come together and the path is a dot path" do
     operation = { "name" => "gen", "http_method" => "POST", "path" => "/videos", "effect" => "write", "input_schema" => { "type" => "object" } }
 

@@ -193,8 +193,10 @@ class Web::Company::Projects::ApiConnectorsControllerTest < ActionDispatch::Inte
 
   def oauth_connector(flow: "client_credentials", **attributes)
     resolve_hosts_publicly!
-    create(:config_item, name: "CRM_CLIENT_ID", value: "crm-cid", scope: @project)
-    create(:config_item, :secret, name: "CRM_CLIENT_SECRET", value: OAUTH_CLIENT_SECRET, scope: @project)
+    unless @project.config_items.exists?(name: "CRM_CLIENT_ID")
+      create(:config_item, name: "CRM_CLIENT_ID", value: "crm-cid", scope: @project)
+      create(:config_item, :secret, name: "CRM_CLIENT_SECRET", value: OAUTH_CLIENT_SECRET, scope: @project)
+    end
     config = { "flow" => flow, "token_url" => OAUTH_TOKEN_URL, "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET" }
     config["authorization_url"] = "https://auth.example.com/oauth/authorize" if flow == "authorization_code"
     create(:api_connector, scope: @project, auth_type: "oauth2", base_url: "https://api.example.com/v1", auth_config: config, **attributes)
@@ -225,6 +227,57 @@ class Web::Company::Projects::ApiConnectorsControllerTest < ActionDispatch::Inte
     2.times { enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json } }
 
     assert_equal 2, provider.token_requests.size
+  end
+
+  test "oauth_test refuses a connector that is waiting for review and sends nothing" do
+    provider = FakeOauth2Provider.new(token_url: OAUTH_TOKEN_URL).install!
+    connector = oauth_connector(origin: "builder", reviewed_at: nil, enabled: false)
+
+    enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json }
+
+    assert_response :unprocessable_content
+    assert_empty provider.token_requests
+  end
+
+  test "oauth_test asks the provider even when the stored token has no expiry" do
+    provider = FakeOauth2Provider.new(token_url: OAUTH_TOKEN_URL).install!
+    provider.issue(access_token: "at-1", expires_in: nil)
+    provider.issue(access_token: "at-2", expires_in: nil)
+    connector = oauth_connector
+
+    2.times { enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json } }
+
+    assert_equal 2, provider.token_requests.size
+    assert_equal "at-2", OauthCredential.current_for_connector(connector).access_token
+  end
+
+  test "a failed oauth_test leaves the stored credential untouched" do
+    provider = FakeOauth2Provider.new(token_url: OAUTH_TOKEN_URL).install!
+    provider.issue(access_token: "at-good")
+    connector = oauth_connector
+    enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json }
+    OauthCredential::MAX_REFRESH_FAILURES.times.each { provider.reject_next(status: 401, error: "invalid_client") }
+
+    (OauthCredential::MAX_REFRESH_FAILURES + 1).times do
+      enabled { post oauth_test_company_project_api_connector_path(@project, connector), as: :json }
+      refute response.parsed_body["ok"]
+    end
+
+    credential = OauthCredential.current_for_connector(connector)
+    assert credential.active?
+    assert_equal [ "at-good", 0, nil ], [ credential.access_token, credential.refresh_failure_count, credential.refresh_error ]
+  end
+
+  test "the index looks credentials up once for all connectors" do
+    3.times { |i| create(:api_operation, api_connector: oauth_connector(flow: "authorization_code", name: "crm-#{i}")) }
+    lookups = 0
+    counter = ->(*, payload) { lookups += 1 if payload[:sql].to_s.match?(/FROM "oauth_credentials"/) }
+
+    ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
+      enabled { get company_project_api_connectors_path(@project) }
+    end
+
+    assert_operator lookups, :<=, 2
   end
 
   test "oauth_test reports a provider refusal without echoing its body" do

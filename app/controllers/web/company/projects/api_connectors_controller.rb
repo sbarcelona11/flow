@@ -11,7 +11,6 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
              with: -> { render json: { error: "Too many tests. Try again in a minute." }, status: :too_many_requests }
 
   CONFIG_ITEM_NAMES_LIMIT = 500
-  FORCE_NEW_TOKEN = 100.years
   REVIEW_LIST_LIMIT = 200
 
   class BadRequest < StandardError; end
@@ -28,7 +27,8 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
     connectors = project_connectors.unarchived.order(:name).to_a
     archived = project_connectors.archived.order(archived_at: :desc).to_a
     counts = ApiOperation.where(api_connector_id: connectors.map(&:id) + archived.map(&:id)).group(:api_connector_id).count
-    resource = ->(c) { ApiConnectorResource.new(c, params: { operation_counts: counts }).to_h }
+    credentials = OauthCredential.current_for_connectors((connectors + archived).select { |c| c.auth_type == "oauth2" }, owner: current_project)
+    resource = ->(c) { ApiConnectorResource.new(c, params: { operation_counts: counts, oauth_credentials: credentials }).to_h }
 
     render inertia: "Projects/ApiConnectors/ApiConnectorsPage", props: {
       project: project_props,
@@ -128,9 +128,10 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
   def oauth_test
     connector = find_connector
     raise BadRequest, "This connector does not use OAuth2." unless connector.auth_type == "oauth2"
+    raise BadRequest, Web::OauthController::CONNECTOR_NOT_CONNECTABLE_ALERT unless connector.connectable?
     raise BadRequest, "Use Connect for this connector." unless Rest::OauthSettings.new(connector).flow == "client_credentials"
 
-    Rest::OauthTokens.access_token(connector, skew: FORCE_NEW_TOKEN)
+    Rest::OauthTokens.verify_client_credentials!(connector)
     render json: { ok: true, expires_at: Rest::OauthTokens.status(connector)[:expires_at] }
   rescue Rest::OauthTokens::TokenUnavailable, Rest::OauthTokens::NotConnected => e
     render json: { ok: false, error: e.message }

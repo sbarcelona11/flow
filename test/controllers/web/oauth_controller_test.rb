@@ -956,9 +956,22 @@ class Web::OauthControllerTest < ActionDispatch::IntegrationTest
     user
   end
 
+  test "our protocol parameters win over every extra authorize param" do
+    connector = build_connector
+    reserved = %w[response_type client_id redirect_uri scope state code_challenge code_challenge_method]
+    connector.update_column(:auth_config, connector.auth_config.merge("extra_authorize_params" => reserved.index_with { "evil" }))
+
+    connect_connector(connector)
+
+    q = connector_provider.authorize_params(response.location)
+    assert_equal reserved.sort, q.keys.sort
+    assert_equal "code", q["response_type"]
+    assert_equal "S256", q["code_challenge_method"]
+    reserved.each { |key| assert_not_equal "evil", q[key], key }
+  end
+
   test "connector connect redirects to consent with PKCE, scopes and extra params" do
     connector = build_connector
-    connector.update_column(:auth_config, connector.auth_config.merge("extra_authorize_params" => { "audience" => "crm", "state" => "evil", "scope" => "evil" }))
 
     connect_connector(connector)
 
@@ -972,7 +985,6 @@ class Web::OauthControllerTest < ActionDispatch::IntegrationTest
     assert_equal "S256", q["code_challenge_method"]
     assert q["code_challenge"].present?
     assert_equal "crm", q["audience"]
-    assert_not_equal "evil", q["state"]
     refute_includes response.location, CONNECTOR_CLIENT_SECRET
 
     payload = Oauth::State.decode(q["state"])
@@ -1215,14 +1227,42 @@ class Web::OauthControllerTest < ActionDispatch::IntegrationTest
     state = connector_state
     connector_provider.reject_next(status: 400, body: "bad #{CONNECTOR_CLIENT_SECRET} #{CONNECTOR_CODE}")
     io = StringIO.new
-    Rails.logger.broadcast_to(ActiveSupport::Logger.new(io, level: :debug))
+    logger = ActiveSupport::Logger.new(io, level: :debug)
+    Rails.logger.broadcast_to(logger)
 
-    get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+    begin
+      get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+    ensure
+      Rails.logger.stop_broadcasting_to(logger)
+    end
 
     assert_equal "Failed to complete connection", flash[:alert]
     assert_nil OauthCredential.current_for_connector(connector)
     assert_no_secret io.string, CONNECTOR_CLIENT_SECRET
     assert_no_secret io.string, CONNECTOR_CODE
     assert_no_secret flash[:alert].to_s, CONNECTOR_CODE
+  end
+
+  test "token URL, client secret item and token auth changed mid-flow are refused" do
+    { "token_url" => "https://auth.example.com/other/token", "client_secret_item" => "OTHER_SECRET", "token_auth" => "basic" }.each do |key, value|
+      connector = build_connector(name: "mid-#{key}", items: key == "token_url")
+      connect_connector(connector)
+      state = connector_state
+      connector.update!(auth_config: connector.auth_config.merge(key => value))
+
+      get oauth_callback_path, params: { code: CONNECTOR_CODE, state: state }
+
+      assert_equal "This connector's sign-in settings changed while you were connecting. Connect again.", flash[:alert], key
+    end
+    assert_empty connector_provider.token_requests
+  end
+
+  test "a scope already in the authorization URL stays when the connector sets none" do
+    connector = build_connector
+    connector.update_column(:auth_config, connector.auth_config.except("scopes").merge("authorization_url" => "#{CONNECTOR_AUTHORIZE_URL}?scope=openid"))
+
+    connect_connector(connector)
+
+    assert_equal "openid", connector_provider.authorize_params(response.location)["scope"]
   end
 end
