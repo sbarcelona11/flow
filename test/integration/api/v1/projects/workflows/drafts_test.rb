@@ -31,6 +31,20 @@ class Api::V1::Projects::Workflows::DraftsTest < ActionDispatch::IntegrationTest
     assert_match(/already has a draft/, response.parsed_body["errors"].first)
   end
 
+  test "a live workflow that no longer saves cleanly answers 422 instead of a 500" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      operation = create(:api_operation, api_connector: create(:api_connector, scope: @project))
+      broken = create(:step, workflow: @workflow, name: "Search", position: 2, kind: "action",
+                             kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "read" })
+      broken.update_columns(kind_config: broken.kind_config.merge("arguments" => { "q" => "{{output:#{@build.id + 999}:gone.md}}" }))
+
+      post api_v1_project_workflow_draft_path(@project, @workflow), as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_match(/no longer in this workflow/, response.parsed_body["errors"].first)
+  end
+
   test "the page it links to is under the project's company, not the one the session opened last" do
     other = create(:company)
     create(:company_membership, :admin, user: @owner, company: other, accepted_at: 1.day.ago,

@@ -28,6 +28,7 @@ module WorkflowDrafts
           "instructions" => rewrite(spec["instructions"], keys),
           "sub_steps" => Array(spec["sub_steps"]).map { |sub| sub_step(sub, target, keys, preview) }
         )
+        translated["kind_config"] = action_config(spec["kind_config"], keys) if spec["kind"] == "action"
         preview ? translated.except("key") : translated.merge("key" => key)
       end
     end
@@ -59,11 +60,11 @@ module WorkflowDrafts
       )
     end
 
-    def rewrite(text, keys)
+    def rewrite(text, keys, types = %w[step output])
       return text if text.blank?
 
       InstructionReferences.rewrite(text) do |ref|
-        target = ref.valid? && %w[step output].include?(ref.type) && keys[ref.id.to_s]
+        target = ref.valid? && types.include?(ref.type) && keys[ref.id.to_s]
         next nil unless target
 
         ref.type == "output" ? "{{output:#{target}:#{ref.name}}}" : "{{step:#{target}}}"
@@ -71,6 +72,12 @@ module WorkflowDrafts
     end
 
     # A step id is an Integer in a snapshot; a key for a step yet to be made stays a String.
+    def action_config(config, keys)
+      return config unless config.is_a?(Hash)
+
+      config.merge("arguments" => Actions::OutputInputs.map_strings(config["arguments"]) { |text| rewrite(text, keys, %w[output]) })
+    end
+
     def typed(key)
       key.match?(/\A\d+\z/) ? key.to_i : key
     end

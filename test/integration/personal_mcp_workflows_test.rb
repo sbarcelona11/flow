@@ -633,6 +633,20 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
     assert_nil payload(call_tool("get_workflow", args))["draft_workflow_id"]
   end
 
+  test "create_workflow_draft reports a live workflow that no longer saves cleanly instead of raising" do
+    operation = create(:api_operation, api_connector: create(:api_connector, scope: @project))
+    with_feature(:workflow_action_steps, true, company: @company) do
+      broken = create(:step, workflow: @workflow, name: "Search", kind: "action",
+                             kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "read" })
+      broken.update_columns(kind_config: broken.kind_config.merge("arguments" => { "q" => "{{output:#{broken.id + 999}:gone.md}}" }))
+
+      result = call_tool("create_workflow_draft", { project_id: @project.id, workflow_id: @workflow.id })
+
+      assert error?(result)
+      assert_match(/no longer in this workflow/, text(result))
+    end
+  end
+
   test "discard_workflow_draft drops the draft and leaves the live workflow alone" do
     create(:step, workflow: @workflow, name: "Build", instructions: "make")
     args = { project_id: @project.id, workflow_id: @workflow.id }

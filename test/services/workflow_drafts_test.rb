@@ -83,6 +83,31 @@ class WorkflowDraftsTest < ActiveSupport::TestCase
     assert_nil @workflow.open_draft
   end
 
+  test "an action step that reads an earlier step's output opens, diffs and applies with the draft's own step ids" do
+    with_feature(:workflow_action_steps, true, company: @project.company) do
+      @build.update!(output_asset_specs: [ { "name" => "build.log" } ])
+      operation = create(:api_operation, api_connector: create(:api_connector, scope: @project))
+      search = create(:step, workflow: @workflow, name: "Search", position: 3, kind: "action",
+                             depends_on_step_ids: [ @build.id ],
+                             kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "read",
+                                            "arguments" => { "q" => "see {{output:#{@build.id}:build.log}}", "n" => [ 1 ] } })
+
+      draft = WorkflowDrafts.open!(@workflow, actor: @actor)
+
+      draft_build = draft_step(draft, "Build")
+      draft_search = draft_step(draft, "Search")
+      assert_equal "see {{output:#{draft_build.id}:build.log}}", draft_search.kind_config.dig("arguments", "q")
+      assert_equal [ 1 ], draft_search.kind_config.dig("arguments", "n")
+      changed = WorkflowDrafts.changes(draft)
+      assert_equal "see {{output:#{@build.id}:build.log}}",
+                   changed[:draft]["steps"].find { |s| s["name"] == "Search" }.dig("kind_config", "arguments", "q")
+
+      WorkflowDrafts.apply!(draft, actor: @actor)
+
+      assert_equal "see {{output:#{@build.id}:build.log}}", search.reload.kind_config.dig("arguments", "q")
+    end
+  end
+
   test "a draft made before a live change asks before replacing it" do
     draft = WorkflowDrafts.open!(@workflow, actor: @actor)
     save_draft(draft, Versions::Snapshot.dump(draft)["steps"], "description" => "from the draft")
