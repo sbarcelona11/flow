@@ -92,7 +92,7 @@ module Packages
         auth_config = new_auth_config(entry, secrets)
         if reconnect?(installed, entry, auth_config)
           changes << "Must be connected again"
-          callout("reconnect", "#{line(installed.name)} must be connected again after the upgrade: its sign-in server, scopes or client id change")
+          callout("reconnect", "#{line(installed.name)} must be connected again after the upgrade: its sign-in settings (server, scopes, client or flow) change")
         end
         operations = plan_operations(entry, installed)
         moved = operations.any? { |operation| operation[:action] != "keep" }

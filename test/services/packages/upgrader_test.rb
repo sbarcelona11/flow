@@ -335,7 +335,7 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
 
     assert_empty plan.blockers
     reconnect = plan.callouts.select { |callout| callout[:kind] == "reconnect" }
-    assert_equal [ "Px API must be connected again after the upgrade: its sign-in server, scopes or client id change" ], reconnect.pluck(:message)
+    assert_equal [ "Px API must be connected again after the upgrade: its sign-in settings (server, scopes, client or flow) change" ], reconnect.pluck(:message)
     assert_includes plan.connectors.sole[:changes], "Must be connected again"
     assert_raises(Packages::Upgrader::NotAcknowledged) { upgrader(v2, install: install).apply!(reviewer: reviewer, confirmed_digest: plan.digest) }
     assert_equal 1, OauthCredential.for_api_connector(connector).count
