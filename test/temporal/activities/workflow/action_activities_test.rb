@@ -496,9 +496,9 @@ module Activities
                              "arguments" => arguments, "effect" => effect }, depends_on: depends_on)
       end
 
-      def rest_result(ok: true, structured: nil, text: nil, error: nil, unknown: false, status: 200)
+      def rest_result(ok: true, structured: nil, text: nil, error: nil, unknown: false, status: 200, notes: [])
         ::Rest::OperationCaller::Result.new(ok: ok, structured: structured, text: text, error: error, unknown: unknown,
-                                            status: status, config_item_names: [ "PAYMENTS_TOKEN" ], redactor: nil)
+                                            status: status, config_item_names: [ "PAYMENTS_TOKEN" ], redactor: nil, notes: notes)
       end
 
       test "a REST action writes the JSON body as the output" do
@@ -518,6 +518,17 @@ module Activities
         assert_equal [ "succeeded", "rest_operation", rest_operation.id, "charge", [ "PAYMENTS_TOKEN" ] ],
                      [ call.outcome, call.target_type, call.api_operation_id, call.tool_name, call.config_item_names ]
         assert_equal "Payments · POST /charges/{id}", call.target_label
+      end
+
+      test "a paginated read's step note says it was truncated" do
+        rest_operation(http_method: "GET", effect: "read")
+        step_run = rest_run(effect: "read")
+        sentence = "Read 3 pages and stopped at the page limit; more pages exist."
+        ::Rest::OperationCaller.stubs(:call).returns(rest_result(structured: [ 1, 2, 3 ], notes: [ sentence ]))
+
+        start(step_run)
+
+        assert_match(%r{\ACalled Payments · GET /charges/\{id\} \(read\) in \d+ ms\. #{Regexp.escape(sentence)}\z}, step_run.reload.step_note)
       end
 
       test "a REST action without a JSON body writes its text" do

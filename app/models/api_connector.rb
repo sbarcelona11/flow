@@ -47,6 +47,14 @@ class ApiConnector < ApplicationRecord
     ""
   end
 
+  def rate_limit_budget
+    config = rate_limit.to_h.stringify_keys
+    return if config.empty?
+
+    Connectors::RateLimit.new(key: "api_connector:#{id}", requests: config["requests"], per_seconds: config["per_seconds"],
+                              concurrency: config["concurrency"])
+  end
+
   def connectable? = !archived? && reviewed? && !rejected? && !package_revoked?
 
   def oauth_identity = Packages::ConnectorRules.oauth_identity(auth_type, auth_config, base_url)

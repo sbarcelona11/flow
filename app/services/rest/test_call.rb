@@ -73,17 +73,19 @@ module Rest
       argument ? "The value of #{argument.first(64)} does not fit its schema." : "The arguments do not fit the schema."
     end
 
-    def refused(message) = { ok: false, status: nil, preview: nil, truncated: false, error: message }
+    def refused(message) = { ok: false, status: nil, preview: nil, truncated: false, error: message, notes: [] }
 
     def answer(result)
       redact = result.redactor
-      return { ok: false, status: result.status, preview: nil, truncated: false, error: redact.call(result.error.to_s) } unless result.ok?
+      unless result.ok?
+        return { ok: false, status: result.status, preview: nil, truncated: false, error: redact.call(result.error.to_s), notes: [] }
+      end
 
       text = result.structured.nil? ? result.text.to_s : JSON.pretty_generate(result.structured)
       text = redact.call(text)
       truncated = text.bytesize > PREVIEW_BYTES
       text = text.byteslice(0, PREVIEW_BYTES).scrub("") if truncated
-      { ok: true, status: result.status, preview: text, truncated: truncated, error: nil }
+      { ok: true, status: result.status, preview: text, truncated: truncated, error: nil, notes: result.notes }
     end
 
     def finish(outcome, label, config_item_names = [])

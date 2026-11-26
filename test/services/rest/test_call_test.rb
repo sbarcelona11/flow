@@ -32,6 +32,19 @@ module Rest
       assert_equal({ "id" => 7 }, JSON.parse(result[:preview]))
     end
 
+    test "a paginated read previews every page it read and carries the notes" do
+      operation = create(:api_operation, api_connector: @connector, path: "/things", effect: "read",
+                                         pagination_config: { "kind" => "cursor", "cursor_param" => "after", "next_cursor_path" => "next",
+                                                              "items_path" => "data", "max_pages" => 1 })
+      stub_request(:get, "#{BASE}/things").to_return(status: 200, body: { "data" => [ 1 ], "next" => "c2" }.to_json,
+                                                    headers: { "Content-Type" => "application/json" })
+
+      result = run_call(operation, arguments: {})
+
+      assert_equal [ "Read 1 page and stopped at the page limit; more pages exist." ], result[:notes]
+      assert_equal [ 1 ], JSON.parse(result[:preview])["data"]
+    end
+
     test "returns a text answer as it is" do
       stub_thing.to_return(status: 200, body: "plain", headers: { "Content-Type" => "text/plain" })
 

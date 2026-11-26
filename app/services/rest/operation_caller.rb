@@ -4,6 +4,7 @@ module Rest
   class OperationCaller
     OPEN_TIMEOUT = 10
     READ_TIMEOUT = 120
+    PAGINATION_BUDGET = 120
     MAX_BYTES = Step::ACTION_OUTPUT_MAX_BYTES
     ERROR_EXCERPT = 500
     NOT_SENT = [ Net::OpenTimeout, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH,
@@ -18,7 +19,11 @@ module Rest
     class DeadlineExceeded < Exception; end # rubocop:disable Lint/InheritException
 
     Result = Struct.new(:ok, :structured, :text, :error, :unknown, :status, :config_item_names, :redactor,
-                        :headers, keyword_init: true) do
+                        :headers, :notes, keyword_init: true) do
+      def initialize(notes: [], **rest)
+        super
+      end
+
       def ok? = ok == true
       def unknown? = unknown == true
     end
@@ -35,7 +40,7 @@ module Rest
       @capture_headers = Array(capture_headers).map { |name| name.to_s.downcase }
       @captured = {}
       @read_timeout = read_timeout
-      @deadline = deadline
+      @deadline = @total = deadline
       @operation = operation
       @connector = operation.api_connector
       @arguments = arguments
@@ -43,6 +48,8 @@ module Rest
       @verb = operation.http_method
       @redactor = Actions::SecretRedactor.new
       @config_item_names = []
+      @pagination = Pagination.new(operation.pagination_config) if paginating?
+      prepare_pagination if @pagination
     end
 
     def call = run
@@ -72,10 +79,9 @@ module Rest
       url_errors = within_deadline { UrlSafetyValidator.errors_for(@connector.base_url, require_https: true) }
       return failure("#{@connector.name} base URL #{url_errors.join(', ')}") if url_errors.any?
 
-      request = build_request
+      request = build_request(page: @pagination ? { query_overrides: @pagination.first_params } : {})
       @config_item_names = request.config_item_names
-      request.secrets.each { |secret| @redactor.add(secret) }
-      @redactor.add(request.uri.to_s) if @connector.auth_type == "api_key_query"
+      register_secrets(request)
       send_request(request)
     rescue RequestBuilder::Invalid, *NOT_CONNECTED => e
       failure(e.message)
@@ -87,12 +93,28 @@ module Rest
       @connector.present? && @connector.scope_type == "Project" && @connector.scope_id == @project.id
     end
 
+    def paginating? = @operation.paginated? && @operation.effect == "read"
+
+    def prepare_pagination
+      @deadline = @total = [ @deadline, PAGINATION_BUDGET ].compact.min
+      @capture_headers |= [ "link" ] if @pagination.link_header?
+    end
+
+    def register_secrets(request)
+      request.secrets.each { |secret| @redactor.add(secret) }
+      @redactor.add(request.uri.to_s) if @connector.auth_type == "api_key_query"
+    end
+
     def send_request(request)
+      return follow_pages(request) if @pagination
+
       status, content_type, body = perform_with_token_retry(request) { |token| build_request(access_token: token) }
       log("status=#{status}")
       classify(status, content_type, body)
     rescue SafeHttp::UnsafeUrl => e
       failure("#{@connector.name} URL #{e.message}")
+    rescue Pagination::Invalid => e
+      failure(e.message.delete_prefix("page #{@page}: "))
     rescue RequestBuilder::Invalid, *NOT_CONNECTED => e
       failure(e.message)
     rescue DeadlineExceeded
@@ -104,9 +126,81 @@ module Rest
       unexpected(e)
     end
 
-    def build_request(access_token: nil)
+    def build_request(access_token: nil, page: {})
       RequestBuilder.build(operation: @operation, arguments: @arguments, connector: @connector, project: @project,
-                           extra_headers: @extra_headers, access_token: access_token)
+                           extra_headers: @extra_headers, access_token: access_token, **page)
+    end
+
+    def follow_pages(request)
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      max = Packages::PaginationRules.max_pages(@operation.pagination_config)
+      @page_args = { query_overrides: @pagination.first_params }
+      first_body = nil
+      items = []
+      bytes = 0
+      1.step do |page|
+        @page = page
+        @deadline = remaining(started)
+        @captured.clear
+        begin
+          status, content_type, body = perform_with_token_retry(request) { |token| build_request(access_token: token, page: @page_args) }
+        rescue TooLarge
+          raise if page == 1
+
+          return paged(first_body, items, @status, stopped_note(page - 1, "the size limit"))
+        end
+        log("page=#{page} status=#{status}")
+        reply = classify(status, content_type, body)
+        return reply unless reply.ok?
+        return failure("#{@connector.name} did not answer #{described} with JSON") if reply.structured.nil?
+
+        page_items = @pagination.items(reply.structured, page: page)
+        bytes += body.bytesize
+        return paged(first_body, items, status, stopped_note(page - 1, "the size limit")) if page > 1 && bytes > MAX_BYTES
+
+        first_body ||= reply.structured
+        items.concat(page_items)
+        upcoming = following_page(reply.structured, page, page_items)
+        return paged(first_body, items, status) unless upcoming
+        return paged(first_body, items, status, stopped_note(page, "the page limit")) if page >= max
+
+        @page = nil
+        return failure("#{@connector.name} reached its rate limit at page #{page + 1}") unless page_slot?
+
+        @page_args = upcoming
+        request = build_request(page: upcoming)
+        register_secrets(request)
+      end
+    end
+
+    def following_page(body, page, page_items)
+      if @pagination.link_header?
+        uri = @pagination.next_uri(@captured["link"], connector: @connector)
+        { page_uri: uri } if uri
+      else
+        params = @pagination.next_params(body, page: page, items: page_items)
+        { query_overrides: params } if params
+      end
+    end
+
+    def page_slot?
+      budget = @connector.rate_limit_budget
+      budget.nil? || Actions::RateLimiter.acquire_request(budget)
+    end
+
+    def remaining(started)
+      left = @total - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
+      raise DeadlineExceeded unless left.positive?
+
+      left
+    end
+
+    def stopped_note(pages, reason) = "Read #{pages} #{'page'.pluralize(pages)} and stopped at #{reason}; more pages exist."
+
+    def paged(first_body, items, status, note = nil)
+      Result.new(ok: true, structured: @pagination.combine(first_body, items), text: nil, error: nil, unknown: false, status: status,
+                 config_item_names: @config_item_names, redactor: @redactor.method(:redact_text), headers: {},
+                 notes: [ note ].compact)
     end
 
     def refresh_token_after(request)
@@ -165,7 +259,7 @@ module Rest
     end
 
     def timed_out
-      failure("#{@connector.name} took longer than #{@deadline.to_i} seconds to answer #{described}", unknown: @verb != "GET", status: @status)
+      failure("#{@connector.name} took longer than #{@total.to_i} seconds to answer #{described}", unknown: @verb != "GET", status: @status)
     end
 
     def check_deadline!(started)
@@ -235,6 +329,7 @@ module Rest
     end
 
     def failure(message, unknown: false, status: nil)
+      message = "page #{@page}: #{message}" if @page
       Result.new(ok: false, structured: nil, text: nil, error: @redactor.redact_text(message.to_s), unknown: unknown,
                  status: status, config_item_names: @config_item_names, redactor: @redactor.method(:redact_text),
                  headers: {})

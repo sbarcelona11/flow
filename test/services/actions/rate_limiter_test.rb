@@ -58,5 +58,17 @@ module Actions
 
       assert RateLimiter.acquire(limit(requests: 1))
     end
+
+    test "acquire_request counts the window but not concurrency" do
+      freeze_time
+      capped = limit(requests: 2, concurrency: 1)
+      step_run = create(:step_run)
+      create(:action_job, step_run: step_run, state: "processing", rate_limit_key: "api_connector:1", submitted_at: Time.current)
+
+      assert_equal [ true, true, false ], 3.times.map { RateLimiter.acquire_request(capped) }
+      assert_equal [ 2 ], RateLimitWindow.pluck(:count)
+      travel 61.seconds
+      assert RateLimiter.acquire_request(capped)
+    end
   end
 end

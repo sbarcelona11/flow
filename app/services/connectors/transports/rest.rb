@@ -64,12 +64,7 @@ module Connectors
       end
 
       def rate_limit(api_operation)
-        connector = api_operation.api_connector
-        config = connector.rate_limit.to_h.stringify_keys
-        return if config.empty?
-
-        Connectors::RateLimit.new(key: "api_connector:#{connector.id}", requests: config["requests"],
-                                  per_seconds: config["per_seconds"], concurrency: config["concurrency"])
+        api_operation.api_connector.rate_limit_budget
       end
 
       def poll_hint_seconds(api_operation)
@@ -135,7 +130,7 @@ module Connectors
       end
 
       def port_result(result)
-        Result.new(**result.to_h.except(:headers).merge(structured: json_value(result.structured)))
+        Result.new(**result.to_h.except(:headers).merge(structured: json_value(result.structured), notes: result.notes))
       end
 
       def submit(api_operation, arguments, context)

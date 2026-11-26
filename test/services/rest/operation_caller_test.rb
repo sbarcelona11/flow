@@ -518,5 +518,231 @@ module Rest
 
       assert_equal "near [redacted]", call.redactor.call("near k-secret-1")
     end
+
+    JSON_HEADERS = { "Content-Type" => "application/json" }.freeze
+
+    def paginated(config, **attrs)
+      create(:api_operation, api_connector: @connector, path: "/things", effect: "read", pagination_config: config, **attrs)
+    end
+
+    def list_call(op) = OperationCaller.call(operation: op, arguments: {}, project: @project)
+
+    def stub_page(query, body, headers: {})
+      stub_request(:get, "#{BASE}/things").with(query: query)
+                                          .to_return(status: 200, body: body.to_json, headers: JSON_HEADERS.merge(headers))
+    end
+
+    CURSOR = { "kind" => "cursor", "cursor_param" => "after", "next_cursor_path" => "next", "items_path" => "data" }.freeze
+
+    test "cursor pagination concatenates three pages" do
+      stub_page({}, { "data" => [ 1, 2 ], "next" => "c2", "total" => 5 })
+      stub_page({ "after" => "c2" }, { "data" => [ 3, 4 ], "next" => "c3" })
+      stub_page({ "after" => "c3" }, { "data" => [ 5 ], "next" => nil })
+
+      result = list_call(paginated(CURSOR))
+
+      assert_predicate result, :ok?
+      assert_equal({ "data" => [ 1, 2, 3, 4, 5 ], "next" => "c2", "total" => 5 }, result.structured)
+      assert_empty result.notes
+      assert_requested(:get, /api\.example\.com/, times: 3)
+    end
+
+    test "page and offset kinds stop on a short page" do
+      stub_page({ "page" => "1", "per_page" => "2" }, { "data" => [ 1, 2 ] })
+      stub_page({ "page" => "2", "per_page" => "2" }, { "data" => [ 3 ] })
+      page = paginated({ "kind" => "page", "page_param" => "page", "size_param" => "per_page", "size" => 2, "items_path" => "data" })
+
+      assert_equal [ 1, 2, 3 ], list_call(page).structured["data"]
+
+      stub_page({ "offset" => "0", "limit" => "2" }, [ 1, 2 ])
+      stub_page({ "offset" => "2", "limit" => "2" }, [ 3 ])
+      offset = paginated({ "kind" => "offset", "offset_param" => "offset", "limit_param" => "limit", "limit" => 2 })
+
+      assert_equal [ 1, 2, 3 ], list_call(offset).structured
+    end
+
+    test "link_header follows rel=next" do
+      stub_page({}, { "data" => [ 1 ] }, headers: { "Link" => %(<#{BASE}/things?page=2>; rel="next") })
+      stub_page({ "page" => "2" }, { "data" => [ 2 ] })
+
+      result = list_call(paginated({ "kind" => "link_header", "items_path" => "data" }))
+
+      assert_equal [ 1, 2 ], result.structured["data"]
+      assert_requested(:get, /api\.example\.com/, times: 2)
+    end
+
+    test "link_header sends the access token only to the same origin and keeps auth on later pages" do
+      create(:config_item, scope: @project, name: "TOKEN", item_type: :secret, value: "tok-1")
+      @connector.update!(auth_type: "bearer", auth_config: { "config_item_name" => "TOKEN" })
+      stub_page({}, [ 1 ], headers: { "Link" => %(<#{BASE}/things?page=2>; rel="next") })
+      stub_page({ "page" => "2" }, [ 2 ])
+
+      list_call(paginated({ "kind" => "link_header" }))
+
+      assert_requested(:get, "#{BASE}/things", query: { "page" => "2" }, headers: { "Authorization" => "Bearer tok-1" })
+    end
+
+    test "max_pages stops with a truncated note and no data marker" do
+      stub_page({}, { "data" => [ 1 ], "next" => "c2" })
+      stub_page({ "after" => "c2" }, { "data" => [ 2 ], "next" => "c3" })
+
+      result = list_call(paginated(CURSOR.merge("max_pages" => 2)))
+
+      assert_predicate result, :ok?
+      assert_equal [ 1, 2 ], result.structured["data"]
+      assert_not_includes result.structured.keys, "truncated"
+      assert_equal [ "Read 2 pages and stopped at the page limit; more pages exist." ], result.notes
+      assert_requested(:get, /api\.example\.com/, times: 2)
+    end
+
+    test "reaching max_pages exactly on the last page is not truncated" do
+      stub_page({}, { "data" => [ 1 ], "next" => "c2" })
+      stub_page({ "after" => "c2" }, { "data" => [ 2 ] })
+
+      result = list_call(paginated(CURSOR.merge("max_pages" => 2)))
+
+      assert_empty result.notes
+    end
+
+    test "an endless API stops at 50 pages" do
+      stub_request(:get, %r{\A#{BASE}/things}).to_return do |request|
+        n = (Rack::Utils.parse_query(URI.parse(request.uri.to_s).query.to_s)["after"] || "0").to_i
+        { status: 200, body: { "data" => [ n ], "next" => (n + 1).to_s }.to_json, headers: JSON_HEADERS }
+      end
+
+      result = list_call(paginated(CURSOR.merge("max_pages" => 50)))
+
+      assert_predicate result, :ok?
+      assert_requested(:get, %r{\A#{BASE}/things}, times: 50)
+      assert_equal 50, result.structured["data"].size
+      assert_match(/50 pages/, result.notes.sole)
+    end
+
+    test "a repeating cursor does not loop" do
+      stub_request(:get, %r{\A#{BASE}/things}).to_return(status: 200, body: { "data" => [ 1 ], "next" => "same" }.to_json, headers: JSON_HEADERS)
+
+      result = list_call(paginated(CURSOR.merge("max_pages" => 50)))
+
+      assert_predicate result, :ok?
+      assert_requested(:get, %r{\A#{BASE}/things}, times: 2)
+      assert_empty result.notes
+    end
+
+    test "the size cap drops the overflowing page and notes it" do
+      big = "x" * 6.megabytes
+      stub_page({}, { "data" => [ big ], "next" => "c2" })
+      stub_page({ "after" => "c2" }, { "data" => [ big ], "next" => "c3" })
+
+      result = list_call(paginated(CURSOR))
+
+      assert_predicate result, :ok?
+      assert_equal [ big ], result.structured["data"]
+      assert_match(/stopped at the size limit/, result.notes.sole)
+      assert_requested(:get, /api\.example\.com/, times: 2)
+    end
+
+    test "a failing page fails the call with its page number" do
+      stub_page({}, { "data" => [ 1 ], "next" => "c2" })
+      stub_request(:get, "#{BASE}/things").with(query: { "after" => "c2" }).to_return(status: 500, body: "boom")
+
+      result = list_call(paginated(CURSOR))
+
+      assert_not result.ok?
+      assert_match(/\Apage 2: .* answered 500/, result.error)
+    end
+
+    test "a page that is not a list fails with its page number" do
+      stub_page({}, { "data" => [ 1 ], "next" => "c2" })
+      stub_page({ "after" => "c2" }, { "data" => "oops" })
+
+      result = list_call(paginated(CURSOR))
+
+      assert_not result.ok?
+      assert_equal "page 2: data is not a list", result.error
+    end
+
+    test "a page that is not JSON fails" do
+      stub_request(:get, "#{BASE}/things").to_return(status: 200, body: "<html>", headers: { "Content-Type" => "text/html" })
+
+      result = list_call(paginated(CURSOR))
+
+      assert_not result.ok?
+      assert_match(/\Apage 1: /, result.error)
+    end
+
+    test "a foreign Link next URL fails and is never requested" do
+      stub_page({}, { "data" => [ 1 ] }, headers: { "Link" => '<https://evil.example.net/things?page=2>; rel="next"' })
+
+      result = list_call(paginated({ "kind" => "link_header", "items_path" => "data" }))
+
+      assert_not result.ok?
+      assert_match(/\Apage 1: /, result.error)
+      assert_not_requested :any, /evil\.example\.net/
+      assert_requested(:get, /api\.example\.com/, times: 1)
+    end
+
+    test "each further page takes a rate limit slot" do
+      @connector.update!(rate_limit: { "requests" => 2, "per_seconds" => 3600 })
+      Actions::RateLimiter.acquire_request(@connector.rate_limit_budget)
+      stub_request(:get, %r{\A#{BASE}/things}).to_return do
+        { status: 200, body: { "data" => [ 1 ], "next" => SecureRandom.hex(4) }.to_json, headers: JSON_HEADERS }
+      end
+
+      result = list_call(paginated(CURSOR))
+
+      assert_not result.ok?
+      assert_equal "#{@connector.name} reached its rate limit at page 3", result.error
+      assert_requested(:get, /api\.example\.com/, times: 2)
+    end
+
+    test "a redirect on page 2 is not followed" do
+      stub_page({}, { "data" => [ 1 ], "next" => "c2" })
+      stub_request(:get, "#{BASE}/things").with(query: { "after" => "c2" })
+                                          .to_return(status: 302, headers: { "Location" => "https://evil.example.net/x" })
+
+      result = list_call(paginated(CURSOR))
+
+      assert_not result.ok?
+      assert_match(/\Apage 2: .*redirected/, result.error)
+      assert_not_requested :any, /evil\.example\.net/
+    end
+
+    test "a 401 on page 2 refreshes once and retries that page, not page 1" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1")
+      @provider.issue(access_token: "at-2")
+      stub_request(:get, "#{BASE}/things").with(query: {}, headers: { "Authorization" => "Bearer at-1" })
+                                          .to_return(status: 200, body: { "data" => [ 1 ], "next" => "c2" }.to_json, headers: JSON_HEADERS)
+      stub_request(:get, "#{BASE}/things").with(query: { "after" => "c2" }, headers: { "Authorization" => "Bearer at-1" })
+                                          .to_return(status: 401, body: "{}")
+      stub_request(:get, "#{BASE}/things").with(query: { "after" => "c2" }, headers: { "Authorization" => "Bearer at-2" })
+                                          .to_return(status: 200, body: { "data" => [ 2 ] }.to_json, headers: JSON_HEADERS)
+
+      result = list_call(paginated(CURSOR))
+
+      assert_predicate result, :ok?
+      assert_equal [ 1, 2 ], result.structured["data"]
+      assert_requested(:get, "#{BASE}/things", query: {}, times: 1)
+    end
+
+    test "a further page replaces a same-named query argument with the page's value" do
+      stub_page({ "after" => "c2", "q" => "x" }, { "data" => [ 2 ] })
+      stub_page({ "after" => "stale", "q" => "x" }, { "data" => [ 1 ], "next" => "c2" })
+      op = paginated(CURSOR, input_schema: {})
+
+      result = OperationCaller.call(operation: op, arguments: { "query" => { "q" => "x", "after" => "stale" } }, project: @project)
+
+      assert_equal [ 1, 2 ], result.structured["data"]
+    end
+
+    test "an unpaginated operation sends one request as before" do
+      stub_thing.to_return(status: 200, body: { "id" => 7, "next" => "c2" }.to_json, headers: JSON_HEADERS)
+
+      result = call
+
+      assert_equal({ "id" => 7, "next" => "c2" }, result.structured)
+      assert_empty result.notes
+      assert_requested(:get, /api\.example\.com/, times: 1)
+    end
   end
 end

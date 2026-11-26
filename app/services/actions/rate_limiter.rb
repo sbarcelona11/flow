@@ -13,6 +13,12 @@ module Actions
       lock_key(limit) if limit.concurrency
       return false if limit.concurrency && in_flight(limit, now) >= limit.concurrency
 
+      take_from_window(limit, now)
+    end
+
+    def acquire_request(limit, now: Time.current) = take_from_window(limit, now)
+
+    def take_from_window(limit, now)
       window = Time.zone.at((now.to_i / limit.per_seconds) * limit.per_seconds)
       prune(limit.key, window)
       take(limit, window)

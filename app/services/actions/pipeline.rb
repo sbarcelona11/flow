@@ -415,7 +415,7 @@ module Actions
       return close(attempt, "failed", :action_failed, result.error.to_s) unless result.ok?
 
       completed = outcome.complete!(@step_run, attempt.action_call, @config, payload(result), redact: result.redactor) do |call|
-        "Called #{label} (#{effect}) in #{call.duration_ms} ms"
+        [ "Called #{label} (#{effect}) in #{call.duration_ms} ms", *Array(result.notes) ].join(". ")
       end
       attempt.job&.complete!
       completed

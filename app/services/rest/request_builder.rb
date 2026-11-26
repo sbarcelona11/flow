@@ -22,7 +22,16 @@ module Rest
 
     def self.build(...) = new(...).build
 
-    def initialize(operation:, arguments:, connector:, project:, extra_headers: {}, access_token: nil)
+    def self.same_origin?(uri, connector)
+      base = URI.parse(connector.base_url.to_s)
+      uri.userinfo.nil? && uri.host.to_s.casecmp?(connector.host) && connector.host.present? && uri.port == base.port &&
+        uri.path.start_with?(base.path)
+    end
+
+    def initialize(operation:, arguments:, connector:, project:, extra_headers: {}, access_token: nil, query_overrides: {},
+                   page_uri: nil)
+      @query_overrides = query_overrides.to_h.stringify_keys
+      @page_uri = page_uri
       @operation = operation
       @arguments = arguments.is_a?(Hash) ? arguments.deep_stringify_keys : {}
       @connector = connector
@@ -96,10 +105,10 @@ module Rest
     def query_pairs
       reserved = @connector.auth_type == "api_key_query" ? @connector.auth_config["query_param"] : nil
       group("query").filter_map do |key, value|
-        next if value.nil? || key == reserved
+        next if value.nil? || key == reserved || @query_overrides.key?(key)
 
         [ key, query_value(value) ]
-      end
+      end + @query_overrides.to_a
     end
 
     def query_value(value)
@@ -177,8 +186,7 @@ module Rest
     end
 
     def vetted_uri(query)
-      uri = URI.parse("#{@connector.base_url}#{path}")
-      uri.query = URI.encode_www_form(query) if query.any?
+      uri = @page_uri ? page_uri_with(@query) : operation_uri(query)
       raise Invalid, "#{@connector.name} must be called over https" unless uri.scheme == "https"
       raise Invalid, "#{@operation.name} would leave #{@connector.host}" unless same_origin?(uri)
 
@@ -187,10 +195,16 @@ module Rest
       raise Invalid, "#{@operation.name} does not make a valid URL"
     end
 
-    def same_origin?(uri)
-      base = URI.parse(@connector.base_url.to_s)
-      uri.userinfo.nil? && uri.host.to_s.casecmp?(@connector.host) && @connector.host.present? && uri.port == base.port &&
-        uri.path.start_with?(base.path)
+    def operation_uri(query)
+      URI.parse("#{@connector.base_url}#{path}").tap { |uri| uri.query = URI.encode_www_form(query) if query.any? }
     end
+
+    def page_uri_with(auth_query)
+      reserved = @connector.auth_type == "api_key_query" ? @connector.auth_config["query_param"] : nil
+      pairs = URI.decode_www_form(@page_uri.query.to_s).reject { |key, _| key == reserved } + auth_query
+      @page_uri.dup.tap { |uri| uri.query = pairs.any? ? URI.encode_www_form(pairs) : nil }
+    end
+
+    def same_origin?(uri) = self.class.same_origin?(uri, @connector)
   end
 end
