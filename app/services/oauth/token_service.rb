@@ -178,6 +178,8 @@ module Oauth
     # POST token_endpoint, form-encoded refresh_token grant + client auth.
     # Returns parsed JSON (string keys). NEVER logs token material.
     def perform_refresh!(cred)
+      return Rest::OauthTokens.refresh_grant(cred) if cred.api_connector_id
+
       client = cred.oauth_client
       body = { grant_type: "refresh_token", refresh_token: cred.refresh_token, client_id: client.client_id }
       body[:client_secret] = client.client_secret if client.confidential?
@@ -219,6 +221,39 @@ module Oauth
     # field instead of 4xx. Without this check the blank token would be stored and
     # the credential marked active. A standards-compliant server answers 400, so
     # other providers never reach the `error` branch.
+    def post_token!(spec, params)
+      errors = UrlSafetyValidator.errors_for(spec.token_endpoint, require_https: true, trusted_hosts_override: spec.trusted_hosts)
+      raise Oauth::TokenExchangeError, "unsafe token_endpoint" if errors.any?
+
+      uri = URI.parse(spec.token_endpoint)
+      http = SafeHttp.http_for(uri, open_timeout: TOKEN_TIMEOUT, read_timeout: TOKEN_TIMEOUT, trusted_hosts: spec.trusted_hosts)
+      req = Net::HTTP::Post.new(uri)
+      req["Accept"] = "application/json"
+      req.set_form_data(token_request_body(spec, params, req))
+      res = http.request(req)
+      raise Oauth::TokenExchangeError, "status=#{res.code}" unless res.is_a?(Net::HTTPSuccess)
+
+      parsed = JSON.parse(res.body)
+      raise Oauth::TokenExchangeError, "no access token in the response" unless token_granted?(parsed)
+
+      parsed
+    rescue JSON::ParserError, SocketError, SystemCallError, Net::OpenTimeout, Net::ReadTimeout, OpenSSL::SSL::SSLError,
+           SafeHttp::UnsafeUrl, URI::InvalidURIError => e
+      raise Oauth::TokenExchangeError, e.class.name
+    end
+
+    def token_request_body(spec, params, req)
+      body = params.to_h
+      if spec.token_auth == "basic"
+        credentials = [ spec.client_id, spec.client_secret ].map { |part| URI.encode_www_form_component(part.to_s) }.join(":")
+        req["Authorization"] = "Basic #{Base64.strict_encode64(credentials)}"
+      else
+        body = body.merge(client_id: spec.client_id)
+        body[:client_secret] = spec.client_secret if spec.client_secret.present?
+      end
+      body
+    end
+
     def token_granted?(response)
       response.is_a?(Hash) && response["error"].blank? && response["access_token"].present?
     end

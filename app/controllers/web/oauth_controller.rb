@@ -268,7 +268,7 @@ class Web::OauthController < Web::ApplicationController
   end
 
   def redirect_uri
-    "#{Settings.protocol}://#{Settings.domain}/oauth/callback"
+    Oauth::Callback.redirect_uri
   end
 
   # Build the consent URL by MERGING our parameters into whatever query the

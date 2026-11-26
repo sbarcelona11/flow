@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_26_184000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_26_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -1362,7 +1362,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_184000) do
     t.index ["mcp_server_id"], name: "index_oauth_credentials_on_mcp_server_id"
     t.index ["oauth_client_id"], name: "index_oauth_credentials_on_oauth_client_id"
     t.index ["owner_type", "owner_id", "api_connector_id"], name: "idx_oauth_credentials_unique_owner_connector", unique: true, where: "(api_connector_id IS NOT NULL)"
-    t.index ["owner_type", "owner_id", "oauth_client_id", "provider", "mcp_server_id"], name: "idx_oauth_credentials_unique_owner_client", unique: true, nulls_not_distinct: true
+    t.index ["owner_type", "owner_id", "oauth_client_id", "provider", "mcp_server_id"], name: "idx_oauth_credentials_unique_owner_client", unique: true, where: "(api_connector_id IS NULL)", nulls_not_distinct: true
     t.index ["owner_type", "owner_id", "provider"], name: "idx_on_owner_type_owner_id_provider_1db0e9274f"
     t.index ["owner_type", "owner_id"], name: "index_oauth_credentials_on_owner"
     t.index ["status", "expires_at"], name: "index_oauth_credentials_on_status_and_expires_at"

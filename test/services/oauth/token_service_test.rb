@@ -390,6 +390,25 @@ module Oauth
       assert_not_requested(:post, "http://169.254.169.254/token")
     end
 
+    test "refresh_credential refreshes a connector credential through the connector client" do
+      project = create(:project, :standalone)
+      create(:config_item, name: "CRM_CLIENT_ID", value: "cid-1", scope: project)
+      connector = create(:api_connector, scope: project, auth_type: "oauth2", auth_config: {
+        "flow" => "authorization_code", "token_url" => TOKEN_ENDPOINT, "authorization_url" => "https://provider.test/authorize",
+        "client_id_item" => "CRM_CLIENT_ID"
+      })
+      cred = create(:oauth_credential, :for_connector, api_connector: connector, access_token: "old",
+                                                       refresh_token: "old-refresh", expires_at: 1.minute.from_now)
+      stub_token_endpoint(access_token: "new-token", refresh_token: "new-refresh", expires_in: 3600)
+
+      assert_equal :refreshed, Oauth::TokenService.refresh_credential(cred)
+      assert_equal %w[new-token new-refresh], cred.reload.then { |c| [ c.access_token, c.refresh_token ] }
+      assert_requested(:post, TOKEN_ENDPOINT) do |req|
+        params = URI.decode_www_form(req.body).to_h
+        params["grant_type"] == "refresh_token" && params["client_id"] == "cid-1" && params["refresh_token"] == "old-refresh"
+      end
+    end
+
     # == pick_credential: owner + provider ==
 
     test "returns the newest active credential for an owner+provider and ignores revoked" do
