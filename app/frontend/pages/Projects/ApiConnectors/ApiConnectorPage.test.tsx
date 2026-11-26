@@ -489,6 +489,26 @@ describe('Projects/ApiConnectors/ApiConnectorPage', () => {
       expect(within(panel).getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
     });
 
+    it('a connection whose refresh failed asks to reconnect and shows the last error', () => {
+      renderOauth(
+        oauthConnector({
+          oauthConnection: {
+            state: 'error',
+            flow: 'authorization_code',
+            connectedBy: { id: 1, name: 'Ada' },
+            connectedAt: '2026-01-01T00:00:00Z',
+            expiresAt: '2026-01-01T01:00:00Z',
+            lastError: 'status=400',
+          },
+        }),
+      );
+      const panel = screen.getByRole('region', { name: 'Sign-in connection' });
+
+      expect(within(panel).getByText('Needs reconnecting')).toBeInTheDocument();
+      expect(within(panel).getByText('status=400')).toBeInTheDocument();
+      expect(within(panel).getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
+    });
+
     it('client credentials shows Test and its result', async () => {
       answerFetch({ [OAUTH_TEST]: { ok: true, expires_at: '2030-01-01T00:00:00Z' } });
       renderOauth(

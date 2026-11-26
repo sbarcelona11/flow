@@ -104,6 +104,7 @@ module Rest
     def state_of(cred, flow)
       return flow == "client_credentials" ? "connected" : "not_connected" if cred.nil?
       return "error" if cred.error? || !cred.tokens_readable?
+      return "error" if flow == "authorization_code" && cred.refresh_error.present? && cred.expired?(0.seconds)
       return "expired" if flow == "authorization_code" && cred.expired?(0.seconds) && !cred.refreshable?
 
       "connected"

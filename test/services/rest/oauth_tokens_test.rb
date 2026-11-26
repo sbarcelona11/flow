@@ -218,6 +218,19 @@ class Rest::OauthTokensTest < ActiveSupport::TestCase
     assert_equal [ "error", "status=400" ], Rest::OauthTokens.status(conn).values_at(:state, :last_error)
   end
 
+  test "status asks to reconnect as soon as a refresh failed and the access token has run out" do
+    conn = connector(flow: "authorization_code")
+    cred = connect(conn, expires_at: 1.minute.ago)
+    cred.mark_refresh_error!("status=400")
+
+    assert_equal "active", cred.reload.status
+    assert_equal [ "error", "status=400" ], Rest::OauthTokens.status(conn).values_at(:state, :last_error)
+    assert Rest::OauthTokens.needs_connection?(conn)
+
+    cred.update!(expires_at: 1.hour.from_now)
+    assert_equal "connected", Rest::OauthTokens.status(conn)[:state]
+  end
+
   test "a flow switch to client credentials drops the user's authorization-code credential" do
     conn = connector(flow: "authorization_code")
     connect(conn)
