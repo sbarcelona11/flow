@@ -43,6 +43,10 @@ module Rest
       end
     end
 
+    def seen!(uri)
+      @urls.add(uri.to_s)
+    end
+
     def next_uri(link_header, connector:)
       url = next_link(link_header.to_s)
       return if url.nil?

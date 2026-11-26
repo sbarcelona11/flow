@@ -571,6 +571,15 @@ module Rest
       assert_requested(:get, /api\.example\.com/, times: 2)
     end
 
+    test "link_header does not fetch page 1 again when it names itself as next" do
+      stub_page({}, { "data" => [ 1 ] }, headers: { "Link" => %(<#{BASE}/things>; rel="next") })
+
+      result = list_call(paginated({ "kind" => "link_header", "items_path" => "data" }))
+
+      assert_equal [ 1 ], result.structured["data"]
+      assert_requested(:get, /api\.example\.com/, times: 1)
+    end
+
     test "link_header sends the access token only to the same origin and keeps auth on later pages" do
       create(:config_item, scope: @project, name: "TOKEN", item_type: :secret, value: "tok-1")
       @connector.update!(auth_type: "bearer", auth_config: { "config_item_name" => "TOKEN" })

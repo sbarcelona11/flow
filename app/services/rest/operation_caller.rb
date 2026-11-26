@@ -149,6 +149,7 @@ module Rest
 
           return paged(first_body, items, @status, stopped_note(page - 1, "the size limit"))
         end
+        @pagination.seen!(request.uri) if page == 1 && @pagination.link_header?
         log("page=#{page} status=#{status}")
         reply = classify(status, content_type, body)
         return reply unless reply.ok?
