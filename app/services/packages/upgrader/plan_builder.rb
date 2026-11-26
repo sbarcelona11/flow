@@ -203,8 +203,8 @@ module Packages
       def secret_key(entry, secret) = SECRET_KEYS.find { |candidate| entry.dig("auth_config", candidate) == secret }
 
       def reconnect?(installed, entry, auth_config)
-        from = ConnectorRules.oauth_identity(installed.auth_type, installed.auth_config, installed.base_url)
-        to = ConnectorRules.oauth_identity(entry["auth_type"], auth_config, entry["base_url"])
+        from = ConnectorRules.oauth_binding(installed.auth_type, installed.auth_config, installed.base_url)
+        to = ConnectorRules.oauth_binding(entry["auth_type"], auth_config, entry["base_url"])
         (from || to) && from != to
       end
 

@@ -339,6 +339,17 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_equal [ "reconnect" ], plan.callouts.pluck(:kind)
   end
 
+  test "a changed token_auth asks to reconnect and needs the acknowledgement" do
+    _project, install, connector = connected_oauth_install
+    v2 = record_version(oauth_px(11, token_auth: "basic"))
+    plan = upgrader(v2, install: install).plan
+
+    assert_equal [ "reconnect" ], plan.callouts.pluck(:kind)
+    assert_includes plan.connectors.sole[:changes], "Must be connected again"
+    assert_raises(Packages::Upgrader::NotAcknowledged) { upgrader(v2, install: install).apply!(reviewer: reviewer, confirmed_digest: plan.digest) }
+    assert_equal 1, OauthCredential.for_api_connector(connector).count
+  end
+
   test "an unchanged oauth2 connector keeps its credential" do
     _project, install, connector = connected_oauth_install
     v2 = record_version(oauth_px(11))
