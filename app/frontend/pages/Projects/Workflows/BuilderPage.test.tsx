@@ -1289,7 +1289,7 @@ describe('Projects/Workflows/BuilderPage', () => {
       renderAuthedPage(<BuilderPage />, { props: projectProps({ steps: stepsWith([1]) }) });
 
       await userEvent.click(screen.getAllByText('Sign off')[0]);
-      const field = screen.getByRole('textbox', { name: 'Another versions the reviewer can request' });
+      const field = screen.getByRole('textbox', { name: 'Versions the reviewer can request' });
       await userEvent.clear(field);
       await userEvent.type(field, '3');
 
@@ -1302,9 +1302,7 @@ describe('Projects/Workflows/BuilderPage', () => {
       renderAuthedPage(<BuilderPage />, { props: projectProps({ steps: stepsWith([1, 3]) }) });
       await userEvent.click(screen.getAllByText('Sign off')[0]);
 
-      expect(
-        screen.queryByRole('textbox', { name: 'Another versions the reviewer can request' }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Versions the reviewer can request' })).not.toBeInTheDocument();
     });
 
     it('is hidden when another step also waits on the agent step', async () => {
@@ -1312,9 +1310,7 @@ describe('Projects/Workflows/BuilderPage', () => {
       renderAuthedPage(<BuilderPage />, { props: projectProps({ steps }) });
       await userEvent.click(screen.getAllByText('Sign off')[0]);
 
-      expect(
-        screen.queryByRole('textbox', { name: 'Another versions the reviewer can request' }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Versions the reviewer can request' })).not.toBeInTheDocument();
     });
 
     it('explains why it is unavailable when the agent step skips on existing outputs', async () => {
@@ -1323,23 +1319,37 @@ describe('Projects/Workflows/BuilderPage', () => {
       await userEvent.click(screen.getAllByText('Sign off')[0]);
 
       expect(screen.getByText(/skips itself when its outputs exist/)).toBeInTheDocument();
-      expect(
-        screen.queryByRole('textbox', { name: 'Another versions the reviewer can request' }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Versions the reviewer can request' })).not.toBeInTheDocument();
     });
 
-    it('sends 0 for a stale limit once the approval no longer qualifies', async () => {
-      const { bodies } = answerSave();
+    it('offers the field when the approval also waits on a non-agent step', async () => {
+      const steps = [
+        makeStep({ id: 1, name: 'Draft', position: 1 }),
+        makeStep({ id: 3, name: 'Cool off', position: 2, kind: 'wait', kindConfig: { delaySeconds: 60 } }),
+        makeStep({
+          id: 2,
+          name: 'Sign off',
+          position: 3,
+          kind: 'approval',
+          dependsOnStepIds: [1, 3],
+          kindConfig: { timeoutSeconds: 86_400, onTimeout: 'fail' },
+        }),
+      ];
+      renderAuthedPage(<BuilderPage />, { props: projectProps({ steps }) });
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+
+      expect(screen.getByRole('textbox', { name: 'Versions the reviewer can request' })).toBeInTheDocument();
+    });
+
+    it('does not touch a saved limit just by opening an approval that does not qualify', async () => {
       const steps = stepsWith([1, 3]).map((s) =>
         s.id === 2 ? { ...s, kindConfig: { ...s.kindConfig, maxRevisions: 3 } } : s,
       );
       renderAuthedPage(<BuilderPage />, { props: projectProps({ steps }) });
       await userEvent.click(screen.getAllByText('Sign off')[0]);
 
-      const aggregate = await save(bodies);
-      expect((aggregate.steps as { kindConfig: Record<string, unknown> }[])[2].kindConfig).toMatchObject({
-        maxRevisions: 0,
-      });
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(screen.getByText(/needs exactly one agent step/)).toBeInTheDocument();
     });
 
     it('sends 0 when the field is cleared', async () => {
@@ -1349,7 +1359,7 @@ describe('Projects/Workflows/BuilderPage', () => {
       );
       renderAuthedPage(<BuilderPage />, { props: projectProps({ steps }) });
       await userEvent.click(screen.getAllByText('Sign off')[0]);
-      await userEvent.clear(screen.getByRole('textbox', { name: 'Another versions the reviewer can request' }));
+      await userEvent.clear(screen.getByRole('textbox', { name: 'Versions the reviewer can request' }));
 
       const aggregate = await save(bodies);
       expect((aggregate.steps as { kindConfig: Record<string, unknown> }[])[2].kindConfig).toMatchObject({
@@ -1361,7 +1371,7 @@ describe('Projects/Workflows/BuilderPage', () => {
       renderAuthedPage(<BuilderPage />, { props: projectProps({ steps: stepsWith([1]) }) });
       await userEvent.click(screen.getAllByText('Sign off')[0]);
 
-      const field = screen.getByRole('textbox', { name: 'Another versions the reviewer can request' });
+      const field = screen.getByRole('textbox', { name: 'Versions the reviewer can request' });
       await userEvent.clear(field);
       await userEvent.type(field, '9');
       await userEvent.tab();

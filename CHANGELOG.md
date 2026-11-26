@@ -14,6 +14,7 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- **Workflows**: Operators: deploy the Temporal workers no later than the web app for the release that adds **Request another version**; a request that reaches an old worker first leaves that approval unable to be decided. Run `bin/rails db:migrate`; it adds the revision columns on `step_runs` and an index on `workflow_run_assets.edited_by_id`.
 - **Workflows**: A reviewer can ask for another version from an approval: the step before it runs again with the reviewer's feedback and its previous text, then the same approval opens again, up to the limit set on the approval (0 to 5, off by default; the builder shows the field when the approval follows exactly one agent step).
 - **Workflows**: An approval step can let the reviewer edit the text: tick **Allow the reviewer to edit the text** in the builder, and the reviewer changes the step's `.md` and `.txt` outputs (up to 200 KB each) from the run page before approving. Packages set `allow_edit: true` on the approval step.
 - **Templates**: A Flow administrator can register a partner's GitHub repository under Admin → Catalog sources, review each new version under Admin → Held versions with its permissions, the whole definition and file diffs before it is listed, see the packages a source skipped and why, and suspend a partner. Partner packages are declarative only: container tools and MCP servers that launch a command are skipped. Operators: run `bin/rails db:migrate`.

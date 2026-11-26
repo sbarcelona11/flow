@@ -145,9 +145,9 @@ one.
   out the step fails, or is skipped and the run goes on.
 - **Allow the reviewer to edit the text** (off by default) lets the reviewer
   change the text outputs the step is holding before approving.
-- **Another versions the reviewer can request** (0 to 5, default 0, which turns
+- **Versions the reviewer can request** (0 to 5, default 0, which turns
   it off) is how many times the reviewer can send the work back. It appears
-  only when the approval follows exactly one agent step, that agent step has
+  only when exactly one of the steps the approval waits on is an agent step (it may also wait on other kinds), that agent step has
   no other step waiting on it, and its skip rule is not "skip if outputs
   exist"; otherwise Save is refused.
 

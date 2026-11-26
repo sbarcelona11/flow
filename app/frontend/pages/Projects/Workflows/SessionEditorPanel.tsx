@@ -12,7 +12,7 @@ import {
   IconMinimize,
   IconShield,
 } from '@tabler/icons-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { ConfigItemPicker, Step } from '@/types/generated';
 
@@ -123,11 +123,6 @@ function ApprovalSettings({
   const config = step.kindConfig;
   const [hours, setHours] = useState<string | number>((config.timeoutSeconds ?? 0) / 3600);
   const [revisions, setRevisions] = useState<string | number>(config.maxRevisions ?? 0);
-  const staleRevisions = !canRevise && (config.maxRevisions ?? 0) > 0;
-  useEffect(() => {
-    if (staleRevisions && !readOnly) onFieldChange('kindConfig', { ...config, maxRevisions: 0 });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staleRevisions]);
 
   return (
     <>
@@ -185,10 +180,16 @@ function ApprovalSettings({
           exist.
         </div>
       )}
+      {!canRevise && !skipBlocksRevise && (config.maxRevisions ?? 0) > 0 && (
+        <div className={classes.consequence}>
+          A revision limit is set, but the reviewer can only request them when the approval needs exactly one agent
+          step, and no other step waits on that agent step. Save is refused until then.
+        </div>
+      )}
       {canRevise && (
         <div style={{ marginTop: 10 }}>
           <label className={classes.fieldLabel} htmlFor={`approval-revisions-${step.id}`}>
-            Another versions the reviewer can request
+            Versions the reviewer can request
           </label>
           <NumberInput
             id={`approval-revisions-${step.id}`}
@@ -515,10 +516,10 @@ export function SessionEditorPanel({
       (s.kindConfig.onTimeout ?? 'fail') === 'fail' &&
       s.onFailure === 'fail',
   );
-  const revisionProducer =
-    step.dependsOnStepIds.length === 1 ? allSteps.find((s) => s.id === step.dependsOnStepIds[0]) : undefined;
+  const agentDependencies = allSteps.filter((s) => step.dependsOnStepIds.includes(s.id) && s.kind === 'agent');
+  const revisionProducer = agentDependencies.length === 1 ? agentDependencies[0] : undefined;
   const revisable =
-    revisionProducer?.kind === 'agent' &&
+    revisionProducer !== undefined &&
     !allSteps.some((s) => s.id !== step.id && s.dependsOnStepIds.includes(revisionProducer.id));
   const charCount = (step.instructions ?? '').length;
   const budgetField = (

@@ -54,6 +54,15 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
     assert_equal "Step 1", detail["steps"].first["name"]
   end
 
+  test "the step tools describe max_revisions as 0 to 5 for an approval after one agent step" do
+    [ PersonalTools::CreateWorkflowStep, PersonalTools::UpdateWorkflowStep ].each do |tool|
+      description = tool.tool_definition.input_schema.dig("properties", "kind_config", "description")
+
+      assert_match(/max_revisions 0 to 5/, description)
+      assert_no_match(/max_revisions 0\)/, description)
+    end
+  end
+
   test "update_workflow edits name, description and base resources, and get_workflow reports them" do
     tool = create(:tool, scope: @project)
     skill = create(:skill, scope: @project)

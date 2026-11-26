@@ -139,6 +139,11 @@ its `kind_config` to let the reviewer edit the step's `.md` and `.txt` output
 files (up to 200 KB each) before approving. It must be `true` or `false`, and
 defaults to `false`.
 
+It can also set `max_revisions` (a whole number from 0 to 5, default 0) to let the
+reviewer send the work back for another version. The approval must wait on exactly
+one agent step, no other step may wait on that agent step, and that agent step's
+`skip_policy` must not be `if_outputs_exist`; otherwise the package is refused.
+
 ## Publishing to your company
 
 To share connectors, blocks and workflows with your own company only, open a

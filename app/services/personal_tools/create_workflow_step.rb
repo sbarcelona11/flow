@@ -67,7 +67,8 @@ module PersonalTools
       param :kind, type: :string, description: "What the step does: agent runs an agent, approval waits for a person to approve, wait pauses the run.", enum: Step::KINDS
       param :kind_config, type: :object,
             description: "Settings of an approval step (timeout_seconds, on_timeout fail|skip, allow_edit true|false " \
-                         "to let the approver edit the output, max_revisions 0) or a wait step " \
+                         "to let the approver edit the output, max_revisions 0 to 5 for how many times the approver can send " \
+                         "the one agent step it follows back for another version) or a wait step " \
                          "(exactly one of delay_seconds or until_context_key). Replaces the whole object."
       param :skip_policy, type: :string, description: "When to skip this step.", enum: Step.skip_policy.values
       param :config_item_ids, type: :array,
