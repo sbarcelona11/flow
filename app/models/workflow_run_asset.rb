@@ -19,11 +19,6 @@ class WorkflowRunAsset < ApplicationRecord
   scope :by_step_run, ->(step_run_id) { where(produced_by_step_run_id: step_run_id) }
   scope :publicly_shared, -> { where.not(public_token: nil) }
 
-  # The newest row of each name in a run: an edit is a new row, never an overwrite.
-  scope :latest_per_name, lambda {
-    where("workflow_run_assets.id IN (SELECT MAX(id) FROM workflow_run_assets GROUP BY workflow_run_id, name)")
-  }
-
   def superseded? = superseded_by.exists?
 
   def shared_file = file

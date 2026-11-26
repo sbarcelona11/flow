@@ -909,7 +909,22 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     assert_equal 11, edit.file_size
     assert_equal "original", asset.reload.file.read
     assert_nil asset.edited_by_id
-    assert_equal [ edit.id ], run.workflow_run_assets.latest_per_name.pluck(:id)
+    assert_equal edit.id, run.workflow_run_assets.maximum(:id)
+  end
+
+  test "a file that a revision rewrote can no longer be edited from its older row" do
+    run, producer_run, approval_run, asset = editable_approval
+    revision_run = create(:step_run, workflow_run: run, step: producer_run.step, state: "completed")
+    run.workflow_run_assets.create!(
+      name: "draft.md", produced_by_step_run: revision_run, content_type: "text/markdown", file_size: 2,
+      file: WorkflowRunAssetUploader.upload(StringIO.new("v2"), :store)
+    )
+
+    assert_no_difference -> { run.workflow_run_assets.count } do
+      result = edit_output(approval_run, asset, "stale")
+
+      assert_match(/Reload and edit the latest version/, result[:error])
+    end
   end
 
   test "two edits chain through supersedes_id" do

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_25_200000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_26_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -2609,6 +2609,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_200000) do
     t.bigint "supersedes_id"
     t.datetime "updated_at", null: false
     t.bigint "workflow_run_id", null: false
+    t.index ["edited_by_id"], name: "index_workflow_run_assets_on_edited_by_id", where: "(edited_by_id IS NOT NULL)"
     t.index ["produced_by_step_run_id"], name: "index_workflow_run_assets_on_produced_by_step_run_id"
     t.index ["public_token"], name: "index_workflow_run_assets_on_public_token", unique: true, where: "(public_token IS NOT NULL)"
     t.index ["shared_by_id"], name: "index_workflow_run_assets_on_shared_by_id", where: "(shared_by_id IS NOT NULL)"

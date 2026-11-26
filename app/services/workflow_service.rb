@@ -280,7 +280,7 @@ class WorkflowService
         next { error: "This approval step does not allow editing outputs." } unless step_run.step.approval_allow_edit?
         next { error: "That file is not an output of a step this approval waits on." } unless editable_source?(step_run, asset)
         next { error: error } if error
-        next { error: "This output changed since you opened it. Reload and edit the latest version." } if asset.superseded?
+        next { error: "This output changed since you opened it. Reload and edit the latest version." } unless newest_output?(step_run, asset)
 
         edited = create_edited_asset(run, asset, user, content)
         editor = user.name.presence || user.email
@@ -406,6 +406,12 @@ class WorkflowService
       producer = asset.produced_by_step_run
       asset.workflow_run_id == step_run.workflow_run_id && producer.present? &&
         step_run.step.depends_on_step_ids.include?(producer.step_id)
+    end
+
+    def newest_output?(step_run, asset)
+      run = step_run.workflow_run
+      producer_ids = run.step_runs.where(step_id: step_run.step.depends_on_step_ids).ids
+      run.workflow_run_assets.where(produced_by_step_run_id: producer_ids, name: asset.name).maximum(:id) == asset.id
     end
 
     def create_edited_asset(run, original, user, content)
