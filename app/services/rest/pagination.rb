@@ -51,6 +51,12 @@ module Rest
       uri if @urls.add?(uri.to_s)
     end
 
+    def encoded_size(value, nested: true)
+      text = JSON.pretty_generate(value)
+      depth = nested ? @config["items_path"].to_s.split(".").size : 0
+      text.bytesize + ((text.count("\n") + 1) * 2 * depth)
+    end
+
     def combine(first_body, items)
       path = @config["items_path"]
       return items if path.blank?

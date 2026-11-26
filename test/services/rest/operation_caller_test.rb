@@ -683,6 +683,7 @@ module Rest
 
     test "each further page takes a rate limit slot" do
       @connector.update!(rate_limit: { "requests" => 2, "per_seconds" => 3600 })
+      # In production the pipeline takes page 1's slot before calling the caller; simulate it.
       Actions::RateLimiter.acquire_request(@connector.rate_limit_budget)
       stub_request(:get, %r{\A#{BASE}/things}).to_return do
         { status: 200, body: { "data" => [ 1 ], "next" => SecureRandom.hex(4) }.to_json, headers: JSON_HEADERS }
@@ -743,6 +744,74 @@ module Rest
       assert_equal({ "id" => 7, "next" => "c2" }, result.structured)
       assert_empty result.notes
       assert_requested(:get, /api\.example\.com/, times: 1)
+    end
+
+    test "the size cap is measured on the pretty-printed output" do
+      items = Array.new(20_000) { |i| i + 10_000 }
+      stub_page({}, { "data" => items, "next" => "c2" })
+      stub_page({ "after" => "c2" }, { "data" => items, "next" => "c3" })
+      stub_request(:get, %r{\A#{BASE}/things\?after=c\d+}).to_return do |request|
+        n = request.uri.query[/after=c(\d+)/, 1].to_i
+        { status: 200, body: { "data" => items, "next" => "c#{n + 1}" }.to_json, headers: JSON_HEADERS }
+      end
+
+      result = list_call(paginated(CURSOR.merge("max_pages" => 50)))
+
+      assert_predicate result, :ok?
+      assert_match(/stopped at the size limit/, result.notes.sole)
+      assert_operator JSON.pretty_generate(result.structured).bytesize, :<=, OperationCaller::MAX_BYTES
+    end
+
+    test "the retry after a 401 only gets what remains of the budget" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1")
+      @provider.issue(access_token: "at-2")
+      stub_request(:get, "#{BASE}/things").with(headers: { "Authorization" => "Bearer at-1" }).to_return do
+        sleep 1.5
+        { status: 401, body: "{}" }
+      end
+      stub_request(:get, "#{BASE}/things").with(headers: { "Authorization" => "Bearer at-2" }).to_return do
+        sleep 1.5
+        { status: 200, body: { "data" => [ 1 ] }.to_json, headers: JSON_HEADERS }
+      end
+
+      result = OperationCaller.call(operation: paginated(CURSOR), arguments: {}, project: @project, deadline: 2)
+
+      assert_not result.ok?
+      assert_equal "page 1: #{@connector.name} took longer than 2 seconds to answer GET /things", result.error
+    end
+
+    test "a Link header on the 401 is not followed after the retry succeeds without one" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1")
+      @provider.issue(access_token: "at-2")
+      stub_request(:get, "#{BASE}/things").with(headers: { "Authorization" => "Bearer at-1" })
+                                          .to_return(status: 401, body: "{}", headers: { "Link" => %(<#{BASE}/things?page=2>; rel="next") })
+      stub_request(:get, "#{BASE}/things").with(headers: { "Authorization" => "Bearer at-2" })
+                                          .to_return(status: 200, body: { "data" => [ 1 ] }.to_json, headers: JSON_HEADERS)
+
+      result = list_call(paginated({ "kind" => "link_header", "items_path" => "data" }))
+
+      assert_equal [ 1 ], result.structured["data"]
+      assert_requested(:get, /api\.example\.com/, times: 2)
+    end
+
+    test "a failure while building a further page keeps its page prefix" do
+      oauth_connector!
+      stub_request(:get, "#{BASE}/things").to_return(status: 200, body: { "data" => [ 1 ], "next" => "c2" }.to_json, headers: JSON_HEADERS)
+      Rest::OauthTokens.stubs(:access_token).returns("at-1").then.raises(Rest::OauthTokens::TokenUnavailable, "token gone")
+
+      result = list_call(paginated(CURSOR))
+
+      assert_equal "page 2: token gone", result.error
+    end
+
+    test "the pagination budget stays well inside the start action activity timeout" do
+      source = Rails.root.join("app/temporal/workflows/workflow_execution_workflow_v2.rb").read
+      timeout = source[/def start_action.*?start_to_close_timeout: (\d+)/m, 1].to_i
+
+      assert_equal 300, timeout
+      assert_operator OperationCaller::PAGINATION_BUDGET + (2 * OperationCaller::OPEN_TIMEOUT) + 30, :<, timeout
     end
   end
 end

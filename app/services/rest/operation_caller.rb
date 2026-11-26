@@ -132,7 +132,7 @@ module Rest
     end
 
     def follow_pages(request)
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      @started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       max = Packages::PaginationRules.max_pages(@operation.pagination_config)
       @page_args = { query_overrides: @pagination.first_params }
       first_body = nil
@@ -140,10 +140,10 @@ module Rest
       bytes = 0
       1.step do |page|
         @page = page
-        @deadline = remaining(started)
+        @deadline = remaining
         @captured.clear
         begin
-          status, content_type, body = perform_with_token_retry(request) { |token| build_request(access_token: token, page: @page_args) }
+          status, content_type, body = perform_with_token_retry(request) { |token| build_request(access_token: token, page: @page_args).tap { retry_budget } }
         rescue TooLarge
           raise if page == 1
 
@@ -155,7 +155,7 @@ module Rest
         return failure("#{@connector.name} did not answer #{described} with JSON") if reply.structured.nil?
 
         page_items = @pagination.items(reply.structured, page: page)
-        bytes += body.bytesize
+        bytes += page == 1 ? @pagination.encoded_size(reply.structured, nested: false) : @pagination.encoded_size(page_items)
         return paged(first_body, items, status, stopped_note(page - 1, "the size limit")) if page > 1 && bytes > MAX_BYTES
 
         first_body ||= reply.structured
@@ -164,13 +164,21 @@ module Rest
         return paged(first_body, items, status) unless upcoming
         return paged(first_body, items, status, stopped_note(page, "the page limit")) if page >= max
 
-        @page = nil
-        return failure("#{@connector.name} reached its rate limit at page #{page + 1}") unless page_slot?
+        unless page_slot?
+          @page = nil
+          return failure("#{@connector.name} reached its rate limit at page #{page + 1}")
+        end
 
+        @page = page + 1
         @page_args = upcoming
         request = build_request(page: upcoming)
         register_secrets(request)
       end
+    end
+
+    def retry_budget
+      @deadline = remaining
+      @captured.clear
     end
 
     def following_page(body, page, page_items)
@@ -188,8 +196,8 @@ module Rest
       budget.nil? || Actions::RateLimiter.acquire_request(budget)
     end
 
-    def remaining(started)
-      left = @total - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
+    def remaining
+      left = @total - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - @started)
       raise DeadlineExceeded unless left.positive?
 
       left
