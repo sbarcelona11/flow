@@ -27,6 +27,20 @@ module PersonalTools
       assert_includes body["next_step"], "approve"
     end
 
+    test "the operation schema documents pagination_config and a proposal can carry one" do
+      field = ProposeRestConnector.tool_definition.input_schema.deep_stringify_keys
+                                  .dig("properties", "operations", "items", "properties", "pagination_config")
+      pagination = { "kind" => "cursor", "cursor_param" => "after", "next_cursor_path" => "meta.next", "items_path" => "data" }
+
+      assert_equal "object", field["type"]
+      assert_match(/read operations/, field["description"])
+      assert_match(/at most 50 pages/, field["description"])
+
+      body = assert_ok(run_tool(ProposeRestConnector, connector_params.merge(operations: [ operation_spec(pagination_config: pagination) ])))
+
+      assert_equal pagination, ApiOperation.find(body["operations"].sole["id"]).pagination_config
+    end
+
     test "a personal MCP token proposal carries origin mcp and no session" do
       body = assert_ok(run_personal(ProposeRestConnector, connector_params.merge(project_id: @project.id)))
 

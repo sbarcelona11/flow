@@ -12,7 +12,16 @@ module PersonalTools
         path: { type: "string", description: "Path under the base URL, like /invoices/{id}." },
         effect: { type: "string", enum: Step::ACTION_EFFECTS, description: "What it does: read, write, send or irreversible. A GET is read; this can only be raised." },
         summary: { type: "string" }, description: { type: "string" }, label: { type: "string", description: "The block's label." },
-        input_schema: { type: "object", description: "JSON Schema of its arguments, grouped as path, query, header and body." }
+        input_schema: { type: "object", description: "JSON Schema of its arguments, grouped as path, query, header and body." },
+        pagination_config: {
+          type: "object",
+          description: "Only for read operations: follow the pages of a long list and return it combined, at most 50 pages " \
+                       "(default 10), 120 seconds and 10 MB. `kind` is cursor (cursor_param, next_cursor_path), page " \
+                       "(page_param; optional start_page 0 or 1, size_param with size), offset (offset_param, limit_param, " \
+                       "limit) or link_header (the next link must be https on the connector's host). `items_path` is a " \
+                       "dotted path to the list in the answer. `max_pages` is 1 to 50. Not for asynchronous operations, " \
+                       "and not for APIs that read through POST (a POST is always a write)."
+        }
       }
     }.freeze
 

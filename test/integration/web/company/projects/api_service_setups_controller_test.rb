@@ -34,6 +34,17 @@ class Web::Company::Projects::ApiServiceSetupsControllerTest < ActionDispatch::I
     assert_equal pagination.stringify_keys, ApiOperation.find(json["operations"].sole["id"]).pagination_config
   end
 
+  test "a pagination config that is not an object is a 422 and creates nothing" do
+    body = payload
+    body[:operations][0][:paginationConfig] = "cursor"
+
+    create_service(body)
+
+    assert_response :unprocessable_content
+    assert json["errors"].key?("operations.0")
+    assert_equal [ 0, 0, 0 ], [ ApiConnector.count, ApiOperation.count, ModuleDefinition.count ]
+  end
+
   test "creates the connector, operations and blocks, stamped as reviewed by the signed-in person" do
     create_service
 
