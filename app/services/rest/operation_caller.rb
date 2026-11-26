@@ -45,10 +45,23 @@ module Rest
       @config_item_names = []
     end
 
-    def call
-      within_deadline { run }
-    rescue DeadlineExceeded
-      timed_out
+    def call = run
+
+    # A read rejected with 401 gets exactly one refreshed token and one more request, built by the block from that
+    # token (a paginated caller rebuilds its current page). Any other effect is never re-sent: the first request may
+    # have been applied before the provider rejected the token. The deadline wraps each HTTP attempt, never a token
+    # call: a Timeout interrupt can't be shielded inside an ActiveRecord transaction, and cutting a refresh between
+    # the provider rotating a refresh token and the row saving it would break the connection.
+    def perform_with_token_retry(request)
+      result = within_deadline { attempt(request) }
+      return result unless result.first == 401 && retry_after_rejection?(request)
+
+      token = refresh_token_after(request)
+      fresh = yield(token)
+      fresh.secrets.each { |secret| @redactor.add(secret) }
+      @connected = false
+      @status = nil
+      within_deadline { attempt(fresh) }
     end
 
     private
@@ -56,17 +69,18 @@ module Rest
     def run
       return failure("#{@operation.name} belongs to another project") unless own_connector?
 
-      url_errors = UrlSafetyValidator.errors_for(@connector.base_url, require_https: true)
+      url_errors = within_deadline { UrlSafetyValidator.errors_for(@connector.base_url, require_https: true) }
       return failure("#{@connector.name} base URL #{url_errors.join(', ')}") if url_errors.any?
 
-      request = RequestBuilder.build(operation: @operation, arguments: @arguments, connector: @connector, project: @project,
-                                       extra_headers: @extra_headers)
+      request = build_request
       @config_item_names = request.config_item_names
       request.secrets.each { |secret| @redactor.add(secret) }
       @redactor.add(request.uri.to_s) if @connector.auth_type == "api_key_query"
       send_request(request)
     rescue RequestBuilder::Invalid, *NOT_CONNECTED => e
       failure(e.message)
+    rescue DeadlineExceeded
+      timed_out
     end
 
     def own_connector?
@@ -74,10 +88,7 @@ module Rest
     end
 
     def send_request(request)
-      url_errors = UrlSafetyValidator.errors_for(request.uri.to_s, require_https: true)
-      return failure("#{@connector.name} URL #{url_errors.join(', ')}") if url_errors.any?
-
-      status, content_type, body = perform_with_token_retry(request)
+      status, content_type, body = perform_with_token_retry(request) { |token| build_request(access_token: token) }
       log("status=#{status}")
       classify(status, content_type, body)
     rescue SafeHttp::UnsafeUrl => e
@@ -93,21 +104,29 @@ module Rest
       unexpected(e)
     end
 
-    # A read rejected with 401 gets exactly one refreshed token and one more request. Any other effect is
-    # never re-sent: the first request may have been applied before the provider rejected the token.
-    def perform_with_token_retry(request)
-      result = perform(request)
-      return result unless result.first == 401 && retry_after_rejection?(request)
+    def build_request(access_token: nil)
+      RequestBuilder.build(operation: @operation, arguments: @arguments, connector: @connector, project: @project,
+                           extra_headers: @extra_headers, access_token: access_token)
+    end
 
+    def refresh_token_after(request)
       OauthTokens.refresh_after_rejection!(@connector, request.access_token)
-      fresh = RequestBuilder.build(operation: @operation, arguments: @arguments, connector: @connector, project: @project,
-                                   extra_headers: @extra_headers)
-      fresh.secrets.each { |secret| @redactor.add(secret) }
-      perform(fresh)
+    rescue *NOT_CONNECTED
+      raise
+    rescue StandardError => e
+      log("token refresh failed: #{e.class}")
+      raise OauthTokens::TokenUnavailable, "#{@connector.name} could not refresh its token. Check its client ID and secret."
     end
 
     def retry_after_rejection?(request)
       @connector.auth_type == "oauth2" && @operation.effect == "read" && request.access_token.present?
+    end
+
+    def attempt(request)
+      url_errors = UrlSafetyValidator.errors_for(request.uri.to_s, require_https: true)
+      raise SafeHttp::UnsafeUrl, url_errors.join(", ") if url_errors.any?
+
+      perform(request)
     end
 
     def perform(request)

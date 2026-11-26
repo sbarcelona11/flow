@@ -155,6 +155,25 @@ module Rest
       assert_includes request.secrets, "Bearer at-live-1"
     end
 
+    test "oauth2 lists the encoded forms of a token that has + / and =" do
+      target = oauth_connector
+      with_token(target, "ab+c/d=")
+
+      request = build_request(operation(target), { "path" => { "id" => "1" } })
+
+      assert_includes request.secrets, "ab%2Bc%2Fd%3D"
+    end
+
+    test "oauth2 uses the access token it is given instead of fetching one" do
+      target = oauth_connector
+      with_token(target, "stored")
+
+      request = RequestBuilder.build(operation: operation(target), arguments: { "path" => { "id" => "1" } }, connector: target,
+                                     project: @project, access_token: "handed-in")
+
+      assert_equal "Bearer handed-in", request.headers["Authorization"]
+    end
+
     test "oauth2 records the client item names" do
       target = oauth_connector
       with_token(target)

@@ -61,9 +61,25 @@ class Connectors::Transports::RestTest < ActiveSupport::TestCase
     operation = @transport.operations(@refund.reload).first
     catalog = Actions::Catalog.new(@project)
 
-    assert @transport.target_attributes(@refund, operation)[:needs_connection]
+    assert @transport.needs_connection?(@refund)
     assert catalog.target_for(@transport, @refund, operation).needs_connection
     assert_not catalog.target_for(@transport, create(:api_operation, api_connector: create(:api_connector, scope: @project)), operation).needs_connection
+  end
+
+  test "the connection state is read once per connector while a catalog resolves its targets" do
+    create(:config_item, scope: @project, name: "CRM_CLIENT_ID", value: "cid-1")
+    create(:config_item, :secret, scope: @project, name: "CRM_CLIENT_SECRET", value: "client-secret-1")
+    @connector.update!(auth_type: "oauth2", auth_config: { "flow" => "authorization_code", "token_url" => "https://auth.example.com/token",
+                                                         "authorization_url" => "https://auth.example.com/authorize",
+                                                         "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET" })
+    create(:api_operation, api_connector: @connector, name: "second", http_method: "GET", path: "/second", effect: "read", input_schema: @schema)
+    queries = []
+    counter = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?('FROM "oauth_credentials"') }
+
+    targets = ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { Actions::Catalog.new(@project).targets }
+
+    assert_equal [ true, true ], targets.map(&:needs_connection)
+    assert_operator queries.size, :<=, 1
   end
 
   def gone

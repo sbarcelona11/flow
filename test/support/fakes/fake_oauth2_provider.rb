@@ -28,9 +28,9 @@ class FakeOauth2Provider
     self
   end
 
-  def issue(access_token:, refresh_token: nil, expires_in: 3600, scope: nil)
+  def issue(access_token:, refresh_token: nil, expires_in: 3600, scope: nil, delay: nil)
     body = { access_token: access_token, token_type: "Bearer", expires_in: expires_in, refresh_token: refresh_token, scope: scope }.compact
-    @responses << json_response(200, body).merge(headers: { "Content-Type" => "application/json", "Cache-Control" => "no-store", "Pragma" => "no-cache" })
+    @responses << json_response(200, body).merge(headers: { "Content-Type" => "application/json", "Cache-Control" => "no-store", "Pragma" => "no-cache" }, delay: delay)
     self
   end
 
@@ -53,7 +53,10 @@ class FakeOauth2Provider
   def respond_to(request)
     params = URI.decode_www_form(request.body.to_s).to_h
     @token_requests << { grant_type: params["grant_type"], params: params, authorization: request.headers["Authorization"] }
-    @responses.shift || json_response(400, { error: "invalid_request", error_description: "no response queued" })
+    answer = @responses.shift
+    delay = answer&.delete(:delay)
+    sleep(delay) if delay
+    answer || json_response(400, { error: "invalid_request", error_description: "no response queued" })
   end
 
   def json_response(status, body)

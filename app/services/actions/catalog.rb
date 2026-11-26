@@ -64,6 +64,7 @@ module Actions
 
     def target_for(transport, connection, operation)
       Target.new(**NO_REFERENCES, **transport.target_attributes(connection, operation),
+                 needs_connection: needs_connection?(transport, connection),
                  type: transport.class.transport_target, server_name: transport.owner(connection), name: operation.name,
                  description: operation.description, input_schema: operation.input_schema,
                  base_effect: operation.base_effect, drifted: operation.drifted, cost_cents: operation.cost_cents,
@@ -71,6 +72,14 @@ module Actions
     end
 
     private
+
+    def needs_connection?(transport, connection)
+      @needs_connection ||= {}
+      key = [ transport.class, connection.try(:api_connector_id) || connection.id ]
+      return @needs_connection[key] if @needs_connection.key?(key)
+
+      @needs_connection[key] = transport.needs_connection?(connection)
+    end
 
     def transports = Connectors::Registry.keys.map { |key| Connectors::Registry.fetch(key).new }
 

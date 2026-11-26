@@ -39,6 +39,7 @@ module Connectors
     def connection_of(_action_call) = not_implemented(:connection_of)
     def connection_associations = []
     def target_attributes(_connection, _operation) = not_implemented(:target_attributes)
+    def needs_connection?(_connection) = false
     def scope_of(_connection) = not_implemented(:scope_of)
 
     def status(_handle) = async_only(:status)

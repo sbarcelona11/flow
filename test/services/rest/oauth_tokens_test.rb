@@ -303,7 +303,7 @@ class Rest::OauthTokensTest < ActiveSupport::TestCase
 
     error = assert_raises(Rest::OauthTokens::TokenUnavailable) { Rest::OauthTokens.access_token(conn) }
 
-    assert_equal "#{conn.name} could not get a token (status=302)", error.message
+    assert_equal "#{conn.name} could not get a token (status=302). Check its client ID and secret.", error.message
     assert_not_requested :get, "https://elsewhere.example.com/token"
     assert_not_requested :post, "https://elsewhere.example.com/token"
   end
@@ -314,7 +314,7 @@ class Rest::OauthTokensTest < ActiveSupport::TestCase
 
     error = assert_raises(Rest::OauthTokens::TokenUnavailable) { Rest::OauthTokens.access_token(conn) }
 
-    assert_equal "#{conn.name} could not get a token (status=401)", error.message
+    assert_equal "#{conn.name} could not get a token (status=401). Check its client ID and secret.", error.message
   end
 
   test "no secret reaches the error or refresh_error" do

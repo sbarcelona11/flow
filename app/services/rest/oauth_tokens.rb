@@ -20,7 +20,7 @@ module Rest
         cred = client_credentials_row(connector)
         outcome = cred.with_refresh_lease { fetch_client_credentials!(cred, connector) if cred.access_token == rejected_token }
         cred.await_refresh if outcome == :busy
-        cred.access_token.presence || raise(TokenUnavailable, "#{connector.name} could not get a token")
+        cred.access_token.presence || raise(unavailable(connector))
       else
         cred = connected_credential(connector)
         outcome = cred.with_refresh_lease { renew_authorization_code!(cred) if cred.access_token == rejected_token }
@@ -113,9 +113,9 @@ module Rest
         outcome = cred.with_refresh_lease { fetch_client_credentials!(cred, connector) if cred.expired?(skew) }
         cred.await_refresh if outcome == :busy
       end
-      cred.access_token.presence || raise(TokenUnavailable, "#{connector.name} could not get a token")
+      cred.access_token.presence || raise(unavailable(connector))
     rescue Encryptable::DecryptionError
-      raise TokenUnavailable, "#{connector.name} could not get a token (stored token unreadable)"
+      raise unavailable(connector, "stored token unreadable")
     end
 
     def client_credentials_row(connector)
@@ -150,7 +150,11 @@ module Rest
       cred.apply_token_response!(Oauth::TokenService.post_token!(settings.client_spec, params))
     rescue Oauth::TokenExchangeError, OauthSettings::MissingClient => e
       cred.mark_refresh_error!(e.message)
-      raise TokenUnavailable, "#{connector.name} could not get a token (#{e.message})"
+      raise unavailable(connector, e.message)
+    end
+
+    def unavailable(connector, detail = nil)
+      TokenUnavailable.new("#{connector.name} could not get a token#{" (#{detail})" if detail}. Check its client ID and secret.")
     end
 
     def not_connected(connector)

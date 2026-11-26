@@ -388,21 +388,6 @@ module Rest
       assert_equal 1, @provider.token_requests.size
     end
 
-    test "a POST declared read retries" do
-      oauth_connector!
-      @provider.issue(access_token: "at-1")
-      @provider.issue(access_token: "at-2")
-      stub_thing(:post).to_return({ status: 401, body: "{}" },
-                                  { status: 200, body: "{}", headers: { "Content-Type" => "application/json" } })
-
-      declared_read = operation(verb: "POST", path: "/things/{id}", effect: "write").tap { |op| op.update_column(:effect, "read") }
-
-      result = call(declared_read)
-
-      assert_predicate result, :ok?
-      assert_requested(:post, "#{BASE}/things/7", times: 2)
-    end
-
     test "a token within ten minutes of expiry is refreshed before a write is sent" do
       oauth_connector!
       @provider.issue(access_token: "at-1", expires_in: 300)
@@ -439,7 +424,74 @@ module Rest
 
       assert_not result.ok?
       assert_not result.unknown?
+      assert_includes result.error, @connector.name
+      assert_includes result.error, "CRM_CLIENT_SECRET"
       assert_not_requested :any, /api\.example\.com/
+    end
+
+    test "a token the provider refuses is a known failure that points at the client id and secret" do
+      oauth_connector!
+      @provider.reject_next(status: 401, error: "invalid_client")
+
+      result = call
+
+      assert_not result.ok?
+      assert_not result.unknown?
+      assert_includes result.error, "client ID and secret"
+      assert_not_requested :any, /api\.example\.com/
+    end
+
+    test "a read refreshes exactly once even when the new token is short-lived" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1", expires_in: 300)
+      @provider.issue(access_token: "at-2", expires_in: 300)
+      stub_request(:get, "#{BASE}/things/7").with(headers: { "Authorization" => "Bearer at-1" }).to_return(status: 401, body: "{}")
+      stub_request(:get, "#{BASE}/things/7").with(headers: { "Authorization" => "Bearer at-2" }).to_return(status: 200, body: "{}", headers: { "Content-Type" => "application/json" })
+
+      result = call
+
+      assert_predicate result, :ok?
+      assert_equal 2, @provider.token_requests.size
+    end
+
+    test "a failed refresh after a 401 is a known failure" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1")
+      @provider.reject_next(status: 500, error: "server_error")
+      stub_thing.to_return(status: 401, body: "{}")
+
+      result = call
+
+      assert_not result.ok?
+      assert_not result.unknown?
+      assert_requested(:get, "#{BASE}/things/7", times: 1)
+    end
+
+    test "the retry rebuilds the request through the block it is given" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1")
+      @provider.issue(access_token: "at-2")
+      op = operation
+      stub_request(:get, "#{BASE}/things/8").with(headers: { "Authorization" => "Bearer at-1" }).to_return(status: 401, body: "{}")
+      stub_request(:get, "#{BASE}/things/8").with(headers: { "Authorization" => "Bearer at-2" }).to_return(status: 200, body: "{}")
+      caller = OperationCaller.new(operation: op, arguments: { "path" => { "id" => "7" } }, project: @project)
+      page = ->(token) { RequestBuilder.build(operation: op, arguments: { "path" => { "id" => "8" } }, connector: @connector, project: @project, access_token: token) }
+
+      status, = caller.perform_with_token_retry(page.call(nil), &page)
+
+      assert_equal 200, status
+      assert_not_requested(:get, "#{BASE}/things/7")
+    end
+
+    test "a deadline that expires during a token call does not lose the refreshed token" do
+      oauth_connector!
+      @provider.issue(access_token: "at-slow", delay: 1.5)
+      stub_thing.to_return(status: 200, body: "{}", headers: { "Content-Type" => "application/json" })
+
+      result = OperationCaller.call(operation: operation, arguments: { "path" => { "id" => "7" } }, project: @project, deadline: 1)
+
+      assert_predicate result, :ok?
+      assert_equal "at-slow", OauthCredential.current_for_connector(@connector).access_token
     end
 
     test "the token never appears in the error, the text or the log" do

@@ -22,7 +22,7 @@ module Rest
 
     def self.build(...) = new(...).build
 
-    def initialize(operation:, arguments:, connector:, project:, extra_headers: {})
+    def initialize(operation:, arguments:, connector:, project:, extra_headers: {}, access_token: nil)
       @operation = operation
       @arguments = arguments.is_a?(Hash) ? arguments.deep_stringify_keys : {}
       @connector = connector
@@ -32,6 +32,7 @@ module Rest
       @query = []
       @secrets = []
       @config_item_names = []
+      @access_token = access_token
     end
 
     def build
@@ -127,8 +128,9 @@ module Rest
     end
 
     def oauth2
-      @access_token = OauthTokens.access_token(@connector)
+      @access_token ||= OauthTokens.access_token(@connector)
       secret(@access_token)
+      encoded_forms(@access_token)
       set_header("Authorization", "Bearer #{@access_token}")
       @config_item_names |= OauthSettings.new(@connector).item_names
     end
