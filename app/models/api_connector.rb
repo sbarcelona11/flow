@@ -22,6 +22,7 @@ class ApiConnector < ApplicationRecord
   before_validation :strip_trailing_slash
 
   has_many :api_operations, dependent: :destroy
+  has_many :oauth_credentials, dependent: :delete_all
 
   validates :name, presence: true
   validates :name, uniqueness: { scope: %i[scope_type scope_id], conditions: -> { where(archived_at: nil) },

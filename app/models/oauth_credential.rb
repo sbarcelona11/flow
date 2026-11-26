@@ -12,8 +12,9 @@ class OauthCredential < ApplicationRecord
   encrypted_column :encrypted_access_token, :encrypted_refresh_token
 
   belongs_to :owner, polymorphic: true
-  belongs_to :oauth_client
+  belongs_to :oauth_client, optional: true
   belongs_to :mcp_server, optional: true
+  belongs_to :api_connector, optional: true
   belongs_to :connected_by, class_name: "User", optional: true
 
   enumerize :status, in: %i[pending active error revoked],
@@ -21,6 +22,7 @@ class OauthCredential < ApplicationRecord
 
   validates :provider, presence: true
   validates :owner_type, inclusion: { in: %w[User Company Project] }
+  validate :one_resource_and_a_client_or_connector
 
   # Only non-secret account/identity fields from a token response are persisted to
   # the PLAINTEXT metadata column — never id_token or other bearer-capable material
@@ -29,6 +31,8 @@ class OauthCredential < ApplicationRecord
 
   GITHUB_PROVIDER = "github"
   GITLAB_PROVIDER = "gitlab"
+  CONNECTOR_PROVIDER = "api_connector"
+  GRANT_CLIENT_CREDENTIALS = "client_credentials"
 
   # Where each provider's connection keeps the account's identity in `metadata`, and
   # which of its fields is the login. The provider modules read the key from here.
@@ -47,6 +51,7 @@ class OauthCredential < ApplicationRecord
   scope :for_mcp_server, ->(server) { where(mcp_server_id: server.id) }
   # A person's own GitHub connection (their user-to-server grant). A person has at most
   # one live one; a reconnect updates it, a revoked one stays until they disconnect.
+  scope :for_api_connector, ->(connector) { where(api_connector_id: connector.id) }
   scope :github_connections_of, ->(user) { for_owner(user).where(provider: GITHUB_PROVIDER) }
   # GitHub says an account's login can change but its numeric id cannot, so the webhook
   # for a revoked authorization finds credentials by the id stored in `metadata`.
@@ -125,6 +130,7 @@ class OauthCredential < ApplicationRecord
   # them forever.
   scope :refresh_due, ->(within = 15.minutes) {
     with_status(:active).where(expires_at: ..within.from_now).with_authenticatable_owner
+                        .where("oauth_credentials.grant_type IS DISTINCT FROM ?", GRANT_CLIENT_CREDENTIALS)
                         .where.not(id: on_other_gitlab_instance.select(:id))
   }
   # A suspended or deleted account's grants are left to lapse rather than kept
@@ -174,7 +180,7 @@ class OauthCredential < ApplicationRecord
   end
 
   def refreshable?
-    refresh_token.present? && oauth_client.present?
+    refresh_token.present? && (oauth_client.present? || api_connector.present?)
   end
 
   # Callback (FLOW_ENGINE) upserts here after a code exchange. Idempotent on the
@@ -196,6 +202,11 @@ class OauthCredential < ApplicationRecord
   # The credential a server uses for `owner`: the newest live one issued for the
   # server's current origin. Every reader — token injection, the session-start
   # preflight and refresh, the status badge — picks through here.
+  def self.current_for_connector(connector)
+    for_api_connector(connector).for_owner(connector.scope).where.not(status: :revoked)
+                                .order(updated_at: :desc).first
+  end
+
   def self.current_for(server:, owner:)
     return nil if owner.nil?
 
@@ -249,6 +260,13 @@ class OauthCredential < ApplicationRecord
   end
 
   private
+
+  def one_resource_and_a_client_or_connector
+    errors.add(:base, "A credential belongs to at most one resource") if mcp_server && api_connector
+    return if oauth_client || api_connector
+
+    errors.add(:oauth_client, :blank)
+  end
 
   # Notify the owner to reconnect when the credential is first escalated to error.
   # Only per-user (User owner) credentials have a single addressable person; shared

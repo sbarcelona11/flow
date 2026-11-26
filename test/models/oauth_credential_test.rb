@@ -426,4 +426,84 @@ class OauthCredentialTest < ActiveSupport::TestCase
     assert_equal [ credential ], OauthCredential.for_github_user("123").to_a
     assert_empty OauthCredential.for_github_user(456)
   end
+
+  # --- REST connector credentials ---
+
+  test "a connector credential needs no oauth client" do
+    cred = create(:oauth_credential, :for_connector)
+
+    assert_nil cred.oauth_client
+    assert cred.valid?, cred.errors.full_messages.to_sentence
+  end
+
+  test "a credential has at most one resource" do
+    connector = create(:api_connector)
+    server = create(:mcp_server)
+
+    both = build_credential(mcp_server: server, api_connector: connector)
+    neither = build_credential(oauth_client: nil)
+
+    assert_not both.valid?
+    assert_not neither.valid?
+    assert_includes both.errors.full_messages.to_sentence, "one resource"
+  end
+
+  test "one connector credential per owner" do
+    first = create(:oauth_credential, :for_connector)
+    duplicate = build(:oauth_credential, :for_connector, api_connector: first.api_connector, owner: first.owner)
+
+    assert_raises(ActiveRecord::RecordNotUnique) { duplicate.save!(validate: false) }
+  end
+
+  test "the database refuses a row with two resources or none" do
+    connector = create(:api_connector)
+    server = create(:mcp_server)
+
+    assert_raises(ActiveRecord::StatementInvalid) do
+      build_credential(mcp_server: server, api_connector: connector).save!(validate: false)
+    end
+    assert_raises(ActiveRecord::StatementInvalid) do
+      build_credential(oauth_client: nil).save!(validate: false)
+    end
+  end
+
+  test "refresh_due leaves client credentials out" do
+    cred = create(:oauth_credential, :for_connector, expires_at: 5.minutes.from_now, grant_type: "client_credentials")
+
+    assert_not_includes OauthCredential.refresh_due, cred
+
+    cred.update!(grant_type: nil)
+
+    assert_includes OauthCredential.refresh_due, cred
+  end
+
+  test "a connector credential with a refresh token is refreshable" do
+    assert build(:oauth_credential, :for_connector, refresh_token: "rt").refreshable?
+
+    without_refresh = build(:oauth_credential, :for_connector)
+    without_refresh.refresh_token = nil
+
+    assert_not without_refresh.refreshable?
+  end
+
+  test "current_for_connector ignores revoked rows and other projects" do
+    connector = create(:api_connector)
+    other = create(:api_connector)
+    live = create(:oauth_credential, :for_connector, api_connector: connector)
+    create(:oauth_credential, :for_connector, api_connector: other)
+    revoked = create(:oauth_credential, :for_connector, api_connector: create(:api_connector), status: :revoked)
+
+    assert_equal live, OauthCredential.current_for_connector(connector)
+    assert_nil OauthCredential.current_for_connector(revoked.api_connector)
+    assert_includes OauthCredential.for_api_connector(connector), live
+    assert_not_includes OauthCredential.for_api_connector(connector), revoked
+  end
+
+  test "current_for_connector does not return a credential owned by another project" do
+    connector = create(:api_connector)
+    foreign_owner = create(:project, company: @company, owner: @user)
+    create(:oauth_credential, :for_connector, api_connector: connector, owner: foreign_owner)
+
+    assert_nil OauthCredential.current_for_connector(connector)
+  end
 end

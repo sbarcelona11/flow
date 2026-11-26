@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_26_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_26_184000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -1342,7 +1342,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_160000) do
     t.datetime "last_refreshed_at"
     t.bigint "mcp_server_id"
     t.jsonb "metadata", default: {}, null: false
-    t.bigint "oauth_client_id", null: false
+    t.bigint "oauth_client_id"
     t.bigint "owner_id", null: false
     t.string "owner_type", null: false
     t.string "provider", null: false
@@ -1355,13 +1355,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_160000) do
     t.string "status", default: "pending", null: false
     t.string "token_type", default: "Bearer"
     t.datetime "updated_at", null: false
+    t.bigint "api_connector_id"
+    t.string "grant_type"
+    t.index ["api_connector_id"], name: "index_oauth_credentials_on_api_connector_id"
     t.index ["connected_by_id"], name: "index_oauth_credentials_on_connected_by_id"
     t.index ["mcp_server_id"], name: "index_oauth_credentials_on_mcp_server_id"
     t.index ["oauth_client_id"], name: "index_oauth_credentials_on_oauth_client_id"
+    t.index ["owner_type", "owner_id", "api_connector_id"], name: "idx_oauth_credentials_unique_owner_connector", unique: true, where: "(api_connector_id IS NOT NULL)"
     t.index ["owner_type", "owner_id", "oauth_client_id", "provider", "mcp_server_id"], name: "idx_oauth_credentials_unique_owner_client", unique: true, nulls_not_distinct: true
     t.index ["owner_type", "owner_id", "provider"], name: "idx_on_owner_type_owner_id_provider_1db0e9274f"
     t.index ["owner_type", "owner_id"], name: "index_oauth_credentials_on_owner"
     t.index ["status", "expires_at"], name: "index_oauth_credentials_on_status_and_expires_at"
+    t.check_constraint "num_nonnulls(mcp_server_id, api_connector_id) <= 1", name: "oauth_credentials_one_resource"
+    t.check_constraint "oauth_client_id IS NOT NULL OR api_connector_id IS NOT NULL", name: "oauth_credentials_client_or_connector"
   end
 
   create_table "package_versions", force: :cascade do |t|
@@ -2865,6 +2871,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_160000) do
   add_foreign_key "module_definitions", "template_installs", on_delete: :nullify
   add_foreign_key "module_definitions", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "oauth_clients", "mcp_servers", on_delete: :cascade
+  add_foreign_key "oauth_credentials", "api_connectors", on_delete: :cascade
   add_foreign_key "oauth_credentials", "mcp_servers", on_delete: :cascade
   add_foreign_key "oauth_credentials", "oauth_clients"
   add_foreign_key "oauth_credentials", "users", column: "connected_by_id", on_delete: :nullify
