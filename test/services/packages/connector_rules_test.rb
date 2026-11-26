@@ -101,6 +101,10 @@ class Packages::ConnectorRulesTest < ActiveSupport::TestCase
       assert_includes Rules.auth_config_errors("oauth2", OAUTH_CODE.merge("extra_authorize_params" => { name => "x" })),
                       "extra_authorize_params can't set #{name}"
     end
+    %w[State Redirect_URI CLIENT_ID].each do |name|
+      assert_includes Rules.auth_config_errors("oauth2", OAUTH_CODE.merge("extra_authorize_params" => { name => "x" })),
+                      "extra_authorize_params can't set #{name}"
+    end
     [ { "bad key" => "x" }, { "k" => 1 }, { "k" => "v" * 201 }, (1..11).to_h { |i| [ "k#{i}", "v" ] }, "text" ].each do |params|
       assert_predicate Rules.auth_config_errors("oauth2", OAUTH_CODE.merge("extra_authorize_params" => params)), :any?, params.inspect
     end

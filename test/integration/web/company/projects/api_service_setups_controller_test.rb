@@ -41,6 +41,21 @@ class Web::Company::Projects::ApiServiceSetupsControllerTest < ActionDispatch::I
     assert_kind_of Array, json["warnings"]
   end
 
+  test "keeps the names of authConfig.extraAuthorizeParams as sent" do
+    %w[OAUTH_CLIENT_ID].each { |name| create(:config_item, scope: @project, name: name, item_type: :secret, value: "v") }
+
+    create_service(payload(connector: { name: "oauth-api", baseUrl: "https://api.example.com/v1", authType: "oauth2",
+                                        authConfig: { flow: "authorization_code", tokenUrl: "https://auth.example.com/token",
+                                                      authorizationUrl: "https://auth.example.com/authorize", clientIdItem: "OAUTH_CLIENT_ID",
+                                                      scopes: %w[read], extraAuthorizeParams: { loginHint: "sso" } } },
+                           confirmedSecretHost: [ "OAUTH_CLIENT_ID → auth.example.com" ]))
+
+    assert_response :created, response.body
+    connector = ApiConnector.find_by!(name: "oauth-api")
+    assert_equal({ "loginHint" => "sso" }, connector.auth_config["extra_authorize_params"])
+    assert_equal %w[read], connector.auth_config["scopes"]
+  end
+
   test "blocks: false creates none" do
     create_service(payload(blocks: false))
 

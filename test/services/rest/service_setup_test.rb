@@ -118,6 +118,37 @@ module Rest
       assert_no_match(/BILLING_USER/, error.errors["connector.auth_config"].first)
     end
 
+    def oauth_config(**overrides)
+      { "flow" => "authorization_code", "token_url" => "https://auth.example.com/token", "authorization_url" => "https://auth.example.com/authorize",
+        "client_id_item" => "OAUTH_CLIENT_ID", "client_secret_item" => "OAUTH_CLIENT_SECRET", "scopes" => %w[read write],
+        "extra_authorize_params" => { "login_hint" => "sso" } }.merge(overrides)
+    end
+
+    test "an oauth2 connector names its client items, which must exist, and the secret goes to the token host" do
+      error = assert_raises(ServiceSetup::Invalid) do
+        setup_service(connector: connector_attributes(auth_type: "oauth2", auth_config: oauth_config))
+      end
+      assert_equal [ "connector.auth_config" ], error.errors.keys
+      assert_match(/OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET/, error.errors["connector.auth_config"].first)
+
+      %w[OAUTH_CLIENT_ID OAUTH_CLIENT_SECRET].each { |name| create(:config_item, scope: @project, name: name, item_type: :secret, value: "v") }
+      result = setup_service(connector: connector_attributes(auth_type: "oauth2", auth_config: oauth_config),
+                             confirmed_secret_hosts: [ "OAUTH_CLIENT_ID → auth.example.com", "OAUTH_CLIENT_SECRET → auth.example.com" ])
+
+      assert_equal oauth_config, result.connector.auth_config
+    end
+
+    test "a tool may not put a credential into any scope or authorize parameter of an oauth2 connector" do
+      [ oauth_config("scopes" => [ "read", "sk_live_4eC39HqLyjWDarjtT1zdp7dc" ]),
+        oauth_config("extra_authorize_params" => { "login_hint" => "sk_live_4eC39HqLyjWDarjtT1zdp7dc" }) ].each do |config|
+        error = assert_raises(ServiceSetup::Invalid) do
+          ServiceSetup.create!(project: @project, user: @user, origin: "builder", operations: [ operation_attributes ],
+                               connector: connector_attributes(auth_type: "oauth2", auth_config: config))
+        end
+        assert_equal [ "auth settings can't carry a credential value" ], error.errors["connector.auth_config"]
+      end
+    end
+
     test "needs at least one operation and at most 200" do
       assert_raises(ServiceSetup::Invalid) { setup_service(operations: []) }
       error = assert_raises(ServiceSetup::Invalid) { setup_service(operations: Array.new(201) { |i| operation_attributes("op_#{i}") }) }

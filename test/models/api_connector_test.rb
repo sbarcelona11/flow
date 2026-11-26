@@ -42,6 +42,15 @@ class ApiConnectorTest < ActiveSupport::TestCase
     assert_includes connector.errors[:auth_config], "token_url cannot point to private or internal network addresses"
   end
 
+  test "an oauth2 URL problem is reported once" do
+    config = { "flow" => "authorization_code", "token_url" => "http://auth.example.com/token", "authorization_url" => "https://auth.example.com/a",
+               "client_id_item" => "CID" }
+    connector = build_connector(auth_type: "oauth2", auth_config: config)
+
+    assert_not connector.valid?
+    assert_equal [ "token_url must use https" ], connector.errors[:auth_config]
+  end
+
   test "an oauth2 connector with public URLs is valid" do
     config = { "flow" => "authorization_code", "token_url" => "https://auth.example.com/token", "authorization_url" => "https://auth.example.com/a",
                "client_id_item" => "CID", "scopes" => [ "read" ] }

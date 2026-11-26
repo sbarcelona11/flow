@@ -206,7 +206,7 @@ module Packages
       errors << "extra_authorize_params takes at most #{MAX_AUTHORIZE_PARAMS} entries" if params.size > MAX_AUTHORIZE_PARAMS
       params.each do |name, value|
         name = name.to_s
-        if RESERVED_AUTHORIZE_PARAMS.include?(name)
+        if RESERVED_AUTHORIZE_PARAMS.include?(name.downcase)
           errors << "extra_authorize_params can't set #{name}"
         elsif !name.match?(OAUTH_PARAM_NAME)
           errors << "extra_authorize_params has an invalid name"
