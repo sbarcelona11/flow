@@ -69,7 +69,7 @@ module Packages
         propose(ApiOperation.new(
           api_connector: connector, **operation.slice("name", "http_method", "path", "summary", "description", "effect", "cost_cents", "unit_cost_cents",
                                                 "quantity_path").symbolize_keys,
-          input_schema: operation["input_schema"] || {}, async_config: operation["async"]
+          input_schema: operation["input_schema"] || {}, async_config: operation["async"], pagination_config: operation["pagination"]
         ))
       end
       register(entry["key"], connector, operations)

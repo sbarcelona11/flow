@@ -35,7 +35,7 @@ class Web::Company::Projects::ApiServiceSetupsController < Web::Company::Project
       connector << %i[connector auth_config extra_authorize_params] if params[:connector][:auth_config].respond_to?(:permit)
     end
     connector + operations.each_index.select { |i| operations[i].respond_to?(:permit) }
-                          .flat_map { |i| [ [ :operations, i, :inputSchema ], [ :operations, i, :input_schema ] ] }
+                          .flat_map { |i| [ [ :operations, i, :inputSchema ], [ :operations, i, :input_schema ], [ :operations, i, :paginationConfig ], [ :operations, i, :pagination_config ] ] }
   end
 
   def connector_attributes
@@ -54,6 +54,7 @@ class Web::Company::Projects::ApiServiceSetupsController < Web::Company::Project
 
       attributes = operation.permit(*OPERATION_FIELDS).to_h
       attributes["input_schema"] = hash_param(operation, :input_schema)["input_schema"] if operation.key?(:input_schema)
+      attributes["pagination_config"] = hash_param(operation, :pagination_config)["pagination_config"] if operation.key?(:pagination_config)
       attributes
     end
   end

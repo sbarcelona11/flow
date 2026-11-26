@@ -25,6 +25,7 @@ class ApiOperation < ApplicationRecord
   validate :path_template
   validate :input_schema_shape
   validate :async_section
+  validate :pagination_section
   validate :unit_cost_section
 
   scope :enabled, -> { where(enabled: true) }
@@ -45,6 +46,8 @@ class ApiOperation < ApplicationRecord
   end
 
   def async? = async_config.present?
+
+  def paginated? = pagination_config.present?
 
   def result_hosts = Packages::AsyncRules.result_hosts(async_config)
 
@@ -89,6 +92,12 @@ class ApiOperation < ApplicationRecord
     return if async_config.nil?
 
     Packages::AsyncRules.errors(async_config, http_method: http_method).each { |message| errors.add(:async_config, message) }
+  end
+
+  def pagination_section
+    return if pagination_config.nil?
+
+    Packages::PaginationRules.errors(pagination_config, effect: effect, async: async?).each { |message| errors.add(:pagination_config, message) }
   end
 
   def input_schema_shape

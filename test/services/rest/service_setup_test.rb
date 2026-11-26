@@ -48,6 +48,15 @@ module Rest
       assert_equal [ "Look up one", "List invoices", "C three" ], result.blocks.map { |block| block.manifest["label"] }
     end
 
+    test "an operation keeps its pagination_config" do
+      pagination = { "kind" => "page", "page_param" => "page", "size_param" => "per_page", "size" => 50, "items_path" => "data" }
+
+      result = setup_service(operations: [ operation_attributes(pagination_config: pagination) ])
+
+      assert_equal pagination, result.operations.sole.reload.pagination_config
+      assert_predicate result.operations.sole, :paginated?
+    end
+
     test "blocks: false creates no blocks" do
       result = setup_service(blocks: false)
 

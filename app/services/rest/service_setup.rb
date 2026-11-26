@@ -8,7 +8,7 @@ module Rest
   # existing connector of the project as `connector:` to propose more operations on it; nothing about the connector changes.
   class ServiceSetup
     CONNECTOR_FIELDS = %w[name base_url auth_type description enabled auth_config default_headers].freeze
-    OPERATION_FIELDS = %w[name http_method method path summary description effect enabled input_schema cost_cents].freeze
+    OPERATION_FIELDS = %w[name http_method method path summary description effect enabled input_schema cost_cents pagination_config].freeze
     MAX_OPERATIONS = 200
 
     class Invalid < StandardError

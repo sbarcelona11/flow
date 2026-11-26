@@ -23,7 +23,7 @@ module Authoring
     PROPOSAL_ORIGINS = (TOOL_ORIGINS - [ PACKAGE_ORIGIN ]).freeze
     CONTENT_COLUMNS = {
       "ApiConnector" => %w[scope_type scope_id name base_url auth_type auth_config default_headers description],
-      "ApiOperation" => %w[api_connector_id name http_method path summary description effect input_schema cost_cents unit_cost_cents quantity_path async_config],
+      "ApiOperation" => %w[api_connector_id name http_method path summary description effect input_schema cost_cents unit_cost_cents quantity_path async_config pagination_config],
       "ModuleDefinition" => %w[scope_type scope_id kind namespace slug version manifest]
     }.freeze
 

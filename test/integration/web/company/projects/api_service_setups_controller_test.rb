@@ -23,6 +23,17 @@ class Web::Company::Projects::ApiServiceSetupsControllerTest < ActionDispatch::I
 
   def create_service(body = payload) = enabled { post company_project_api_service_setups_path(@project), params: body, as: :json }
 
+  test "an operation's pagination config is stored with its keys as written" do
+    pagination = { kind: "page", page_param: "page", size_param: "per_page", size: 50 }
+    body = payload
+    body[:operations][0][:paginationConfig] = pagination
+
+    create_service(body)
+
+    assert_response :created
+    assert_equal pagination.stringify_keys, ApiOperation.find(json["operations"].sole["id"]).pagination_config
+  end
+
   test "creates the connector, operations and blocks, stamped as reviewed by the signed-in person" do
     create_service
 

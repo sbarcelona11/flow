@@ -507,6 +507,25 @@
                 "cost_cents": { "type": "integer", "minimum": 0, "maximum": 1000000 },
                 "unit_cost_cents": { "type": "integer", "minimum": 0, "maximum": 1000000 },
                 "quantity_path": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,7}$" },
+                "pagination": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": { "enum": [ "cursor", "page", "offset", "link_header" ] },
+                    "items_path": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,7}$" },
+                    "max_pages": { "type": "integer", "minimum": 1, "maximum": 50 },
+                    "cursor_param": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "maxLength": 128 },
+                    "next_cursor_path": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(\\.[A-Za-z0-9_-]{1,64}){0,7}$" },
+                    "page_param": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "maxLength": 128 },
+                    "start_page": { "enum": [ 0, 1 ] },
+                    "size_param": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "maxLength": 128 },
+                    "size": { "type": "integer", "minimum": 1, "maximum": 1000 },
+                    "offset_param": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "maxLength": 128 },
+                    "limit_param": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$", "maxLength": 128 },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 1000 }
+                  },
+                  "required": [ "kind" ]
+                },
                 "async": {
                   "type": "object",
                   "additionalProperties": false,

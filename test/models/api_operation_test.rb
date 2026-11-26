@@ -63,6 +63,18 @@ class ApiOperationTest < ActiveSupport::TestCase
     assert_equal [ "files.acme-cdn.com" ], operation.result_hosts
   end
 
+  test "a write operation with pagination is invalid" do
+    pagination = { "kind" => "link_header" }
+
+    assert build_operation(pagination_config: pagination).valid?
+    assert_predicate build_operation(pagination_config: pagination), :paginated?
+
+    operation = build_operation(http_method: "DELETE", effect: "irreversible", pagination_config: pagination)
+    assert_not operation.valid?
+    assert_includes operation.errors[:pagination_config], "only read operations can paginate"
+    assert_not build_operation.paginated?
+  end
+
   test "an operation without an async section is unchanged" do
     operation = build_operation
 

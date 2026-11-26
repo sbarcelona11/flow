@@ -39,6 +39,18 @@ class Web::Company::Projects::ApiOperationsControllerTest < ActionDispatch::Inte
     assert_equal [ "pageSize" ], @connector.api_operations.find_by!(name: "list_things").input_schema.dig("properties", "query", "properties").keys
   end
 
+  test "create stores the pagination config with its keys as written" do
+    pagination = { kind: "cursor", cursor_param: "after", next_cursor_path: "meta.next", max_pages: 5 }
+
+    enabled do
+      post company_project_api_connector_api_operations_path(@project, @connector), params: {
+        api_operation: { name: "list_things", http_method: "GET", path: "/things", effect: "read", paginationConfig: pagination }
+      }, as: :json
+    end
+
+    assert_equal pagination.stringify_keys, @connector.api_operations.find_by!(name: "list_things").pagination_config
+  end
+
   test "create still accepts the method under its old name" do
     enabled do
       post company_project_api_connector_api_operations_path(@project, @connector), params: {

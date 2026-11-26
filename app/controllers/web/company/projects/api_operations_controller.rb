@@ -45,7 +45,7 @@ class Web::Company::Projects::ApiOperationsController < Web::Company::Projects::
   private
 
   def preserved_param_paths
-    [ [ :apiOperation, :inputSchema ], [ :api_operation, :input_schema ], [ :arguments ] ]
+    [ [ :apiOperation, :inputSchema ], [ :api_operation, :input_schema ], [ :apiOperation, :paginationConfig ], [ :api_operation, :pagination_config ], [ :arguments ] ]
   end
 
   def connector
@@ -73,5 +73,7 @@ class Web::Company::Projects::ApiOperationsController < Web::Company::Projects::
     schema = attrs[:input_schema]
     operation.input_schema = schema.respond_to?(:to_unsafe_h) ? schema.to_unsafe_h : schema if attrs.key?(:input_schema)
     operation.cost_cents = attrs[:cost_cents] if attrs.key?(:cost_cents)
+    pagination = attrs[:pagination_config]
+    operation.pagination_config = pagination.respond_to?(:to_unsafe_h) ? pagination.to_unsafe_h : pagination if attrs.key?(:pagination_config)
   end
 end

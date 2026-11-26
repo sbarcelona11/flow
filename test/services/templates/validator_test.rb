@@ -470,6 +470,17 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     assert(leaked.any? { |e| e.include?("must not carry credentials") }, leaked.inspect)
   end
 
+  test "a pagination section is checked by the pagination rules" do
+    cursor = { "kind" => "cursor", "cursor_param" => "after", "next_cursor_path" => "meta.next", "max_pages" => 5 }
+    assert_empty api_errors { |d| d["api_connectors"][0]["operations"][0]["pagination"] = cursor }
+
+    too_many = api_errors { |d| d["api_connectors"][0]["operations"][0]["pagination"] = cursor.merge("max_pages" => 51) }
+    assert_predicate too_many, :any?
+
+    on_write = api_errors { |d| d["api_connectors"][0]["operations"][1]["pagination"] = cursor }
+    assert(on_write.any? { |e| e.include?("only read operations can paginate") }, on_write.inspect)
+  end
+
   test "an auth_config item missing from requires.secrets, or an extra key in auth_config, is refused" do
     assert_includes api_errors { |d| d["requires"]["secrets"] = [] }, "api connector acme: secret ACME_TOKEN is used but not declared in requires.secrets"
     assert(api_errors { |d| d["api_connectors"][0]["auth_config"]["token"] = "x" }.any? { |e| e.include?("token is not used by bearer auth") })

@@ -158,6 +158,22 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_equal async, @connector.api_operations.find_by!(name: "create_item").async_config
   end
 
+  test "a pagination change is an operation change" do
+    pagination = { "kind" => "cursor", "cursor_param" => "after", "next_cursor_path" => "meta.next", "items_path" => "data" }
+    v2 = record_version(px(2, connectors: [ connector(ops: operations(list_items: operations.first.merge("pagination" => pagination))) ]))
+
+    plan = upgrader(v2).plan
+
+    assert_empty plan.blockers
+    row = plan.connectors.sole[:operations].find { |operation| operation[:name] == "list_items" }
+    assert_equal "change", row[:action]
+    assert_equal pagination, row[:fields]["pagination_config"]
+
+    apply(v2)
+
+    assert_equal pagination, @list.reload.pagination_config
+  end
+
   test "a connector's new rate limit is shown in the plan and applied" do
     limit = { "requests" => 5, "per_seconds" => 60 }
     v2 = record_version(px(2, connectors: [ connector(rate_limit: limit) ]))
