@@ -22,14 +22,15 @@ module Rest
 
     class Draft
       REQUIRED = %i[name http_method path summary description input_schema effect].freeze
-      FIELDS = (REQUIRED + %i[tag response_hint]).freeze
+      FIELDS = (REQUIRED + %i[pagination tag response_hint]).freeze
 
       attr_reader(*FIELDS)
 
-      def initialize(tag: nil, response_hint: nil, **fields)
+      def initialize(tag: nil, response_hint: nil, pagination: nil, **fields)
         REQUIRED.each { |field| instance_variable_set(:"@#{field}", fields.fetch(field)) }
         @tag = tag
         @response_hint = response_hint
+        @pagination = pagination
       end
 
       def to_h = FIELDS.index_with { |field| public_send(field) }
@@ -43,10 +44,11 @@ module Rest
         @items = []
       end
 
-      def add(auth_type, header_name: nil, query_param: nil)
+      def add(auth_type, header_name: nil, query_param: nil, oauth2: nil)
         return false if @items.size >= MAX_SUGGESTIONS
 
         suggestion = { auth_type: auth_type, header_name: header_name, query_param: query_param }
+        suggestion[:oauth2] = oauth2 if oauth2
         @items << suggestion unless @items.include?(suggestion)
         true
       end

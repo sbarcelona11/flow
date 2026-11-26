@@ -329,8 +329,8 @@ module Rest
                      { auth_type: "api_key_header", header_name: "X-Api-Key", query_param: nil },
                      { auth_type: "api_key_query", header_name: nil, query_param: "api_key" },
                      { auth_type: "basic", header_name: nil, query_param: nil } ], result.auth_suggestions
-      assert(result.warnings.any? { |w| w.include?("oauth") && w.include?("not supported") })
-      assert(result.warnings.any? { |w| w.include?("oidc") && w.include?("not supported") })
+      assert(result.warnings.any? { |w| w.include?("oauth") && w.include?("no OAuth flow") })
+      assert(result.warnings.any? { |w| w.include?("Set the sign-in URLs of oidc by hand.") })
       assert(result.warnings.any? { |w| w.include?("cookieKey") })
       assert_equal [ "bearer", "api_key_header", "api_key_query", "basic" ], result.as_json["auth_suggestions"].pluck("auth_type")
     end
@@ -446,6 +446,149 @@ module Rest
       paths = { "/a" => get_operation("tags" => [ "pe\u202Ets\u200B" ]) }
 
       assert_equal "pets", OpenapiImporter.from_text(document(paths)).operations.sole.tag.delete(" ")
+    end
+
+    def oauth_document(schemes, paths = { "/x" => get_operation })
+      OpenapiImporter.from_text(document(paths, components: { "securitySchemes" => schemes }))
+    end
+
+    test "an oauth2 authorizationCode scheme suggests oauth2 with its URLs and scopes" do
+      scheme = { "type" => "oauth2", "flows" => { "authorizationCode" => {
+        "authorizationUrl" => "https://auth.example.com/authorize", "tokenUrl" => "https://auth.example.com/token",
+        "scopes" => { "read:items" => "Read", "write:items" => "Write", "bad scope" => "Spaced" }
+      } } }
+
+      result = oauth_document("oauth" => scheme)
+
+      assert_equal [ { auth_type: "oauth2", header_name: nil, query_param: nil,
+                       oauth2: { flow: "authorization_code", token_url: "https://auth.example.com/token",
+                                 authorization_url: "https://auth.example.com/authorize", scopes: %w[read:items write:items] } } ],
+                   result.auth_suggestions
+      assert_equal "oauth2", result.as_json["auth_suggestions"].sole["auth_type"]
+    end
+
+    test "clientCredentials suggests the client credentials flow" do
+      scheme = { "type" => "oauth2", "flows" => { "clientCredentials" => { "tokenUrl" => "https://auth.example.com/token", "scopes" => {} },
+                                                  "implicit" => { "authorizationUrl" => "https://auth.example.com/a", "scopes" => {} },
+                                                  "password" => { "tokenUrl" => "https://auth.example.com/t", "scopes" => {} } } }
+
+      result = oauth_document("oauth" => scheme)
+
+      assert_equal [ { flow: "client_credentials", token_url: "https://auth.example.com/token", authorization_url: nil, scopes: [] } ],
+                   result.auth_suggestions.pluck(:oauth2)
+      assert(result.warnings.any? { |w| w.include?("implicit") && w.include?("not supported") })
+      assert(result.warnings.any? { |w| w.include?("password") && w.include?("not supported") })
+    end
+
+    test "an oauth2 scheme lists at most 50 scopes" do
+      scopes = (1..80).to_h { |i| [ "scope#{i}", "s" ] }
+      scheme = { "type" => "oauth2", "flows" => { "clientCredentials" => { "tokenUrl" => "https://auth.example.com/token", "scopes" => scopes } } }
+
+      assert_equal 50, oauth_document("oauth" => scheme).auth_suggestions.sole.dig(:oauth2, :scopes).size
+    end
+
+    test "an oauth2 token URL on a private host is noted, not suggested" do
+      scheme = { "type" => "oauth2", "flows" => { "clientCredentials" => { "tokenUrl" => "https://127.0.0.1/token", "scopes" => {} } } }
+
+      result = oauth_document("oauth" => scheme)
+
+      assert_empty result.auth_suggestions
+      assert(result.warnings.any? { |w| w.include?("oauth") && w.include?("token URL") })
+    end
+
+    test "openIdConnect discovery fills the URLs" do
+      resolve_hosts_publicly!
+      stub_request(:get, "https://id.example.com/.well-known/openid-configuration")
+        .to_return(status: 200, body: { "authorization_endpoint" => "https://id.example.com/authorize",
+                                        "token_endpoint" => "https://id.example.com/token",
+                                        "scopes_supported" => %w[openid profile] }.to_json)
+
+      result = oauth_document("oidc" => { "type" => "openIdConnect",
+                                          "openIdConnectUrl" => "https://id.example.com/.well-known/openid-configuration" })
+
+      assert_equal [ { flow: "authorization_code", token_url: "https://id.example.com/token",
+                       authorization_url: "https://id.example.com/authorize", scopes: %w[openid profile] } ],
+                   result.auth_suggestions.pluck(:oauth2)
+      assert(result.warnings.none? { |w| w.include?("not supported yet") })
+    end
+
+    test "a failing discovery leaves a note" do
+      resolve_hosts_publicly!
+      stub_request(:get, "https://id.example.com/missing").to_return(status: 404)
+      stub_request(:get, "https://id.example.com/moved").to_return(status: 302, headers: { "Location" => "https://10.0.0.5/" })
+      schemes = { "gone" => { "type" => "openIdConnect", "openIdConnectUrl" => "https://id.example.com/missing" },
+                  "moved" => { "type" => "openIdConnect", "openIdConnectUrl" => "https://id.example.com/moved" },
+                  "private" => { "type" => "openIdConnect", "openIdConnectUrl" => "https://10.0.0.5/.well-known" } }
+
+      result = oauth_document(schemes)
+
+      assert_empty result.auth_suggestions
+      %w[gone moved private].each { |name| assert_includes result.warnings, "Set the sign-in URLs of #{name} by hand." }
+    end
+
+    test "a discovery document with a private endpoint is not suggested" do
+      resolve_hosts_publicly!
+      stub_request(:get, "https://id.example.com/d").to_return(status: 200, body: { "authorization_endpoint" => "https://id.example.com/a",
+                                                                                   "token_endpoint" => "https://10.0.0.5/token" }.to_json)
+
+      result = oauth_document("oidc" => { "type" => "openIdConnect", "openIdConnectUrl" => "https://id.example.com/d" })
+
+      assert_empty result.auth_suggestions
+      assert_includes result.warnings, "Set the sign-in URLs of oidc by hand."
+    end
+
+    def list_operation(query: [], schema: nil, headers: nil, method: "get")
+      response = { "description" => "ok" }
+      response["content"] = { "application/json" => { "schema" => schema } } if schema
+      response["headers"] = headers if headers
+      { method => { "parameters" => query.map { |name| { "name" => name, "in" => "query", "schema" => { "type" => "string" } } },
+                    "responses" => { "200" => response } } }
+    end
+
+    def pagination_of(**)
+      OpenapiImporter.from_text(document({ "/things" => list_operation(**) })).operations.sole.pagination
+    end
+
+    test "cursor, page, offset and Link conventions suggest pagination" do
+      object = ->(*props) { { "type" => "object", "properties" => props.to_h { |name| [ name, { "type" => "string" } ] } } }
+
+      assert_equal({ "kind" => "cursor", "cursor_param" => "after", "next_cursor_path" => "nextCursor" },
+                   pagination_of(query: %w[after], schema: object.call("nextCursor")))
+      assert_equal({ "kind" => "page", "page_param" => "page", "size_param" => "per_page", "size" => 100 },
+                   pagination_of(query: %w[page per_page]))
+      assert_equal({ "kind" => "page", "page_param" => "page" }, pagination_of(query: %w[page]))
+      assert_equal({ "kind" => "offset", "offset_param" => "offset", "limit_param" => "limit", "limit" => 100 },
+                   pagination_of(query: %w[offset limit]))
+      assert_equal({ "kind" => "link_header" }, pagination_of(headers: { "Link" => { "schema" => { "type" => "string" } } }))
+      assert_nil pagination_of(query: %w[after])
+      assert_nil pagination_of(query: %w[limit])
+      assert_nil pagination_of
+    end
+
+    test "items_path is the response's array property" do
+      schema = { "type" => "object", "properties" => { "total" => { "type" => "integer" }, "data" => { "type" => "array", "items" => {} },
+                                                       "next_cursor" => { "type" => "string" } } }
+
+      assert_equal({ "kind" => "cursor", "cursor_param" => "cursor", "next_cursor_path" => "next_cursor", "items_path" => "data" },
+                   pagination_of(query: %w[cursor], schema: schema))
+      assert_equal({ "kind" => "page", "page_param" => "page", "items_path" => "data" }, pagination_of(query: %w[page], schema: schema))
+      assert_equal({ "kind" => "page", "page_param" => "page" },
+                   pagination_of(query: %w[page], schema: { "type" => "array", "items" => {} }))
+    end
+
+    test "every pagination suggestion passes the pagination rules" do
+      schema = { "type" => "object", "properties" => { "bad name" => { "type" => "array" }, "nextCursor" => { "type" => "string" } } }
+
+      suggestion = pagination_of(query: %w[cursor], schema: schema)
+
+      assert_empty Packages::PaginationRules.errors(suggestion, effect: "read") if suggestion
+    end
+
+    test "a POST never gets a pagination suggestion" do
+      result = OpenapiImporter.from_text(document({ "/search" => list_operation(query: %w[page per_page], method: "post") }))
+
+      assert_equal "POST", result.operations.sole.http_method
+      assert_nil result.operations.sole.pagination
     end
   end
 end

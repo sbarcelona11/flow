@@ -24,6 +24,12 @@ module Rest
     MAX_SERVER_URL = 2_048
     MAX_PLACEHOLDERS = 20
     HINT_KEYS = 20
+    MAX_DISCOVERIES = 3
+    OAUTH_FLOWS = { "authorizationcode" => "authorization_code", "clientcredentials" => "client_credentials" }.freeze
+    CURSOR_PARAMS = %w[cursor page_token pageToken after starting_after].freeze
+    NEXT_CURSOR_KEYS = %w[next_cursor nextCursor next_page_token nextPageToken].freeze
+    SIZE_PARAMS = %w[per_page page_size pageSize].freeze
+    PAGE_SIZE = 100
 
     TOO_LARGE = "This document is larger than 2 MB."
     EXPANDS = "This document expands to more than the import limit. Import a smaller part of the document."
@@ -83,6 +89,8 @@ module Rest
       end
     end
 
+    def self.from_discovery(url) = parse_json(fetch(url))
+
     def self.fetch(url)
       uri = vetted_uri(url)
       http = SafeHttp.http_for(uri, open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT)
@@ -132,7 +140,7 @@ module Rest
       raise ImportError, "The document URL answered #{status}."
     end
 
-    private_class_method :parse_json, :parse_yaml, :plain, :check_yaml_tree, :fetch, :vetted_uri, :check_status
+    private_class_method :parse_json, :parse_yaml, :plain, :check_yaml_tree, :vetted_uri, :check_status
 
     def initialize(document)
       @document = document
@@ -240,9 +248,67 @@ module Rest
       case scheme["type"].to_s.downcase
       when "http" then suggest_http(suggestions, name, scheme["scheme"].to_s.downcase)
       when "apikey" then suggest_api_key(suggestions, name, scheme)
-      when "oauth2", "openidconnect"
-        note("The security scheme #{name} (#{label_text(scheme['type'], 30)}) is not supported yet; set up authentication by hand.")
+      when "oauth2" then suggest_oauth2(suggestions, name, scheme)
+      when "openidconnect" then suggest_openid_connect(suggestions, name, scheme)
       end
+    end
+
+    def suggest_oauth2(suggestions, name, scheme)
+      flows = scheme["flows"].is_a?(Hash) ? scheme["flows"] : {}
+      supported = false
+      flows.first(10).each do |flow_name, flow|
+        flow_name = flow_name.to_s
+        kind = OAUTH_FLOWS[flow_name.downcase]
+        if kind.nil?
+          note("The security scheme #{name} uses the #{label_text(flow_name, 30)} OAuth flow, which is not supported.")
+        elsif flow.is_a?(Hash)
+          supported = true
+          suggest_oauth_flow(suggestions, name, kind, flow["tokenUrl"], flow["authorizationUrl"], flow["scopes"].is_a?(Hash) ? flow["scopes"].keys : [])
+        end
+      end
+      note("The security scheme #{name} has no OAuth flow that is supported; set up authentication by hand.") unless supported
+    end
+
+    def suggest_openid_connect(suggestions, name, scheme)
+      discovered = discover(scheme["openIdConnectUrl"])
+      if discovered
+        scopes = discovered["scopes_supported"].is_a?(Array) ? discovered["scopes_supported"] : []
+        return if suggest_oauth_flow(suggestions, name, "authorization_code", discovered["token_endpoint"], discovered["authorization_endpoint"], scopes)
+      end
+      note("Set the sign-in URLs of #{name} by hand.")
+    end
+
+    def discover(url)
+      return nil if @discoveries.to_i >= MAX_DISCOVERIES
+      return nil if url.blank? || !url.is_a?(String) || Packages::ConnectorRules.oauth_url_errors(url, allow_query: true).any?
+
+      @discoveries = @discoveries.to_i + 1
+      document = self.class.from_discovery(url)
+      document.is_a?(Hash) ? document : nil
+    rescue ImportError
+      nil
+    end
+
+    def suggest_oauth_flow(suggestions, name, kind, token_url, authorization_url, scope_names)
+      authorization_code = kind == "authorization_code"
+      unless oauth_url_ok?(token_url, allow_query: false)
+        note("The security scheme #{name} has a token URL that can't be used; set up authentication by hand.")
+        return false
+      end
+      if authorization_code && !oauth_url_ok?(authorization_url, allow_query: true)
+        note("The security scheme #{name} has an authorization URL that can't be used; set up authentication by hand.")
+        return false
+      end
+
+      scopes = scope_names.select { |scope| scope.is_a?(String) && scope.match?(Packages::ConnectorRules::OAUTH_SCOPE) }
+                          .uniq.first(Packages::ConnectorRules::MAX_SCOPES)
+      suggestions.add("oauth2", oauth2: { flow: kind, token_url: token_url, authorization_url: authorization_code ? authorization_url : nil,
+                                          scopes: scopes })
+      true
+    end
+
+    def oauth_url_ok?(url, allow_query:)
+      url.is_a?(String) && Packages::ConnectorRules.oauth_url_errors(url, allow_query: allow_query).empty?
     end
 
     def suggest_http(suggestions, name, http_scheme)
@@ -320,12 +386,76 @@ module Rest
       errors = SchemaHygiene.errors_for(schema)
       return skip(label, "its input schema #{errors.to_sentence}") if errors.any?
 
+      effect = ApiOperation.minimum_effect_for(method)
       ImportResult::Draft.new(
         name: @names.claim(operation["operationId"], "#{method.downcase} #{path}"), http_method: method, path: path,
         summary: ImportResult.text(operation["summary"]), description: ImportResult.text(operation["description"]),
-        input_schema: schema, effect: ApiOperation.minimum_effect_for(method), tag: tag_of(operation),
-        response_hint: response_hint(operation)
+        input_schema: schema, effect: effect, tag: tag_of(operation),
+        response_hint: response_hint(operation), pagination: pagination_for(method, effect, operation, shared_parameters)
       )
+    end
+
+    def pagination_for(method, effect, operation, shared_parameters)
+      return nil unless method == "GET" && effect == "read"
+
+      queries = parameters(shared_parameters, operation["parameters"]).filter_map { |p| p["name"] if p["in"] == "query" }
+      response = success_response(operation)
+      properties = response_properties(response)
+      config = pagination_config(queries, properties, response)
+      return nil unless config
+
+      items = response_items_path(response, properties)
+      config = config.merge("items_path" => items) if items
+      [ config, config.except("items_path") ].find { |candidate| Packages::PaginationRules.errors(candidate, effect: "read").empty? }
+    end
+
+    def pagination_config(queries, properties, response)
+      cursor = queries.find { |name| CURSOR_PARAMS.include?(name) }
+      next_key = NEXT_CURSOR_KEYS.find { |key| properties&.key?(key) }
+      size = queries.find { |name| SIZE_PARAMS.include?(name) }
+      if cursor && next_key
+        { "kind" => "cursor", "cursor_param" => cursor, "next_cursor_path" => next_key }
+      elsif queries.include?("page")
+        { "kind" => "page", "page_param" => "page" }.merge(size ? { "size_param" => size, "size" => PAGE_SIZE } : {})
+      elsif queries.include?("offset") && queries.include?("limit")
+        { "kind" => "offset", "offset_param" => "offset", "limit_param" => "limit", "limit" => PAGE_SIZE }
+      elsif response.is_a?(Hash) && deref(response["headers"]).is_a?(Hash) && deref(response["headers"]).keys.any? { |key| key.to_s.casecmp?("link") }
+        { "kind" => "link_header" }
+      end
+    end
+
+    def success_response(operation)
+      responses = deref(operation["responses"])
+      return nil unless responses.is_a?(Hash)
+
+      code = responses.first(HINT_KEYS).map { |key, _| key.to_s }.grep(/\A2\d\d\z/).min
+      response = code && deref(responses[code])
+      response.is_a?(Hash) ? response : nil
+    end
+
+    def response_schema(response)
+      content = response.is_a?(Hash) ? deref(response["content"]) : nil
+      return nil unless content.is_a?(Hash)
+
+      _, media = content.first(HINT_KEYS).find { |type, _| type.to_s.split(";").first.to_s.strip.match?(JSON_MEDIA) }
+      schema = media.is_a?(Hash) ? deref(media["schema"]) : nil
+      schema.is_a?(Hash) ? schema : nil
+    end
+
+    def response_properties(response)
+      properties = response_schema(response)&.dig("properties")
+      properties.is_a?(Hash) ? properties : nil
+    end
+
+    def response_items_path(response, properties)
+      return nil unless properties && response_schema(response)["type"] != "array"
+
+      properties.first(HINT_KEYS * 5).each do |key, value|
+        spend!
+        property = deref(value)
+        return key.to_s if property.is_a?(Hash) && property["type"] == "array"
+      end
+      nil
     end
 
     def tag_of(operation)
