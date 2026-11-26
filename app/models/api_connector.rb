@@ -21,6 +21,7 @@ class ApiConnector < ApplicationRecord
 
   before_validation :strip_trailing_slash
   before_update :forget_oauth_credentials, if: :oauth_identity_changed?
+  after_update :forget_oauth_credentials, if: :lost_connectability?
 
   has_many :api_operations, dependent: :destroy
   has_many :oauth_credentials, dependent: :delete_all
@@ -39,6 +40,7 @@ class ApiConnector < ApplicationRecord
   validate :rate_limit_shape
 
   scope :for_project, ->(project) { unarchived.where(scope_type: "Project", scope_id: project.id) }
+  scope :connectable, -> { unarchived.where(rejected_at: nil, package_revoked_at: nil).where.not(reviewed_at: nil) }
   scope :enabled, -> { where(enabled: true) }
 
   def host
@@ -72,6 +74,10 @@ class ApiConnector < ApplicationRecord
   def oauth_identity_changed?
     Packages::ConnectorRules.oauth_binding(auth_type, auth_config, base_url) !=
       Packages::ConnectorRules.oauth_binding(auth_type_was, auth_config_was, base_url_was)
+  end
+
+  def lost_connectability?
+    !connectable? && (saved_changes.keys & %w[archived_at reviewed_at rejected_at package_revoked_at]).any?
   end
 
   def forget_oauth_credentials

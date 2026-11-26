@@ -123,6 +123,38 @@ class Rest::OauthTokensTest < ActiveSupport::TestCase
     assert_equal "rt-1", cred.reload.refresh_token
   end
 
+  test "a connector that is no longer connectable is left out of the refresh sweep and never reaches the token host" do
+    conn = connector(flow: "authorization_code")
+    cred = connect(conn, expires_at: 1.minute.ago)
+    assert_includes OauthCredential.refresh_due, cred
+    conn.update_columns(package_revoked_at: Time.current, enabled: false)
+
+    assert_not_includes OauthCredential.refresh_due, cred
+    assert_equal :error, Oauth::TokenService.refresh_credential(cred.reload)
+    assert_raises(Rest::OauthTokens::NotConnected) { Rest::OauthTokens.access_token(conn.reload) }
+    assert_empty @provider.token_requests
+  end
+
+  test "a revoked connector does not fetch a client credentials token" do
+    conn = connector
+    conn.update_columns(archived_at: Time.current)
+
+    assert_raises(Rest::OauthTokens::TokenUnavailable) { Rest::OauthTokens.access_token(conn) }
+    assert_empty @provider.token_requests
+  end
+
+  test "archiving or revoking a connector deletes its stored credentials" do
+    archived = connector(flow: "authorization_code")
+    revoked = connector(flow: "authorization_code")
+    connect(archived)
+    connect(revoked)
+
+    archived.archive!
+    revoked.update!(package_revoked_at: Time.current, enabled: false)
+
+    assert_equal [ 0, 0 ], [ archived, revoked ].map { |c| OauthCredential.for_api_connector(c).count }
+  end
+
   test "a provider that issued no refresh token leaves the credential to expire" do
     conn = connector(flow: "authorization_code")
     cred = connect(conn, expires_at: 1.minute.ago, refresh_token: nil)

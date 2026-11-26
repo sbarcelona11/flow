@@ -166,6 +166,8 @@ class OauthCredential < ApplicationRecord
     with_status(:active).where(expires_at: ..within.from_now).with_authenticatable_owner
                         .where("oauth_credentials.grant_type IS DISTINCT FROM ?", GRANT_CLIENT_CREDENTIALS)
                         .on_current_client
+                        .where("oauth_credentials.api_connector_id IS NULL OR oauth_credentials.api_connector_id IN (?)",
+                               ApiConnector.connectable.select(:id))
   }
   # A suspended or deleted account's grants are left to lapse rather than kept
   # alive; restoring the account brings them back to the sweep.

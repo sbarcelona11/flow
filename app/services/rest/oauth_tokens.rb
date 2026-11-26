@@ -43,6 +43,8 @@ module Rest
 
     def refresh_grant(cred)
       connector = cred.api_connector
+      raise "connector is not available" unless connector.connectable?
+
       Oauth::TokenService.post_token!(OauthSettings.new(connector).client_spec,
                                       { grant_type: "refresh_token", refresh_token: cred.refresh_token })
     end
@@ -155,6 +157,8 @@ module Rest
     end
 
     def fetch_client_credentials!(cred, connector)
+      raise unavailable(connector, "connector is not available") unless connector.connectable?
+
       settings = OauthSettings.new(connector)
       params = { grant_type: "client_credentials" }
       params[:scope] = settings.scope_param if settings.scope_param
