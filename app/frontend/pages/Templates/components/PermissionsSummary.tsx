@@ -29,6 +29,7 @@ const AUTH_LABELS: Record<string, string> = {
   api_key_header: 'an API key in a header',
   api_key_query: 'an API key in the address',
   basic: 'a user name and password',
+  oauth2: 'OAuth 2.0',
 };
 
 const NEEDS_APPROVAL: string[] = ['send', 'irreversible'];
@@ -40,6 +41,18 @@ function trustLine(trust: TemplateTrust | null, publisher: string | null) {
   if (trust === 'company') return `Your company: published by ${who}, a member of your company.`;
   if (trust === 'verified') return `Verified publisher: ${who}. Reviewed by the catalog maintainers.`;
   return `Community: published by ${who}, reviewed by the catalog maintainers. The publisher is not verified.`;
+}
+
+function hostLine(host: PackagePermissions['hosts'][number]) {
+  const connector = plainLine(host.connector, 80);
+  if (host.authHost) {
+    const scopes = host.scopes?.length
+      ? `; asks for ${host.scopes.map((scope) => plainLine(scope, 80)).join(', ')}`
+      : '';
+    return `Signs in to ${plainLine(host.host)} for ${connector}, which is not connected until you connect it${scopes}`;
+  }
+  if (host.resultHost) return `Fetches results from ${plainLine(host.host)} for ${connector}, without signing in`;
+  return `Calls ${plainLine(host.host)} as ${connector}, signing in with ${AUTH_LABELS[host.authType ?? ''] ?? plainLine(host.authType ?? '', 40)}`;
 }
 
 function Heading({ children }: { children: string }) {
@@ -136,12 +149,8 @@ export function PermissionsSummary(props: Props) {
         <Heading>Hosts it calls</Heading>
         {permissions.hosts.length === 0 && <Text size="sm">None.</Text>}
         {permissions.hosts.map((host) => (
-          <Group key={`${host.connector}|${host.host}|${host.resultHost}`} gap="xs">
-            <Text size="sm">
-              {host.resultHost
-                ? `Fetches results from ${plainLine(host.host)} for ${plainLine(host.connector, 80)}, without signing in`
-                : `Calls ${plainLine(host.host)} as ${plainLine(host.connector, 80)}, signing in with ${AUTH_LABELS[host.authType ?? ''] ?? plainLine(host.authType ?? '', 40)}`}
-            </Text>
+          <Group key={`${host.connector}|${host.host}|${host.resultHost}|${host.authHost}`} gap="xs">
+            <Text size="sm">{hostLine(host)}</Text>
             {host.newToProject && (
               <Badge size="sm" variant="light" color="yellow" tt="none">
                 New for this project

@@ -20,6 +20,7 @@ class ApiConnector < ApplicationRecord
   include PackageProvenance
 
   before_validation :strip_trailing_slash
+  before_update :forget_oauth_credentials, if: :oauth_identity_changed?
 
   has_many :api_operations, dependent: :destroy
   has_many :oauth_credentials, dependent: :delete_all
@@ -46,6 +47,8 @@ class ApiConnector < ApplicationRecord
     ""
   end
 
+  def oauth_identity = Packages::ConnectorRules.oauth_identity(auth_type, auth_config, base_url)
+
   def self.ransackable_attributes(_auth_object = nil)
     %w[name auth_type enabled created_at updated_at]
   end
@@ -55,6 +58,14 @@ class ApiConnector < ApplicationRecord
   end
 
   private
+
+  def oauth_identity_changed?
+    oauth_identity != Packages::ConnectorRules.oauth_identity(auth_type_was, auth_config_was, base_url_was)
+  end
+
+  def forget_oauth_credentials
+    oauth_credentials.delete_all
+  end
 
   def strip_trailing_slash
     self.base_url = base_url.sub(%r{/+\z}, "") if base_url.is_a?(String)

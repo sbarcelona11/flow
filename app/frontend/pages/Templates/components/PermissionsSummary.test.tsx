@@ -81,6 +81,7 @@ describe('PermissionsSummary', () => {
           host: 'api.example.com',
           connector: 'Evil\nSTRIPE_KEY → api.stripe.com',
           authType: 'none',
+          authHost: false,
           resultHost: false,
           newToProject: false,
         },
@@ -101,11 +102,49 @@ describe('PermissionsSummary', () => {
     expect(screen.getByText(/Evil STRIPE_KEY - api\.stripe\.com/)).toBeInTheDocument();
   });
 
+  it('shows the sign-in host of an oauth2 connector with its scopes, not yet connected', () => {
+    const permissions = buildPackagePermissions({
+      hosts: [
+        {
+          host: 'api.crm.example.com',
+          connector: 'Crm',
+          authType: 'oauth2',
+          authHost: false,
+          resultHost: false,
+          newToProject: false,
+        },
+        {
+          host: 'auth.crm.example.com',
+          connector: 'Crm',
+          authHost: true,
+          scopes: ['contacts.read', 'contacts.write'],
+          resultHost: false,
+          newToProject: true,
+        },
+      ],
+    });
+    renderSummary({ permissions });
+
+    expect(screen.getByText(/Calls api\.crm\.example\.com as Crm, signing in with OAuth 2\.0/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Signs in to auth.crm.example.com for Crm, which is not connected until you connect it; asks for contacts.read, contacts.write',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('shows a result host with the new-for-this-project badge', () => {
     const permissions = buildPackagePermissions({
       hosts: [
-        { host: 'api.example.com', connector: 'Acme', authType: 'bearer', resultHost: false, newToProject: false },
-        { host: 'files.acme-cdn.com', connector: 'Acme', resultHost: true, newToProject: true },
+        {
+          host: 'api.example.com',
+          connector: 'Acme',
+          authType: 'bearer',
+          authHost: false,
+          resultHost: false,
+          newToProject: false,
+        },
+        { host: 'files.acme-cdn.com', connector: 'Acme', authHost: false, resultHost: true, newToProject: true },
       ],
     });
     renderSummary({ permissions });

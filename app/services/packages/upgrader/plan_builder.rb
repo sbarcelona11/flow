@@ -88,8 +88,12 @@ module Packages
         end
         changes << "Its rate limit changes" if installed.rate_limit.to_h != entry["rate_limit"].to_h
         changes << "Its description changes" if installed.description.to_s != entry["description"].to_s
-        secrets = plan_secrets(key, entry, installed, old, host_from, host_to)
+        secrets = plan_secrets(key, entry, installed, old)
         auth_config = new_auth_config(entry, secrets)
+        if reconnect?(installed, entry, auth_config)
+          changes << "Must be connected again"
+          callout("reconnect", "#{line(installed.name)} must be connected again after the upgrade: its sign-in server, scopes or client id change")
+        end
         operations = plan_operations(entry, installed)
         moved = operations.any? { |operation| operation[:action] != "keep" }
         action = changes.any? || moved || auth_config != installed.auth_config.to_h ? "update" : "keep"
@@ -111,7 +115,8 @@ module Packages
           callout("new_host", "#{line(name)} is new and calls #{host}, which this project has not called before")
         end
         secrets = ConnectorRules.secret_names(entry["auth_type"], entry["auth_config"]).map do |secret|
-          new_secret(key, entry, secret, name, host)
+          auth_key = secret_key(entry, secret)
+          new_secret(key, entry, secret, name, Permissions.host_of(secret_url(auth_key, entry["auth_config"], entry["base_url"])), auth_key: auth_key)
         end
         @plan.secrets.concat(secrets)
         operations = Array(entry["operations"]).map { |operation| added_operation(name, operation) }
@@ -191,13 +196,27 @@ module Packages
         end
       end
 
-      def plan_secrets(key, entry, installed, old, host_from, host_to)
+      def secret_url(auth_key, config, base_url)
+        Rest::SecretBindings::TOKEN_HOST_KEYS.include?(auth_key) ? config.to_h["token_url"] : base_url
+      end
+
+      def secret_key(entry, secret) = SECRET_KEYS.find { |candidate| entry.dig("auth_config", candidate) == secret }
+
+      def reconnect?(installed, entry, auth_config)
+        from = ConnectorRules.oauth_identity(installed.auth_type, installed.auth_config, installed.base_url)
+        to = ConnectorRules.oauth_identity(entry["auth_type"], auth_config, entry["base_url"])
+        (from || to) && from != to
+      end
+
+      def plan_secrets(key, entry, installed, old)
         current = installed_items(installed, old)
         rows = SECRET_KEYS.filter_map do |auth_key|
           secret = entry.dig("auth_config", auth_key)
           next unless secret.is_a?(String)
 
           item = current[secret]
+          host_from = destination(secret_url(auth_key, installed.auth_config, installed.base_url))
+          host_to = destination(secret_url(auth_key, entry["auth_config"], entry["base_url"]))
           base = { id: "#{key}.#{auth_key}", auth_key: auth_key, connector: installed.name, name: secret, host_from: host_from, host_to: host_to }
           if item.nil?
             new_secret(key, entry, secret, installed.name, host_to, auth_key: auth_key)
@@ -213,7 +232,7 @@ module Packages
       end
 
       def new_secret(key, entry, secret, connector_name, host, auth_key: nil)
-        auth_key ||= SECRET_KEYS.find { |candidate| entry.dig("auth_config", candidate) == secret }
+        auth_key ||= secret_key(entry, secret)
         @new_items ||= {}
         item = @new_items[secret] ||= @upgrader.free_item_name(secret)
         callout("new_secret", "#{line(connector_name)} will send a new secret, #{line(item)}, to #{host}; add its value from the checklist")

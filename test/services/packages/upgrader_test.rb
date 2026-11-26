@@ -303,6 +303,65 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_includes plan.callouts.map { |callout| callout[:kind] }, "host_changed"
   end
 
+  def connected_oauth_install(**config)
+    project = create(:project, company: @company, owner: @user)
+    bindings = PackageUpgradeHelper::OAUTH_ITEMS.to_h { |name| [ name, { "value" => "v-#{name.downcase}" } ] }
+    install = install_px(record_version(oauth_px(10, **config)), project: project, session: @session, bindings: bindings)
+    connector = ApiConnector.for_project(project).sole
+    create(:oauth_credential, :for_connector, api_connector: connector)
+    [ project, install, connector ]
+  end
+
+  test "a new token host asks to reconnect, and the acknowledged apply forgets the credential" do
+    project, install, connector = connected_oauth_install
+    v2 = record_version(oauth_px(11, token_host: "login.example.com"))
+    plan = upgrader(v2, install: install).plan
+
+    assert_empty plan.blockers
+    reconnect = plan.callouts.select { |callout| callout[:kind] == "reconnect" }
+    assert_equal [ "Px API must be connected again after the upgrade: its sign-in server, scopes or client id change" ], reconnect.pluck(:message)
+    assert_includes plan.connectors.sole[:changes], "Must be connected again"
+    assert_raises(Packages::Upgrader::NotAcknowledged) { upgrader(v2, install: install).apply!(reviewer: reviewer, confirmed_digest: plan.digest) }
+    assert_equal 1, OauthCredential.for_api_connector(connector).count
+
+    upgrader(v2, install: install).apply!(reviewer: reviewer, confirmed_digest: plan.digest, acknowledged: true)
+
+    assert_equal "login.example.com", Packages::ConnectorRules.url_host(connector.reload.auth_config["token_url"])
+    assert_equal 0, OauthCredential.for_api_connector(connector).count
+    assert_equal project, connector.scope
+  end
+
+  test "new scopes ask to reconnect" do
+    _project, install, = connected_oauth_install
+
+    plan = upgrader(record_version(oauth_px(11, scopes: %w[read write])), install: install).plan
+
+    assert_equal [ "reconnect" ], plan.callouts.pluck(:kind)
+  end
+
+  test "an unchanged oauth2 connector keeps its credential" do
+    _project, install, connector = connected_oauth_install
+    v2 = record_version(oauth_px(11))
+    plan = upgrader(v2, install: install).plan
+
+    assert_empty plan.callouts
+    upgrader(v2, install: install).apply!(reviewer: reviewer, confirmed_digest: plan.digest, acknowledged: true)
+
+    assert_equal 1, OauthCredential.for_api_connector(connector.reload).count
+    assert_equal 11, connector.template_install.version
+  end
+
+  test "a client secret item follows a token host change only when confirmed" do
+    _project, install, connector = connected_oauth_install
+
+    plan = upgrader(record_version(oauth_px(11, token_host: "login.example.com")), install: install).plan
+
+    assert_equal [ [ "PX_CLIENT_ID", "confirm", "auth.example.com", "login.example.com" ],
+                   [ "PX_CLIENT_SECRET", "confirm", "auth.example.com", "login.example.com" ] ],
+                 plan.secrets.map { |secret| secret.values_at(:name, :status, :host_from, :host_to) }
+    assert_equal "api.example.com", connector.host
+  end
+
   test "an upgraded version whose composite links a project file is a blocker" do
     composite = { "kind" => "block", "format_version" => 1, "namespace" => "acme", "slug" => "post", "version" => 1, "label" => "Post",
                   "executor" => "composite", "ports" => { "in" => {}, "out" => {} },

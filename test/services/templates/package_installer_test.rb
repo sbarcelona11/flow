@@ -70,6 +70,24 @@ class Templates::PackageInstallerTest < ActiveSupport::TestCase
     assert_equal({ "requests" => 30, "per_seconds" => 60, "concurrency" => 2 }, ApiConnector.for_project(@project).sole.rate_limit)
   end
 
+  test "an installed oauth2 connector has no credential, and no request reached the token host" do
+    api = api_package("crm", host: "api.crm.example.com", connector: "Crm")
+    api.definition["api_connectors"].first.merge!(
+      "auth_type" => "oauth2",
+      "auth_config" => { "flow" => "authorization_code", "token_url" => "https://auth.crm.example.com/token",
+                         "authorization_url" => "https://login.crm.example.com/authorize", "scopes" => %w[contacts.read],
+                         "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET" }
+    )
+    api.definition["requires"]["secrets"] = [ { "name" => "CRM_CLIENT_ID" }, { "name" => "CRM_CLIENT_SECRET" } ]
+
+    installer(record_version(api), secret_bindings: { "CRM_CLIENT_ID" => { "value" => "id-1" }, "CRM_CLIENT_SECRET" => { "value" => "secret-1" } }).apply
+
+    connector = ApiConnector.for_project(@project).sole
+    assert_equal "oauth2", connector.auth_type
+    assert_empty OauthCredential.for_api_connector(connector)
+    assert_not_requested :any, /auth\.crm\.example\.com/
+  end
+
   test "an installed async operation keeps its section, disabled and unreviewed" do
     install_report
 

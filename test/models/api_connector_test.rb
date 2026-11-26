@@ -58,6 +58,44 @@ class ApiConnectorTest < ActiveSupport::TestCase
     assert build_connector(auth_type: "oauth2", auth_config: config).valid?
   end
 
+  OAUTH_CONFIG = { "flow" => "authorization_code", "token_url" => "https://auth.example.com/token", "authorization_url" => "https://auth.example.com/a",
+                   "client_id_item" => "CID", "scopes" => [ "read" ] }.freeze
+
+  def connected_oauth_connector
+    connector = create(:api_connector, scope: @project, auth_type: "oauth2", auth_config: OAUTH_CONFIG)
+    create(:oauth_credential, :for_connector, api_connector: connector)
+    connector
+  end
+
+  test "changing scopes, token host, authorization host, client id item or base origin forgets the credential" do
+    {
+      "scopes" => { auth_config: OAUTH_CONFIG.merge("scopes" => %w[read write]) },
+      "token host" => { auth_config: OAUTH_CONFIG.merge("token_url" => "https://login.example.com/token") },
+      "authorization host" => { auth_config: OAUTH_CONFIG.merge("authorization_url" => "https://login.example.com/a") },
+      "client id item" => { auth_config: OAUTH_CONFIG.merge("client_id_item" => "OTHER_CID") },
+      "base origin" => { base_url: "https://other.example.com/v1" }
+    }.each do |field, change|
+      connector = connected_oauth_connector
+
+      connector.update!(change)
+
+      assert_equal 0, OauthCredential.for_api_connector(connector).count, field
+    end
+  end
+
+  test "changing the description or the token path keeps the credential" do
+    connector = connected_oauth_connector
+
+    connector.update!(description: "Our CRM", auth_config: OAUTH_CONFIG.merge("token_url" => "https://auth.example.com/oauth/token"))
+
+    assert_equal 1, OauthCredential.for_api_connector(connector).count
+  end
+
+  test "the oauth identity is nil unless the connector signs in with oauth2" do
+    assert_nil build_connector.oauth_identity
+    assert_equal "auth.example.com", build_connector(auth_type: "oauth2", auth_config: OAUTH_CONFIG).oauth_identity["token_host"]
+  end
+
   test "refuses a literal Authorization default header" do
     connector = build_connector(default_headers: { "Authorization" => "Bearer abc" })
 

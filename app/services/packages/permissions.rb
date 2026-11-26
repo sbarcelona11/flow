@@ -30,14 +30,14 @@ module Packages
         package.api_connectors.each do |connector|
           name = names.fetch(connector["key"], connector["name"])
           host = host_of(connector["base_url"])
-          hosts << { host: host, connector: name, auth_type: connector["auth_type"], result_host: false, new_to_project: known.exclude?(host) }
-          ConnectorRules.secret_names(connector["auth_type"], connector["auth_config"]).each do |secret|
-            secrets << { name: secret, host: host, connector: name, binding: bindings[secret] }
-          end
+          hosts << { host: host, connector: name, auth_type: connector["auth_type"], auth_host: false, result_host: false,
+                     new_to_project: known.exclude?(host) }
+          hosts.concat(auth_host_rows(connector, name, known))
+          secret_rows(connector, name, host, bindings).each { |row| secrets << row }
           base_path = path_of(connector["base_url"])
           Array(connector["operations"]).each do |operation|
             AsyncRules.result_hosts(operation["async"]).each do |result_host|
-              hosts << { host: result_host, connector: name, result_host: true, new_to_project: known.exclude?(result_host) }
+              hosts << { host: result_host, connector: name, auth_host: false, result_host: true, new_to_project: known.exclude?(result_host) }
             end
             row = { connector: name, label: "#{operation['http_method']} #{base_path}#{operation['path']}",
                     effect: operation["effect"], cost_cents: operation["cost_cents"], package: "#{package.identifier}@#{package.version}" }
@@ -49,6 +49,27 @@ module Packages
       end
       Summary.new(hosts: hosts.uniq, secrets: secrets.uniq, operations: sort(operations), modules: modules,
                   packages: packages.map { |source| package_row(source, packages.last) }, trust: trust(packages.last&.dig(:version)))
+    end
+
+    def auth_host_rows(connector, name, known)
+      return [] unless connector["auth_type"] == "oauth2" && connector["auth_config"].is_a?(Hash)
+
+      config = connector["auth_config"]
+      %w[token_url authorization_url].filter_map { |key| host_of(config[key]).presence }.uniq.map do |auth_host|
+        { host: auth_host, connector: name, auth_host: true, scopes: Array(config["scopes"]), result_host: false,
+          new_to_project: known.exclude?(auth_host) }
+      end
+    end
+
+    def secret_rows(connector, name, host, bindings)
+      auth_config = connector["auth_config"]
+      ConnectorRules::ITEM_KEYS.fetch(connector["auth_type"].to_s, []).filter_map do |key|
+        secret = auth_config[key] if auth_config.is_a?(Hash) && Rest::SecretBindings::CONFIG_ITEM_KEYS.include?(key)
+        next unless secret.is_a?(String)
+
+        destination = Rest::SecretBindings.destination(key, auth_config: auth_config, base_url: connector["base_url"]).presence || host
+        { name: secret, host: destination, connector: name, binding: bindings[secret] }
+      end
     end
 
     def sort(operations)

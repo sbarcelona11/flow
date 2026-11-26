@@ -17,7 +17,7 @@ class Packages::PermissionsTest < ActiveSupport::TestCase
   test "it lists every host, which secret goes to which host, the operations by effect and the modules" do
     result = summary
 
-    assert_equal [ { host: "api.billing.example.com", connector: "Billing", auth_type: "bearer", result_host: false, new_to_project: true } ], result.hosts
+    assert_equal [ { host: "api.billing.example.com", connector: "Billing", auth_type: "bearer", auth_host: false, result_host: false, new_to_project: true } ], result.hosts
     assert_equal [ { name: "BILLING_TOKEN", host: "api.billing.example.com", connector: "Billing", binding: nil } ], result.secrets
     assert_equal [ { connector: "Billing", label: "POST /v1/items", effect: "write", cost_cents: nil, package: "acme/billing@1" },
                    { connector: "Billing", label: "GET /v1/items", effect: "read", cost_cents: nil, package: "acme/billing@1" } ], result.operations
@@ -33,7 +33,7 @@ class Packages::PermissionsTest < ActiveSupport::TestCase
 
     result = summary(name_map: { "acme/billing" => { "billing" => "Billing (acme)" } })
 
-    assert_equal [ { host: "api.billing.example.com", connector: "Billing (acme)", auth_type: "bearer", result_host: false, new_to_project: false } ], result.hosts
+    assert_equal [ { host: "api.billing.example.com", connector: "Billing (acme)", auth_type: "bearer", auth_host: false, result_host: false, new_to_project: false } ], result.hosts
     assert_equal "Billing (acme)", result.secrets.sole[:connector]
   end
 
@@ -49,9 +49,46 @@ class Packages::PermissionsTest < ActiveSupport::TestCase
 
     result = summary(packages: [ { version: @version, package: api } ])
 
-    assert_equal [ { host: "api.acme.example.com", connector: "Acme", auth_type: "none", result_host: false, new_to_project: true },
-                   { host: "files.acme-cdn.com", connector: "Acme", result_host: true, new_to_project: true },
-                   { host: "known-cdn.example.com", connector: "Acme", result_host: true, new_to_project: false } ], result.hosts
+    assert_equal [ { host: "api.acme.example.com", connector: "Acme", auth_type: "none", auth_host: false, result_host: false, new_to_project: true },
+                   { host: "files.acme-cdn.com", connector: "Acme", auth_host: false, result_host: true, new_to_project: true },
+                   { host: "known-cdn.example.com", connector: "Acme", auth_host: false, result_host: true, new_to_project: false } ], result.hosts
+  end
+
+  def oauth_summary(**config)
+    api = api_package("crm", host: "api.crm.example.com", connector: "Crm")
+    api.definition["api_connectors"].first.merge!(
+      "auth_type" => "oauth2",
+      "auth_config" => { "flow" => "authorization_code", "token_url" => "https://auth.crm.example.com/token",
+                         "authorization_url" => "https://login.crm.example.com/authorize", "scopes" => %w[contacts.read contacts.write],
+                         "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET" }.merge(config.stringify_keys)
+    )
+    summary(packages: [ { version: @version, package: api } ])
+  end
+
+  test "an oauth2 connector lists its token and authorization hosts with the scopes" do
+    result = oauth_summary
+
+    assert_equal [ { host: "api.crm.example.com", connector: "Crm", auth_type: "oauth2", auth_host: false, result_host: false, new_to_project: true },
+                   { host: "auth.crm.example.com", connector: "Crm", auth_host: true, scopes: %w[contacts.read contacts.write], result_host: false,
+                     new_to_project: true },
+                   { host: "login.crm.example.com", connector: "Crm", auth_host: true, scopes: %w[contacts.read contacts.write], result_host: false,
+                     new_to_project: true } ], result.hosts
+  end
+
+  test "a token and authorization server on one host, or none for client credentials, are listed once" do
+    same = oauth_summary(authorization_url: "https://auth.crm.example.com/authorize")
+    credentials = oauth_summary(flow: "client_credentials", authorization_url: nil, extra_authorize_params: nil, scopes: [])
+
+    assert_equal %w[api.crm.example.com auth.crm.example.com], same.hosts.map { |row| row[:host] }
+    assert_equal [ "auth.crm.example.com" ], credentials.hosts.select { |row| row[:auth_host] }.map { |row| row[:host] }
+    assert_equal [ [] ], credentials.hosts.select { |row| row[:auth_host] }.map { |row| row[:scopes] }
+  end
+
+  test "its client items are shown going to the token host" do
+    result = oauth_summary
+
+    assert_equal [ { name: "CRM_CLIENT_ID", host: "auth.crm.example.com", connector: "Crm", binding: nil },
+                   { name: "CRM_CLIENT_SECRET", host: "auth.crm.example.com", connector: "Crm", binding: nil } ], result.secrets
   end
 
   test "an operation priced per unit shows its unit cost and the argument that counts the units" do
