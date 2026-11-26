@@ -41,6 +41,14 @@ module PersonalTools
       assert_equal pagination, ApiOperation.find(body["operations"].sole["id"]).pagination_config
     end
 
+    test "the auth_config description lists the oauth2 keys" do
+      description = ProposeRestConnector.tool_definition.input_schema.deep_stringify_keys.dig("properties", "auth_config", "description")
+
+      %w[oauth2 flow token_url authorization_url client_id_item client_secret_item scopes token_auth].each do |key|
+        assert_includes description, key
+      end
+    end
+
     test "a personal MCP token proposal carries origin mcp and no session" do
       body = assert_ok(run_personal(ProposeRestConnector, connector_params.merge(project_id: @project.id)))
 

@@ -42,7 +42,10 @@ module PersonalTools
       param :auth_type, type: :string, description: "How it authenticates.", enum: ApiConnector::AUTH_TYPES, required: true
       param :auth_config, type: :object,
             description: "For bearer: {config_item_name}. For api_key_header: {config_item_name, header_name}. For " \
-                         "api_key_query: {config_item_name, query_param}. For basic: {username_item, password_item}. " \
+                         "api_key_query: {config_item_name, query_param}. For basic: {username_item, password_item}. For " \
+                         "oauth2: {flow (authorization_code or client_credentials), token_url, authorization_url " \
+                         "(authorization_code only), client_id_item, client_secret_item, scopes (optional list), " \
+                         "token_auth (body or basic, optional)}; a person presses Connect or Test afterwards. " \
                          "Names of existing Config Items only."
       param :default_headers, type: :object, description: "Plain headers sent on every call. Never a credential."
       param :description, type: :string, description: "What the service is."
