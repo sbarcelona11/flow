@@ -31,17 +31,12 @@ module WorkflowListProps
       # already offered by the assets page, the session form and the Aixle Builder.
       # `current_project.assets` walks the has_many and sees project-owned rows only,
       # so the workflow builder was the one picker that could not reach them.
-      # Company-scoped assets are shared with every project in the company and are
-      # already offered by the assets page, the session form and the Aixle Builder.
-      # `current_project.assets` walks the has_many and sees project-owned rows only,
-      # so the workflow builder was the one picker that could not reach them.
       assets: InertiaRails.defer(group: "resources") {
         Asset.accessible_from_project(current_project).map { |r| AssetPickerResource.new(r).to_h }
       },
       repositories: InertiaRails.defer(group: "resources") {
         Repository.visible_for_project(current_project).map { |r| PickerResource.new(r).to_h }
       },
-      # Names and types only — a config item's value never reaches a prop.
       # Names and types only — a config item's value never reaches a prop.
       config_items: InertiaRails.defer(group: "resources") {
         ConfigItem.visible_for_project(current_project).map { |r| ConfigItemPickerResource.new(r).to_h }
