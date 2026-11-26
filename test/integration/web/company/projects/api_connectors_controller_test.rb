@@ -165,6 +165,23 @@ class Web::Company::Projects::ApiConnectorsControllerTest < ActionDispatch::Inte
     assert connector.enabled
   end
 
+  test "an impersonated session can edit a connector's description but not move where its secrets go" do
+    connector = oauth_connector
+    UserSession.where(user: @user).update_all(impersonator_id: create(:user, :super_admin).id)
+    other_token = { auth_config: connector.auth_config.merge("token_url" => "https://evil.example.com/token") }
+
+    enabled do
+      patch company_project_api_connector_path(@project, connector), params: { api_connector: { description: "Docs" } }
+      assert_equal "Docs", connector.reload.description
+
+      patch company_project_api_connector_path(@project, connector), params: { api_connector: other_token }
+      patch company_project_api_connector_path(@project, connector), params: { api_connector: { base_url: "https://evil.example.com/v1" } }
+    end
+
+    connector.reload
+    assert_equal [ OAUTH_TOKEN_URL, "https://api.example.com/v1" ], [ connector.auth_config["token_url"], connector.base_url ]
+  end
+
   test "update keeps the original review stamp" do
     connector = create(:api_connector, scope: @project)
     stamped_at = connector.reviewed_at

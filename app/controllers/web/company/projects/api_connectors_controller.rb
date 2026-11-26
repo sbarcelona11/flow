@@ -10,6 +10,7 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
   rate_limit to: 10, within: 1.minute, only: :oauth_test, by: -> { current_user.id },
              with: -> { render json: { error: "Too many tests. Try again in a minute." }, status: :too_many_requests }
 
+  SECRET_DESTINATION_KEYS = %w[token_url authorization_url client_id_item client_secret_item].freeze
   CONFIG_ITEM_NAMES_LIMIT = 500
   REVIEW_LIST_LIMIT = 200
 
@@ -60,7 +61,9 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
 
   def update
     connector = find_connector
-    connector.update!(connector_params)
+    connector.assign_attributes(connector_params)
+    refuse_impersonated_destination_change!(connector)
+    connector.save!
     redirect_to edit_company_project_api_connector_path(current_project, connector), notice: "Connector updated"
   rescue ActiveRecord::RecordInvalid
     redirect_to edit_company_project_api_connector_path(current_project, connector), inertia: { errors: connector.errors }
@@ -139,6 +142,14 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
   end
 
   private
+
+  def refuse_impersonated_destination_change!(connector)
+    return if current_user_session.impersonator_id.blank?
+
+    destination = ->(auth_config) { auth_config.to_h.slice(*SECRET_DESTINATION_KEYS) }
+    moved = connector.base_url != connector.base_url_was || destination.call(connector.auth_config) != destination.call(connector.auth_config_was)
+    raise Authoring::Review::ImpersonationRefused if moved
+  end
 
   def operation_digests
     raw = params[:operation_digests]
