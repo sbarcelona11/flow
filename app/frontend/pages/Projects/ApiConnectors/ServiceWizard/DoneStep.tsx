@@ -16,9 +16,10 @@ interface DoneStepProps {
   headingRef: Ref<HTMLHeadingElement>;
   projectId: number;
   service: CreatedService | null;
+  needsConnection?: boolean;
 }
 
-export function DoneStep({ headingRef, projectId, service }: DoneStepProps) {
+export function DoneStep({ headingRef, projectId, service, needsConnection = false }: DoneStepProps) {
   const operations = service?.operations.length ?? 0;
   const blocks = service?.blocks.length ?? 0;
   // The automations page opens a workflow on its canvas; without that feature the workflows page is the way in.
@@ -31,6 +32,11 @@ export function DoneStep({ headingRef, projectId, service }: DoneStepProps) {
         <Text
           fz={14}
         >{`${service.connector.name} is ready: ${operations} ${operations === 1 ? 'operation' : 'operations'} and ${blocks} ${blocks === 1 ? 'block' : 'blocks'} created.`}</Text>
+      )}
+      {service && needsConnection && (
+        <Text fz={13}>
+          This service signs in with OAuth 2.0. Open the connector and connect it before a workflow uses it.
+        </Text>
       )}
       {service && service.warnings.length > 0 && (
         <Alert color="yellow" variant="light" title="Worth a look">

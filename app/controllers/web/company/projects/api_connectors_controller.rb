@@ -35,7 +35,8 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
       can_publish: can_publish_packages?,
       api_connectors: connectors.map(&resource),
       archived_connectors: archived.map(&resource),
-      config_item_names: ConfigItem.visible_for_project(current_project).order(:name).limit(CONFIG_ITEM_NAMES_LIMIT).pluck(:name)
+      config_item_names: ConfigItem.visible_for_project(current_project).order(:name).limit(CONFIG_ITEM_NAMES_LIMIT).pluck(:name),
+      oauth_redirect_uri: Oauth::Callback.redirect_uri
     }
   end
 

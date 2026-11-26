@@ -14,7 +14,11 @@ import { useState } from 'react';
 import type { ApiConnector, ApiOperation, Project } from '@/types/generated';
 
 import { useProjectPermissions } from 'shared/lib/hooks/useProjectPermissions';
-import { companyProjectApiConnectorApiOperationPath, companyProjectApiConnectorsPath } from 'shared/routes';
+import {
+  companyProjectApiConnectorApiOperationPath,
+  companyProjectApiConnectorsPath,
+  editCompanyProjectApiConnectorPath,
+} from 'shared/routes';
 import { PageHeader } from 'shared/ui/PageHeader';
 import { ResourceTableShell, ResourceTh } from 'shared/ui/ResourceTable';
 import { StatusBadge, type StatusTone } from 'shared/ui/StatusBadge';
@@ -24,6 +28,8 @@ import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
 import { ConnectorForm } from './ConnectorForm';
 import { ConnectorReviewDrawer } from './ConnectorReviewDrawer';
 import { ImportDialog } from './ImportDialog';
+import { OauthConnectionPanel } from './OauthConnectionPanel';
+import { oauthFromConfig } from './oauthDraft';
 import { OperationEditor } from './OperationEditor';
 import { TryStep } from './ServiceWizard/TryStep';
 
@@ -32,6 +38,7 @@ type Props = {
   apiConnector: ApiConnector | null;
   operations: ApiOperation[];
   configItemNames: string[];
+  oauthRedirectUri?: string;
   [key: string]: unknown;
 };
 
@@ -52,7 +59,7 @@ const canTry = (connector: ApiConnector, operation: ApiOperation) =>
   isLive(connector) && isLive(operation) && operation.effect === 'read';
 
 const ApiConnectorPage = () => {
-  const { project, apiConnector, operations, configItemNames } = usePage<Props>().props;
+  const { project, apiConnector, operations, configItemNames, oauthRedirectUri = '' } = usePage<Props>().props;
   const { canExecute } = useProjectPermissions();
   const [baseUrl, setBaseUrl] = useState(apiConnector?.baseUrl ?? '');
   const [editing, setEditing] = useState<ApiOperation | null>(null);
@@ -100,7 +107,22 @@ const ApiConnectorPage = () => {
           baseUrl={baseUrl}
           onBaseUrlChange={setBaseUrl}
           readOnly={!canExecute}
+          oauthRedirectUri={oauthRedirectUri}
         />
+
+        {apiConnector?.authType === 'oauth2' && (
+          <Box mt="md" maw={560}>
+            <OauthConnectionPanel
+              key={apiConnector.id}
+              projectId={project.id}
+              connectorId={apiConnector.id}
+              flow={oauthFromConfig(apiConnector.authConfig).flow}
+              status={apiConnector.oauthConnection}
+              redirectUri={oauthRedirectUri}
+              returnTo={editCompanyProjectApiConnectorPath(project.id, apiConnector.id)}
+            />
+          </Box>
+        )}
 
         {!apiConnector && canExecute && (
           <Group mt="md">

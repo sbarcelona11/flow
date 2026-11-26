@@ -300,4 +300,66 @@ describe('Projects/ApiConnectors/ConnectorReviewDrawer', () => {
     ).toBeGreaterThan(0);
     expect(secrets.textContent).not.toContain('good.example.com');
   });
+  it('shows the sign-in settings of an OAuth 2.0 connector and the pagination of each operation', async () => {
+    const oauth = buildApiConnector({
+      ...connector,
+      authType: 'oauth2',
+      authConfig: {
+        flow: 'authorization_code',
+        token_url: 'https://auth.example.com/token',
+        authorization_url: 'https://auth.example.com/authorize',
+        scopes: ['invoices.read', 'invoices.write'],
+        client_id_item: 'BILLING_ID',
+        client_secret_item: 'BILLING_SECRET',
+      },
+    });
+    answerFetch({
+      [REVIEW]: reviewPayload({
+        connector: oauth,
+        secretBindings: ['BILLING_ID → auth.example.com'],
+        operations: [
+          buildApiOperation({
+            id: 12,
+            name: 'list_invoices',
+            reviewState: 'waiting',
+            paginationConfig: {
+              kind: 'cursor',
+              cursor_param: 'cursor',
+              next_cursor_path: 'meta.next',
+              items_path: 'data',
+              max_pages: 5,
+            },
+          }),
+          buildApiOperation({
+            id: 13,
+            name: 'list_things',
+            reviewState: 'waiting',
+            paginationConfig: { kind: 'link_header' },
+          }),
+          buildApiOperation({ id: 14, name: 'get_invoice', path: '/invoice', reviewState: 'waiting' }),
+        ],
+      }),
+    });
+    renderAuthedPage(<ApiConnectorsPage />, {
+      props: { project, apiConnectors: [oauth], archivedConnectors: [] },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Review billing' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Review: billing' });
+    await within(drawer).findByText('BILLING_ID → auth.example.com');
+
+    expect(within(drawer).getByText('Authentication: OAuth 2.0')).toBeInTheDocument();
+    expect(within(drawer).getByText('Sign-in flow: Authorization code')).toBeInTheDocument();
+    expect(within(drawer).getByText('Token URL: https://auth.example.com/token')).toBeInTheDocument();
+    expect(within(drawer).getByText('Authorization URL: https://auth.example.com/authorize')).toBeInTheDocument();
+    expect(within(drawer).getByText('Scopes: invoices.read, invoices.write')).toBeInTheDocument();
+    expect(
+      within(drawer).getByText(
+        'Follows pages by cursor: sends it in cursor, reads the next one from meta.next, takes the list from data, at most 5 pages',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByText('Follows pages by Link header: only links on the connector host, at most 10 pages'),
+    ).toBeInTheDocument();
+    expect(within(drawer).getAllByText(/Follows pages/)).toHaveLength(2);
+  });
 });

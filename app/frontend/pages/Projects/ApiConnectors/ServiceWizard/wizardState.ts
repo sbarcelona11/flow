@@ -2,6 +2,9 @@ import type { ApiConnector } from '@/types/generated';
 
 import { ACTION_EFFECTS, type ActionEffect, allowedEffects } from 'shared/lib/actionEffects';
 
+import { EMPTY_OAUTH, needsClientSecret, type OauthDraft } from '../oauthDraft';
+import type { PaginationConfig } from '../paginationConfig';
+
 /** The most operations one setup creates; the server refuses more (`Rest::ServiceSetup::MAX_OPERATIONS`). */
 export const MAX_OPERATIONS = 200;
 
@@ -41,12 +44,20 @@ export interface ImportDraft {
   input_schema: Record<string, unknown>;
   tag?: string | null;
   response_hint?: 'json' | 'text' | null;
+  /** What the importer guessed from the spec; it is a suggestion until the operation is chosen. */
+  pagination?: PaginationConfig | null;
 }
 
 export interface AuthSuggestion {
   auth_type: AuthType;
   header_name: string | null;
   query_param: string | null;
+  oauth2?: {
+    flow: OauthDraft['flow'];
+    token_url: string;
+    authorization_url: string | null;
+    scopes: string[];
+  };
 }
 
 export interface ImportPreview {
@@ -66,6 +77,7 @@ export interface Connection {
   queryParam: string;
   usernameItem: string;
   passwordItem: string;
+  oauth: OauthDraft;
 }
 
 export type SecretField = 'configItem' | 'usernameItem' | 'passwordItem';
@@ -75,6 +87,7 @@ export interface OperationChoice {
   effect: ActionEffect;
   label: string;
   description: string;
+  pagination: PaginationConfig | null;
 }
 
 export interface CreatedService {
@@ -120,6 +133,7 @@ const EMPTY_CONNECTION: Connection = {
   queryParam: '',
   usernameItem: '',
   passwordItem: '',
+  oauth: EMPTY_OAUTH,
 };
 
 export const initialWizardState = (): WizardState => ({
@@ -141,10 +155,15 @@ export type WizardAction =
   | { type: 'previewLoaded'; preview: ImportPreview }
   | { type: 'addressOnly'; baseUrl: string }
   | { type: 'setConnection'; patch: Partial<Connection> }
+  | { type: 'patchOauth'; patch: Partial<OauthDraft> }
   | { type: 'useAuthSuggestion'; suggestion: AuthSuggestion }
   | { type: 'toggleOperation'; index: number; selected: boolean }
   | { type: 'selectOperations'; indexes: number[]; selected: boolean }
-  | { type: 'patchOperation'; index: number; patch: Partial<Pick<OperationChoice, 'effect' | 'label' | 'description'>> }
+  | {
+      type: 'patchOperation';
+      index: number;
+      patch: Partial<Pick<OperationChoice, 'effect' | 'label' | 'description' | 'pagination'>>;
+    }
   | { type: 'setCreateBlocks'; value: boolean }
   | { type: 'confirmSecretHosts'; lines: string[] | null }
   | { type: 'next' }
@@ -160,20 +179,39 @@ export const isActionEffect = (value: string): value is ActionEffect => ACTION_E
 export const effectFloor = (draft: ImportDraft): ActionEffect =>
   isActionEffect(draft.effect) ? draft.effect : 'write';
 
-const AUTH_ITEM_FIELDS: Record<AuthType, (keyof Connection)[]> = {
+const AUTH_ITEM_FIELDS: Record<Exclude<AuthType, 'oauth2'>, (keyof Connection)[]> = {
   none: [],
   bearer: ['configItem'],
   api_key_header: ['configItem'],
   api_key_query: ['configItem'],
   basic: ['usernameItem', 'passwordItem'],
-  oauth2: [],
+};
+
+/** The Config Items the connection sends, each with the URL it goes to: the base URL, or the token URL for a client. */
+const secretItems = (connection: Connection): { name: string; url: string }[] => {
+  if (connection.authType === 'oauth2') {
+    const { oauth } = connection;
+    return [
+      { name: oauth.clientIdItem.trim(), url: oauth.tokenUrl },
+      { name: oauth.clientSecretItem.trim(), url: oauth.tokenUrl },
+    ].filter((item) => item.name !== '');
+  }
+  return AUTH_ITEM_FIELDS[connection.authType]
+    .map((field) => ({ name: String(connection[field]).trim(), url: connection.baseUrl }))
+    .filter((item) => item.name !== '');
 };
 
 /** The Config Item names the connection will send, once each, in a stable order. */
-export const secretNames = (connection: Connection): string[] => {
-  const names = AUTH_ITEM_FIELDS[connection.authType].map((field) => connection[field].trim()).filter(Boolean);
-  return [...new Set(names)];
-};
+export const secretNames = (connection: Connection): string[] => [
+  ...new Set(secretItems(connection).map((item) => item.name)),
+];
+
+/** Each secret with the host it is sent to. A client of an OAuth connector goes to the token host, not the base URL. */
+export const secretDestinations = (connection: Connection): { name: string; host: string }[] =>
+  secretItems(connection).flatMap((item) => {
+    const host = connection.authType === 'oauth2' ? hostOf(item.url) : hostOf(connection.baseUrl);
+    return host ? [{ name: item.name, host }] : [];
+  });
 
 export const hostOf = (baseUrl: string): string | null => {
   try {
@@ -186,10 +224,10 @@ export const hostOf = (baseUrl: string): string | null => {
 };
 
 /** The exact lines the server expects back as `confirmed_secret_host`: "ITEM → host". */
-export const secretHostLines = (connection: Connection): string[] => {
-  const host = hostOf(connection.baseUrl);
-  return host ? secretNames(connection).map((name) => `${name} → ${host}`) : [];
-};
+export const secretHostLines = (connection: Connection): string[] =>
+  hostOf(connection.baseUrl) === null
+    ? []
+    : [...new Set(secretDestinations(connection).map(({ name, host }) => `${name} → ${host}`))];
 
 export const secretsConfirmed = (state: WizardState): boolean => {
   const lines = secretHostLines(state.connection);
@@ -208,17 +246,40 @@ const choiceFor = (draft: ImportDraft): OperationChoice => ({
   effect: effectFloor(draft),
   label: draft.summary ?? '',
   description: draft.description ?? '',
+  pagination: draft.pagination ?? null,
 });
 
-const applySuggestion = (connection: Connection, suggestion: AuthSuggestion | undefined): Connection =>
-  suggestion
-    ? {
-        ...connection,
-        authType: suggestion.auth_type,
-        headerName: suggestion.header_name ?? '',
-        queryParam: suggestion.query_param ?? '',
-      }
-    : connection;
+const applySuggestion = (connection: Connection, suggestion: AuthSuggestion | undefined): Connection => {
+  if (!suggestion) return connection;
+  const { oauth2 } = suggestion;
+  return {
+    ...connection,
+    authType: suggestion.auth_type,
+    headerName: suggestion.header_name ?? '',
+    queryParam: suggestion.query_param ?? '',
+    oauth:
+      suggestion.auth_type === 'oauth2' && oauth2
+        ? {
+            ...EMPTY_OAUTH,
+            flow: oauth2.flow,
+            tokenUrl: oauth2.token_url,
+            authorizationUrl: oauth2.authorization_url ?? '',
+            scopes: oauth2.scopes,
+          }
+        : connection.oauth,
+  };
+};
+
+const oauthProblems = ({ oauth }: Connection): string[] => {
+  const problems: string[] = [];
+  if (hostOf(oauth.tokenUrl) === null) problems.push('Enter the token URL as an https URL.');
+  if (oauth.flow === 'authorization_code' && hostOf(oauth.authorizationUrl) === null)
+    problems.push('Enter the authorization URL as an https URL.');
+  if (oauth.clientIdItem.trim() === '') problems.push('Choose the secret that holds the client ID.');
+  if (needsClientSecret(oauth) && oauth.clientSecretItem.trim() === '')
+    problems.push('Choose the secret that holds the client secret.');
+  return problems;
+};
 
 export const selectedIndexesOf = (choices: OperationChoice[]): number[] =>
   choices.flatMap((choice, index) => (choice.selected ? [index] : []));
@@ -236,7 +297,8 @@ export const problemsFor = (state: WizardState): string[] => {
       if (connection.name.trim() === '') problems.push('Give the service a name.');
       if (hostOf(connection.baseUrl) === null)
         problems.push('Enter the address as an https URL, such as https://api.example.com.');
-      if (AUTH_ITEM_FIELDS[connection.authType].some((field) => connection[field].trim() === '')) {
+      if (connection.authType === 'oauth2') problems.push(...oauthProblems(connection));
+      else if (AUTH_ITEM_FIELDS[connection.authType].some((field) => String(connection[field]).trim() === '')) {
         problems.push('Choose the secret the service needs, or pick "No authentication".');
       }
       if (connection.authType === 'api_key_header' && connection.headerName.trim() === '') {
@@ -319,6 +381,12 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
       return {
         ...state,
         connection: { ...state.connection, ...action.patch },
+        errors: { ...state.errors, step: [], connector: [] },
+      };
+    case 'patchOauth':
+      return {
+        ...state,
+        connection: { ...state.connection, oauth: { ...state.connection.oauth, ...action.patch } },
         errors: { ...state.errors, step: [], connector: [] },
       };
     case 'useAuthSuggestion':

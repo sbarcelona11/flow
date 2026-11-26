@@ -11,6 +11,8 @@ import {
   previewCompanyProjectApiConnectorImportsPath,
 } from 'shared/routes';
 
+import { oauthAuthConfig, type OauthItemField } from '../oauthDraft';
+
 import { ConnectionStep } from './ConnectionStep';
 import { DoneStep } from './DoneStep';
 import { NamesStep } from './NamesStep';
@@ -50,7 +52,7 @@ const AUTH_CONFIG_KEYS = {
     query_param: c.queryParam.trim(),
   }),
   basic: (c: WizardState['connection']) => ({ username_item: c.usernameItem, password_item: c.passwordItem }),
-  oauth2: () => ({}),
+  oauth2: (c: WizardState['connection']) => oauthAuthConfig(c.oauth),
 };
 
 function setupPayload(state: WizardState) {
@@ -74,6 +76,9 @@ function setupPayload(state: WizardState) {
       effect: choices[index].effect,
       input_schema: drafts[index].input_schema,
       enabled: true,
+      ...(choices[index].effect === 'read' && choices[index].pagination
+        ? { pagination_config: choices[index].pagination }
+        : {}),
     })),
     blocks: state.createBlocks,
     ...(lines.length > 0 ? { confirmed_secret_host: lines } : {}),
@@ -87,14 +92,23 @@ interface ServiceWizardProps {
   /** Names of the project's Config Items. Never values. */
   configItemNames: string[];
   onCreated?: () => void;
+  /** Where the provider sends a person back to after consent; shown so it can be registered there. */
+  oauthRedirectUri?: string;
 }
 
-export function ServiceWizard({ opened, onClose, projectId, configItemNames, onCreated }: ServiceWizardProps) {
+export function ServiceWizard({
+  opened,
+  onClose,
+  projectId,
+  configItemNames,
+  onCreated,
+  oauthRedirectUri = '',
+}: ServiceWizardProps) {
   const [state, dispatch] = useReducer(wizardReducer, undefined, initialWizardState);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [addedNames, setAddedNames] = useState<string[]>([]);
-  const [secretFor, setSecretFor] = useState<SecretField | null>(null);
+  const [secretFor, setSecretFor] = useState<SecretField | OauthItemField | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const arrived = useRef(false);
 
@@ -153,7 +167,9 @@ export function ServiceWizard({ opened, onClose, projectId, configItemNames, onC
       const { name } = (await res.json()) as { name?: unknown };
       if (typeof name !== 'string' || name === '') return { error: 'The secret was not created. Try again.' };
       setAddedNames((names) => [...names, name]);
-      if (secretFor) dispatch({ type: 'setConnection', patch: { [secretFor]: name } });
+      if (secretFor === 'clientIdItem' || secretFor === 'clientSecretItem')
+        dispatch({ type: 'patchOauth', patch: { [secretFor]: name } });
+      else if (secretFor) dispatch({ type: 'setConnection', patch: { [secretFor]: name } });
       router.reload({ only: ['configItemNames'] });
       return true;
     } catch {
@@ -238,7 +254,9 @@ export function ServiceWizard({ opened, onClose, projectId, configItemNames, onC
               servers={state.servers}
               warnings={state.warnings}
               secretNames={secretNames}
+              oauthRedirectUri={oauthRedirectUri}
               onChange={(patch) => dispatch({ type: 'setConnection', patch })}
+              onOauthChange={(patch) => dispatch({ type: 'patchOauth', patch })}
               onAddSecret={setSecretFor}
             />
           )}
@@ -252,6 +270,7 @@ export function ServiceWizard({ opened, onClose, projectId, configItemNames, onC
               onToggle={(index, selected) => dispatch({ type: 'toggleOperation', index, selected })}
               onSelect={(indexes, selected) => dispatch({ type: 'selectOperations', indexes, selected })}
               onEffect={(index, effect) => dispatch({ type: 'patchOperation', index, patch: { effect } })}
+              onPagination={(index, pagination) => dispatch({ type: 'patchOperation', index, patch: { pagination } })}
             />
           )}
           {step === 'names' && (
@@ -279,9 +298,25 @@ export function ServiceWizard({ opened, onClose, projectId, configItemNames, onC
               projectId={projectId}
               connectorId={state.created.connector.id}
               operations={tryOperations}
+              oauth={
+                state.connection.authType === 'oauth2'
+                  ? {
+                      flow: state.connection.oauth.flow,
+                      redirectUri: oauthRedirectUri,
+                      returnTo: state.created.connector.editPath,
+                    }
+                  : undefined
+              }
             />
           )}
-          {step === 'done' && <DoneStep headingRef={headingRef} projectId={projectId} service={state.created} />}
+          {step === 'done' && (
+            <DoneStep
+              headingRef={headingRef}
+              projectId={projectId}
+              service={state.created}
+              needsConnection={state.connection.authType === 'oauth2'}
+            />
+          )}
 
           <Group justify="space-between">
             <div>

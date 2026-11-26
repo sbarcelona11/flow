@@ -308,3 +308,28 @@ describe('Projects/Workflows/ActionStepFields: a file link argument', () => {
     expect(screen.queryByRole('button', { name: 'Use a file link' })).not.toBeInTheDocument();
   });
 });
+
+describe('Projects/Workflows/ActionStepFields: connection', () => {
+  const NOT_CONNECTED =
+    'This connector is not connected yet. The workflow can be published, but the step fails until someone connects it.';
+
+  it('a target that needs a connection shows the warning', () => {
+    renderFields({
+      blocks: [],
+      kindConfig: { ...config, block: undefined } as never,
+      actionTarget: { ...target, needsConnection: true },
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(NOT_CONNECTED);
+  });
+
+  it('a connected target shows no warning', () => {
+    renderFields({
+      blocks: [],
+      kindConfig: { ...config, block: undefined } as never,
+      actionTarget: { ...target, needsConnection: false },
+    });
+
+    expect(screen.queryByText(NOT_CONNECTED)).not.toBeInTheDocument();
+  });
+});

@@ -9,6 +9,7 @@ export const buildApiConnector = (overrides: Partial<ApiConnector> = {}): ApiCon
   archivedAt: null,
   authType: 'none',
   authConfig: {},
+  oauthConnection: null,
   defaultHeaders: {},
   operationsCount: 0,
   origin: 'web',

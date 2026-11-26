@@ -8,10 +8,12 @@ import type { ApiConnector } from '@/types/generated';
 import { companyProjectApiConnectorPath, companyProjectApiConnectorsPath } from 'shared/routes';
 
 import { AUTH_LABELS } from './apiConnectorLabels';
+import { oauthAuthConfig, type OauthDraft, oauthFromConfig } from './oauthDraft';
+import { OauthFields } from './OauthFields';
 
 type AuthType = ApiConnector['authType'];
 
-const AUTH_TYPES = (Object.keys(AUTH_LABELS) as AuthType[]).filter((type) => type !== 'oauth2');
+const AUTH_TYPES = Object.keys(AUTH_LABELS) as AuthType[];
 
 const ERROR_FIELDS: Record<string, string> = {
   name: 'name',
@@ -33,6 +35,7 @@ interface ConnectorFormProps {
   baseUrl: string;
   onBaseUrlChange: (value: string) => void;
   readOnly: boolean;
+  oauthRedirectUri: string;
 }
 
 export function ConnectorForm({
@@ -42,6 +45,7 @@ export function ConnectorForm({
   baseUrl,
   onBaseUrlChange,
   readOnly,
+  oauthRedirectUri,
 }: ConnectorFormProps) {
   const [name, setName] = useState(connector?.name ?? '');
   const [authType, setAuthType] = useState<AuthType>(connector?.authType ?? 'none');
@@ -50,6 +54,7 @@ export function ConnectorForm({
       Object.entries(connector?.authConfig ?? {}).filter(([, value]) => typeof value === 'string'),
     ) as Record<string, string>,
   );
+  const [oauth, setOauth] = useState<OauthDraft>(oauthFromConfig(connector?.authConfig));
   const [headers, setHeaders] = useState<Header[]>(
     Object.entries(connector?.defaultHeaders ?? {}).map(([key, value]) => ({ key, value })),
   );
@@ -89,7 +94,10 @@ export function ConnectorForm({
         name,
         baseUrl,
         authType,
-        authConfig: Object.fromEntries(fields[authType].map((key) => [key, authConfig[key] ?? ''])),
+        authConfig:
+          authType === 'oauth2'
+            ? oauthAuthConfig(oauth)
+            : Object.fromEntries(fields[authType].map((key) => [key, authConfig[key] ?? ''])),
         defaultHeaders: Object.fromEntries(headers.filter((h) => h.key.trim()).map((h) => [h.key.trim(), h.value])),
         description,
         enabled,
@@ -190,6 +198,16 @@ export function ConnectorForm({
             {itemSelect('username_item', 'Username Config Item')}
             {itemSelect('password_item', 'Password Config Item')}
           </>
+        )}
+        {authType === 'oauth2' && (
+          <OauthFields
+            value={oauth}
+            onChange={(patch) => setOauth((current) => ({ ...current, ...patch }))}
+            configItemNames={configItemNames}
+            itemNoun="Config Item"
+            redirectUri={oauthRedirectUri}
+            disabled={readOnly}
+          />
         )}
         {authType !== 'none' && (
           <Text fz={12} c="dimmed">

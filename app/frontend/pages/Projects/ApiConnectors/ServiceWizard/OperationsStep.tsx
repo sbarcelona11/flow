@@ -1,7 +1,10 @@
-import { Alert, Button, Checkbox, Group, Select, Stack, Text, TextInput, Title } from '@mantine/core';
+import { Alert, Anchor, Button, Checkbox, Group, Select, Stack, Text, TextInput, Title } from '@mantine/core';
 import { type Ref, useMemo, useState } from 'react';
 
 import { ACTION_EFFECTS, allowedEffects, EFFECT_LABELS } from 'shared/lib/actionEffects';
+
+import { type PaginationConfig, paginationSummary } from '../paginationConfig';
+import { PaginationFields } from '../PaginationFields';
 
 import { StepHeading } from './StepHeading';
 import { effectFloor, type ImportDraft, MAX_OPERATIONS, type OperationChoice, STEP_TITLES } from './wizardState';
@@ -16,6 +19,7 @@ interface OperationsStepProps {
   onToggle: (index: number, selected: boolean) => void;
   onSelect: (indexes: number[], selected: boolean) => void;
   onEffect: (index: number, effect: OperationChoice['effect']) => void;
+  onPagination: (index: number, pagination: PaginationConfig | null) => void;
 }
 
 const OTHER = 'Other';
@@ -29,8 +33,10 @@ export function OperationsStep({
   onToggle,
   onSelect,
   onEffect,
+  onPagination,
 }: OperationsStepProps) {
   const [search, setSearch] = useState('');
+  const [shown, setShown] = useState<Set<number>>(new Set());
 
   const { groups, visible } = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -135,6 +141,42 @@ export function OperationsStep({
                         />
                       )}
                     </Group>
+                    {!choice.selected && draft.pagination && (
+                      <Text fz={12} c="dimmed" ml={28}>
+                        {`Pagination suggested: ${paginationSummary(draft.pagination)}. It applies only if you choose this operation.`}
+                      </Text>
+                    )}
+                    {choice.selected && choice.effect === 'read' && (choice.pagination || shown.has(index)) && (
+                      <Stack gap={4} ml={28}>
+                        {draft.pagination && (
+                          <Text fz={12} c="dimmed">
+                            Suggested by the spec. Check it, change it or turn it off.
+                          </Text>
+                        )}
+                        <PaginationFields
+                          compact
+                          scope={`${draft.http_method} ${draft.path}`}
+                          value={choice.pagination}
+                          onChange={(next) => {
+                            setShown((current) => new Set(current).add(index));
+                            onPagination(index, next);
+                          }}
+                        />
+                      </Stack>
+                    )}
+                    {choice.selected && choice.effect === 'read' && !choice.pagination && !shown.has(index) && (
+                      <Anchor
+                        component="button"
+                        type="button"
+                        fz={12}
+                        ml={28}
+                        style={{ alignSelf: 'flex-start' }}
+                        aria-label={`Set up pagination for ${draft.http_method} ${draft.path}`}
+                        onClick={() => setShown((current) => new Set(current).add(index))}
+                      >
+                        Set up pagination
+                      </Anchor>
+                    )}
                     {(errors[index] ?? []).map((message) => (
                       <Text key={message} fz={12} c="red" ml={28}>
                         {message}

@@ -26,6 +26,9 @@ import {
 } from 'shared/lib/actionEffects';
 import { companyProjectApiConnectorApiOperationPath, companyProjectApiConnectorApiOperationsPath } from 'shared/routes';
 
+import type { PaginationConfig } from './paginationConfig';
+import { PaginationFields } from './PaginationFields';
+
 type Method = ApiOperation['httpMethod'];
 
 const METHODS: Method[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
@@ -52,6 +55,7 @@ const ERROR_FIELDS: Record<string, string> = {
   effect: 'effect',
   cost_cents: 'costCents',
   input_schema: 'inputSchema',
+  pagination_config: 'paginationConfig',
 };
 
 const MAX_COST_DOLLARS = 10_000;
@@ -96,6 +100,7 @@ export function OperationEditor({ opened, onClose, projectId, connectorId, opera
   const [effect, setEffect] = useState<ActionEffect>('read');
   const [enabled, setEnabled] = useState(true);
   const [cost, setCost] = useState<number | string>('');
+  const [pagination, setPagination] = useState<PaginationConfig | null>(null);
   const [schema, setSchema] = useState(EMPTY_GROUPS);
   const [schemaError, setSchemaError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -112,6 +117,7 @@ export function OperationEditor({ opened, onClose, projectId, connectorId, opera
     setEffect((operation?.effect as ActionEffect | undefined) ?? 'read');
     setEnabled(operation?.enabled ?? true);
     setCost(centsToDollars(operation?.costCents));
+    setPagination(operation?.paginationConfig ?? null);
     setSchema(operation ? schemaText(operation.inputSchema) : EMPTY_GROUPS);
     setSchemaError(null);
     setErrors({});
@@ -149,6 +155,7 @@ export function OperationEditor({ opened, onClose, projectId, connectorId, opera
         enabled,
         costCents: dollarsToCents(cost),
         inputSchema: parsed.value,
+        paginationConfig: effect === 'read' ? (pagination as Record<string, FormDataConvertible> | null) : null,
       },
     };
     const options = {
@@ -267,6 +274,9 @@ export function OperationEditor({ opened, onClose, projectId, connectorId, opera
             onChange={setCost}
             error={errors.costCents}
           />
+          {effect === 'read' && (
+            <PaginationFields value={pagination} onChange={setPagination} error={errors.paginationConfig} />
+          )}
           <Textarea
             label="Parameters"
             description="A JSON schema grouping the arguments as path, query and body."

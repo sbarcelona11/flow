@@ -31,6 +31,7 @@ import {
 import { ResourceDrawer } from 'shared/ui/ResourceDrawer';
 
 import { AUTH_LABELS } from './apiConnectorLabels';
+import { DEFAULT_MAX_PAGES } from './paginationConfig';
 
 interface ConnectorReview {
   connector: ApiConnector;
@@ -79,6 +80,71 @@ function asyncLines(operation: ApiOperation): string[] {
     lines.push(`Accepts files of type ${result.content_types.map((type) => plainLine(String(type), 80)).join(', ')}`);
   }
   return lines;
+}
+
+const FLOW_LABELS: Record<string, string> = {
+  authorization_code: 'Authorization code',
+  client_credentials: 'Client credentials',
+};
+
+const authText = (connector: ApiConnector, key: string, max: number): string | null => {
+  const value = connector.authConfig[key];
+  return typeof value === 'string' ? plainLine(value, max) : null;
+};
+
+/** The sign-in settings of an OAuth 2.0 connector: where the token comes from, where a person approves, and for what. */
+function oauthLines(connector: ApiConnector): string[] {
+  const { flow, scopes } = connector.authConfig;
+  const lines: string[] = [];
+  if (typeof flow === 'string') lines.push(`Sign-in flow: ${FLOW_LABELS[flow] ?? plainLine(flow, 40)}`);
+  const tokenUrl = authText(connector, 'token_url', 300);
+  if (tokenUrl) lines.push(`Token URL: ${tokenUrl}`);
+  const authorizationUrl = authText(connector, 'authorization_url', 300);
+  if (authorizationUrl) lines.push(`Authorization URL: ${authorizationUrl}`);
+  const names = Array.isArray(scopes) ? scopes.map((scope) => plainLine(String(scope), 200)) : [];
+  lines.push(names.length > 0 ? `Scopes: ${names.join(', ')}` : 'Scopes: none');
+  return lines;
+}
+
+/** How a read operation walks the pages of a list; each part is something the digest covers. */
+function paginationLine(operation: ApiOperation): string | null {
+  const config = operation.paginationConfig;
+  if (!config) return null;
+  const text = (key: string) => (typeof config[key] === 'string' ? plainLine(config[key], 80) : null);
+  const pages = Number.isInteger(config.max_pages) ? Number(config.max_pages) : DEFAULT_MAX_PAGES;
+  const parts: string[] = [];
+  let how = 'Follows pages';
+  switch (config.kind) {
+    case 'cursor':
+      how = 'Follows pages by cursor';
+      parts.push(
+        `sends it in ${text('cursor_param') ?? '?'}`,
+        `reads the next one from ${text('next_cursor_path') ?? '?'}`,
+      );
+      break;
+    case 'page':
+      how = 'Follows pages by page number';
+      parts.push(`sends the number in ${text('page_param') ?? '?'}`);
+      if (text('size_param'))
+        parts.push(`asks for ${plainLine(String(config.size ?? ''), 10)} per page in ${text('size_param')}`);
+      break;
+    case 'offset':
+      how = 'Follows pages by offset';
+      parts.push(
+        `sends the offset in ${text('offset_param') ?? '?'}`,
+        `${plainLine(String(config.limit ?? ''), 10)} per page in ${text('limit_param') ?? '?'}`,
+      );
+      break;
+    case 'link_header':
+      how = 'Follows pages by Link header';
+      parts.push('only links on the connector host');
+      break;
+    default:
+      parts.push('with a setting this screen does not know');
+  }
+  if (text('items_path')) parts.push(`takes the list from ${text('items_path')}`);
+  parts.push(`at most ${pages} pages`);
+  return `${how}: ${parts.join(', ')}`;
 }
 
 /**
@@ -214,6 +280,12 @@ export function ConnectorReviewDrawer({
                 style={{ wordBreak: 'break-all' }}
               >{`Address: ${plainLine(connector.baseUrl, 300)}`}</Text>
               <Text fz={13}>{`Authentication: ${AUTH_LABELS[connector.authType]}`}</Text>
+              {connector.authType === 'oauth2' &&
+                oauthLines(connector).map((line) => (
+                  <Text key={line} fz={13} style={{ wordBreak: 'break-all' }}>
+                    {line}
+                  </Text>
+                ))}
               {typeof connector.authConfig.header_name === 'string' && (
                 <Text
                   fz={13}
@@ -261,6 +333,7 @@ export function ConnectorReviewDrawer({
                       </Text>
                     )}
                     <EffectLine effect={operation.effect} />
+                    {paginationLine(operation) && <Text fz={12}>{paginationLine(operation)}</Text>}
                     {asyncLines(operation).map((line) => (
                       <Text key={line} fz={12}>
                         {line}
@@ -314,13 +387,16 @@ export function ConnectorReviewDrawer({
 
             <AdvancedJson
               label="Advanced: the operations as written"
-              value={review.operations.map(({ name, httpMethod, path, inputSchema, asyncConfig }) => ({
-                name,
-                httpMethod,
-                path,
-                inputSchema,
-                ...(asyncConfig ? { asyncConfig } : {}),
-              }))}
+              value={review.operations.map(
+                ({ name, httpMethod, path, inputSchema, asyncConfig, paginationConfig }) => ({
+                  name,
+                  httpMethod,
+                  path,
+                  inputSchema,
+                  ...(asyncConfig ? { asyncConfig } : {}),
+                  ...(paginationConfig ? { paginationConfig } : {}),
+                }),
+              )}
             />
           </>
         )}

@@ -6,7 +6,7 @@ import { EFFECT_LABELS } from 'shared/lib/actionEffects';
 import { AUTH_LABELS } from '../apiConnectorLabels';
 
 import { StepHeading } from './StepHeading';
-import { hostOf, secretNames, selectedIndexes, STEP_TITLES, type WizardState } from './wizardState';
+import { hostOf, secretDestinations, selectedIndexes, STEP_TITLES, type WizardState } from './wizardState';
 
 interface ReviewStepProps {
   headingRef: Ref<HTMLHeadingElement>;
@@ -19,7 +19,14 @@ interface ReviewStepProps {
 export function ReviewStep({ headingRef, state, confirmed, onConfirm, onCreateBlocks }: ReviewStepProps) {
   const { connection, drafts, choices } = state;
   const host = hostOf(connection.baseUrl) ?? connection.baseUrl;
-  const secrets = secretNames(connection);
+  const secrets = secretDestinations(connection);
+  const hosts = [...new Set(secrets.map((secret) => secret.host))];
+  const consent = hosts
+    .map((destination) => {
+      const names = [...new Set(secrets.filter((secret) => secret.host === destination).map((secret) => secret.name))];
+      return `${names.join(' and ')} will be sent to ${destination}`;
+    })
+    .join(' and ');
   const indexes = selectedIndexes(state);
 
   return (
@@ -34,11 +41,11 @@ export function ReviewStep({ headingRef, state, confirmed, onConfirm, onCreateBl
 
       {secrets.length > 0 && (
         <Stack gap="xs">
-          {secrets.map((name) => (
-            <Text key={name} fz={14} fw={500}>{`${name} is sent to ${host}`}</Text>
+          {secrets.map(({ name, host: destination }) => (
+            <Text key={`${name}|${destination}`} fz={14} fw={500}>{`${name} is sent to ${destination}`}</Text>
           ))}
           <Checkbox
-            label={`I understand ${secrets.join(' and ')} will be sent to ${host}`}
+            label={`I understand ${consent}`}
             description="Anyone who can edit this service can change where it goes. Check that this is the host you expect."
             checked={confirmed}
             onChange={(e) => onConfirm(e.currentTarget.checked)}

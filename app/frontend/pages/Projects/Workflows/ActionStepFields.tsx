@@ -500,6 +500,12 @@ export function ActionStepFields({
           before running this action.
         </div>
       )}
+      {selected?.needsConnection && (
+        <div className={classes.consequence} role="alert">
+          This connector is not connected yet. The workflow can be published, but the step fails until someone connects
+          it.
+        </div>
+      )}
       {selected?.description && <div className={classes.consequence}>{selected.description}</div>}
       {selected && estimateLabel(selected) && <div className={classes.consequence}>{estimateLabel(selected)}</div>}
       {selected?.async?.deadlineSeconds != null && (

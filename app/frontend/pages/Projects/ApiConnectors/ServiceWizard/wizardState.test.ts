@@ -203,4 +203,117 @@ describe('wizardState', () => {
     expect(problemsFor(base)).toEqual(['Every operation needs a name.']);
     expect(problemsFor(run([{ type: 'setCreateBlocks', value: false }], base))).toEqual([]);
   });
+  describe('oauth2', () => {
+    const oauth = {
+      flow: 'authorization_code' as const,
+      tokenUrl: 'https://auth.crm.example.com/token',
+      authorizationUrl: 'https://auth.crm.example.com/authorize',
+      scopes: ['contacts.read'],
+      clientIdItem: 'CRM_ID',
+      clientSecretItem: '',
+      tokenAuth: 'body' as const,
+      scopeSeparator: ' ' as const,
+      extraAuthorizeParams: {},
+    };
+    const atConnection = (patch: object = {}) =>
+      run(
+        [
+          { type: 'next' },
+          { type: 'setConnection', patch: { authType: 'oauth2', oauth: { ...oauth, ...patch } } },
+          { type: 'next' },
+        ],
+        loaded(),
+      );
+
+    it('oauth2 authorization code needs token URL, authorization URL and a client id secret', () => {
+      expect(atConnection().step).toBe('operations');
+
+      const blank = atConnection({ tokenUrl: '', authorizationUrl: '', clientIdItem: '' });
+      expect(blank.step).toBe('connection');
+      expect(blank.errors.step).toEqual([
+        'Enter the token URL as an https URL.',
+        'Enter the authorization URL as an https URL.',
+        'Choose the secret that holds the client ID.',
+      ]);
+    });
+
+    it('client credentials needs a client secret', () => {
+      const missing = atConnection({ flow: 'client_credentials', authorizationUrl: '' });
+      expect(missing.step).toBe('connection');
+      expect(missing.errors.step).toEqual(['Choose the secret that holds the client secret.']);
+
+      expect(
+        atConnection({ flow: 'client_credentials', authorizationUrl: '', clientSecretItem: 'CRM_SECRET' }).step,
+      ).toBe('operations');
+    });
+
+    it('a code flow that signs the client in with Basic needs the client secret too', () => {
+      expect(atConnection({ tokenAuth: 'basic' }).errors.step).toEqual([
+        'Choose the secret that holds the client secret.',
+      ]);
+    });
+
+    it('an oauth2 suggestion fills the OAuth fields', () => {
+      const state = run(
+        [
+          {
+            type: 'previewLoaded',
+            preview: buildImportPreview({
+              auth_suggestions: [
+                {
+                  auth_type: 'oauth2',
+                  header_name: null,
+                  query_param: null,
+                  oauth2: {
+                    flow: 'client_credentials',
+                    token_url: 'https://auth.crm.example.com/token',
+                    authorization_url: null,
+                    scopes: ['contacts.read', 'contacts.write'],
+                  },
+                },
+              ],
+            }),
+          },
+        ],
+        initialWizardState(),
+      );
+
+      expect(state.connection.authType).toBe('oauth2');
+      expect(state.connection.oauth).toMatchObject({
+        flow: 'client_credentials',
+        tokenUrl: 'https://auth.crm.example.com/token',
+        authorizationUrl: '',
+        scopes: ['contacts.read', 'contacts.write'],
+        clientIdItem: '',
+      });
+    });
+
+    it('secret lines send client items to the token host', () => {
+      const state = atConnection({ flow: 'client_credentials', authorizationUrl: '', clientSecretItem: 'CRM_SECRET' });
+
+      expect(secretHostLines(state.connection)).toEqual([
+        'CRM_ID → auth.crm.example.com',
+        'CRM_SECRET → auth.crm.example.com',
+      ]);
+    });
+  });
+
+  it("a draft's suggested pagination becomes the choice's pagination", () => {
+    const suggested = { kind: 'cursor', cursor_param: 'cursor', next_cursor_path: 'next' };
+    const state = loaded([
+      buildImportDraft({ pagination: suggested }),
+      buildImportDraft({ name: 'other', path: '/o' }),
+    ]);
+
+    expect(state.choices[0].pagination).toEqual(suggested);
+    expect(state.choices[0].selected).toBe(false);
+    expect(state.choices[1].pagination).toBeNull();
+  });
+
+  it('keeps an edited pagination on the choice it belongs to', () => {
+    const state = run([{ type: 'patchOperation', index: 0, patch: { pagination: { kind: 'link_header' } } }], loaded());
+
+    expect(state.choices[0].pagination).toEqual({ kind: 'link_header' });
+    expect(state.choices[1].pagination).toBeNull();
+  });
 });

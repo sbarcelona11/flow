@@ -39,6 +39,7 @@ type Props = {
   apiConnectors: ApiConnector[];
   archivedConnectors: ApiConnector[];
   configItemNames?: string[];
+  oauthRedirectUri?: string;
   canPublish?: boolean;
   [key: string]: unknown;
 };
@@ -49,6 +50,7 @@ const ApiConnectorsPage = () => {
     apiConnectors,
     archivedConnectors,
     configItemNames = [],
+    oauthRedirectUri = '',
     canPublish = false,
   } = usePage<Props>().props;
   const { canExecute } = useProjectPermissions();
@@ -240,6 +242,7 @@ const ApiConnectorsPage = () => {
           onClose={() => setWizardOpen(false)}
           projectId={project.id}
           configItemNames={configItemNames}
+          oauthRedirectUri={oauthRedirectUri}
           onCreated={() => router.reload({ only: ['apiConnectors', 'archivedConnectors'] })}
         />
       )}

@@ -42,6 +42,14 @@ class Web::Company::Projects::ApiConnectorsControllerTest < ActionDispatch::Inte
     end
   end
 
+  test "index sends the redirect URI the wizard shows for OAuth2" do
+    enabled { get company_project_api_connectors_path(@project) }
+
+    assert_inertia_props do |props|
+      (props[:oauthRedirectUri] || props[:oauth_redirect_uri]) == Oauth::Callback.redirect_uri
+    end
+  end
+
   test "new renders the form" do
     enabled { get new_company_project_api_connector_path(@project) }
     assert_inertia_page "Projects/ApiConnectors/ApiConnectorPage"

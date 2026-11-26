@@ -5,6 +5,9 @@ import { ApiError, apiRequest } from 'shared/lib/apiFetch';
 import { testCallCompanyProjectApiConnectorApiOperationPath } from 'shared/routes';
 import { SchemaForm } from 'shared/ui/SchemaForm';
 
+import { OauthConnectionPanel } from '../OauthConnectionPanel';
+import { type OauthFlow } from '../oauthDraft';
+
 import { StepHeading } from './StepHeading';
 import { STEP_TITLES } from './wizardState';
 
@@ -28,13 +31,22 @@ interface TryStepProps {
   operations: TryOperation[];
   headingRef?: Ref<HTMLHeadingElement>;
   title?: string;
+  /** An OAuth 2.0 connector cannot send a request before it is connected. */
+  oauth?: { flow: OauthFlow; redirectUri: string; returnTo: string };
 }
 
 const previewText = (preview: unknown): string =>
   typeof preview === 'string' ? preview : preview == null ? '' : JSON.stringify(preview, null, 2);
 
 /** Sends one read request for real. The server refuses anything else; operations passed here are already reads. */
-export function TryStep({ projectId, connectorId, operations, headingRef, title = STEP_TITLES.try }: TryStepProps) {
+export function TryStep({
+  projectId,
+  connectorId,
+  operations,
+  headingRef,
+  title = STEP_TITLES.try,
+  oauth,
+}: TryStepProps) {
   const [chosenId, setChosenId] = useState<number | null>(operations[0]?.id ?? null);
   const [args, setArgs] = useState<Record<string, unknown>>({});
   const [result, setResult] = useState<TestResult | null>(null);
@@ -74,6 +86,16 @@ export function TryStep({ projectId, connectorId, operations, headingRef, title 
         Send one real request to check the connection. Only operations that read are offered. Anything that writes can
         only run inside a workflow, behind an approval.
       </Text>
+      {oauth && (
+        <OauthConnectionPanel
+          projectId={projectId}
+          connectorId={connectorId}
+          flow={oauth.flow}
+          status={null}
+          redirectUri={oauth.redirectUri}
+          returnTo={oauth.returnTo}
+        />
+      )}
       {operations.length === 0 ? (
         <Text fz={13}>No read operations to try.</Text>
       ) : (

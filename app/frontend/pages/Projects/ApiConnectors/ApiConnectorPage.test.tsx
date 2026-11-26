@@ -6,7 +6,43 @@ import { buildApiConnector, buildApiOperation } from 'test/factories/apiConnecto
 import { answerFetch } from 'test/fetchStub';
 import { renderAuthedPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
+import { postNavigate } from 'shared/lib/postNavigate';
+
 import ApiConnectorPage from './ApiConnectorPage';
+
+vi.mock('shared/lib/postNavigate', () => ({ postNavigate: vi.fn() }));
+
+const REDIRECT_URI = 'https://flow.example.com/oauth/callback';
+const OAUTH_TEST = 'POST /company/projects/7/api_connectors/3/oauth_test';
+
+const oauthConnector = (overrides: Parameters<typeof buildApiConnector>[0] = {}) =>
+  buildApiConnector({
+    id: 3,
+    authType: 'oauth2',
+    authConfig: {
+      flow: 'authorization_code',
+      token_url: 'https://auth.example.com/token',
+      authorization_url: 'https://auth.example.com/authorize',
+      scopes: ['invoices.read', 'invoices.write'],
+      client_id_item: 'BILLING_ID',
+      client_secret_item: 'BILLING_SECRET',
+      token_auth: 'basic',
+      scope_separator: ',',
+      extra_authorize_params: { access_type: 'offline' },
+    },
+    ...overrides,
+  });
+
+const renderOauth = (connector = oauthConnector(), operations = [buildApiOperation()]) =>
+  renderAuthedPage(<ApiConnectorPage />, {
+    props: {
+      project,
+      apiConnector: connector,
+      operations,
+      configItemNames: ['BILLING_ID', 'BILLING_SECRET'],
+      oauthRedirectUri: REDIRECT_URI,
+    },
+  });
 
 const project = { id: 7, name: 'Polaris' };
 const PREVIEW = 'POST /company/projects/7/api_connector_imports/preview';
@@ -351,6 +387,274 @@ describe('Projects/ApiConnectors/ApiConnectorPage', () => {
 
       expect(await screen.findByText('Status 200')).toBeInTheDocument();
       expect(screen.getByText('{"ok":true}')).toBeInTheDocument();
+    });
+  });
+  describe('OAuth 2.0', () => {
+    it('not connected shows Connect', async () => {
+      vi.mocked(postNavigate).mockClear();
+      renderOauth(
+        oauthConnector({
+          oauthConnection: {
+            state: 'not_connected',
+            flow: 'authorization_code',
+            connectedBy: null,
+            connectedAt: null,
+            expiresAt: null,
+            lastError: null,
+          },
+        }),
+      );
+      const panel = screen.getByRole('region', { name: 'Sign-in connection' });
+
+      expect(within(panel).getByText('Not connected')).toBeInTheDocument();
+      expect(within(panel).getByText(`Redirect URI to register at the provider: ${REDIRECT_URI}`)).toBeInTheDocument();
+      expect(within(panel).getByRole('button', { name: 'Copy redirect URI' })).toBeInTheDocument();
+
+      await userEvent.click(within(panel).getByRole('button', { name: 'Connect' }));
+
+      expect(postNavigate).toHaveBeenCalledWith('/oauth/api_connectors/3/connect', {
+        return_to: '/company/projects/7/api_connectors/3/edit',
+      });
+    });
+
+    it('a connected connection says who connected it and when it expires', () => {
+      renderOauth(
+        oauthConnector({
+          oauthConnection: {
+            state: 'connected',
+            flow: 'authorization_code',
+            connectedBy: { id: 1, name: 'Ada' },
+            connectedAt: '2026-01-01T00:00:00Z',
+            expiresAt: '2030-01-01T00:00:00Z',
+            lastError: null,
+          },
+        }),
+      );
+      const panel = screen.getByRole('region', { name: 'Sign-in connection' });
+
+      expect(within(panel).getByText('Connected as Ada')).toBeInTheDocument();
+      expect(within(panel).getByText(/^Expires /)).toBeInTheDocument();
+      expect(within(panel).getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
+    });
+
+    it('client credentials shows Test and its result', async () => {
+      answerFetch({ [OAUTH_TEST]: { ok: true, expires_at: '2030-01-01T00:00:00Z' } });
+      renderOauth(
+        oauthConnector({
+          authConfig: {
+            flow: 'client_credentials',
+            token_url: 'https://auth.example.com/token',
+            scopes: [],
+            client_id_item: 'BILLING_ID',
+            client_secret_item: 'BILLING_SECRET',
+          },
+          oauthConnection: {
+            state: 'not_connected',
+            flow: 'client_credentials',
+            connectedBy: null,
+            connectedAt: null,
+            expiresAt: null,
+            lastError: null,
+          },
+        }),
+      );
+      const panel = screen.getByRole('region', { name: 'Sign-in connection' });
+
+      expect(within(panel).queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
+      expect(within(panel).queryByText(/Redirect URI/)).not.toBeInTheDocument();
+      await userEvent.click(within(panel).getByRole('button', { name: 'Test' }));
+
+      expect(await within(panel).findByText(/^Got a token\. It expires /)).toBeInTheDocument();
+    });
+
+    it('a failed Test shows the provider error', async () => {
+      answerFetch({ [OAUTH_TEST]: { ok: false, error: 'The provider refused the client.' } });
+      renderOauth(
+        oauthConnector({
+          authConfig: {
+            flow: 'client_credentials',
+            token_url: 'https://auth.example.com/token',
+            client_id_item: 'BILLING_ID',
+            client_secret_item: 'BILLING_SECRET',
+          },
+        }),
+      );
+
+      await userEvent.click(screen.getByRole('button', { name: 'Test' }));
+
+      expect(await screen.findByText('The provider refused the client.')).toBeInTheDocument();
+    });
+
+    it('an errored connection shows Reconnect and the last error', () => {
+      renderOauth(
+        oauthConnector({
+          oauthConnection: {
+            state: 'error',
+            flow: 'authorization_code',
+            connectedBy: { id: 1, name: 'Ada' },
+            connectedAt: '2026-01-01T00:00:00Z',
+            expiresAt: null,
+            lastError: 'invalid_grant: the refresh token was revoked',
+          },
+        }),
+      );
+      const panel = screen.getByRole('region', { name: 'Sign-in connection' });
+
+      expect(within(panel).getByText('Needs reconnecting')).toBeInTheDocument();
+      expect(within(panel).getByText('invalid_grant: the refresh token was revoked')).toBeInTheDocument();
+      expect(within(panel).getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
+    });
+
+    it('editing an OAuth connector loads its settings and saves them again', async () => {
+      renderOauth();
+
+      expect(screen.getByRole('textbox', { name: 'Token URL' })).toHaveValue('https://auth.example.com/token');
+      expect(screen.getByRole('textbox', { name: 'Authorization URL' })).toHaveValue(
+        'https://auth.example.com/authorize',
+      );
+      expect(screen.getByRole('combobox', { name: 'Client ID' })).toHaveValue('BILLING_ID');
+      expect(screen.getByText(`Register this redirect URI in the provider's app: ${REDIRECT_URI}`)).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      expect(router.patch).toHaveBeenCalledWith(
+        '/company/projects/7/api_connectors/3',
+        {
+          apiConnector: expect.objectContaining({
+            authType: 'oauth2',
+            authConfig: {
+              flow: 'authorization_code',
+              token_url: 'https://auth.example.com/token',
+              authorization_url: 'https://auth.example.com/authorize',
+              scopes: ['invoices.read', 'invoices.write'],
+              client_id_item: 'BILLING_ID',
+              client_secret_item: 'BILLING_SECRET',
+              token_auth: 'basic',
+              scope_separator: ',',
+              extra_authorize_params: { access_type: 'offline' },
+            },
+          }),
+        },
+        expect.any(Object),
+      );
+    });
+
+    it('creates an OAuth connector from the fields', async () => {
+      renderAuthedPage(<ApiConnectorPage />, {
+        props: {
+          project,
+          apiConnector: null,
+          operations: [],
+          configItemNames: ['CRM_ID'],
+          oauthRedirectUri: REDIRECT_URI,
+        },
+      });
+
+      await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'crm');
+      await userEvent.type(screen.getByRole('textbox', { name: 'Base URL' }), 'https://api.crm.example.com');
+      await choose('Authentication', 'OAuth 2.0');
+      await userEvent.type(screen.getByRole('textbox', { name: 'Token URL' }), 'https://auth.crm.example.com/token');
+      await userEvent.type(
+        screen.getByRole('textbox', { name: 'Authorization URL' }),
+        'https://auth.crm.example.com/authorize',
+      );
+      await userEvent.type(screen.getByRole('combobox', { name: 'Scopes' }), 'contacts.read{Enter}');
+      await choose('Client ID', 'CRM_ID');
+      await userEvent.click(screen.getByRole('button', { name: 'Create connector' }));
+
+      expect(router.post).toHaveBeenCalledWith(
+        '/company/projects/7/api_connectors',
+        {
+          apiConnector: expect.objectContaining({
+            authType: 'oauth2',
+            authConfig: expect.objectContaining({
+              flow: 'authorization_code',
+              token_url: 'https://auth.crm.example.com/token',
+              authorization_url: 'https://auth.crm.example.com/authorize',
+              scopes: ['contacts.read'],
+              client_id_item: 'CRM_ID',
+            }),
+          }),
+        },
+        expect.any(Object),
+      );
+    });
+  });
+
+  describe('pagination', () => {
+    const edit = (operation: ReturnType<typeof buildApiOperation>) =>
+      renderAuthedPage(<ApiConnectorPage />, {
+        props: { project, apiConnector: buildApiConnector({ id: 3 }), operations: [operation], configItemNames: [] },
+      });
+
+    it('the pagination editor saves a cursor block for a read operation and is hidden for a write', async () => {
+      vi.mocked(router.patch).mockClear();
+      edit(buildApiOperation());
+      await userEvent.click(screen.getByRole('button', { name: 'Edit list_invoices' }));
+      const dialog = await screen.findByRole('dialog');
+
+      await choose('Pagination', 'Cursor');
+      await userEvent.type(within(dialog).getByRole('textbox', { name: 'Cursor parameter' }), 'cursor');
+      await userEvent.type(within(dialog).getByRole('textbox', { name: 'Next cursor path' }), 'meta.next');
+      await userEvent.type(within(dialog).getByRole('textbox', { name: 'Items path' }), 'data');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save operation' }));
+
+      expect(router.patch).toHaveBeenCalledWith(
+        '/company/projects/7/api_connectors/3/api_operations/11',
+        {
+          apiOperation: expect.objectContaining({
+            paginationConfig: {
+              kind: 'cursor',
+              cursor_param: 'cursor',
+              next_cursor_path: 'meta.next',
+              items_path: 'data',
+            },
+          }),
+        },
+        expect.any(Object),
+      );
+    });
+
+    it('is hidden for a write operation and sends no pagination', async () => {
+      vi.mocked(router.patch).mockClear();
+      edit(
+        buildApiOperation({
+          id: 12,
+          name: 'create_invoice',
+          httpMethod: 'POST',
+          effect: 'write',
+          minimumEffect: 'write',
+        }),
+      );
+      await userEvent.click(screen.getByRole('button', { name: 'Edit create_invoice' }));
+      const dialog = await screen.findByRole('dialog');
+
+      expect(within(dialog).queryByRole('combobox', { name: 'Pagination' })).not.toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save operation' }));
+
+      expect(router.patch).toHaveBeenCalledWith(
+        '/company/projects/7/api_connectors/3/api_operations/12',
+        { apiOperation: expect.objectContaining({ paginationConfig: null }) },
+        expect.any(Object),
+      );
+    });
+
+    it('shows a stored pagination and can turn it off', async () => {
+      vi.mocked(router.patch).mockClear();
+      edit(buildApiOperation({ paginationConfig: { kind: 'page', page_param: 'page' } }));
+      await userEvent.click(screen.getByRole('button', { name: 'Edit list_invoices' }));
+      const dialog = await screen.findByRole('dialog');
+
+      expect(within(dialog).getByRole('combobox', { name: 'Pagination' })).toHaveValue('Page number');
+      expect(within(dialog).getByRole('textbox', { name: 'Page parameter' })).toHaveValue('page');
+      await choose('Pagination', 'None');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save operation' }));
+
+      expect(router.patch).toHaveBeenCalledWith(
+        '/company/projects/7/api_connectors/3/api_operations/11',
+        { apiOperation: expect.objectContaining({ paginationConfig: null }) },
+        expect.any(Object),
+      );
     });
   });
 });

@@ -2,11 +2,13 @@ import { Alert, Button, Group, Select, Stack, Text, TextInput } from '@mantine/c
 import type { Ref } from 'react';
 
 import { AUTH_LABELS } from '../apiConnectorLabels';
+import type { OauthDraft, OauthItemField } from '../oauthDraft';
+import { OauthFields } from '../OauthFields';
 
 import { StepHeading } from './StepHeading';
 import { type AuthType, type Connection, type SecretField, STEP_TITLES } from './wizardState';
 
-const AUTH_TYPES = (Object.keys(AUTH_LABELS) as AuthType[]).filter((type) => type !== 'oauth2');
+const AUTH_TYPES = Object.keys(AUTH_LABELS) as AuthType[];
 
 interface ConnectionStepProps {
   headingRef: Ref<HTMLHeadingElement>;
@@ -14,8 +16,10 @@ interface ConnectionStepProps {
   servers: string[];
   warnings: string[];
   secretNames: string[];
+  oauthRedirectUri: string;
   onChange: (patch: Partial<Connection>) => void;
-  onAddSecret: (field: SecretField) => void;
+  onOauthChange: (patch: Partial<OauthDraft>) => void;
+  onAddSecret: (field: SecretField | OauthItemField) => void;
 }
 
 export function ConnectionStep({
@@ -24,7 +28,9 @@ export function ConnectionStep({
   servers,
   warnings,
   secretNames,
+  oauthRedirectUri,
   onChange,
+  onOauthChange,
   onAddSecret,
 }: ConnectionStepProps) {
   const secretSelect = (field: SecretField, label: string) => (
@@ -112,6 +118,16 @@ export function ConnectionStep({
           {secretSelect('usernameItem', 'Username secret')}
           {secretSelect('passwordItem', 'Password secret')}
         </>
+      )}
+      {connection.authType === 'oauth2' && (
+        <OauthFields
+          value={connection.oauth}
+          onChange={onOauthChange}
+          configItemNames={secretNames}
+          itemNoun="secret"
+          redirectUri={oauthRedirectUri}
+          onAddSecret={onAddSecret}
+        />
       )}
       {connection.authType !== 'none' && (
         <Text fz={12} c="dimmed">
