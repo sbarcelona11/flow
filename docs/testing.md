@@ -92,6 +92,7 @@ New controllers get `ActionDispatch::IntegrationTest` request tests; do not add 
 | Slack | `Slack::Client` (app-owned, `app/services/slack/client.rb`) | `FakeSlackClient` + `SlackTestHelper` (`stub_slack_client!`) + WebMock contract test |
 | GitHub / GitLab | `Github::*Service` / `Gitlab::*Service` | `FakeGithub`/`FakeGitlab` + WebMock contract tests |
 | Azure DevOps | `AzureDevops::{Repository,PullRequest,WorkItem,Build}Service` via `stub_azure_devops!` | `FakeAzureDevops` (`test/support/fakes/fake_azure_devops.rb`) + WebMock contract tests in `test/services/azure_devops/`. `CredentialProvider` and `Client` stay REAL — the authorization chain is usually what is under test |
+| OAuth2 token endpoint | `Oauth::TokenService` / `Rest::OauthTokens` (REST connectors, authorization-code and client-credentials) | `FakeOauth2Provider` (`test/support/fakes/fake_oauth2_provider.rb`): queue `issue` / `reject_next` answers, assert on `token_requests`; pinned to RFC 6749 5.1/5.2 by `test/services/oauth/fake_oauth2_provider_contract_test.rb` |
 | HTTP in general | WebMock global fence (`disable_net_connect!`) | `stub_request` belongs in adapter contract tests only |
 | FE backend | `@inertiajs/react` + `@rails/actioncable` mocks in `setup.ts` | keep the mock surface minimal; don't extend it per-test |
 | FE `fetch` | `answerFetch({ 'METHOD /path': body })` (`app/frontend/test/fetchStub.ts`) or `vi.spyOn(globalThis, 'fetch')` | the default `fetch` in `setup.ts` records every call and fails the test on one it did not answer |

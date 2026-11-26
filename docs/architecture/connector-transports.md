@@ -114,6 +114,18 @@ docker compose exec -T web bin/rails test test/services/connectors/transports/gr
 - **Call:** delegates to `Rest::OperationCaller`, which streams the response up to the cap, blocks redirects with credentials, and returns a `Result` with a redactor; `call` only normalizes `structured` to JSON.
 - **Contract test:** `test/services/connectors/transports/rest_contract_test.rb` builds a connector with a secret config item and stubs the HTTP endpoint with WebMock for each outcome; `backend_calls` counts requests to that endpoint.
 
+- **OAuth2:** a connector with `auth_type: oauth2` gets its bearer token from `Rest::OauthTokens` (authorization code
+  through the shared `Oauth::TokenService`, client credentials fetched on demand), applied by `Rest::RequestBuilder`. A
+  read answered with 401 refreshes once and is re-sent through `perform_with_token_retry`; any other effect is never
+  re-sent. A missing connection or token surfaces as a failed `Result` ("connect this service"), not an exception.
+  Redirects are not followed and the token goes only to the connector's origin. See `docs/design/oauth-implementation.md`.
+- **Pagination:** an operation with `pagination_config` and effect `read` is read by `Rest::OperationCaller#follow_pages`
+  in the one activity, under a 120 s total budget (`PAGINATION_BUDGET`, below the activity timeout) and the 10 MB cap
+  applied to the combined result. `Rest::Pagination` computes the next request (cursor, page, offset, or a `Link`
+  header vetted https and same-origin); `Packages::PaginationRules` is the one place its rules live, shared by the model
+  and the package validator. The declared output shape is unchanged: the items replace the array at `items_path`, and a
+  truncation note goes in `Result#notes`. A POST is always a write, so it neither paginates nor retries.
+
 Follow the same shape: resolve the connection, build one request, bound the answer,
 classify, return a `Result` with a redactor.
 

@@ -32,7 +32,7 @@ authorization server*; the agent-CLI store is *the coding agent's own login capt
   `OauthClient::DISCOVERED_SOURCES = %w[dcr cimd]`; `OauthClient::MCP_SOURCES` adds `manual`. The MCP
   callback constrains signed client ids to `MCP_SOURCES`, so a `static` client can never be spent there.
 - **`oauth_credentials`** — the tokens: polymorphic **`owner`** (User | Company | Project = *whose identity
-  the agent acts as*), `oauth_client`, nullable `mcp_server`, `provider` (`"sentry"`, `"mcp:<host>"`),
+  the agent acts as*), `oauth_client`, nullable `mcp_server` or `api_connector` (exactly one), `grant_type`, `provider` (`"sentry"`, `"mcp:<host>"`),
   encrypted `access_token`/`refresh_token`, `token_type`, `scopes`, **plaintext `expires_at`** (so the sweep
   can query it), `status` (`pending|active|error|revoked`), `refresh_failure_count`, `last_refreshed_at`,
   jsonb `metadata` (only non-secret account fields — never `id_token`). Encryption via `Encryptable` +
@@ -249,13 +249,48 @@ Vertex (GCP ADC via env) has no stored credential and no connect flow.
 
 ---
 
-## 10. File map
+## 10. Connector credentials (REST connectors)
+
+A project's REST connector with `auth_type: oauth2` reuses the broker's `OauthCredential` and `Oauth::TokenService`;
+MCP behaviour is unchanged.
+
+- **Link.** `oauth_credentials.api_connector_id` (nullable, beside `mcp_server_id`) ties a credential to a connector;
+  a credential has exactly one resource, and a connector has at most one credential per owner (the project). The
+  provider is the constant `api_connector` (`OauthCredential::CONNECTOR_PROVIDER`). There is no `OauthClient` row and
+  no dynamic registration.
+- **`grant_type`.** `oauth_credentials.grant_type` is `authorization_code` or `client_credentials`
+  (`OauthCredential::GRANT_CLIENT_CREDENTIALS`). A row changing grant type is reset (tokens cleared), so a stale code
+  grant is never used as a machine token.
+- **Client.** `Oauth::TokenService` takes an `Oauth::ClientSpec` (`client_id`, `client_secret`, `token_endpoint`,
+  `token_auth`, `trusted_hosts`). An MCP server builds it from its `OauthClient`; a connector builds it in
+  `Rest::OauthSettings#client_spec` from the config items named in `auth_config`, resolved on every token call, so
+  rotating the item takes effect at once and the secret stays redacted.
+- **Connect.** `Web::OauthController#api_connector_connect` (authorization code with PKCE) requires a reviewed
+  (`connectable?`) connector and an authorization URL that passes the SSRF guard, then redirects to the provider. The
+  signed state (`Oauth::State`) carries `resource_kind: "api_connector"`, `resource_id`, the code verifier and an
+  identity digest of the sign-in settings; the callback exchanges the code through
+  `Rest::OauthTokens.exchange_code!`. The RFC 9207 issuer check applies only when the provider returns `iss`. The
+  redirect URI is the existing single deployment URI (`Oauth::Callback.redirect_uri`).
+- **Client credentials.** `ApiConnectorsController#oauth_test` fetches a token (`verify_client_credentials!`); later
+  tokens are fetched on demand under the refresh lease. These rows are **excluded from the refresh sweep**
+  (`OauthCredential.refresh_due` skips `client_credentials`): they have no refresh token and are re-fetched at use.
+- **Use and 401.** `Rest::OauthTokens.access_token` refreshes ahead of expiry; `refresh_after_rejection!` renews once
+  when a read is rejected with 401 and only if the stored token still equals the rejected one.
+- **Binding.** `Packages::ConnectorRules.oauth_identity` (origin, token host, authorization host, scopes, client ID item,
+  flow) and `oauth_binding` (adds the client secret item and `token_auth`) say what a credential is bound to; when they
+  change, the credential is deleted (and an upgrade shows "Must be connected again").
+
+---
+
+## 11. File map
 
 - Data model: `app/models/oauth_client.rb`, `app/models/oauth_credential.rb`, `app/models/mcp_server.rb`,
   `app/models/agent_credential.rb`.
 - Flow engine: `app/controllers/web/oauth_controller.rb`, `app/services/oauth/state.rb`,
   `app/services/oauth/providers.rb`.
 - MCP discovery: `app/services/mcp/oauth_discovery_service.rb`, `app/models/concerns/url_safety_validator.rb`.
+- Connector credentials: `app/services/rest/oauth_tokens.rb`, `app/services/rest/oauth_settings.rb`,
+  `app/services/oauth/client_spec.rb`, `ApiConnectorsController#oauth_test`.
 - Delivery + refresh: `app/services/session_context_service.rb`, `app/services/oauth/token_service.rb`,
   `app/services/oauth/preflight.rb`, `app/temporal/{activities/oauth,workflows}/*`, `app/mailers/oauth_mailer.rb`.
 - Agent CLIs: `app/services/agents/*_adapter.rb`, `app/services/container_strategies/agent_auth_strategy.rb`,

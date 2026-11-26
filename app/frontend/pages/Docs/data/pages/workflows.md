@@ -214,7 +214,7 @@ on. Add one with **Add an action**.
 **REST APIs.** Under **Connectors → REST APIs**, add a connector with the API's
 `https` base URL (including its base path, without credentials) and how it
 authenticates: none, a bearer token, an API key in a header or in the query string,
-or basic authentication. The secrets are names of your Secrets & Variables, never
+basic authentication or OAuth 2.0 (see "Sign in to a REST API with OAuth 2.0" below). The secrets are names of your Secrets & Variables, never
 pasted values. Then add operations by hand or **Import** them from an OpenAPI
 document (JSON or YAML, up to 2 MB, pasted as text or fetched from an `https` URL) or
 from a cURL command. Imports show a list of drafts to review before anything is
@@ -286,7 +286,7 @@ Under **Connectors → REST APIs**, choose **Add a REST service**. The wizard as
 1. **Where is the API described?** Paste a link to its OpenAPI description, paste the description, paste a
    cURL command, or give only its address.
 2. **Connection.** Check the server address and how the API signs you in (none, a bearer token, an API key in a
-   header or in the query string, or basic authentication). Pick the secret from your Secrets & Variables, or use
+   header or in the query string, basic authentication, or OAuth 2.0). Pick the secret from your Secrets & Variables, or use
    **Add a secret** to create one. Credentials in a cURL command are never kept.
 3. **Choose operations.** Tick the operations you want, up to 200 at a time. Operations that send data are at
    least **write**; you can raise an effect but not lower it.
@@ -301,6 +301,66 @@ Under **Connectors → REST APIs**, choose **Add a REST service**. The wizard as
 
 Everything you create in the wizard is yours and is ready to use at once. The REST API form (**Add REST API**)
 still works for setting one up by hand.
+
+### Sign in to a REST API with OAuth 2.0
+
+A REST connector can sign in with OAuth 2.0 instead of a fixed token. In **Connection**, choose **OAuth 2.0** and set:
+
+- the **flow**: *authorization code* (a person signs in at the provider and approves access, with PKCE) or *client credentials* (the app signs in as itself, with no person involved);
+- the **token URL**, and for authorization code the **authorization URL**; both must be `https` on a public host;
+- the **scopes** to ask for, the **client ID** and, where the provider needs it, the **client secret**. These are two
+  of your Secrets & Variables, picked by name, never pasted. The client secret is required for client credentials and
+  when the provider wants it sent as basic authentication. They are read on every token call, so changing the secret in
+  Secrets & Variables takes effect at once.
+
+Open the connector under **Connectors → REST APIs** to connect it:
+
+- **Connect** (authorization code) sends you to the provider to approve access, then back to Flow. The page shows the
+  **redirect URI to register at the provider**; add that exact address to the provider's app before pressing Connect.
+  The same address is used for every connector. Only a project writer or an integrations manager can connect.
+- **Test** (client credentials) asks the provider for a token with the client ID and secret and shows whether it worked
+  and when the token expires. There is nothing to approve, so there is no Connect.
+- The **status** reads *Connected as …*, *Not connected*, *The connection expired* (no refresh token and the access token
+  ran out) or *Needs reconnecting* (the provider refused to renew it; the last error is shown).
+
+The connection is shared by the whole project. Flow renews the token before it expires. When a **read** operation is
+answered with 401, Flow gets a fresh token and sends that one request once more; an operation that changes something is
+never sent twice. A workflow that uses a connector that is not connected still publishes, with a warning, and the action
+fails with "connect this service" until someone connects it. The token is sent only to the connector's own host, never
+shown in a run, a step output or an error, and the token URL receives only the client credentials, the code or the
+refresh token. Changing the token URL's host, the authorization URL's host, the scopes, the client ID, the flow, the
+client secret or how it is sent disconnects the connector; connect it again.
+
+### Pagination
+
+Many APIs return a long list a page at a time. A **read** operation can follow the pages and return one combined list.
+In the wizard's **Choose operations** step, a read operation offers **Set up pagination**; an OpenAPI description may suggest one, which applies only if you tick that operation. Choose how the API pages:
+
+- **Cursor**: each answer holds a cursor for the next page. You give the query parameter that carries it and where the
+  next cursor is in the answer.
+- **Page number**: a page parameter (counting from 0 or 1) and, optionally, a page-size parameter and size.
+- **Offset**: an offset parameter, a limit parameter and the limit.
+- **Link header**: the answer's `Link` header holds a `rel="next"` address. It must be `https` and on the connector's own
+  host, or the call stops with an error.
+
+Also give where the list is in the answer (a dotted path such as `data.items`; leave it out when the answer itself is the
+list) and the most pages to read. The most is 50 and it defaults to 10.
+
+How it behaves:
+
+- Only operations whose effect is **read** can page, and not asynchronous ones.
+- A call reads at most the pages you set (never more than 50) and at most 120 seconds in all. Running out of time fails
+  the call, and so does hitting the connector's rate limit part-way, naming the page.
+- The combined list replaces the list in the first page's answer, so the operation's output keeps its shape. The result
+  is cut at the 10 MB output limit. When it stops early, for the page limit or the size, the step says
+  "Read N pages and stopped at …; more pages exist" in its text output; the note is never put inside the data. The first
+  page alone must fit in 10 MB.
+- With **Page number** or **Offset**, the paging parameters on the first request replace an argument of the same name
+  that the step passes.
+- Each page gets the 401 retry above on its own.
+
+**Known limitation.** An API that reads through `POST` (a search endpoint, for example) gets neither pagination nor the
+401 retry, because a `POST` is always treated as a write.
 
 ### Reviewing what Aixle Builder proposes
 

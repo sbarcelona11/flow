@@ -92,6 +92,72 @@ async:
 The complete working example is `test/fixtures/files/templates/video-provider/` in the Flow
 repository.
 
+## OAuth 2.0 and pagination for REST connectors
+
+A connector with `auth_type: oauth2` signs in with OAuth 2.0. Its `auth_config` takes these keys and no others:
+
+| Key | Meaning |
+|---|---|
+| `flow` | Required: `authorization_code` (a person connects, with PKCE) or `client_credentials` |
+| `token_url` | Required, `https`, a public DNS name, no credentials, query or fragment |
+| `authorization_url` | Required for `authorization_code`, refused for `client_credentials`; `https`, may carry a query |
+| `scopes` | Optional list of up to 50 scope tokens (no spaces or quotes) |
+| `client_id_item` | Required: the name of the config item that holds the client ID |
+| `client_secret_item` | Config item name for the client secret; required for `client_credentials` and when `token_auth` is `basic` |
+| `token_auth` | `body` (default, the client is sent in the token request body) or `basic` |
+| `scope_separator` | A space (default) or a comma |
+| `extra_authorize_params` | Optional map of up to 10 extra query parameters for the consent page (`authorization_code` only); it can't set `response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge` or `code_challenge_method` |
+
+```yaml
+connectors:
+  - name: "hours"
+    base_url: "https://api.hours.example.com/v2"
+    auth_type: "oauth2"
+    auth_config:
+      flow: "authorization_code"
+      token_url: "https://auth.hours.example.com/oauth/token"
+      authorization_url: "https://auth.hours.example.com/oauth/authorize"
+      scopes: ["reports.read"]
+      client_id_item: "HOURS_CLIENT_ID"
+      client_secret_item: "HOURS_CLIENT_SECRET"
+requires:
+  secrets: ["HOURS_CLIENT_ID", "HOURS_CLIENT_SECRET"]
+```
+
+- Declare every item named by `client_id_item` and `client_secret_item` under `requires.secrets`; a package that uses
+  one it did not declare is refused. The install and review screens show them next to the token host, as they do for
+  any secret.
+- A package never carries a token. An installed oauth2 connector is **not connected**: workflows that use it still
+  publish, with a warning, and the person installing opens the connector and presses **Connect** (authorization code) or
+  **Test** (client credentials). The redirect URI to register at the provider is shown there.
+- An upgrade asks the person to connect again when the token host, the authorization host, the scopes, the client ID
+  item, the flow, the client secret item or `token_auth` change. The upgrade page lists it as "Must be connected again".
+  A changed path on the same token host keeps the connection.
+
+An operation whose effect is `read` can declare `pagination`:
+
+```yaml
+operations:
+  - name: "list_entries"
+    http_method: "GET"
+    path: "/entries"
+    effect: "read"
+    pagination:
+      kind: "cursor"
+      cursor_param: "after"
+      next_cursor_path: "meta.next"
+      items_path: "data"
+      max_pages: 20
+```
+
+`kind` is `cursor` (needs `cursor_param`, `next_cursor_path`), `page` (needs `page_param`; optional `start_page` 0 or 1,
+and `size_param` with `size`, which go together), `offset` (needs `offset_param`, `limit_param`, `limit`) or
+`link_header` (no other keys; the next address must be `https` on the connector's host). `items_path` is a dotted path to
+the list (leave it out when the answer is the list). `max_pages` is 1 to 50 and defaults to 10; `size` and `limit` are 1
+to 1000. Only `read` operations that are not asynchronous can paginate. Flow reads at most 120 seconds and 10 MB in total
+and says so when it stops early. An API that reads through `POST` can't paginate or retry a 401, because a `POST` is
+always a write.
+
 ## Revoking a version
 
 `revoked.yaml` at the repository root is a list. Entries for other namespaces are ignored.
