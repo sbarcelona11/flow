@@ -351,7 +351,7 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_equal 11, connector.template_install.version
   end
 
-  test "a client secret item follows a token host change only when confirmed" do
+  test "a token host change asks to confirm both the client id and the client secret item" do
     _project, install, connector = connected_oauth_install
 
     plan = upgrader(record_version(oauth_px(11, token_host: "login.example.com")), install: install).plan

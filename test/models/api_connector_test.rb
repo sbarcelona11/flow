@@ -91,6 +91,14 @@ class ApiConnectorTest < ActiveSupport::TestCase
     assert_equal 1, OauthCredential.for_api_connector(connector).count
   end
 
+  test "changing the auth type away from oauth2 forgets the credential" do
+    connector = connected_oauth_connector
+
+    connector.update!(auth_type: "bearer", auth_config: { "config_item_name" => "API_TOKEN" })
+
+    assert_equal 0, OauthCredential.for_api_connector(connector).count
+  end
+
   test "the oauth identity is nil unless the connector signs in with oauth2" do
     assert_nil build_connector.oauth_identity
     assert_equal "auth.example.com", build_connector(auth_type: "oauth2", auth_config: OAUTH_CONFIG).oauth_identity["token_host"]

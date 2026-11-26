@@ -91,8 +91,7 @@ class ApiConnector < ApplicationRecord
       next unless url.is_a?(String) && url.present?
 
       UrlSafetyValidator.errors_for(url, require_https: true).each do |message|
-        message = "#{key} #{message}"
-        errors.add(:auth_config, message) unless errors[:auth_config].include?(message)
+        errors.add(:auth_config, "#{key} #{message}")
       end
     end
   end

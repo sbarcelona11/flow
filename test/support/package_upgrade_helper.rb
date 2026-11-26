@@ -35,18 +35,18 @@ module PackageUpgradeHelper
     Templates::Package.new(definition: definition, files: files)
   end
 
-  # Installs the version into the project and approves everything it created, as the person of `session`.
   OAUTH_ITEMS = %w[PX_CLIENT_ID PX_CLIENT_SECRET].freeze
 
-  def oauth_config(token_host: "auth.example.com", **overrides)
+  def oauth_px_config(token_host: "auth.example.com", **overrides)
     { "flow" => "authorization_code", "token_url" => "https://#{token_host}/token", "authorization_url" => "https://#{token_host}/authorize",
       "scopes" => %w[read], "client_id_item" => "PX_CLIENT_ID", "client_secret_item" => "PX_CLIENT_SECRET" }.merge(overrides.stringify_keys)
   end
 
   def oauth_px(version, **config)
-    px(version, connectors: [ connector(auth_type: "oauth2", auth_config: oauth_config(**config)) ], secrets: OAUTH_ITEMS)
+    px(version, connectors: [ connector(auth_type: "oauth2", auth_config: oauth_px_config(**config)) ], secrets: OAUTH_ITEMS)
   end
 
+  # Installs the version into the project and approves everything it created, as the person of `session`.
   def install_px(version, project:, session:, bindings: { "PX_TOKEN" => { "value" => "token" } })
     reviewer = Authoring::Review.web_reviewer(user_session: session)
     result = Templates::Installer.new(package_version: version, user: session.user, target: { project: project },
