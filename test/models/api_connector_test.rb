@@ -33,6 +33,22 @@ class ApiConnectorTest < ActiveSupport::TestCase
     assert_includes connector.errors[:base_url], "cannot point to private or internal network addresses"
   end
 
+  test "an oauth2 token_url that resolves to a private address is invalid" do
+    UrlSafetyValidator.stubs(:resolved_addresses).returns([ IPAddr.new("10.0.0.5") ])
+    config = { "flow" => "client_credentials", "token_url" => "https://auth.example.com/token", "client_id_item" => "CID", "client_secret_item" => "CS" }
+    connector = build_connector(auth_type: "oauth2", auth_config: config)
+
+    assert_not connector.valid?
+    assert_includes connector.errors[:auth_config], "token_url cannot point to private or internal network addresses"
+  end
+
+  test "an oauth2 connector with public URLs is valid" do
+    config = { "flow" => "authorization_code", "token_url" => "https://auth.example.com/token", "authorization_url" => "https://auth.example.com/a",
+               "client_id_item" => "CID", "scopes" => [ "read" ] }
+
+    assert build_connector(auth_type: "oauth2", auth_config: config).valid?
+  end
+
   test "refuses a literal Authorization default header" do
     connector = build_connector(default_headers: { "Authorization" => "Bearer abc" })
 

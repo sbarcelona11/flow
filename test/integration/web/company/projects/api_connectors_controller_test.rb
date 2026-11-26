@@ -61,6 +61,21 @@ class Web::Company::Projects::ApiConnectorsControllerTest < ActionDispatch::Inte
     assert_equal({ "config_item_name" => "BILLING_TOKEN" }, connector.auth_config)
   end
 
+  test "create keeps the names of extraAuthorizeParams as sent" do
+    enabled do
+      post company_project_api_connectors_path(@project), params: {
+        apiConnector: { name: "oauth-api", baseUrl: "https://api.example.com/v1", authType: "oauth2",
+                        authConfig: { flow: "authorization_code", tokenUrl: "https://auth.example.com/token",
+                                      authorizationUrl: "https://auth.example.com/authorize", clientIdItem: "CID",
+                                      scopes: %w[read], extraAuthorizeParams: { loginHint: "sso" } } }
+      }, as: :json
+    end
+
+    connector = ApiConnector.find_by!(name: "oauth-api")
+    assert_equal({ "loginHint" => "sso" }, connector.auth_config["extra_authorize_params"])
+    assert_equal %w[read], connector.auth_config["scopes"]
+  end
+
   test "create with an invalid connector saves nothing" do
     enabled do
       post company_project_api_connectors_path(@project), params: { api_connector: { name: "bad", base_url: "http://insecure.example.com" } }

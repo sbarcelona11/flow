@@ -9,7 +9,6 @@ module Rest
   class ServiceSetup
     CONNECTOR_FIELDS = %w[name base_url auth_type description enabled auth_config default_headers].freeze
     OPERATION_FIELDS = %w[name http_method method path summary description effect enabled input_schema cost_cents].freeze
-    CONFIG_ITEM_KEYS = %w[config_item_name username_item password_item].freeze
     MAX_OPERATIONS = 200
 
     class Invalid < StandardError
@@ -118,7 +117,7 @@ module Rest
       check.call("connector.default_headers", attributes["default_headers"], "default headers", named: true)
       %w[name description base_url].each { |field| check.call("connector.#{field}", attributes[field], field) }
       config = attributes["auth_config"]
-      check.call("connector.auth_config", config.except(*CONFIG_ITEM_KEYS), "auth settings") if config.is_a?(Hash)
+      check.call("connector.auth_config", config.except(*Rest::SecretBindings::CONFIG_ITEM_KEYS), "auth settings") if config.is_a?(Hash)
       @operation_inputs.each_with_index do |input, index|
         check.call("operations.#{index}", input.stringify_keys.slice("name", "path", "summary", "description", "label", "input_schema"),
                    "operation text")
@@ -130,7 +129,7 @@ module Rest
       config = @connector_attributes["auth_config"]
       return {} unless config.is_a?(Hash)
 
-      names = config.slice(*CONFIG_ITEM_KEYS).values.grep(String)
+      names = config.slice(*Rest::SecretBindings::CONFIG_ITEM_KEYS).values.grep(String)
       missing = names - ConfigItem.visible_for_project(@project).where(name: names).pluck(:name)
       return {} if missing.empty?
 

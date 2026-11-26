@@ -6,7 +6,7 @@ import { AUTH_LABELS } from '../apiConnectorLabels';
 import { StepHeading } from './StepHeading';
 import { type AuthType, type Connection, type SecretField, STEP_TITLES } from './wizardState';
 
-const AUTH_TYPES = Object.keys(AUTH_LABELS) as AuthType[];
+const AUTH_TYPES = (Object.keys(AUTH_LABELS) as AuthType[]).filter((type) => type !== 'oauth2');
 
 interface ConnectionStepProps {
   headingRef: Ref<HTMLHeadingElement>;

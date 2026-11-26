@@ -475,6 +475,20 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     assert(api_errors { |d| d["api_connectors"][0]["auth_config"]["token"] = "x" }.any? { |e| e.include?("token is not used by bearer auth") })
   end
 
+  OAUTH2_CONNECTOR = { "auth_type" => "oauth2",
+                       "auth_config" => { "flow" => "authorization_code", "token_url" => "https://auth.example.com/token",
+                                          "authorization_url" => "https://auth.example.com/authorize", "client_id_item" => "ACME_TOKEN",
+                                          "client_secret_item" => "ACME_SECRET", "scopes" => %w[read write],
+                                          "extra_authorize_params" => { "access_type" => "offline" } } }.freeze
+
+  test "an oauth2 connector validates, and a client secret item must be declared in requires.secrets" do
+    declare = ->(d) { d["requires"]["secrets"] << { "name" => "ACME_SECRET", "description" => "Client secret." } }
+    assert_empty(api_errors { |d| declare.call(d) && d["api_connectors"][0].merge!(OAUTH2_CONNECTOR.deep_dup) })
+
+    errors = api_errors { |d| d["api_connectors"][0].merge!(OAUTH2_CONNECTOR.deep_dup) }
+    assert_includes errors, "api connector acme: secret ACME_SECRET is used but not declared in requires.secrets"
+  end
+
   test "operations follow the model's rules" do
     errors = api_errors do |d|
       d["api_connectors"][0]["operations"][1].merge!("effect" => "read", "path" => "/a/../b")

@@ -5,7 +5,7 @@
 # Secrets are never stored here: `auth_config` names the Config Items that hold
 # them, resolved at call time.
 class ApiConnector < ApplicationRecord
-  AUTH_TYPES = %w[none bearer api_key_header api_key_query basic].freeze
+  AUTH_TYPES = %w[none bearer api_key_header api_key_query basic oauth2].freeze
   ITEM_NAME = /\A[A-Z][A-Z0-9_]*\z/
   HEADER_NAME = /\A[A-Za-z0-9-]+\z/
   QUERY_PARAM = /\A[A-Za-z0-9_.-]+\z/
@@ -33,6 +33,7 @@ class ApiConnector < ApplicationRecord
   validate :base_url_shape, if: -> { new_record? || will_save_change_to_base_url? }
   validate :base_url_safety, if: -> { base_url.present? && (new_record? || will_save_change_to_base_url?) }
   validate :auth_config_shape
+  validate :oauth_urls_safety, if: -> { auth_type == "oauth2" && (new_record? || will_save_change_to_auth_config?) }
   validate :default_headers_are_not_credentials
   validate :rate_limit_shape
 
@@ -69,6 +70,17 @@ class ApiConnector < ApplicationRecord
 
   def auth_config_shape
     Packages::ConnectorRules.auth_config_errors(auth_type, auth_config).each { |message| errors.add(:auth_config, message) }
+  end
+
+  def oauth_urls_safety
+    return unless auth_config.is_a?(Hash)
+
+    %w[token_url authorization_url].each do |key|
+      url = auth_config[key]
+      next unless url.is_a?(String) && url.present?
+
+      UrlSafetyValidator.errors_for(url, require_https: true).each { |message| errors.add(:auth_config, "#{key} #{message}") }
+    end
   end
 
   def rate_limit_shape

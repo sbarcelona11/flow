@@ -11,8 +11,17 @@ module Packages
       "bearer" => %w[config_item_name].freeze,
       "api_key_header" => %w[config_item_name header_name].freeze,
       "api_key_query" => %w[config_item_name query_param].freeze,
-      "basic" => %w[username_item password_item].freeze
+      "basic" => %w[username_item password_item].freeze,
+      "oauth2" => %w[flow token_url authorization_url scopes client_id_item client_secret_item token_auth scope_separator
+                     extra_authorize_params].freeze
     }.freeze
+
+    OAUTH_FLOWS = %w[authorization_code client_credentials].freeze
+    OAUTH_SCOPE = /\A[\x21\x23-\x5B\x5D-\x7E]{1,200}\z/
+    OAUTH_PARAM_NAME = /\A[A-Za-z0-9_.-]{1,64}\z/
+    RESERVED_AUTHORIZE_PARAMS = %w[response_type client_id redirect_uri scope state code_challenge code_challenge_method].freeze
+    MAX_SCOPES = 50
+    MAX_AUTHORIZE_PARAMS = 10
 
     HOST_LABEL = /\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/
     LOCAL_SUFFIXES = %w[.localhost .internal .local .localdomain .lan .home.arpa .intranet .corp .private].freeze
@@ -88,6 +97,7 @@ module Packages
         item_errors(config, "config_item_name", auth_type) +
           format_errors(config, "query_param", ApiConnector::QUERY_PARAM, "is invalid", auth_type)
       when "basic" then item_errors(config, "username_item", auth_type) + item_errors(config, "password_item", auth_type)
+      when "oauth2" then oauth2_errors(config)
       else []
       end
       return errors unless strict
@@ -95,11 +105,116 @@ module Packages
       errors + (config.keys.map(&:to_s) - ITEM_KEYS.fetch(auth_type.to_s, [])).map { |key| "#{key} is not used by #{auth_type} auth" }
     end
 
+    # An OAuth endpoint: https, a public DNS name, no credentials or fragment. Only an authorization URL may carry
+    # a query (providers put fixed parameters there); a token URL is called with a form body.
+    def oauth_url_errors(url, dns: false, allow_query: false)
+      return [ "is required" ] if url.blank?
+      return [ "is too long" ] if url.to_s.bytesize > MAX_URL_BYTES
+
+      uri = UrlSafetyValidator.safe_parse(url)
+      return [ "is not a valid URL" ] if uri.nil?
+
+      errors = []
+      errors << "must use https" unless uri.scheme == "https"
+      errors << "can't carry credentials" if uri.userinfo.present?
+      errors << "can't carry a fragment" if uri.fragment || url.include?("#")
+      errors << "can't carry a query" if !allow_query && (uri.query || url.include?("?"))
+      errors.concat(host_syntax_errors(uri.host.to_s.downcase))
+      errors << "must have a host" if uri.host.blank?
+      errors.concat(UrlSafetyValidator.errors_for(url, require_https: true)) if dns && errors.empty?
+      errors.uniq
+    end
+
+    # What a stored OAuth credential is bound to: when any of it changes, the credential no longer belongs to the connector.
+    def oauth_identity(auth_type, auth_config, base_url)
+      return unless auth_type.to_s == "oauth2" && auth_config.is_a?(Hash)
+
+      { "origin" => MCPServer.origin_of(base_url), "token_host" => url_host(auth_config["token_url"]),
+        "authorization_host" => url_host(auth_config["authorization_url"]), "scopes" => Array(auth_config["scopes"]).sort,
+        "client_id_item" => auth_config["client_id_item"] }
+    end
+
+    def url_host(url)
+      URI.parse(url.to_s).host&.downcase&.chomp(".").presence
+    rescue URI::InvalidURIError
+      nil
+    end
+
     # The Config Item names an auth_config reads, in a hash that passed auth_config_errors.
     def secret_names(auth_type, config)
       return [] unless config.is_a?(Hash)
 
       ITEM_KEYS.fetch(auth_type.to_s, []).filter_map { |key| config[key] if key.end_with?("item_name", "_item") }.grep(String)
+    end
+
+    def oauth2_errors(config)
+      flow = config["flow"]
+      errors = []
+      if flow.blank?
+        errors << "flow is required for oauth2 auth"
+      elsif OAUTH_FLOWS.exclude?(flow)
+        errors << "flow must be authorization_code or client_credentials"
+      end
+      errors.concat(oauth_url_key_errors(config, "token_url", allow_query: false))
+      errors.concat(item_errors(config, "client_id_item", "oauth2"))
+      errors.concat(oauth_flow_errors(config, flow)) if OAUTH_FLOWS.include?(flow)
+      errors.concat(oauth_secret_errors(config, flow))
+      errors.concat(oauth_choice_errors(config))
+      errors.concat(scopes_errors(config["scopes"])) if config.key?("scopes")
+      errors
+    end
+
+    def oauth_flow_errors(config, flow)
+      if flow == "authorization_code"
+        oauth_url_key_errors(config, "authorization_url", allow_query: true) + authorize_params_errors(config["extra_authorize_params"])
+      else
+        %w[authorization_url extra_authorize_params].select { |key| config.key?(key) }.map { |key| "#{key} is not used by the client_credentials flow" }
+      end
+    end
+
+    def oauth_url_key_errors(config, key, allow_query:)
+      return [ "#{key} is required for oauth2 auth" ] if config[key].blank?
+      return [ "#{key} is not a valid URL" ] unless config[key].is_a?(String)
+
+      oauth_url_errors(config[key], allow_query: allow_query).map { |message| "#{key} #{message}" }
+    end
+
+    def oauth_secret_errors(config, flow)
+      needed = flow == "client_credentials" || config["token_auth"] == "basic"
+      return item_errors(config, "client_secret_item", "oauth2") if needed || config.key?("client_secret_item")
+
+      []
+    end
+
+    def oauth_choice_errors(config)
+      errors = []
+      errors << "token_auth must be body or basic" if config.key?("token_auth") && %w[body basic].exclude?(config["token_auth"])
+      errors << "scope_separator must be a space or a comma" if config.key?("scope_separator") && [ " ", "," ].exclude?(config["scope_separator"])
+      errors
+    end
+
+    def scopes_errors(scopes)
+      valid = scopes.is_a?(Array) && scopes.size <= MAX_SCOPES && scopes.all? { |scope| scope.is_a?(String) && scope.match?(OAUTH_SCOPE) }
+      valid ? [] : [ "scopes must be a list of up to #{MAX_SCOPES} scope tokens without spaces or quotes" ]
+    end
+
+    def authorize_params_errors(params)
+      return [] if params.nil?
+      return [ "extra_authorize_params must be an object" ] unless params.is_a?(Hash)
+
+      errors = []
+      errors << "extra_authorize_params takes at most #{MAX_AUTHORIZE_PARAMS} entries" if params.size > MAX_AUTHORIZE_PARAMS
+      params.each do |name, value|
+        name = name.to_s
+        if RESERVED_AUTHORIZE_PARAMS.include?(name)
+          errors << "extra_authorize_params can't set #{name}"
+        elsif !name.match?(OAUTH_PARAM_NAME)
+          errors << "extra_authorize_params has an invalid name"
+        elsif !value.is_a?(String) || value.length > 200
+          errors << "extra_authorize_params #{name} must be text of at most 200 characters"
+        end
+      end
+      errors
     end
 
     def default_header_errors(headers)

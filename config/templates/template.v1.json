@@ -463,11 +463,17 @@
           "name": { "type": "string", "minLength": 1, "maxLength": 255 },
           "description": { "type": "string", "maxLength": 2000 },
           "base_url": { "type": "string", "minLength": 1, "maxLength": 2048 },
-          "auth_type": { "enum": [ "none", "bearer", "api_key_header", "api_key_query", "basic" ] },
+          "auth_type": { "enum": [ "none", "bearer", "api_key_header", "api_key_query", "basic", "oauth2" ] },
           "auth_config": {
             "type": "object",
-            "maxProperties": 5,
-            "additionalProperties": { "type": "string", "maxLength": 128 }
+            "maxProperties": 9,
+            "additionalProperties": {
+              "anyOf": [
+                { "type": "string", "maxLength": 2048 },
+                { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 200 } },
+                { "type": "object", "maxProperties": 10, "additionalProperties": { "type": "string", "maxLength": 200 } }
+              ]
+            }
           },
           "default_headers": {
             "type": "object",

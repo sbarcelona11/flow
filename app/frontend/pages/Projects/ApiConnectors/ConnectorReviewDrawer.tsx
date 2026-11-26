@@ -214,12 +214,12 @@ export function ConnectorReviewDrawer({
                 style={{ wordBreak: 'break-all' }}
               >{`Address: ${plainLine(connector.baseUrl, 300)}`}</Text>
               <Text fz={13}>{`Authentication: ${AUTH_LABELS[connector.authType]}`}</Text>
-              {connector.authConfig.header_name && (
+              {typeof connector.authConfig.header_name === 'string' && (
                 <Text
                   fz={13}
                 >{`The secret goes in the header: ${plainLine(connector.authConfig.header_name, 80)}`}</Text>
               )}
-              {connector.authConfig.query_param && (
+              {typeof connector.authConfig.query_param === 'string' && (
                 <Text
                   fz={13}
                 >{`The secret goes in the query parameter: ${plainLine(connector.authConfig.query_param, 80)}`}</Text>

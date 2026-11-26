@@ -30,6 +30,10 @@ class Web::Company::Projects::ApiServiceSetupsController < Web::Company::Project
   def preserved_param_paths
     operations = params[:operations].is_a?(Array) ? params[:operations] : []
     connector = params[:connector].respond_to?(:permit) ? [ %i[connector defaultHeaders], %i[connector default_headers] ] : []
+    if params[:connector].respond_to?(:permit)
+      connector << %i[connector authConfig extraAuthorizeParams] if params[:connector][:authConfig].respond_to?(:permit)
+      connector << %i[connector auth_config extra_authorize_params] if params[:connector][:auth_config].respond_to?(:permit)
+    end
     connector + operations.each_index.select { |i| operations[i].respond_to?(:permit) }
                           .flat_map { |i| [ [ :operations, i, :inputSchema ], [ :operations, i, :input_schema ] ] }
   end

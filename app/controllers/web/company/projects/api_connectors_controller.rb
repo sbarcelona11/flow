@@ -151,7 +151,14 @@ class Web::Company::Projects::ApiConnectorsController < Web::Company::Projects::
   end
 
   def preserved_param_paths
-    [ %i[apiConnector defaultHeaders], %i[api_connector default_headers] ]
+    paths = [ %i[apiConnector defaultHeaders], %i[api_connector default_headers] ]
+    paths << %i[apiConnector authConfig extraAuthorizeParams] if hash_at?(:apiConnector, :authConfig)
+    paths << %i[api_connector auth_config extra_authorize_params] if hash_at?(:api_connector, :auth_config)
+    paths
+  end
+
+  def hash_at?(parent, key)
+    params[parent].respond_to?(:permit) && params[parent][key].respond_to?(:permit)
   end
 
   def project_connectors

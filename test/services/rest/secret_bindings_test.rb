@@ -15,6 +15,16 @@ module Rest
       assert_equal [ "U → h.example.com", "P → h.example.com" ], bindings
     end
 
+    test "oauth2 client items go to the token host" do
+      config = { "flow" => "client_credentials", "token_url" => "https://auth.example.com/token", "client_id_item" => "CID",
+                 "client_secret_item" => "CSECRET" }
+
+      assert_equal [ "CID → auth.example.com", "CSECRET → auth.example.com" ],
+                   SecretBindings.for(auth_config: config, base_url: "https://api.example.com")
+      assert_equal "auth.example.com", SecretBindings.destination("client_id_item", auth_config: config, base_url: "https://api.example.com")
+      assert_equal "api.example.com", SecretBindings.destination("config_item_name", auth_config: config, base_url: "https://api.example.com")
+    end
+
     test "has nothing to say without a secret or a readable host" do
       assert_empty SecretBindings.for(auth_config: {}, base_url: "https://h.example.com")
       assert_empty SecretBindings.for(auth_config: { "config_item_name" => "K" }, base_url: "not a url")

@@ -50,6 +50,7 @@ const AUTH_CONFIG_KEYS = {
     query_param: c.queryParam.trim(),
   }),
   basic: (c: WizardState['connection']) => ({ username_item: c.usernameItem, password_item: c.passwordItem }),
+  oauth2: () => ({}),
 };
 
 function setupPayload(state: WizardState) {

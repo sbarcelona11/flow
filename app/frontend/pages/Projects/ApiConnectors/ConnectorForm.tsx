@@ -11,7 +11,7 @@ import { AUTH_LABELS } from './apiConnectorLabels';
 
 type AuthType = ApiConnector['authType'];
 
-const AUTH_TYPES = Object.keys(AUTH_LABELS) as AuthType[];
+const AUTH_TYPES = (Object.keys(AUTH_LABELS) as AuthType[]).filter((type) => type !== 'oauth2');
 
 const ERROR_FIELDS: Record<string, string> = {
   name: 'name',
@@ -45,7 +45,11 @@ export function ConnectorForm({
 }: ConnectorFormProps) {
   const [name, setName] = useState(connector?.name ?? '');
   const [authType, setAuthType] = useState<AuthType>(connector?.authType ?? 'none');
-  const [authConfig, setAuthConfig] = useState<Record<string, string>>(connector?.authConfig ?? {});
+  const [authConfig, setAuthConfig] = useState<Record<string, string>>(
+    Object.fromEntries(
+      Object.entries(connector?.authConfig ?? {}).filter(([, value]) => typeof value === 'string'),
+    ) as Record<string, string>,
+  );
   const [headers, setHeaders] = useState<Header[]>(
     Object.entries(connector?.defaultHeaders ?? {}).map(([key, value]) => ({ key, value })),
   );
@@ -78,6 +82,7 @@ export function ConnectorForm({
       api_key_header: ['config_item_name', 'header_name'],
       api_key_query: ['config_item_name', 'query_param'],
       basic: ['username_item', 'password_item'],
+      oauth2: [],
     };
     const payload = {
       apiConnector: {

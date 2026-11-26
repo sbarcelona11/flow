@@ -166,6 +166,7 @@ const AUTH_ITEM_FIELDS: Record<AuthType, (keyof Connection)[]> = {
   api_key_header: ['configItem'],
   api_key_query: ['configItem'],
   basic: ['usernameItem', 'passwordItem'],
+  oauth2: [],
 };
 
 /** The Config Item names the connection will send, once each, in a stable order. */

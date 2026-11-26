@@ -5,12 +5,12 @@ class ApiConnectorResource < ApplicationResource
 
   attributes :id, :name, :base_url, :description, :enabled, :archived_at
 
-  typelize %w[none bearer api_key_header api_key_query basic]
+  typelize %w[none bearer api_key_header api_key_query basic oauth2]
   attribute :auth_type do |connector|
     connector.auth_type
   end
 
-  typelize "Record<string, string>"
+  typelize "Record<string, string | string[] | Record<string, string>>"
   attribute :auth_config do |connector|
     DeepKeyCamelizer.verbatim(connector.auth_config)
   end
