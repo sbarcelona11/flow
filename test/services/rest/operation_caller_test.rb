@@ -4,6 +4,8 @@ require "test_helper"
 
 module Rest
   class OperationCallerTest < ActiveSupport::TestCase
+    include SecretLeakAssertions
+
     BASE = "https://api.example.com/v1"
 
     setup do
@@ -12,12 +14,12 @@ module Rest
       @connector = create(:api_connector, scope: @project, base_url: BASE)
     end
 
-    def operation(verb: "GET", path: "/things/{id}", connector: @connector)
+    def operation(verb: "GET", path: "/things/{id}", connector: @connector, effect: nil)
       schema = { "type" => "object",
                  "properties" => { "path" => { "type" => "object", "properties" => { "id" => { "type" => "string" } },
                                                "required" => [ "id" ] } } }
       FactoryBot.build(:api_operation, api_connector: connector, path: path, input_schema: schema,
-                                       effect: verb == "GET" ? "read" : "write").tap { |op| op.http_method = verb }.tap(&:save!)
+                                       effect: effect || (verb == "GET" ? "read" : "write")).tap { |op| op.http_method = verb }.tap(&:save!)
     end
 
     def call(op = operation, arguments: { "path" => { "id" => "7" } })
@@ -329,6 +331,133 @@ module Rest
       assert_not result.unknown?
       assert_not_includes result.error, "k-1"
       assert_not_requested :any, /api\.example\.com/
+    end
+
+    TOKEN_URL = "https://auth.example.com/token"
+    LONG_TOKEN = "atk_live_Zm4Qw8Lp2Xc6Vb0Nt3Hy7Ja9Ud5Se1Kf"
+
+    def oauth_connector!
+      create(:config_item, scope: @project, name: "CRM_CLIENT_ID", value: "cid-1")
+      create(:config_item, scope: @project, name: "CRM_CLIENT_SECRET", item_type: :secret, value: "client-secret-1")
+      @connector.update!(auth_type: "oauth2",
+                         auth_config: { "flow" => "client_credentials", "token_url" => TOKEN_URL,
+                                        "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET" })
+      @provider = FakeOauth2Provider.new(token_url: TOKEN_URL).install!
+    end
+
+    test "a read that gets 401 refreshes once and retries once" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1")
+      @provider.issue(access_token: "at-2")
+      stub_request(:get, "#{BASE}/things/7").with(headers: { "Authorization" => "Bearer at-1" }).to_return(status: 401, body: "{}")
+      stub_request(:get, "#{BASE}/things/7").with(headers: { "Authorization" => "Bearer at-2" })
+                                            .to_return(status: 200, body: { "id" => 7 }.to_json, headers: { "Content-Type" => "application/json" })
+
+      result = call
+
+      assert_predicate result, :ok?
+      assert_equal({ "id" => 7 }, result.structured)
+      assert_requested(:get, "#{BASE}/things/7", times: 2)
+      assert_equal 2, @provider.token_requests.size
+    end
+
+    test "a read that gets 401 twice fails after one retry" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1")
+      @provider.issue(access_token: "at-2")
+      stub_thing.to_return(status: 401, body: "{}")
+
+      result = call
+
+      assert_not result.ok?
+      assert_equal 401, result.status
+      assert_requested(:get, "#{BASE}/things/7", times: 2)
+      assert_equal 2, @provider.token_requests.size
+    end
+
+    test "a write that gets 401 is not retried" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1")
+      stub_thing(:post).to_return(status: 401, body: "{}")
+
+      result = call(operation(verb: "POST", path: "/things/{id}", effect: "write"))
+
+      assert_not result.ok?
+      assert_equal 401, result.status
+      assert_requested(:post, "#{BASE}/things/7", times: 1)
+      assert_equal 1, @provider.token_requests.size
+    end
+
+    test "a POST declared read retries" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1")
+      @provider.issue(access_token: "at-2")
+      stub_thing(:post).to_return({ status: 401, body: "{}" },
+                                  { status: 200, body: "{}", headers: { "Content-Type" => "application/json" } })
+
+      declared_read = operation(verb: "POST", path: "/things/{id}", effect: "write").tap { |op| op.update_column(:effect, "read") }
+
+      result = call(declared_read)
+
+      assert_predicate result, :ok?
+      assert_requested(:post, "#{BASE}/things/7", times: 2)
+    end
+
+    test "a token within ten minutes of expiry is refreshed before a write is sent" do
+      oauth_connector!
+      @provider.issue(access_token: "at-1", expires_in: 300)
+      @provider.issue(access_token: "at-2")
+      Rest::OauthTokens.access_token(@connector, skew: 0.seconds)
+      stub_request(:post, "#{BASE}/things/7").with(headers: { "Authorization" => "Bearer at-2" }).to_return(status: 200, body: "{}")
+
+      result = call(operation(verb: "POST", path: "/things/{id}", effect: "write"))
+
+      assert_predicate result, :ok?
+      assert_requested(:post, "#{BASE}/things/7", headers: { "Authorization" => "Bearer at-2" }, times: 1)
+      assert_not_requested(:post, "#{BASE}/things/7", headers: { "Authorization" => "Bearer at-1" })
+    end
+
+    test "not connected is a known failure that sends nothing" do
+      oauth_connector!
+      @connector.update!(auth_config: @connector.auth_config.merge("flow" => "authorization_code",
+                                                                    "authorization_url" => "https://auth.example.com/authorize"))
+
+      result = call
+
+      assert_not result.ok?
+      assert_not result.unknown?
+      assert_includes result.error, @connector.name
+      assert_includes result.error, "Connect"
+      assert_not_requested :any, /api\.example\.com/
+    end
+
+    test "a connector whose client secret is missing is a known failure that sends nothing" do
+      oauth_connector!
+      @project.config_items.find_by!(name: "CRM_CLIENT_SECRET").destroy!
+
+      result = call
+
+      assert_not result.ok?
+      assert_not result.unknown?
+      assert_not_requested :any, /api\.example\.com/
+    end
+
+    test "the token never appears in the error, the text or the log" do
+      oauth_connector!
+      @provider.issue(access_token: LONG_TOKEN)
+      @provider.issue(access_token: "atk_live_second_Qw8Lp2Xc6Vb0Nt3Hy7Ja9Ud5Se1Kf")
+      stub_thing.to_return({ status: 401, body: "bad token #{LONG_TOKEN}" },
+                           { status: 500, body: "boom Bearer atk_live_second_Qw8Lp2Xc6Vb0Nt3Hy7Ja9Ud5Se1Kf #{LONG_TOKEN}" })
+      result = nil
+
+      log = capture_log { result = call }
+
+      assert_not result.ok?
+      [ LONG_TOKEN, "atk_live_second_Qw8Lp2Xc6Vb0Nt3Hy7Ja9Ud5Se1Kf" ].each do |token|
+        assert_no_secret result.error, token
+        assert_no_secret result.text.to_s, token
+        assert_no_secret log, token
+      end
     end
 
     test "hands back a redactor for the secrets it sent" do

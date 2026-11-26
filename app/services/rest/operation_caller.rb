@@ -8,6 +8,7 @@ module Rest
     ERROR_EXCERPT = 500
     NOT_SENT = [ Net::OpenTimeout, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH,
                  Errno::EADDRNOTAVAIL, SocketError ].freeze
+    NOT_CONNECTED = [ OauthTokens::NotConnected, OauthTokens::TokenUnavailable, OauthSettings::MissingClient ].freeze
     VERBS = { "GET" => Net::HTTP::Get, "POST" => Net::HTTP::Post, "PUT" => Net::HTTP::Put,
               "PATCH" => Net::HTTP::Patch, "DELETE" => Net::HTTP::Delete }.freeze
 
@@ -64,7 +65,7 @@ module Rest
       request.secrets.each { |secret| @redactor.add(secret) }
       @redactor.add(request.uri.to_s) if @connector.auth_type == "api_key_query"
       send_request(request)
-    rescue RequestBuilder::Invalid => e
+    rescue RequestBuilder::Invalid, *NOT_CONNECTED => e
       failure(e.message)
     end
 
@@ -76,12 +77,12 @@ module Rest
       url_errors = UrlSafetyValidator.errors_for(request.uri.to_s, require_https: true)
       return failure("#{@connector.name} URL #{url_errors.join(', ')}") if url_errors.any?
 
-      status, content_type, body = perform(request)
+      status, content_type, body = perform_with_token_retry(request)
       log("status=#{status}")
       classify(status, content_type, body)
     rescue SafeHttp::UnsafeUrl => e
       failure("#{@connector.name} URL #{e.message}")
-    rescue RequestBuilder::Invalid => e
+    rescue RequestBuilder::Invalid, *NOT_CONNECTED => e
       failure(e.message)
     rescue DeadlineExceeded
       timed_out
@@ -90,6 +91,23 @@ module Rest
                                                                                          status: @status)
     rescue StandardError => e
       unexpected(e)
+    end
+
+    # A read rejected with 401 gets exactly one refreshed token and one more request. Any other effect is
+    # never re-sent: the first request may have been applied before the provider rejected the token.
+    def perform_with_token_retry(request)
+      result = perform(request)
+      return result unless result.first == 401 && retry_after_rejection?(request)
+
+      OauthTokens.refresh_after_rejection!(@connector, request.access_token)
+      fresh = RequestBuilder.build(operation: @operation, arguments: @arguments, connector: @connector, project: @project,
+                                   extra_headers: @extra_headers)
+      fresh.secrets.each { |secret| @redactor.add(secret) }
+      perform(fresh)
+    end
+
+    def retry_after_rejection?(request)
+      @connector.auth_type == "oauth2" && @operation.effect == "read" && request.access_token.present?
     end
 
     def perform(request)

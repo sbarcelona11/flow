@@ -5,15 +5,16 @@ module Rest
     class Invalid < StandardError; end
 
     class Request
-      attr_reader :http_method, :uri, :headers, :body, :secrets, :config_item_names
+      attr_reader :http_method, :uri, :headers, :body, :secrets, :config_item_names, :access_token
 
-      def initialize(http_method:, uri:, headers:, body:, secrets:, config_item_names:)
+      def initialize(http_method:, uri:, headers:, body:, secrets:, config_item_names:, access_token: nil)
         @http_method = http_method
         @uri = uri
         @headers = headers
         @body = body
         @secrets = secrets
         @config_item_names = config_item_names
+        @access_token = access_token
       end
     end
 
@@ -42,7 +43,7 @@ module Rest
       set_header("Accept-Encoding", "identity", secret: false)
       uri = vetted_uri(query + @query)
       Request.new(http_method: verb, uri: uri, headers: @headers, body: body, secrets: @secrets,
-                  config_item_names: @config_item_names)
+                  config_item_names: @config_item_names, access_token: @access_token)
     end
 
     private
@@ -121,7 +122,15 @@ module Rest
       when "api_key_header" then api_key_header(config["header_name"].to_s, config["config_item_name"])
       when "api_key_query" then api_key_query(config["query_param"], item(config["config_item_name"]))
       when "basic" then basic(item(config["username_item"]), item(config["password_item"]))
+      when "oauth2" then oauth2
       end
+    end
+
+    def oauth2
+      @access_token = OauthTokens.access_token(@connector)
+      secret(@access_token)
+      set_header("Authorization", "Bearer #{@access_token}")
+      @config_item_names |= OauthSettings.new(@connector).item_names
     end
 
     def item(name)

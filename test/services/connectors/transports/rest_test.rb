@@ -52,6 +52,20 @@ class Connectors::Transports::RestTest < ActiveSupport::TestCase
     assert_equal @refund, @transport.connection_for({ "api_operation_id" => @refund.id }, @project)
   end
 
+  test "an oauth2 operation with no credential is a target that needs a connection" do
+    create(:config_item, scope: @project, name: "CRM_CLIENT_ID", value: "cid-1")
+    create(:config_item, :secret, scope: @project, name: "CRM_CLIENT_SECRET", value: "client-secret-1")
+    @connector.update!(auth_type: "oauth2", auth_config: { "flow" => "authorization_code", "token_url" => "https://auth.example.com/token",
+                                                         "authorization_url" => "https://auth.example.com/authorize",
+                                                         "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET" })
+    operation = @transport.operations(@refund.reload).first
+    catalog = Actions::Catalog.new(@project)
+
+    assert @transport.target_attributes(@refund, operation)[:needs_connection]
+    assert catalog.target_for(@transport, @refund, operation).needs_connection
+    assert_not catalog.target_for(@transport, create(:api_operation, api_connector: create(:api_connector, scope: @project)), operation).needs_connection
+  end
+
   def gone
     Connectors::Operation.new(key: "gone", name: "gone", description: nil, input_schema: nil, output_schema: nil,
                               base_effect: nil, drifted: false)

@@ -127,6 +127,53 @@ module Rest
       end
     end
 
+    def oauth_connector(**config)
+      secret("CRM_CLIENT_SECRET", "client-secret-1")
+      create(:config_item, scope: @project, name: "CRM_CLIENT_ID", value: "cid-1")
+      auth = { "flow" => "client_credentials", "token_url" => "https://auth.example.com/token",
+               "client_id_item" => "CRM_CLIENT_ID", "client_secret_item" => "CRM_CLIENT_SECRET" }.merge(config.stringify_keys)
+      connector(auth_type: "oauth2", auth_config: auth)
+    end
+
+    def with_token(connector, token = "at-live-1")
+      cred = OauthCredential.new(owner: @project, api_connector: connector, provider: OauthCredential::CONNECTOR_PROVIDER,
+                                 grant_type: OauthCredential::GRANT_CLIENT_CREDENTIALS, resource: "https://api.example.com",
+                                 status: :active, expires_at: 1.hour.from_now)
+      cred.access_token = token
+      cred.save!
+    end
+
+    test "oauth2 sends the token as a bearer header and lists it as a secret" do
+      target = oauth_connector
+      with_token(target)
+
+      request = build_request(operation(target), { "path" => { "id" => "1" } })
+
+      assert_equal "Bearer at-live-1", request.headers["Authorization"]
+      assert_equal "at-live-1", request.access_token
+      assert_includes request.secrets, "at-live-1"
+      assert_includes request.secrets, "Bearer at-live-1"
+    end
+
+    test "oauth2 records the client item names" do
+      target = oauth_connector
+      with_token(target)
+
+      request = build_request(operation(target), { "path" => { "id" => "1" } })
+
+      assert_equal %w[CRM_CLIENT_ID CRM_CLIENT_SECRET], request.config_item_names.sort
+    end
+
+    test "other auth types have no access token" do
+      assert_nil build_request(operation(connector), { "path" => { "id" => "1" } }).access_token
+    end
+
+    test "oauth2 without a credential raises NotConnected and builds nothing" do
+      target = oauth_connector(flow: "authorization_code", authorization_url: "https://auth.example.com/authorize")
+
+      assert_raises(Rest::OauthTokens::NotConnected) { build_request(operation(target), { "path" => { "id" => "1" } }) }
+    end
+
     test "basic auth from two items" do
       create(:config_item, scope: @project, name: "API_USER", item_type: :variable, value: "alice")
       secret("API_PASS", "s3cret")
