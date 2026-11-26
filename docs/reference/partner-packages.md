@@ -109,8 +109,15 @@ A connector with `auth_type: oauth2` signs in with OAuth 2.0. Its `auth_config` 
 | `extra_authorize_params` | Optional map of up to 10 extra query parameters for the consent page (`authorization_code` only); it can't set `response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge` or `code_challenge_method` |
 
 ```yaml
-connectors:
-  - name: "hours"
+requires:
+  secrets:
+    - name: "HOURS_CLIENT_ID"
+      description: "OAuth client ID registered at the provider."
+    - name: "HOURS_CLIENT_SECRET"
+      description: "OAuth client secret."
+api_connectors:
+  - key: "hours"
+    name: "Hours"
     base_url: "https://api.hours.example.com/v2"
     auth_type: "oauth2"
     auth_config:
@@ -120,8 +127,13 @@ connectors:
       scopes: ["reports.read"]
       client_id_item: "HOURS_CLIENT_ID"
       client_secret_item: "HOURS_CLIENT_SECRET"
-requires:
-  secrets: ["HOURS_CLIENT_ID", "HOURS_CLIENT_SECRET"]
+    operations:
+      - name: "list_entries"
+        http_method: "GET"
+        path: "/entries"
+        effect: "read"
+        input_schema:
+          type: "object"
 ```
 
 - Declare every item named by `client_id_item` and `client_secret_item` under `requires.secrets`; a package that uses

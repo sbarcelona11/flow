@@ -500,6 +500,14 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     assert_includes errors, "api connector acme: secret ACME_SECRET is used but not declared in requires.secrets"
   end
 
+  test "the OAuth example in the partner packages reference is a valid manifest" do
+    doc = Rails.root.join("docs/reference/partner-packages.md").read
+    example = doc[/## OAuth 2\.0 and pagination.*?```yaml\n(.*?)```/m, 1]
+    header = { "format_version" => 1, "namespace" => "acme", "slug" => "hours", "version" => 1, "name" => "Hours" }
+
+    assert_empty Templates::Validator.new(Templates::Package.new(definition: header.merge(YAML.safe_load(example)), files: {})).errors
+  end
+
   test "operations follow the model's rules" do
     errors = api_errors do |d|
       d["api_connectors"][0]["operations"][1].merge!("effect" => "read", "path" => "/a/../b")
