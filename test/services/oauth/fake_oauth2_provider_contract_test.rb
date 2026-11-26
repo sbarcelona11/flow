@@ -30,6 +30,21 @@ class Oauth::FakeOauth2ProviderContractTest < ActiveSupport::TestCase
                  JSON.parse(response.body))
   end
 
+  test "a success is marked uncacheable per RFC 6749 5.1" do
+    @provider.issue(access_token: "at-1")
+
+    response = post_token("grant_type" => "client_credentials")
+
+    assert_equal [ "no-store", "no-cache" ], [ response["Cache-Control"], response["Pragma"] ]
+  end
+
+  test "a request with no response queued is a 400 invalid_request and is still recorded" do
+    response = post_token("grant_type" => "refresh_token", "refresh_token" => "rt-0")
+
+    assert_equal [ "400", "invalid_request" ], [ response.code, JSON.parse(response.body)["error"] ]
+    assert_equal [ "refresh_token" ], @provider.token_requests.map { |request| request[:grant_type] }
+  end
+
   test "a success omits the refresh token and scope when none is issued" do
     @provider.issue(access_token: "at-1")
 

@@ -30,7 +30,7 @@ class FakeOauth2Provider
 
   def issue(access_token:, refresh_token: nil, expires_in: 3600, scope: nil)
     body = { access_token: access_token, token_type: "Bearer", expires_in: expires_in, refresh_token: refresh_token, scope: scope }.compact
-    @responses << json_response(200, body)
+    @responses << json_response(200, body).merge(headers: { "Content-Type" => "application/json", "Cache-Control" => "no-store", "Pragma" => "no-cache" })
     self
   end
 
