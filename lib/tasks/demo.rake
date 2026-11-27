@@ -10,4 +10,14 @@ namespace :demo do
   rescue Demo::PilotWorkflows::Refused => e
     abort e.message
   end
+
+  desc "Load a test REST connector (JSONPlaceholder, a public API, no sign-in) into PROJECT_ID, or Demo Alpha, reviewed and enabled. Development and test only."
+  task test_connector: :environment do
+    connector = Demo::TestConnector.load!(project_id: ENV["PROJECT_ID"].presence)
+    puts "#{connector.id}\t#{connector.name}\t#{connector.api_operations.order(:name).map(&:name).join(", ")}"
+    puts "Connector: #{Demo::TestConnector.connector_url(connector.scope)}"
+    puts "Blocks: #{Demo::TestConnector.blocks_url(connector.scope)}"
+  rescue Demo::TestConnector::Refused => e
+    abort e.message
+  end
 end
