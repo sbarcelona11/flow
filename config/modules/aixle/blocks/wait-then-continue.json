@@ -1,0 +1,16 @@
+{
+  "format_version": 1,
+  "kind": "block",
+  "namespace": "aixle",
+  "slug": "wait-then-continue",
+  "version": 1,
+  "executor": "composite",
+  "label": "Wait then continue",
+  "description": "Pauses the workflow for an hour, then the steps after it run. Change the delay in the step settings.",
+  "ports": { "in": {}, "out": {} },
+  "graph": {
+    "steps": [
+      { "key": "wait", "kind": "wait", "name": "Wait an hour", "kind_config": { "delay_seconds": 3600 } }
+    ]
+  }
+}

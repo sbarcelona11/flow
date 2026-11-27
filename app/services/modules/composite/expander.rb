@@ -50,6 +50,10 @@ module Modules
       private
 
       def usable_manifest
+        if Manifest.split_ref(@ref)&.first == Registry::BUILTIN_NAMESPACE
+          return BuiltinBlocks.find(@ref) || raise(ActiveRecord::RecordNotFound, "Unknown block #{@ref}")
+        end
+
         definition = ModuleDefinition.for_project(@project).enabled.where(kind: "block").find_by(**definition_attributes)
         raise ActiveRecord::RecordNotFound, "Unknown block #{@ref}" unless definition
         raise Refused, "#{@ref} is not reviewed." unless definition.reviewed? && !definition.rejected?
