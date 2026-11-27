@@ -440,6 +440,11 @@ module Templates
       return unless ref.is_a?(String) && Modules::Manifest.split_ref(ref)
 
       namespace, slug, version = Modules::Manifest.split_ref(ref)
+      if namespace == Modules::Registry::BUILTIN_NAMESPACE
+        return @notes << "#{where} came from the built-in block #{ref}. Built-in blocks are part of Aixle and need no export; " \
+                         "the step is exported as an ordinary step."
+      end
+
       definition = ModuleDefinition.for_project(@project).find_by(kind: "block", namespace: namespace, slug: slug, version: version)
       if definition && exportable?(definition, "block #{ref}", where, record_error: false)
         collect_module("block", ref, where)

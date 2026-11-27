@@ -293,6 +293,19 @@ class Templates::ExporterModulesTest < ActiveSupport::TestCase
     assert(result.notes.any? { |note| note.include?("came from the block local/flow@1") })
   end
 
+  test "a step from a built-in Aixle block exports as an ordinary step with a note that it needs no export" do
+    workflow = create(:workflow, scope: @project, name: "Waits")
+    create(:step, workflow: workflow, name: "Wait", position: 1, kind: "wait", kind_config: { "delay_seconds" => 3600 },
+                  composite: { "ref" => "aixle/wait-then-continue@1", "instance" => SecureRandom.uuid, "node" => "wait" })
+
+    result = export(workflow_ids: [ workflow.id ])
+
+    assert_empty result.package.modules
+    assert_includes result.notes, "workflow Waits step Wait came from the built-in block aixle/wait-then-continue@1. Built-in blocks are part of Aixle " \
+                                  "and need no export; the step is exported as an ordinary step."
+    assert(result.notes.none? { |note| note.include?("not available to export") })
+  end
+
   test "a built-in module is referenced, not exported" do
     create(:module_definition, scope: @project, kind: "block", namespace: "local", slug: "plain", version: 1,
                                manifest: module_manifest("block", "plain", "executor" => "control", "control" => "approval",
