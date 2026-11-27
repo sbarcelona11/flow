@@ -1,4 +1,16 @@
-import { Alert, Button, Group, Modal, Select, Stack, Text, Textarea, TextInput, UnstyledButton } from '@mantine/core';
+import {
+  Alert,
+  Anchor,
+  Button,
+  Group,
+  Modal,
+  Select,
+  Stack,
+  Text,
+  Textarea,
+  TextInput,
+  UnstyledButton,
+} from '@mantine/core';
 import { useMemo, useState } from 'react';
 
 import { ACTION_EFFECTS, type ActionEffect, allowedEffects, EFFECT_LABELS } from 'shared/lib/actionEffects';
@@ -11,7 +23,11 @@ import {
   SecretLines,
 } from 'shared/resources/connectors/reviewParts';
 import { plainLine } from 'shared/resources/connectors/reviewText';
-import { companyProjectModuleDefinitionsPath, newVersionCompanyProjectModuleDefinitionPath } from 'shared/routes';
+import {
+  companyProjectApiConnectorsPath,
+  companyProjectModuleDefinitionsPath,
+  newVersionCompanyProjectModuleDefinitionPath,
+} from 'shared/routes';
 
 export interface BlockSourceOperation {
   id: number;
@@ -139,8 +155,15 @@ export function NewBlockDialog({
               }}
               searchable
               allowDeselect={false}
-              disabled={pasted}
+              disabled={pasted || operations.length === 0}
             />
+            {operations.length === 0 && !previous && (
+              <Text fz={13} role="note">
+                This project has no REST operations yet. Blocks are made from a REST operation that has been reviewed
+                and enabled. <Anchor href={companyProjectApiConnectorsPath(projectId)}>Create a REST service</Anchor>{' '}
+                (it opens the connectors page), or paste a manifest under Advanced options.
+              </Text>
+            )}
             <TextInput
               label="Label"
               value={label}

@@ -296,6 +296,28 @@ describe('Projects/Blocks/BlocksPage', () => {
       });
     });
 
+    it('explains an empty operation list and links to the connectors page', async () => {
+      render({ definitions: [], operations: [] });
+      await userEvent.click(screen.getByRole('button', { name: 'New block' }));
+      const dialog = await screen.findByRole('dialog', { name: 'New block' });
+
+      expect(within(dialog).getByText(/This project has no REST operations yet\./)).toBeInTheDocument();
+      expect(within(dialog).getByText(/paste a manifest under Advanced options/)).toBeInTheDocument();
+      expect(within(dialog).getByRole('link', { name: 'Create a REST service' })).toHaveAttribute(
+        'href',
+        '/company/projects/7/api_connectors',
+      );
+      expect(within(dialog).getByRole('combobox', { name: 'Operation' })).toBeDisabled();
+    });
+
+    it('does not show the empty-list message when there are operations', async () => {
+      render({ definitions: [] });
+      await userEvent.click(screen.getByRole('button', { name: 'New block' }));
+      const dialog = await screen.findByRole('dialog', { name: 'New block' });
+
+      expect(within(dialog).queryByText(/no REST operations yet/)).not.toBeInTheDocument();
+    });
+
     it('pastes a manifest under Advanced, which replaces the choices', async () => {
       const fetchSpy = answerFetch({ [CREATE]: { ...waiting, warnings: ['One setting was left out.'] } });
       render({ definitions: [] });
