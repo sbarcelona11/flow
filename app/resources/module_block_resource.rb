@@ -18,12 +18,12 @@ class ModuleBlockResource < ApplicationResource
   attribute(:origin) { |entry| entry.builtin ? "builtin" : definition_for(entry)&.origin }
   attribute(:review_state) { |entry| entry.builtin ? "reviewed" : definition_for(entry)&.review_state }
 
-  typelize source: "'project' | 'aixle'", version: :number,
+  typelize source: "'project'", version: :number,
            from_package: "{ ref: string; trust: 'company' | 'verified' | 'community' } | null",
            available: :boolean, unavailable_reason: "string | null"
-  attribute(:source) { |entry| entry.builtin ? "aixle" : "project" }
+  attribute(:source) { "project" }
   attribute(:version) { |entry| entry.manifest&.version || Modules::Manifest.split_ref(entry.key)&.last }
-  attribute(:from_package) { |entry| entry.builtin ? nil : Packages::Permissions.source_of(definition_for(entry)) }
+  attribute(:from_package) { |entry| Packages::Permissions.source_of(definition_for(entry)) }
   attribute(:available) { |entry| addable?(entry) }
   attribute(:unavailable_reason) { |entry| addable?(entry) ? nil : (entry.reason || NOT_ADDABLE) }
 

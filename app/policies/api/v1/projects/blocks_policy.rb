@@ -6,6 +6,7 @@ module Api
       class BlocksPolicy < Api::V1::ApplicationPolicy
         def index? = project_accessible?
         def company? = project_accessible?
+        def aixle? = project_accessible?
         def diff? = project_accessible?
         def expand? = project_writable?
       end

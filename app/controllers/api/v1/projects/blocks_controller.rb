@@ -16,8 +16,16 @@ module Api
           definitions = ModuleDefinition.for_project(current_project).where(kind: "block").includes(template_install: :package_version).index_by do |definition|
             "#{definition.namespace}/#{definition.slug}@#{definition.version}"
           end
-          entries = Modules::Registry.new(current_project).blocks + builtin_entries
-          render json: entries.map { |entry| ModuleBlockResource.new(entry, params: { definitions: definitions }).to_h }
+          render json: Modules::Registry.new(current_project).blocks.map { |entry|
+            ModuleBlockResource.new(entry, params: { definitions: definitions }).to_h
+          }
+        end
+
+        # One shipped file that fails its checks is left out rather than taking the listing down.
+        def aixle
+          loaded = Modules::BuiltinBlocks.loadable
+          loaded.broken.each { |entry| Rails.logger.error("Built-in block #{entry.file} is broken and was left out of the listing") }
+          render json: { blocks: loaded.blocks.map { |manifest| AixleBlockResource.new(manifest).to_h } }
         end
 
         def company
@@ -52,15 +60,6 @@ module Api
         end
 
         private
-
-        # One shipped file that fails its checks is left out rather than taking the listing down.
-        def builtin_entries
-          loaded = Modules::BuiltinBlocks.loadable
-          loaded.broken.each { |entry| Rails.logger.error("Built-in block #{entry.file} is broken and was left out of the listing") }
-          loaded.blocks.map do |manifest|
-            Modules::Registry::Entry.new(kind: "block", key: manifest.key, manifest: manifest, builtin: true, status: "valid", reason: nil)
-          end
-        end
 
         def bindings
           raw = params[:bindings]

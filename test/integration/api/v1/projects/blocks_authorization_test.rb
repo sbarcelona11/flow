@@ -2,7 +2,7 @@
 
 require "test_helper"
 
-# Policy (Api::V1::Projects::BlocksPolicy): diff => project_accessible?, index => project_accessible?, company => project_accessible?.
+# Policy (Api::V1::Projects::BlocksPolicy): diff => project_accessible?, index => project_accessible?, company => project_accessible?, aixle => project_accessible?.
 class Api::V1::Projects::BlocksAuthorizationTest < ActionDispatch::IntegrationTest
   include AuthorizationMatrix
 
@@ -19,6 +19,12 @@ class Api::V1::Projects::BlocksAuthorizationTest < ActionDispatch::IntegrationTe
   test "company is a project read" do
     with_feature(:workflow_action_steps, true, company: @company) do
       assert_project_read(transport: :api) { get company_api_v1_project_blocks_path(@project), as: :json }
+    end
+  end
+
+  test "aixle is a project read" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      assert_project_read(transport: :api) { get aixle_api_v1_project_blocks_path(@project), as: :json }
     end
   end
 

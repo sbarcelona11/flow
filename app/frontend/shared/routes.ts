@@ -603,6 +603,11 @@ export function companyApiV1ProjectBlocksPath(project_id: ScalarType, options?: 
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "blocks" + "/" + "company" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
 }
 
+/** /api/v1/projects/:project_id/blocks/aixle(.:format) */
+export function aixleApiV1ProjectBlocksPath(project_id: ScalarType, options?: object): string {
+  return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "blocks" + "/" + "aixle" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
+}
+
 /** /api/v1/projects/:project_id/blocks(.:format) */
 export function apiV1ProjectBlocksPath(project_id: ScalarType, options?: object): string {
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "blocks" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);

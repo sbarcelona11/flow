@@ -26,23 +26,34 @@ class Api::V1::Projects::BlocksCompanyTest < ActionDispatch::IntegrationTest
     assert_equal false, response.parsed_body["truncated"] # rubocop:disable Minitest/RefuteFalse
   end
 
-  test "index lists built-ins under aixle and an installed block once, under the project, with its package" do
+  test "index lists an installed block once, under the project, with its package, and no built-ins" do
     install = install!(company_package("crm", version: 1))
     create(:module_definition, scope: @project, kind: "block", namespace: @company.slug, slug: "grouped", version: 1, template_install: install,
                                manifest: Modules::BuiltinBlocks.find("aixle/wait-then-continue@1").to_h.merge("namespace" => @company.slug, "slug" => "grouped"))
     blocks = list
-    assert_equal [ "aixle", 1, true ], blocks.fetch("aixle/draft-with-agent@1").values_at("source", "version", "available")
-    installed = blocks.fetch("#{@company.slug}/grouped@1")
-    assert_equal [ "project", { "ref" => "#{@company.slug}/crm@1", "trust" => "company" } ], installed.values_at("source", "fromPackage")
+    assert_equal [ "#{@company.slug}/grouped@1" ], blocks.keys
+    assert_equal [ "project", { "ref" => "#{@company.slug}/crm@1", "trust" => "company" } ], blocks.values.sole.values_at("source", "fromPackage")
   end
 
-  test "one broken shipped block does not take the listing down" do
+  def aixle
+    with_feature(:workflow_action_steps, true, company: @company) { get aixle_api_v1_project_blocks_path(@project), as: :json }
+    response.parsed_body["blocks"]
+  end
+
+  test "aixle lists the four built-in blocks" do
+    blocks = aixle.index_by { |block| block["key"] }
+    assert_equal 4, blocks.size
+    draft = blocks.fetch("aixle/draft-with-agent@1")
+    assert_equal [ "aixle", 1, true, nil, "composite" ], draft.values_at("source", "version", "available", "unavailableReason", "executor")
+    assert_equal({ "in" => { "brief" => "aixle/string@1" }, "out" => { "draft" => "aixle/file@1" } }, draft["ports"])
+  end
+
+  test "one broken shipped block does not take the aixle listing down" do
     broken = Modules::BuiltinBlocks::Loaded.new(blocks: Modules::BuiltinBlocks.all.first(1),
                                                 broken: [ Modules::BuiltinBlocks::Broken.new(file: "bad.json", message: "nope") ])
     Modules::BuiltinBlocks.stub(:loadable, broken) do
-      blocks = list
+      assert_equal 1, aixle.size
       assert_response :success
-      assert_equal 1, blocks.keys.grep(%r{\Aaixle/}).size
     end
   end
 
@@ -59,6 +70,8 @@ class Api::V1::Projects::BlocksCompanyTest < ActionDispatch::IntegrationTest
       get api_v1_project_blocks_path(@project), as: :json
       assert_response :not_found
       get company_api_v1_project_blocks_path(@project), as: :json
+      assert_response :not_found
+      get aixle_api_v1_project_blocks_path(@project), as: :json
       assert_response :not_found
       post expand_api_v1_project_blocks_path(@project), params: { ref: "aixle/draft-with-agent@1" }, as: :json
       assert_response :not_found
