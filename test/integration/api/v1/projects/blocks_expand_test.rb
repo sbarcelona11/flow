@@ -63,6 +63,28 @@ class Api::V1::Projects::BlocksExpandTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "a broken shipped built-in file leaves the healthy built-in blocks insertable" do
+    healthy = Modules::BuiltinBlocks.loadable.blocks
+    broken = Modules::BuiltinBlocks::Broken.new(file: "bad.json", message: "boom")
+    Modules::BuiltinBlocks.instance_variable_set(:@loadable, Modules::BuiltinBlocks::Loaded.new(blocks: healthy, broken: [ broken ]))
+
+    expand(ref: "aixle/wait-then-continue@1", workflow_id: @target.id)
+
+    assert_response :success
+    assert_equal [ "wait" ], response.parsed_body["steps"].pluck("kind")
+  ensure
+    Modules::BuiltinBlocks.instance_variable_set(:@loadable, nil)
+  end
+
+  test "a block whose manifest can't be read answers 422, not a server error" do
+    Modules::BuiltinBlocks.stubs(:find).raises(Modules::Manifest::Invalid, "the file is broken")
+
+    expand(ref: "aixle/wait-then-continue@1")
+
+    assert_response :unprocessable_entity
+    assert_match "the file is broken", response.parsed_body["error"]
+  end
+
   test "it needs the action steps flag" do
     FeatureFlag.find_by!(key: "workflow_action_steps").overrides.update_all(enabled: false)
     Current.feature_snapshot = nil

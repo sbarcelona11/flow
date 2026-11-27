@@ -12,6 +12,10 @@ module Api
           render json: { error: error.message }, status: :unprocessable_content
         end
 
+        rescue_from Modules::Manifest::Invalid do |error|
+          render json: { error: "This block can't be read: #{error.message}" }, status: :unprocessable_content
+        end
+
         def index
           definitions = ModuleDefinition.for_project(current_project).where(kind: "block").includes(template_install: :package_version).index_by do |definition|
             "#{definition.namespace}/#{definition.slug}@#{definition.version}"

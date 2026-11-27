@@ -29,7 +29,7 @@ module Modules
       @loadable ||= read_all(dir)
     end
 
-    def find(ref) = all.find { |manifest| manifest.key == ref.to_s }
+    def find(ref) = loadable.blocks.find { |manifest| manifest.key == ref.to_s }
 
     def check!(manifest)
       key = manifest.key
