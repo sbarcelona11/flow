@@ -117,5 +117,51 @@ module Modules
     test "an unknown built-in ref is not found" do
       assert_raises(ActiveRecord::RecordNotFound) { Composite::Expander.new(project: @project, ref: "aixle/nope@1").call }
     end
+
+    EXPECTED = {
+      "aixle/draft-with-agent@1" => %w[agent], "aixle/draft-review-approve@1" => %w[agent approval],
+      "aixle/summarize-text@1" => %w[agent], "aixle/wait-then-continue@1" => %w[wait]
+    }.freeze
+
+    test "the four built-in blocks ship and pass the module schema and graph check" do
+      assert_equal EXPECTED.keys.sort, BuiltinBlocks.all.map(&:key).sort
+      BuiltinBlocks.all.each do |manifest|
+        assert_nil Composite::GraphCheck.errors(manifest.to_h), manifest.key
+        assert_equal manifest.key, Manifest.from_hash(manifest.to_h).key
+      end
+    end
+
+    test "Draft, review and approve follows the revise rules" do
+      graph = BuiltinBlocks.find("aixle/draft-review-approve@1").graph["steps"].index_by { |s| s["key"] }
+      assert_nil Approvals::RevisionRule.problem(graph, "review")
+      assert_equal [ true, 3 ], graph["review"]["kind_config"].values_at("allow_edit", "max_revisions")
+      assert_equal "never", graph["draft"]["skip_policy"]
+    end
+
+    test "a revising approval that is not the agent's only dependent is refused" do
+      data = BuiltinBlocks.find("aixle/draft-review-approve@1").to_h.deep_dup
+      data["graph"]["steps"] << { "key" => "extra", "kind" => "agent", "name" => "Extra", "depends_on" => [ "draft" ] }
+      assert_raises(Manifest::Invalid) { Manifest.from_hash(data) }
+    end
+
+    test "each built-in block expands and saves as ordinary steps that grant nothing" do
+      EXPECTED.each do |ref, kinds|
+        target = create(:workflow, scope: @project, name: ref)
+        ports = BuiltinBlocks.find(ref).ports["in"].keys
+        result = Composite::Expander.new(project: @project, ref: ref, workflow: target,
+                                         bindings: ports.to_h { |port| [ port, "Quarterly update" ] }).call
+        Versions.save!(target, actor: Versions::Actor.ui(@user)) { WorkflowAggregateSave.new(target, { "steps" => result.steps }).validate!.apply! }
+
+        saved = target.steps.not_deleted.reorder(:position).to_a
+        assert_equal kinds, saved.map { |s| s.kind.to_s }, ref
+        assert(saved.all? { |s| s.composite["ref"] == ref })
+        assert(saved.all? { |s| s.agent_id.nil? && s.tool_ids.blank? && s.skill_ids.blank? && s.mcp_server_ids.blank? })
+        assert_nil Approvals::RevisionRule.verify!(target)
+        assert_nil Actions::Governance.verify!(target)
+      end
+      draft, review = Workflow.find_by!(name: "aixle/draft-review-approve@1").steps.not_deleted.reorder(:position).to_a
+      assert_equal [ draft.id ], review.depends_on_step_ids
+      assert_match "Quarterly update", Workflow.find_by!(name: "aixle/summarize-text@1").steps.sole.instructions
+    end
   end
 end

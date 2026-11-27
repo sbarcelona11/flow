@@ -1,0 +1,20 @@
+{
+  "format_version": 1,
+  "kind": "block",
+  "namespace": "aixle",
+  "slug": "draft-review-approve",
+  "version": 1,
+  "executor": "composite",
+  "label": "Draft, review and approve",
+  "description": "Has an agent write a draft, then waits for a person to review it, edit it or ask for another version. The step uses the project's default agent; change it in the step settings.",
+  "ports": {
+    "in": { "brief": { "type": "aixle/string@1", "description": "What to write" } },
+    "out": { "draft": { "type": "aixle/file@1", "step": "draft", "output": "draft.md" } }
+  },
+  "graph": {
+    "steps": [
+      { "key": "draft", "kind": "agent", "name": "Write a draft", "skip_policy": "never", "instructions": "Write a first draft from this brief and save it as draft.md.\n\nBrief:\n{{port:brief}}", "output_asset_specs": [ { "name": "draft.md", "asset_type": "file", "required": true } ] },
+      { "key": "review", "kind": "approval", "name": "Review the draft", "depends_on": ["draft"], "kind_config": { "timeout_seconds": 259200, "on_timeout": "fail", "allow_edit": true, "max_revisions": 3 } }
+    ]
+  }
+}
