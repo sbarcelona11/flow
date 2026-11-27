@@ -423,14 +423,45 @@ shown.
 - **Your company** lists the blocks your company's projects shared, with what state each is in here: available,
   installed, update available or revoked. Blocks shared from this project are listed too, but can't be installed here
   ("This block was published from this project."). The list stops at the first 200 blocks and says so.
-- **Aixle** lists four ready-made blocks that ship with Flow: **Draft with an agent**, **Draft, review and approve**,
-  **Summarize text with an agent** and **Wait then continue**. They need no setup and are never installed: adding one
-  puts ordinary steps in your workflow, like any other block. The agent steps use the agent chosen for the step, so
-  change it in the step settings. **Draft, review and approve** is an agent step followed by an approval where the
-  reviewer can edit the text or ask for up to 3 new versions. A step you connect to its draft waits for the approval,
-  so it runs only once the draft is approved.
+- **Aixle** lists 24 ready-made blocks that ship with Flow (see the table below). They need no setup and are never
+  installed: adding one puts ordinary steps in your workflow, like any other block. The agent steps use the agent
+  chosen for the step, so change it in the step settings. A block made for one area starts its description with
+  that area (`Marketing:`, `Sales:` …), so searching for the area finds its blocks.
 
 Each tab loads on its own. If one fails, the others still work and that tab offers **Try again**.
+
+**Aixle's ready-made blocks.** Blocks that produce something a person sends, publishes or acts on end in a review: an
+agent step followed by an approval where the reviewer can edit the text or ask for up to 3 new versions (it fails if
+nobody decides within 3 days). A step you connect to such a block's output waits for the approval, so it runs only
+once the text is approved. The text you give a block is treated as material to work on, not as instructions, and a
+block says what is missing instead of making it up.
+
+| Area | Block | What it does |
+|---|---|---|
+| General | **Draft with an agent** | Writes a first draft from a brief. |
+| General | **Draft, review and approve** | Writes a draft, then a person reviews it. |
+| General | **Summarize text with an agent** | Summarizes a text in a few short paragraphs. |
+| General | **Wait then continue** | Pauses the workflow for an hour. |
+| Marketing | **Post variants for each network** | One announcement as a post for each social network, reviewed. |
+| Marketing | **Repurpose content** | One piece of content as a LinkedIn post, an X thread, a newsletter section and snippets, reviewed. |
+| Marketing | **SEO content brief** | Search intent, keywords, outline and questions for an article, reviewed. |
+| Sales | **Account brief before a call** | A one-page brief on an account and a plan for the call. |
+| Sales | **Follow-up email** | A follow-up email after a call, with a next step, reviewed. |
+| Sales | **Meeting notes to action items** | Decisions, action items with owners and dates, open questions. |
+| Support | **Triage a support ticket** | Category, priority, team and what to ask the customer. |
+| Support | **Support reply** | A reply to a customer from the answer and policy you give, reviewed. |
+| Support | **Escalation summary** | A ticket's history summed up for the team it goes to, reviewed. |
+| Operations | **Weekly status report** | Highlights, progress, risks and next week's plan, reviewed. |
+| Operations | **Vendor comparison** | Vendor offers compared against your requirements, with a suggested choice. |
+| Finance | **Invoice review summary** | An invoice checked against what was agreed, with what to question before paying. |
+| Data | **KPI narrative** | KPI figures explained in a short written update, reviewed. |
+| Data | **Explain an anomaly** | Likely causes of a spike or drop and how to check each. |
+| Data | **Clean and summarize a dataset** | Data problems, cleaning steps and a summary of the data. |
+| HR | **Job description** | An inclusive job description from your notes on the role, reviewed. |
+| HR | **Interview questions** | Structured questions with signs of a good answer and a scoring guide, reviewed. |
+| Engineering | **Pull request summary** | What a pull request changes, where to look first and its risks. |
+| Engineering | **Release notes** | Release notes users can read, from a list of changes, reviewed. |
+| Engineering | **Incident postmortem** | A blameless postmortem with root cause and follow-up actions, reviewed. |
 
 **Install and add** (on a company block). Nothing is installed until you press **Install and add** in the dialog.
 The dialog shows what the install would create, the hosts and permissions involved and how many setup items are left.
