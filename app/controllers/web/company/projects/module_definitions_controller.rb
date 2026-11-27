@@ -45,7 +45,7 @@ class Web::Company::Projects::ModuleDefinitionsController < Web::Company::Projec
   def show
     definition = project_definitions.find(params[:id])
     render json: present(definition, with_manifest: true, calls: Modules::BlockCalls.for(project: current_project, definition: definition))
-      .merge(packageSource: Packages::Permissions.source_of(definition))
+      .merge(packageSource: Packages::Permissions.source_of(definition), sharing: sharing_of(definition))
   end
 
   def create
@@ -122,6 +122,10 @@ class Web::Company::Projects::ModuleDefinitionsController < Web::Company::Projec
   end
 
   private
+
+  def sharing_of(definition)
+    Packages::BlockSharing.for(definition: definition, user: current_user).deep_transform_keys { |key| key.to_s.camelize(:lower) } if definition.kind == "block"
+  end
 
   def find_definition
     ModuleDefinition.for_project(current_project).find(params[:id])

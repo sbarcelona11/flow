@@ -522,4 +522,35 @@ class Web::Company::Projects::ModuleDefinitionsControllerTest < ActionDispatch::
     assert_response :too_many_requests
     assert_match(/Too many/, json["error"])
   end
+
+  test "show tells where a block is shared, and the shared block shows in the company list of another project" do
+    block = create(:module_definition, scope: @project, kind: "block", namespace: "local", slug: "get-invoice", version: 1,
+                                       bound_connection: @connector, manifest: manifest_for("get-invoice", "executor" => "action", "effect" => "read",
+                                                                                        "ports" => { "in" => {}, "out" => { "invoice" => "aixle/string@1" } },
+                                                                                        "uses" => { "transport" => "rest", "connection" => "billing", "operation" => "create_invoice" }).except("control"))
+    enabled do
+      get company_project_module_definition_path(@project, block), as: :json
+      assert_equal [ true, nil ], json["sharing"].values_at("shareable", "package")
+
+      post company_project_package_publications_path(@project), params: { slug: "billing", name: "Billing", version: 1,
+                                                                          api_connector_ids: [ @connector.id ], module_definition_ids: [ block.id ] }, as: :json
+      assert_response :created
+
+      get company_project_module_definition_path(@project, block), as: :json
+      assert_equal "#{@company.slug}/billing@1", json["sharing"]["package"]["ref"]
+
+      other = create(:project, company: @company, owner: @user)
+      get company_api_v1_project_blocks_path(other), as: :json
+      entry = json["blocks"].find { |candidate| candidate["key"] == "#{@company.slug}/get-invoice@1" }
+      assert_equal "company", entry["source"]
+    end
+  end
+
+  test "show of a type has no sharing" do
+    type = create(:module_definition, scope: @project, kind: "type", namespace: "local", slug: "thing", version: 1,
+                                      manifest: { "kind" => "type", "namespace" => "local", "slug" => "thing", "version" => 1, "label" => "Thing",
+                                                  "schema" => { "type" => "object", "properties" => {} } })
+    enabled { get company_project_module_definition_path(@project, type), as: :json }
+    assert_nil json["sharing"]
+  end
 end
