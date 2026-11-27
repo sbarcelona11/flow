@@ -2,13 +2,15 @@ import '@testing-library/jest-dom/vitest';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ModuleBlock, Step } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock, Step } from '@/types/generated';
+import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
 import { reportResizes } from 'test/reactFlowEnvironment';
 import { act, fireEvent, renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
 import { draftBlockStep, draftStep, withDependency } from '../builderDraft';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
+import type { Blocks } from '../useBlocks';
 
 import { autoLayout } from './layout';
 import WorkflowCanvas from './WorkflowCanvas';
@@ -185,6 +187,8 @@ interface HostProps {
   onWantBlocks?: () => void;
   fixLabel?: (fix: IssueFix) => string | null;
   onInsertComposite?: (block: ModuleBlock, at: { x: number; y: number }, after?: number | null) => void;
+  library?: Blocks;
+  onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
 }
 
 /** The builder's side of the contract: the draft and the selection live here, the canvas edits them. */
@@ -213,6 +217,8 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
           announce={spies.announce}
           fixLabel={spies.fixLabel}
           onInsertComposite={spies.onInsertComposite}
+          library={spies.library}
+          onInstallBlock={spies.onInstallBlock}
           onFix={(stepId, fix) => {
             if (fix.kind !== 'add_dependency') return;
             const dependency = draft.find((s) => String(s.id) === fix.stepKey);
@@ -1269,6 +1275,52 @@ describe('Projects/Workflows/canvas/WorkflowCanvas inserting a composite from th
 
     await userEvent.click(screen.getByRole('button', { name: /Invoice flow/ }));
 
+    expect(onInsertComposite).toHaveBeenCalledWith(flow, expect.objectContaining({ x: expect.any(Number) }), 2);
+  });
+});
+
+describe('Projects/Workflows/canvas/WorkflowCanvas installing a company block from the palette', () => {
+  let restoreResizeObserver: () => void;
+  beforeEach(() => {
+    restoreResizeObserver = reportResizes();
+  });
+  afterEach(() => restoreResizeObserver());
+
+  it('adds the installed block after the step that was selected when it was picked', async () => {
+    const onInstallBlock = vi.fn();
+    const onInsertComposite = vi.fn();
+    const entry = buildCompanyBlock({ label: 'Lookup' });
+    const library: Blocks = {
+      status: 'ready',
+      blocks: [],
+      aixleStatus: 'ready',
+      aixle: [],
+      companyStatus: 'ready',
+      company: [entry],
+      companyTruncated: false,
+      wantSource: vi.fn(),
+    };
+    const flow = buildCompositeBlock();
+    renderPage(
+      <Host
+        initial={steps}
+        selected={2}
+        actionsEnabled
+        blocksStatus="ready"
+        library={library}
+        onInstallBlock={onInstallBlock}
+        onInsertComposite={onInsertComposite}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Your company' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Install and add Lookup' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Select Draft spec' }));
+    expect(onInsertComposite).not.toHaveBeenCalled();
+    const [picked, insert] = onInstallBlock.mock.calls[0] as [CompanyBlock, (block: ModuleBlock) => void];
+    act(() => insert(flow));
+
+    expect(picked).toBe(entry);
     expect(onInsertComposite).toHaveBeenCalledWith(flow, expect.objectContaining({ x: expect.any(Number) }), 2);
   });
 });

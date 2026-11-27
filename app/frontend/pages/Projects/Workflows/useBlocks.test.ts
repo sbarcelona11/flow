@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { ModuleBlock } from '@/types/generated';
 import { buildAixleBlock } from 'test/factories/aixleBlock';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock } from 'test/factories/moduleBlock';
@@ -18,7 +19,9 @@ describe('Projects/Workflows/useBlocks', () => {
     const { result } = renderHook(() => useBlocks(7, true));
     await waitFor(() => expect(result.current.status).toBe('ready'));
 
-    act(() => result.current.reload?.());
+    act(() => {
+      void result.current.reload?.();
+    });
 
     await waitFor(() => expect(result.current.status).toBe('error'));
     expect(result.current.blocks).toHaveLength(1);
@@ -150,6 +153,31 @@ describe('Projects/Workflows/useBlocks: retry and reload', () => {
     expect(countsOf(spy)(PROJECT)).toBe(1);
   });
 
+  it('resolves a reload with the project blocks fetched after it, and rejects when that fetch fails', async () => {
+    const answers = [
+      () => jsonResponse([buildBlock({ key: 'acme/one@1' })]),
+      () => jsonResponse([buildBlock({ key: 'acme/one@1' }), buildBlock({ key: 'acme/two@1' })]),
+      () => jsonResponse({ error: 'down' }, 500),
+    ];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const answer = answers.shift();
+      return answer ? answer() : unansweredFetch(input, init);
+    });
+    const { result } = renderHook(() => useBlocks(7, true));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    let reloading!: Promise<ModuleBlock[]>;
+    act(() => {
+      reloading = result.current.reload!();
+    });
+    expect((await reloading).map((block) => block.key)).toEqual(['acme/one@1', 'acme/two@1']);
+
+    act(() => {
+      reloading = result.current.reload!();
+    });
+    await expect(reloading).rejects.toBeInstanceOf(Error);
+  });
+
   it('reloads the lists that are wanted and leaves the others alone', async () => {
     const spy = answerFetch({
       [PROJECT]: [buildBlock()],
@@ -160,7 +188,9 @@ describe('Projects/Workflows/useBlocks: retry and reload', () => {
     act(() => result.current.wantSource?.('company'));
     await waitFor(() => expect(result.current.companyStatus).toBe('ready'));
 
-    act(() => result.current.reload?.());
+    act(() => {
+      void result.current.reload?.();
+    });
 
     await waitFor(() => expect(countsOf(spy)(COMPANY)).toBe(2));
     expect(countsOf(spy)(PROJECT)).toBe(2);

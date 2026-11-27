@@ -3,10 +3,11 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { Alert, Badge, Button, Group, Loader, Modal, SegmentedControl, Text, TextInput, Tooltip } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconArrowLeft, IconDeviceFloppy, IconInfoCircle, IconPlayerPlay } from '@tabler/icons-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   AwsOidcRolePicker,
+  CompanyBlock,
   ConfigItemPicker,
   MCPServerPicker,
   ModuleBlock,
@@ -57,6 +58,7 @@ import classes from './BuilderPage.module.css';
 import { useCanvasAnnouncer } from './canvas/useCanvasAnnouncer';
 import { type IssueFix, isPlainSpecName, sessionLabel, type WorkflowIssue } from './dataFlow';
 import { DraftActions } from './DraftActions';
+import { InstallBlockDialog } from './InstallBlockDialog';
 import { EditInDraftButton, SaveToLiveModal } from './LiveDraftControls';
 import { availableInputs, buildReferenceCatalog } from './referenceCatalog';
 import { SessionTreeNav } from './SessionTreeNav';
@@ -270,13 +272,27 @@ const BuilderPage = () => {
     },
   });
 
-  const installBlock = useCallback(() => {}, []);
-
   const addBlock = useCallback(
     (block: ModuleBlock) =>
       isCompositeBlock(block) ? compositeInsertion.start(block, null) : createBlockSession(block),
     [compositeInsertion, createBlockSession],
   );
+
+  const [installing, setInstalling] = useState<{ entry: CompanyBlock; insert: (block: ModuleBlock) => void } | null>(
+    null,
+  );
+  const addBlockRef = useRef(addBlock);
+  addBlockRef.current = addBlock;
+  const installBlock = useCallback(
+    (entry: CompanyBlock) => setInstalling({ entry, insert: (block) => addBlockRef.current(block) }),
+    [],
+  );
+  const installBlockAt = useCallback(
+    (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => setInstalling({ entry, insert }),
+    [],
+  );
+  const reloadBlocks = blocks.reload;
+  const reloadForInstall = useCallback(() => reloadBlocks?.() ?? Promise.resolve([]), [reloadBlocks]);
 
   const ungroupInstance = useCallback(
     (instance: string) => {
@@ -818,7 +834,7 @@ const BuilderPage = () => {
                         blocks={known.blocks}
                         blocksStatus={blocks.status}
                         library={blocks}
-                        onInstallBlock={installBlock}
+                        onInstallBlock={installBlockAt}
                         actionsEnabled={actionsEnabled}
                         onWantBlocks={wantBlocks}
                         selection={selection}
@@ -943,6 +959,15 @@ const BuilderPage = () => {
       </div>
 
       {compositeInsertion.dialog}
+      {installing && projectId != null && (
+        <InstallBlockDialog
+          projectId={projectId}
+          entry={installing.entry}
+          reloadBlocks={reloadForInstall}
+          onInsert={installing.insert}
+          onClose={() => setInstalling(null)}
+        />
+      )}
 
       {/* Delete session confirmation */}
       <Modal

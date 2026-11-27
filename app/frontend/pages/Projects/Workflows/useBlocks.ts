@@ -19,8 +19,8 @@ export interface Blocks {
   company: CompanyBlock[];
   /** The company list stops at a fixed size. */
   companyTruncated: boolean;
-  /** Fetches the lists again, for after a block was made. */
-  reload?: () => void;
+  /** Fetches the lists again, for after a block was made; resolves with the project's blocks once they are fresh. */
+  reload?: () => Promise<ModuleBlock[]>;
   /** Asks for the company or Aixle list, which are fetched only once a tab shows them. */
   wantSource?: (source: BlockSource) => void;
   /** Fetches one list again after it failed. */
@@ -43,7 +43,14 @@ interface Source<T> {
   value: T;
 }
 
-function useSource<T>(path: string | null, wanted: boolean, round: number, initial: T, read: (body: never) => T) {
+function useSource<T>(
+  path: string | null,
+  wanted: boolean,
+  round: number,
+  initial: T,
+  read: (body: never) => T,
+  onSettled?: (round: number, outcome: { value: T } | { error: unknown }) => void,
+) {
   const [state, setState] = useState<Source<T>>({ status: 'idle', value: initial });
   const [attempt, setAttempt] = useState(0);
   const fetched = useRef<string | null>(null);
@@ -54,9 +61,16 @@ function useSource<T>(path: string | null, wanted: boolean, round: number, initi
     fetched.current = turn;
     setState((was) => ({ status: 'loading', value: was.value }));
     apiRequest<never>(path)
-      .then((body) => setState({ status: 'ready', value: read(body) }))
-      .catch(() => setState((was) => ({ status: 'error', value: was.value })));
-  }, [wanted, path, round, attempt, read]);
+      .then((body) => {
+        const value = read(body);
+        setState({ status: 'ready', value });
+        onSettled?.(round, { value });
+      })
+      .catch((error: unknown) => {
+        setState((was) => ({ status: 'error', value: was.value }));
+        onSettled?.(round, { error });
+      });
+  }, [wanted, path, round, attempt, read, onSettled]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return [state, retry] as const;
@@ -81,12 +95,28 @@ const NO_COMPANY: CompanyList = { blocks: [], truncated: false };
 export function useBlocks(projectId: number | null, wanted: boolean): Blocks {
   const [round, setRound] = useState(0);
   const [sources, setSources] = useState<ReadonlySet<BlockSource>>(new Set());
+  const roundRef = useRef(0);
+  const waiters = useRef<
+    { round: number; resolve: (blocks: ModuleBlock[]) => void; reject: (error: unknown) => void }[]
+  >([]);
+  const settleProject = useCallback((settled: number, outcome: { value: ModuleBlock[] } | { error: unknown }) => {
+    const [done, waiting] = [
+      waiters.current.filter((w) => w.round <= settled),
+      waiters.current.filter((w) => w.round > settled),
+    ];
+    waiters.current = waiting;
+    for (const waiter of done) {
+      if ('value' in outcome) waiter.resolve(outcome.value);
+      else waiter.reject(outcome.error);
+    }
+  }, []);
   const [project, projectRetry] = useSource(
     projectId == null ? null : apiV1ProjectBlocksPath(projectId),
     wanted,
     round,
     NO_PROJECT,
     readProject,
+    settleProject,
   );
   const [aixle, aixleRetry] = useSource(
     projectId == null ? null : aixleApiV1ProjectBlocksPath(projectId),
@@ -103,7 +133,15 @@ export function useBlocks(projectId: number | null, wanted: boolean): Blocks {
     readCompany,
   );
 
-  const reload = useCallback(() => setRound((n) => n + 1), []);
+  const reload = useCallback(() => {
+    const fresh = new Promise<ModuleBlock[]>((resolve, reject) => {
+      const next = ++roundRef.current;
+      waiters.current.push({ round: next, resolve, reject });
+      setRound(next);
+    });
+    fresh.catch(() => {});
+    return fresh;
+  }, []);
   const wantSource = useCallback(
     (source: BlockSource) => setSources((was) => (was.has(source) ? was : new Set(was).add(source))),
     [],

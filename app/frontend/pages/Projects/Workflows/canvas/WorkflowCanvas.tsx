@@ -43,7 +43,7 @@ import {
 import { frameNodeId, groupNodeId, instanceOfNode, instancesOf, membersOf } from '../composites';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import type { Selection } from '../SessionTreeNav';
-import { type Blocks, projectBlocks } from '../useBlocks';
+import { type Blocks, isCompositeBlock, projectBlocks } from '../useBlocks';
 
 import { type CanvasActions, CanvasActionsContext } from './CanvasActions';
 import { CanvasPalette } from './CanvasPalette';
@@ -90,6 +90,11 @@ const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const MINIMAP_FROM = 30;
 const VISIBLE_ONLY_FROM = 60;
 
+interface InsertTarget {
+  afterId: number | null;
+  anchor: Point | null;
+}
+
 interface Props {
   /** Sorted by position. */
   steps: Step[];
@@ -99,7 +104,8 @@ interface Props {
   blocksStatus?: Blocks['status'];
   /** The company and Aixle lists for the palette; without it the palette offers the project's blocks alone. */
   library?: Blocks;
-  onInstallBlock?: (entry: CompanyBlock) => void;
+  /** Starts installing a company block; `insert` adds it where the person picked it, once the install is ready. */
+  onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
   actionsEnabled?: boolean;
   /** The palette asks for the blocks when it opens; the builder fetches them lazily. */
   onWantBlocks?: () => void;
@@ -163,7 +169,7 @@ function Canvas({
   blocks,
   blocksStatus = 'idle',
   library,
-  onInstallBlock = noop,
+  onInstallBlock,
   actionsEnabled = false,
   onWantBlocks = noop,
   selection,
@@ -477,17 +483,25 @@ function Canvas({
     [selectedId],
   );
 
-  /** Adds the step the palette entry makes, after the selected node when there is one, and selects and focuses it. */
+  /** Where an entry picked now goes: after the selected node when there is one. */
+  const pickTarget = useCallback((): InsertTarget => {
+    const { steps: current, positions: resolved } = latest.current;
+    const afterId = selectedStepId(current);
+    const anchor =
+      afterId === null
+        ? null
+        : (nodesRef.current.find((n) => n.id === String(afterId))?.position ?? resolved.get(afterId) ?? null);
+    return { afterId, anchor };
+  }, [selectedStepId]);
+
+  /** Adds the step the palette entry makes at `target` (the selection when omitted), and selects and focuses it. */
   const addFromPalette = useCallback(
-    (make: (current: Step[], at: Point) => Step) => {
+    (make: (current: Step[], at: Point) => Step, target?: InsertTarget) => {
       if (!onStepsChange) return;
       const { steps: current, positions: resolved } = latest.current;
-      const afterId = selectedStepId(current);
-      const anchor =
-        afterId === null
-          ? null
-          : (nodesRef.current.find((n) => n.id === String(afterId))?.position ?? resolved.get(afterId) ?? null);
-      const step = make(current, placeNew(null, anchor));
+      const picked = target ?? pickTarget();
+      const afterId = picked.afterId !== null && current.some((s) => s.id === picked.afterId) ? picked.afterId : null;
+      const step = make(current, placeNew(null, picked.anchor));
       onStepsChange((prev) => {
         const next = [...pinAll(prev, resolved), step];
         return afterId !== null ? (withDependency(next, step.id, afterId) ?? next) : next;
@@ -496,7 +510,19 @@ function Canvas({
       onSelect(step.id);
       say(`${step.name} added${afterId !== null ? `, runs after ${nameOf(afterId)}` : ''}`);
     },
-    [onStepsChange, selectedStepId, placeNew, onSelect, say, nameOf],
+    [onStepsChange, pickTarget, placeNew, onSelect, say, nameOf],
+  );
+
+  const installBlockHere = useCallback(
+    (entry: CompanyBlock) => {
+      if (!onInstallBlock) return;
+      const target = pickTarget();
+      onInstallBlock(entry, (block) => {
+        if (isCompositeBlock(block)) onInsertComposite?.(block, placeNew(null, target.anchor), target.afterId);
+        else addFromPalette((current, at) => draftBlockStep(current, block, at), target);
+      });
+    },
+    [onInstallBlock, pickTarget, placeNew, onInsertComposite, addFromPalette],
   );
 
   const addApprovalBefore = useCallback(
@@ -811,20 +837,14 @@ function Canvas({
                 actionsEnabled={actionsEnabled}
                 blocks={library ?? projectBlocks(blocksStatus, blocks)}
                 projectId={projectId}
-                onInstallBlock={onInstallBlock}
+                onInstallBlock={installBlockHere}
                 onWantBlocks={onWantBlocks}
                 onAdd={(kind: StepKind) => addFromPalette((current, at) => draftStep(current, '', kind, at))}
                 onAddBlock={(block) => addFromPalette((current, at) => draftBlockStep(current, block, at))}
                 onAddComposite={
                   onInsertComposite
                     ? (block) => {
-                        const afterId = selectedStepId(latest.current.steps);
-                        const anchor =
-                          afterId === null
-                            ? null
-                            : (nodesRef.current.find((n) => n.id === String(afterId))?.position ??
-                              latest.current.positions.get(afterId) ??
-                              null);
+                        const { afterId, anchor } = pickTarget();
                         onInsertComposite(block, placeNew(null, anchor), afterId);
                       }
                     : undefined

@@ -8,11 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAixleBlock } from 'test/factories/aixleBlock';
 import { buildAssetPicker } from 'test/factories/assetPicker';
 import { buildAwsOidcRolePicker } from 'test/factories/awsOidc';
+import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
 import { buildRunnerSummary } from 'test/factories/runner';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
 import { visitHeld } from 'test/inertiaVisit';
 import { act, fireEvent, renderAuthedPage, screen, userEvent, waitFor, within } from 'test/renderPage';
+
+import { companyTemplateInstallsPath, newCompanyTemplateInstallPath } from 'shared/routes';
 
 import type { aggregatePayload } from './builderDraft';
 import BuilderPage from './BuilderPage';
@@ -2669,6 +2672,64 @@ describe('Projects/Workflows/BuilderPage block steps', () => {
     expect(await screen.findByRole('button', { name: /File a bug/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Broken/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Ask someone/ })).not.toBeInTheDocument();
+  });
+
+  it('a company block installed from the list is added at the end once its install is ready', async () => {
+    const bodies: SaveBody[] = [];
+    let installed = false;
+    const lookup = block({ key: 'acme/lookup@1', label: 'Lookup' });
+    answerFetch({
+      [TARGETS_ROUTE]: [issueTarget],
+      [BLOCKS_ROUTE]: () => (installed ? [lookup] : []),
+      'GET /api/v1/projects/7/blocks/company': {
+        blocks: [buildCompanyBlock({ key: 'acme/lookup@1', label: 'Lookup' })],
+        truncated: false,
+      },
+      [`GET ${newCompanyTemplateInstallPath()}`]: {
+        template: { inputs: [], requires: { secrets: [] } },
+        idempotencyKey: 'key-1',
+        configItems: [],
+        error: null,
+        plan: {
+          target: 'existing_project',
+          projectName: 'Orders',
+          digest: 'digest-1',
+          resolved: true,
+          items: [],
+          boardAction: 'none',
+          warnings: [],
+          errors: [],
+          checklist: [],
+          permissions: null,
+          dependencies: [],
+          servers: [],
+        },
+      },
+      [`POST ${companyTemplateInstallsPath()}`]: () => {
+        installed = true;
+        return { installId: 5, setupPath: '/company/acme/projects/7/template_installs/5', pendingItems: 0 };
+      },
+      [SAVE_ROUTE]: (init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as SaveBody;
+        bodies.push(body);
+        return savedState(body, makeWorkflow());
+      },
+      [CHECK_ROUTE]: { issues: [] },
+    });
+    renderAuthedPage(<BuilderPage />, { props: blockProps() });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add from a block' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Your company' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Install and add Lookup' }));
+    expect(bodies).toHaveLength(0);
+    await userEvent.click(await screen.findByRole('button', { name: 'Install and add' }));
+
+    const aggregate = await save(bodies);
+    expect(aggregate.steps[0]).toMatchObject({
+      name: 'Lookup',
+      kind: 'action',
+      kindConfig: { block: 'acme/lookup@1' },
+    });
   });
 
   it('picking a block saves an action with its target, provenance, output name and arguments', async () => {
