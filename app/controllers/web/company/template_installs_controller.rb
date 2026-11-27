@@ -27,6 +27,8 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
   def new
     template = find_template
     installer = build_installer(template, idempotency_key: SecureRandom.uuid, secret_bindings: secret_bindings_param(planning: true))
+    return render json: DeepKeyCamelizer.call(json_page_props(template, installer)) if request.format.json?
+
     render inertia: "Templates/InstallPage", props: page_props(template, installer)
   end
 
@@ -37,23 +39,24 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
     installer = build_installer(template, idempotency_key: params.require(:idempotency_key),
                                           secrets: params[:secrets], confirmed_digest: params[:digest], reviewer: reviewer,
                                           secret_bindings: secret_bindings_param(planning: false), enable_servers: enable_now)
-    if enable_now && params[:digest].blank?
+    if (enable_now || request.format.json?) && params[:digest].blank?
       return render_plan_changed(template, "Review what this package may do, then press Install and enable again.")
     end
+    return render_json_refusal(Modules::CompanyLibrary::PUBLISHED_HERE) if request.format.json? && published_from_target?(template)
 
     result = enable_now ? installer.apply { |installed| approve_installed!(installed) } : installer.apply
+    return render_json_created(result) if request.format.json?
+
     redirect_to company_project_template_install_path(result.project, result.install),
                 notice: result.created ? installed_notice(template, result, enable_now) : nil
   rescue Templates::Installer::PlanChanged => e
     render_plan_changed(template, e.message)
   rescue Templates::Planner::Error => e
-    redirect_to new_company_template_install_path(retry_params(template)), alert: e.message
+    refuse_install(template, e.message)
   rescue ActiveRecord::RecordInvalid => e
-    redirect_to new_company_template_install_path(retry_params(template)),
-                alert: "Install failed: #{e.record.errors.full_messages.to_sentence}"
+    refuse_install(template, "Install failed: #{e.record.errors.full_messages.to_sentence}")
   rescue *APPROVAL_REFUSED => e
-    redirect_to new_company_template_install_path(retry_params(template)),
-                alert: "Could not enable what this package installs, so nothing was installed: #{e.message}"
+    refuse_install(template, "Could not enable what this package installs, so nothing was installed: #{e.message}")
   end
 
   private
@@ -82,10 +85,38 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
   end
 
   # 409 with the plan as it is now, so the person reviews it again; nothing was written.
+  def refuse_install(template, message)
+    return render_json_refusal(message) if request.format.json?
+
+    redirect_to new_company_template_install_path(retry_params(template)), alert: message
+  end
+
+  def render_json_refusal(message) = render(json: { error: message }, status: :unprocessable_content)
+
+  def render_json_created(result)
+    items = Templates::SetupChecklist.new(result.install, user: current_user).refresh!.items
+    render json: { installId: result.install.id, setupPath: company_project_template_install_path(result.project, result.install),
+                   pendingItems: items.count { |item| %w[pending failed].include?(item.status) } }, status: :created
+  end
+
+  def published_from_target?(template)
+    template.is_a?(PackageVersion) && params[:project_id].present? && template.source_project_id == params[:project_id].to_i
+  end
+
+  def json_page_props(template, installer)
+    return page_props(template, installer) unless published_from_target?(template)
+
+    base_props(template, installer).merge(plan: nil, error: Modules::CompanyLibrary::PUBLISHED_HERE)
+  end
+
   def render_plan_changed(template, message)
     installer = build_installer(template, idempotency_key: params[:idempotency_key].presence || SecureRandom.uuid,
                                           secret_bindings: secret_bindings_param(planning: true))
     props = page_props(template, installer)
+    if request.format.json?
+      return render json: DeepKeyCamelizer.call(props.merge(error: props[:error] || message)), status: :conflict
+    end
+
     render inertia: "Templates/InstallPage", props: props.merge(error: props[:error] || message), status: :conflict
   end
 
