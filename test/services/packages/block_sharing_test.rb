@@ -74,4 +74,38 @@ class Packages::BlockSharingTest < ActiveSupport::TestCase
     install!(theirs, project: create(:project, company: other, owner: create(:user, :admin, company: other)))
     assert_equal 0, sharing[:used_by_count]
   end
+
+  test "a package holding two versions of the slug reads as shared for the version that is in it" do
+    older = block_manifest(@company.slug, "get-invoice", connection: "Billing API", operation: "list_items", version: 1)
+    newer = block_manifest(@company.slug, "get-invoice", connection: "Billing API", operation: "list_items", version: 2)
+    record_version(api_package("billing", namespace: @company.slug, version: 1, modules: { "modules/a.json" => older, "modules/b.json" => newer }),
+                   company: @company, source_project: @project)
+    later = create(:module_definition, scope: @project, kind: "block", namespace: "local", slug: "get-invoice", version: 2,
+                                       bound_connection: @connector, manifest: @block.manifest.merge("version" => 2))
+    assert_equal [ true, true ], [ sharing[:shared_this_version], sharing(later)[:shared_this_version] ]
+  end
+
+  test "a package shared long ago is still found among many later packages of the project" do
+    shared_package(version: 1)
+    250.times do |index|
+      record_version(api_package("other-#{index}", namespace: @company.slug, version: 1, modules: {}), company: @company, source_project: @project)
+    end
+    assert_equal "#{@company.slug}/billing@1", sharing[:package][:ref]
+  end
+
+  test "a revoked block says so and keeps where it was shared" do
+    shared_package(version: 1)
+    @block.update_columns(package_revoked_at: Time.current, enabled: false)
+    result = sharing
+    assert_equal false, result[:shareable] # rubocop:disable Minitest/RefuteFalse
+    assert_equal "This block was revoked by its publisher, so it can't be shared again.", result[:reason]
+    assert_equal "#{@company.slug}/billing@1", result[:package][:ref]
+  end
+
+  test "an admin sees the names of every project that uses it" do
+    version = shared_package(version: 1)
+    other = create(:project, company: @company, owner: create(:user, :admin, company: @company))
+    install!(version, project: other)
+    assert_equal [ 1, [ other.name ] ], sharing.values_at(:used_by_count, :used_by)
+  end
 end

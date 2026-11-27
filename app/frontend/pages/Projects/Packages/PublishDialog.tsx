@@ -40,7 +40,7 @@ export interface PublishDialogProps {
   opened: boolean;
   onClose: () => void;
   /** Initial state only; the suggested version stays the next one after the company's newest for the slug. */
-  preselected?: { blockIds: number[]; connectorIds: number[]; slug?: string; name?: string };
+  preselected?: { blockIds: number[]; connectorIds: number[]; slug?: string; name?: string; shared?: boolean };
 }
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -68,7 +68,12 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
     if (!opened) return;
     let current = true;
     apiRequest<Candidates>(newCompanyProjectPackagePublicationPath(projectId))
-      .then((loaded) => current && setCandidates(loaded))
+      .then((loaded) => {
+        if (!current) return;
+        setCandidates(loaded);
+        setConnectorIds((ids) => ids.filter((id) => loaded.connectors.some((connector) => connector.id === id)));
+        setBlockIds((ids) => ids.filter((id) => loaded.blocks.some((block) => block.id === id)));
+      })
       .catch(
         (error) =>
           current && setLoadProblem(error instanceof ApiError ? error.message : 'Could not load this project.'),
@@ -78,12 +83,14 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
     };
   }, [opened, projectId]);
 
-  const latest = candidates?.published.find((entry) => entry.slug === slug)?.latestVersion ?? 0;
+  const existing = candidates?.published.find((entry) => entry.slug === slug);
+  const latest = existing?.latestVersion ?? 0;
+  const duplicatesPackage = preselected?.shared === false && existing !== undefined;
   const suggested = latest + 1;
   const shownVersion = versionEdited ? version : suggested;
   const chosen = connectorIds.length + blockIds.length + workflowIds.length;
   const slugProblem = slug !== '' && !SLUG.test(slug) ? 'Use lowercase words joined by dashes.' : null;
-  const ready = chosen > 0 && name.trim() !== '' && SLUG.test(slug) && Number(shownVersion) >= 1;
+  const ready = candidates !== null && chosen > 0 && name.trim() !== '' && SLUG.test(slug) && Number(shownVersion) >= 1;
 
   const publish = async () => {
     setBusy(true);
@@ -150,6 +157,11 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
           {loadProblem && (
             <Alert color="red" variant="light" role="alert">
               {loadProblem}
+            </Alert>
+          )}
+          {duplicatesPackage && (
+            <Alert color="yellow" variant="light">
+              {`A package named ${plainLine(slug, 80)} already exists in your company; publishing adds a new version to it.`}
             </Alert>
           )}
           {!candidates && !loadProblem && <Loader size="sm" aria-label="Loading" />}

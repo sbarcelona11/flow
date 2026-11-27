@@ -413,6 +413,44 @@ describe('Projects/Blocks/BlocksPage', () => {
       expect(within(drawer).getByText("You can't publish this project's packages.")).toBeInTheDocument();
     });
 
+    it('says how many projects use it when none of them can be opened', async () => {
+      const drawer = await open(
+        sharing({
+          package: { slug: 'billing', name: 'Billing', ref: 'acme/billing@1', latestVersion: 1, revocationKind: null },
+          sharedThisVersion: true,
+          usedByCount: 2,
+          usedBy: [],
+        }),
+      );
+
+      expect(await within(drawer).findByText("Used by 2 projects (2 you can't open)")).toBeInTheDocument();
+    });
+
+    it('keeps where a revoked block was shared and says it was revoked', async () => {
+      const drawer = await open(
+        sharing({
+          shareable: false,
+          reason: "This block was revoked by its publisher, so it can't be shared again.",
+          package: {
+            slug: 'billing',
+            name: 'Billing',
+            ref: 'acme/billing@1',
+            latestVersion: 1,
+            revocationKind: 'revoked',
+          },
+          usedByCount: 1,
+          usedBy: ['Alpha'],
+        }),
+      );
+
+      expect(await within(drawer).findByText('Shared as acme/billing@1')).toBeInTheDocument();
+      expect(within(drawer).getByText('That package was revoked by its publisher.')).toBeInTheDocument();
+      expect(within(drawer).getByText('Used by 1 project: Alpha')).toBeInTheDocument();
+      expect(
+        within(drawer).queryByRole('button', { name: /Share with your company|Publish a new version/ }),
+      ).not.toBeInTheDocument();
+    });
+
     it("a block from a package shows why it can't be shared", async () => {
       const drawer = await open(
         sharing({ shareable: false, reason: 'Only a block made in this project can be shared.' }),

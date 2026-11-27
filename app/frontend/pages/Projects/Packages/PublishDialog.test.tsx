@@ -139,4 +139,63 @@ describe('Projects/Packages/PublishDialog', () => {
     expect(screen.getByRole('textbox', { name: /Slug/ })).toHaveValue('billing');
     expect(screen.getByRole('textbox', { name: /Version/ })).toHaveValue('3');
   });
+
+  describe('with a preselection', () => {
+    const preselected = { blockIds: [21], connectorIds: [11], slug: 'billing', name: 'Billing' };
+    const openPreselected = (props = {}) =>
+      renderAuthedPage(<PublishDialog projectId={7} opened onClose={vi.fn()} preselected={preselected} {...props} />, {
+        props: {},
+      });
+
+    it('keeps Publish disabled until the candidates have loaded', async () => {
+      let release: (value: Response) => void = () => {};
+      vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>((resolve) => (release = resolve)));
+      openPreselected();
+
+      expect(await screen.findByRole('button', { name: 'Publish' })).toBeDisabled();
+      release(jsonResponse(candidates));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled());
+    });
+
+    it('shows the error and keeps Publish disabled when the candidates fail to load', async () => {
+      answerFetch({ [NEW]: jsonResponse({ error: 'Could not load this project.' }, 500) });
+      openPreselected();
+
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+    });
+
+    it('drops a preselected id the dialog does not offer instead of submitting it', async () => {
+      const fetchSpy = answerFetch({
+        [NEW]: candidates,
+        [CREATE]: jsonResponse({ ref: 'acme-corp/billing@3', version: 3, name: 'Billing', path: '/p' }, 201),
+      });
+      openPreselected({ preselected: { ...preselected, blockIds: [21, 999], connectorIds: [11, 998] } });
+
+      await screen.findByRole('checkbox', { name: /Get invoice/ });
+      await userEvent.click(screen.getByRole('button', { name: 'Publish' }));
+
+      await waitFor(() => expect(body(fetchSpy).moduleDefinitionIds).toEqual([21]));
+      expect(body(fetchSpy).apiConnectorIds).toEqual([11]);
+    });
+
+    it('warns when an unshared block would add a version to a package that already exists', async () => {
+      answerFetch({ [NEW]: candidates });
+      openPreselected({ preselected: { ...preselected, shared: false } });
+
+      expect(
+        await screen.findByText(
+          'A package named billing already exists in your company; publishing adds a new version to it.',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('does not warn for a block already shared as that package', async () => {
+      answerFetch({ [NEW]: candidates });
+      openPreselected({ preselected: { ...preselected, shared: true } });
+
+      await screen.findByRole('checkbox', { name: /Get invoice/ });
+      expect(screen.queryByText(/already exists in your company/)).not.toBeInTheDocument();
+    });
+  });
 });

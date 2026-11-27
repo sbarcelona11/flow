@@ -6,7 +6,7 @@ module Packages
     ORIGINS = %w[web builder].freeze
     NOT_MADE_HERE = "Only a block made in this project can be shared."
     NOT_READY = "Review and enable the block before sharing it."
-    SCAN_LIMIT = 200
+    REVOKED = "This block was revoked by its publisher, so it can't be shared again."
 
     def self.for(definition:, user:) = new(definition: definition, user: user).call
 
@@ -33,18 +33,28 @@ module Packages
     private
 
     def reason
-      @reason ||= if @definition.template_install_id || !ORIGINS.include?(@definition.origin) || @definition.package_revoked? then NOT_MADE_HERE
+      @reason ||= if @definition.package_revoked? then REVOKED
+      elsif @definition.template_install_id || !ORIGINS.include?(@definition.origin) then NOT_MADE_HERE
       elsif !@definition.reviewed? || !@definition.enabled? then NOT_READY
       end
     end
 
+    # Every package published from this project is looked at, reading only the block entries: the newest one that holds
+    # this slug is the one it is shared as, and within it the entry of this block's own version wins.
     def shared_entry
+      return @shared_entry if defined?(@shared_entry)
+
       prefix = "#{@company.slug}/#{@definition.slug}@"
-      PackageVersion.for_company(@company).where(source_project_id: @project.id).order(version: :desc).limit(SCAN_LIMIT).each do |package|
-        entry = Array(package.definition["modules"]).find { |item| item.is_a?(Hash) && item["kind"] == "block" && item["ref"].to_s.start_with?(prefix) }
-        return [ package, entry ] if entry
+      best = nil
+      PackageVersion.for_company(@company).where(source_project_id: @project.id)
+                    .select(:id, :namespace, :slug, :version, :name, :revocation_kind, :created_at, Arel.sql("definition -> 'modules' AS module_entries"))
+                    .find_each do |package|
+        entries = Array(package.module_entries).select { |item| item.is_a?(Hash) && item["kind"] == "block" && item["ref"].to_s.start_with?(prefix) }
+        next if entries.empty?
+
+        best = [ package, entries ] if best.nil? || [ package.created_at, package.id ] > [ best[0].created_at, best[0].id ]
       end
-      nil
+      @shared_entry = best && [ best[0], best[1].find { |item| item["ref"].end_with?("@#{@definition.version}") } || best[1].first ]
     end
 
     def used_by_projects

@@ -255,6 +255,7 @@ export function BlockReviewDrawer({
                     connectorIds: definition.sharing?.connectorIds ?? [],
                     slug: definition.sharing?.package?.slug ?? slugOf(definition.label),
                     name: definition.sharing?.package?.name ?? definition.label,
+                    shared: Boolean(definition.sharing?.package),
                   })
                 }
               />
@@ -271,12 +272,11 @@ export function BlockReviewDrawer({
 const usedByLine = (sharing: Sharing) => {
   const { usedByCount, usedBy } = sharing;
   if (usedByCount === 0) return 'Not used by any project yet.';
-  const names = usedBy.map((name) => plainLine(name, 80));
+  const noun = usedByCount === 1 ? 'project' : 'projects';
+  const names = usedBy.map((name) => plainLine(name, 80)).join(', ');
   const hidden = usedByCount - usedBy.length;
-  const unseen =
-    hidden > 0 ? `${names.length > 0 ? 'and ' : ''}${hidden} ${names.length > 0 ? 'more ' : ''}you can't open` : '';
-  const list = [names.join(', '), unseen].filter(Boolean).join(names.length > 0 ? ' ' : '');
-  return `Used by ${usedByCount} ${usedByCount === 1 ? 'project' : 'projects'}: ${list}`;
+  if (names === '') return `Used by ${usedByCount} ${noun} (${hidden} you can't open)`;
+  return `Used by ${usedByCount} ${noun}: ${names}${hidden > 0 ? ` and ${hidden} more you can't open` : ''}`;
 };
 
 function SharingSection({
@@ -288,30 +288,32 @@ function SharingSection({
   canPublish: boolean;
   onShare: () => void;
 }) {
-  if (!sharing.shareable) {
-    return (
-      <ReviewSection title="Sharing">
-        <Text fz={13}>{sharing.reason ? plainLine(sharing.reason, 200) : 'This block cannot be shared.'}</Text>
-      </ReviewSection>
-    );
-  }
+  const shared = sharing.package;
   return (
     <ReviewSection title="Sharing">
-      {sharing.package ? (
+      {shared && (
         <>
-          <Text fz={13}>{`Shared as ${plainLine(sharing.package.ref, 160)}`}</Text>
+          <Text fz={13}>{`Shared as ${plainLine(shared.ref, 160)}`}</Text>
+          {shared.revocationKind && (
+            <Text fz={12} c="red">{`That package was ${plainLine(shared.revocationKind, 20)} by its publisher.`}</Text>
+          )}
           <Text fz={13}>{usedByLine(sharing)}</Text>
         </>
-      ) : (
-        <Text fz={13}>Only this project can use this block.</Text>
       )}
-      <Button variant="default" size="xs" disabled={!canPublish} onClick={onShare}>
-        {sharing.package ? 'Publish a new version' : 'Share with your company'}
-      </Button>
-      {!canPublish && (
-        <Text fz={12} c="dimmed">
-          You can&apos;t publish this project&apos;s packages.
-        </Text>
+      {!sharing.shareable ? (
+        <Text fz={13}>{sharing.reason ? plainLine(sharing.reason, 200) : 'This block cannot be shared.'}</Text>
+      ) : (
+        <>
+          {!shared && <Text fz={13}>Only this project can use this block.</Text>}
+          <Button variant="default" size="xs" disabled={!canPublish} onClick={onShare}>
+            {shared ? 'Publish a new version' : 'Share with your company'}
+          </Button>
+          {!canPublish && (
+            <Text fz={12} c="dimmed">
+              You can&apos;t publish this project&apos;s packages.
+            </Text>
+          )}
+        </>
       )}
     </ReviewSection>
   );
