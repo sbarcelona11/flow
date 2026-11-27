@@ -100,9 +100,11 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
   def render_json_refusal(message) = render(json: { error: message }, status: :unprocessable_content)
 
   def render_json_created(result)
-    items = Templates::SetupChecklist.new(result.install, user: current_user).refresh!.items
+    pending = Templates::PendingSetup.new(result.install, user: current_user).call
     render json: { installId: result.install.id, setupPath: company_project_template_install_path(result.project, result.install),
-                   pendingItems: items.count { |item| %w[pending failed].include?(item.status) } }, status: :created
+                   pendingItems: pending.count,
+                   connect: pending.connectors.map { |connector| { name: connector.name, path: edit_company_project_api_connector_path(result.project, connector) } } },
+           status: :created
   end
 
   def json_refusal(template)

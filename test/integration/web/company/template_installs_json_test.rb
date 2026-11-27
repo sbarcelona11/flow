@@ -40,6 +40,22 @@ class Web::Company::TemplateInstallsJsonTest < ActionDispatch::IntegrationTest
     assert ModuleDefinition.for_project(@target).find_by!(slug: "get-invoice").enabled?
   end
 
+  test "create as JSON counts an OAuth 2.0 connector nobody connected as pending and links to it" do
+    create(:config_item, name: "BILLING_CLIENT_ID", value: "cid", scope: @project)
+    create(:config_item, :secret, name: "BILLING_CLIENT_SECRET", value: "secret", scope: @project)
+    @connector.update!(auth_type: "oauth2", auth_config: { "flow" => "authorization_code", "token_url" => "https://auth.example.com/token",
+                                                           "authorization_url" => "https://auth.example.com/authorize",
+                                                           "client_id_item" => "BILLING_CLIENT_ID", "client_secret_item" => "BILLING_CLIENT_SECRET" })
+    publish_billing
+    body = plan_json
+    create_install(digest: body["plan"]["digest"], idempotency_key: body["idempotencyKey"])
+    assert_response :created
+
+    connector = ApiConnector.for_project(@target).sole
+    assert_equal [ { "name" => connector.name, "path" => edit_company_project_api_connector_path(@target, connector) } ], response.parsed_body["connect"]
+    assert_operator response.parsed_body["pendingItems"], :>=, 1
+  end
+
   test "create as JSON without a confirmed digest installs nothing" do
     publish_billing
     body = plan_json

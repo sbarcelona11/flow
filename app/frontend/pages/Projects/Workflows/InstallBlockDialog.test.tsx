@@ -185,10 +185,53 @@ describe('Projects/Workflows/InstallBlockDialog', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Install and add' }));
 
-    expect(await screen.findByText('Installed. Finish the setup before adding it.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Finish the setup' })).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Installed, but Lookup is switched off or not usable in this project yet, so it was not added.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Finish the setup/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See what was installed' })).toBeInTheDocument();
     expect(reloadBlocks).toHaveBeenCalledTimes(1);
     expect(onInsert).not.toHaveBeenCalled();
+  });
+
+  it('says so when the install left nothing pending but the block is not in the list under its name', async () => {
+    const { onInsert } = setup(
+      { [INSTALL]: { installId: 5, setupPath: '/company/acme/projects/7/template_installs/5', pendingItems: 0 } },
+      async () => [buildBlock({ key: 'acme/lookup-2@1', available: true })],
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Install and add' }));
+
+    expect(
+      await screen.findByText(
+        "Installed, but this project's blocks have no acme/lookup@1, so nothing was added. If it was installed as a copy, add the copy from the Blocks panel.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Finish the setup/)).not.toBeInTheDocument();
+    expect(onInsert).not.toHaveBeenCalled();
+  });
+
+  it('asks to connect an OAuth connector the install made before adding the block', async () => {
+    const { onInsert, reloadBlocks } = setup({
+      [INSTALL]: {
+        installId: 5,
+        setupPath: '/company/acme/projects/7/template_installs/5',
+        pendingItems: 1,
+        connect: [{ name: 'Crm API', path: '/company/acme/projects/7/api_connectors/3/edit' }],
+      },
+    });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Install and add' }));
+
+    expect(await screen.findByText('Installed. Connect Crm API before adding the block.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connect it first' })).toHaveAttribute(
+      'href',
+      '/company/acme/projects/7/api_connectors/3/edit',
+    );
+    expect(onInsert).not.toHaveBeenCalled();
+    expect(reloadBlocks).not.toHaveBeenCalled();
   });
 
   it('shows the server reason and offers no install when the plan cannot be made', async () => {

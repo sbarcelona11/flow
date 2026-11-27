@@ -28,7 +28,13 @@ interface Created {
   installId: number;
   setupPath: string;
   pendingItems: number;
+  /** OAuth 2.0 connectors the install made that nobody has connected yet; they count in `pendingItems`. */
+  connect?: { name: string; path: string }[];
 }
+
+type Outcome =
+  | { kind: 'setup' | 'reload-failed' | 'unavailable' | 'missing'; setupPath: string }
+  | { kind: 'connect'; setupPath: string; connect: { name: string; path: string }[] };
 
 interface Props {
   projectId: number;
@@ -67,6 +73,39 @@ const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
 
 const FINISH_MESSAGE = 'Installed. Finish the setup before adding it.';
 
+const names = (list: string[]) =>
+  list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+
+function outcomeText(outcome: Outcome, entry: CompanyBlock): { message: string; link: { href: string; text: string } } {
+  const finish = { href: outcome.setupPath, text: 'Finish the setup' };
+  const installed = { href: outcome.setupPath, text: 'See what was installed' };
+  switch (outcome.kind) {
+    case 'connect':
+      return {
+        message: `Installed. Connect ${names(outcome.connect.map((c) => plainLine(c.name, 80)))} before adding the block.`,
+        link: { href: outcome.connect[0].path, text: 'Connect it first' },
+      };
+    case 'setup':
+      return { message: FINISH_MESSAGE, link: finish };
+    case 'reload-failed':
+      return {
+        message:
+          'Installed, but the block list could not be reloaded. Close this and open the Blocks panel again to add it.',
+        link: finish,
+      };
+    case 'unavailable':
+      return {
+        message: `Installed, but ${plainLine(entry.label, 80)} is switched off or not usable in this project yet, so it was not added.`,
+        link: installed,
+      };
+    case 'missing':
+      return {
+        message: `Installed, but this project's blocks have no ${plainLine(entry.key, 160)}, so nothing was added. If it was installed as a copy, add the copy from the Blocks panel.`,
+        link: installed,
+      };
+  }
+}
+
 export function InstallBlockDialog({ projectId, entry, reloadBlocks, onInsert, onClose }: Props) {
   const { namespace, slug, version } = entry.package;
   const [loaded, setLoaded] = useState<PlanResponse | null>(null);
@@ -76,8 +115,7 @@ export function InstallBlockDialog({ projectId, entry, reloadBlocks, onInsert, o
   const [values, setValues] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [setupPath, setSetupPath] = useState<string | null>(null);
-  const [reloadFailed, setReloadFailed] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const latestPlan = useRef(0);
 
   const installPageHref = newCompanyTemplateInstallPath({
@@ -159,24 +197,29 @@ export function InstallBlockDialog({ projectId, entry, reloadBlocks, onInsert, o
           ...(permissions ? { secret_bindings: postedBindings(choices, values) } : {}),
         }),
       });
+      const { setupPath } = created;
+      const connect = created.connect ?? [];
       if (created.pendingItems > 0) {
-        setSetupPath(created.setupPath);
+        setOutcome(
+          connect.length === created.pendingItems
+            ? { kind: 'connect', setupPath, connect }
+            : { kind: 'setup', setupPath },
+        );
         return;
       }
       let fresh: ModuleBlock[];
       try {
         fresh = await withTimeout(reloadBlocks(), RELOAD_TIMEOUT_MS);
       } catch {
-        setSetupPath(created.setupPath);
-        setReloadFailed(true);
+        setOutcome({ kind: 'reload-failed', setupPath });
         return;
       }
-      const block = fresh.find((candidate) => candidate.key === entry.key && candidate.available);
-      if (!block) {
-        setSetupPath(created.setupPath);
+      const found = fresh.find((candidate) => candidate.key === entry.key);
+      if (!found?.available) {
+        setOutcome({ kind: found ? 'unavailable' : 'missing', setupPath });
         return;
       }
-      onInsert(block);
+      onInsert(found);
       onClose();
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
@@ -208,16 +251,13 @@ export function InstallBlockDialog({ projectId, entry, reloadBlocks, onInsert, o
   const shown = plan?.items.filter((item) => item.section !== 'config_items' || item.action !== 'create') ?? [];
 
   const body = () => {
-    if (setupPath) {
+    if (outcome) {
+      const { message, link } = outcomeText(outcome, entry);
       return (
         <Stack gap="sm">
-          <Text size="sm">
-            {reloadFailed
-              ? 'Installed, but the block list could not be reloaded. Close this and open the Blocks panel again to add it.'
-              : FINISH_MESSAGE}
-          </Text>
-          <Anchor href={setupPath} target="_blank" rel="noopener noreferrer" size="sm">
-            Finish the setup
+          <Text size="sm">{message}</Text>
+          <Anchor href={link.href} target="_blank" rel="noopener noreferrer" size="sm">
+            {link.text}
           </Anchor>
           <Group justify="flex-end">
             <Button variant="default" onClick={onClose}>
