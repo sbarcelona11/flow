@@ -1,0 +1,74 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--app-border-default);
+}
+
+.entryButton {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.entryButton:hover:not(:disabled) {
+  background: var(--app-bg-elevated);
+}
+
+.entryButton:focus-visible {
+  outline: 2px solid var(--app-border-active);
+}
+
+.entryButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 0 6px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.reason {
+  padding: 0 6px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.badge {
+  padding: 0 5px;
+  border: 1px solid var(--app-border-default);
+  border-radius: 4px;
+  font-size: 10px;
+}
+
+.note {
+  margin: 4px 0;
+  color: var(--text-2);
+  font-size: 12px;
+}

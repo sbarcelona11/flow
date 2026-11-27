@@ -6,6 +6,7 @@ import { answerFetch } from 'test/fetchStub';
 import { renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
 import { ActionStepFields } from './ActionStepFields';
+import { projectBlocks } from './useBlocks';
 
 const target: ActionTarget = {
   type: 'rest_operation',
@@ -68,7 +69,7 @@ function renderFields({
     <ActionStepFields
       step={{ id: 1, kindConfig } as never}
       targets={{ status: 'ready', targets: [actionTarget] } as never}
-      blocks={{ status: 'ready', blocks }}
+      blocks={projectBlocks('ready', blocks)}
       projectId={7}
       readOnly={readOnly}
       hasApproval={false}
@@ -264,7 +265,7 @@ describe('Projects/Workflows/ActionStepFields: a file link argument', () => {
       <ActionStepFields
         step={{ id: 1, kindConfig } as never}
         targets={{ status: 'ready', targets: [post] } as never}
-        blocks={{ status: 'ready', blocks: [] }}
+        blocks={projectBlocks('ready', [])}
         projectId={7}
         readOnly={readOnly}
         hasApproval

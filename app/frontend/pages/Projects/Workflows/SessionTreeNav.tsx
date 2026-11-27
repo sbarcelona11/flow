@@ -18,11 +18,12 @@ import { Tooltip } from '@mantine/core';
 import { IconGripVertical, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useRef, useState } from 'react';
 
-import type { ModuleBlock, Step, SubStep } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock, Step, SubStep } from '@/types/generated';
 
+import { BlockLibrary } from './BlockLibrary';
 import { runsSession, type StepKind } from './builderDraft';
 import classes from './BuilderPage.module.css';
-import { type Blocks, isActionBlock, isCompositeBlock } from './useBlocks';
+import { type Blocks } from './useBlocks';
 
 type TreeSubStep = Pick<SubStep, 'id' | 'name' | 'position'>;
 
@@ -467,6 +468,8 @@ interface SessionTreeNavProps {
   blocks: Blocks;
   onWantBlocks: () => void;
   onAddBlock: (block: ModuleBlock) => void;
+  onInstallBlock: (entry: CompanyBlock) => void;
+  projectId: number | null;
   onAddStep: (sessionId: number, stepName: string) => void;
   onReorderSessions: (oldIndex: number, newIndex: number) => void;
   onReorderSteps: (sessionId: number, oldIndex: number, newIndex: number) => void;
@@ -476,13 +479,14 @@ interface SessionTreeNavProps {
 
 interface BlockPickerProps {
   blocks: Blocks;
+  projectId: number | null;
   onOpen: () => void;
   onPick: (block: ModuleBlock) => void;
+  onInstall: (entry: CompanyBlock) => void;
 }
 
-function BlockPicker({ blocks, onOpen, onPick }: BlockPickerProps) {
+function BlockPicker({ blocks, projectId, onOpen, onPick, onInstall }: BlockPickerProps) {
   const [open, setOpen] = useState(false);
-  const choices = blocks.blocks.filter((block) => isActionBlock(block) || isCompositeBlock(block));
 
   return (
     <>
@@ -498,29 +502,18 @@ function BlockPicker({ blocks, onOpen, onPick }: BlockPickerProps) {
         <IconPlus size={12} />
         Add from a block
       </button>
-      {open && blocks.status === 'error' && <div className={classes.consequence}>The blocks could not be loaded.</div>}
-      {open && blocks.status !== 'error' && blocks.status !== 'ready' && (
-        <div className={classes.consequence}>Loading blocks…</div>
+      {open && (
+        <BlockLibrary
+          blocks={blocks}
+          projectId={projectId}
+          canInsertComposites
+          onInstall={onInstall}
+          onPick={(block) => {
+            onPick(block);
+            setOpen(false);
+          }}
+        />
       )}
-      {open && blocks.status === 'ready' && choices.length === 0 && (
-        <div className={classes.consequence}>No blocks are available in this project.</div>
-      )}
-      {open &&
-        choices.map((block) => (
-          <button
-            key={block.key}
-            type="button"
-            className={classes.ghostRowSession}
-            title={block.description ?? undefined}
-            onClick={() => {
-              onPick(block);
-              setOpen(false);
-            }}
-          >
-            {block.label}
-            {isCompositeBlock(block) && ' (group of steps)'}
-          </button>
-        ))}
     </>
   );
 }
@@ -538,6 +531,8 @@ export function SessionTreeNav({
   blocks,
   onWantBlocks,
   onAddBlock,
+  onInstallBlock,
+  projectId,
   onAddStep,
   onReorderSessions,
   onReorderSteps,
@@ -602,7 +597,15 @@ export function SessionTreeNav({
               Add an action
             </button>
           )}
-          {actionsEnabled && <BlockPicker blocks={blocks} onOpen={onWantBlocks} onPick={onAddBlock} />}
+          {actionsEnabled && (
+            <BlockPicker
+              blocks={blocks}
+              projectId={projectId}
+              onOpen={onWantBlocks}
+              onPick={onAddBlock}
+              onInstall={onInstallBlock}
+            />
+          )}
         </>
       )}
     </div>

@@ -2559,6 +2559,11 @@ describe('Projects/Workflows/BuilderPage block steps', () => {
     unresolved: false,
     effect: 'write',
     ports: { in: { team: 'string' }, out: { issue: 'object' } },
+    source: 'project',
+    version: 1,
+    fromPackage: null,
+    available: true,
+    unavailableReason: null,
     config: {
       type: 'object',
       required: ['title'],
@@ -2604,6 +2609,44 @@ describe('Projects/Workflows/BuilderPage block steps', () => {
 
     expect(await screen.findByRole('button', { name: 'Add from a block' })).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/blocks'), expect.anything());
+  });
+
+  it('loads the company blocks only when their tab is opened', async () => {
+    answerFetch({
+      [TARGETS_ROUTE]: [issueTarget],
+      [BLOCKS_ROUTE]: [block()],
+      'GET /api/v1/projects/7/blocks/company': {
+        blocks: [
+          {
+            key: 'acme/lookup@1',
+            label: 'Lookup',
+            description: null,
+            executor: 'action',
+            effect: 'read',
+            version: 1,
+            source: 'company',
+            ports: { in: {}, out: {} },
+            package: { ref: 'acme/crm@1', namespace: 'acme', slug: 'crm', version: 1, name: 'Crm' },
+            state: 'available',
+            installedVersion: null,
+            installId: null,
+            usedBy: 0,
+            available: true,
+            unavailableReason: null,
+          },
+        ],
+        truncated: false,
+      },
+    });
+    renderAuthedPage(<BuilderPage />, { props: blockProps() });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add from a block' }));
+    await screen.findByRole('button', { name: /File a bug/ });
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/blocks/company'), expect.anything());
+    await userEvent.click(screen.getByRole('tab', { name: 'Your company' }));
+
+    expect(await screen.findByText('Lookup')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install and add' })).toBeInTheDocument();
   });
 
   it('hides the block picker while the flag is off', () => {
@@ -3035,6 +3078,11 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
     unresolved: false,
     effect: 'write',
     ports: { in: {}, out: { issue: 'object' } },
+    source: 'project',
+    version: 1,
+    fromPackage: null,
+    available: true,
+    unavailableReason: null,
     config: { type: 'object', properties: { title: { type: 'string' } } },
     target: {
       type: 'mcp_tool',

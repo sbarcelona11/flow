@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { buildAixleBlock } from 'test/factories/aixleBlock';
+import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock } from 'test/factories/moduleBlock';
-import { jsonResponse, unansweredFetch } from 'test/fetchStub';
+import { answerFetch, jsonResponse, unansweredFetch } from 'test/fetchStub';
 import { act, renderHook, waitFor } from 'test/renderPage';
 
 import { newerVersion, useBlocks } from './useBlocks';
@@ -20,6 +22,55 @@ describe('Projects/Workflows/useBlocks', () => {
 
     await waitFor(() => expect(result.current.status).toBe('error'));
     expect(result.current.blocks).toHaveLength(1);
+  });
+});
+
+describe('Projects/Workflows/useBlocks: sources', () => {
+  it('fetches the company and Aixle lists only once they are wanted', async () => {
+    const spy = answerFetch({
+      '/api/v1/projects/7/blocks': [buildBlock()],
+      '/api/v1/projects/7/blocks/company': { blocks: [buildCompanyBlock()], truncated: true },
+      '/api/v1/projects/7/blocks/aixle': { blocks: [buildAixleBlock()] },
+    });
+    const { result } = renderHook(() => useBlocks(7, true));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.wantSource?.('company'));
+    await waitFor(() => expect(result.current.companyStatus).toBe('ready'));
+    expect(result.current.company).toHaveLength(1);
+    expect(result.current.companyTruncated).toBe(true);
+    expect(result.current.aixleStatus).toBe('idle');
+
+    act(() => result.current.wantSource?.('aixle'));
+    await waitFor(() => expect(result.current.aixleStatus).toBe('ready'));
+    expect(result.current.aixle).toHaveLength(1);
+  });
+
+  it('lets a failing company list leave the project and Aixle lists alone', async () => {
+    answerFetch({
+      '/api/v1/projects/7/blocks': [buildBlock()],
+      '/api/v1/projects/7/blocks/company': jsonResponse({ error: 'down' }, 500),
+      '/api/v1/projects/7/blocks/aixle': { blocks: [buildAixleBlock()] },
+    });
+    const { result } = renderHook(() => useBlocks(7, true));
+    act(() => {
+      result.current.wantSource?.('company');
+      result.current.wantSource?.('aixle');
+    });
+
+    await waitFor(() => expect(result.current.companyStatus).toBe('error'));
+    await waitFor(() => expect(result.current.aixleStatus).toBe('ready'));
+    expect(result.current.status).toBe('ready');
+    expect(result.current.company).toEqual([]);
+  });
+
+  it('fetches nothing while the builder does not want blocks', () => {
+    const spy = answerFetch({});
+    const { result } = renderHook(() => useBlocks(7, false));
+    act(() => result.current.wantSource?.('company'));
+
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 

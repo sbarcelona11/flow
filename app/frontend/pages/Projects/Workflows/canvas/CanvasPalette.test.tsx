@@ -5,7 +5,7 @@ import type { ModuleBlock } from '@/types/generated';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
 import { renderPage, screen, userEvent, within } from 'test/renderPage';
 
-import type { Blocks } from '../useBlocks';
+import { projectBlocks } from '../useBlocks';
 
 import { CanvasPalette } from './CanvasPalette';
 
@@ -41,7 +41,7 @@ const block = (key: string, patch: Partial<ModuleBlock> = {}): ModuleBlock => ({
   ...patch,
 });
 
-const ready = (blocks: ModuleBlock[]): Blocks => ({ status: 'ready', blocks });
+const ready = (blocks: ModuleBlock[]) => projectBlocks('ready', blocks);
 
 function show(overrides: Partial<Parameters<typeof CanvasPalette>[0]> = {}) {
   const props = {
@@ -50,6 +50,8 @@ function show(overrides: Partial<Parameters<typeof CanvasPalette>[0]> = {}) {
     onWantBlocks: vi.fn(),
     onAdd: vi.fn(),
     onAddBlock: vi.fn(),
+    onInstallBlock: vi.fn(),
+    projectId: 7,
     readOnly: false,
     ...overrides,
   };
@@ -72,7 +74,7 @@ describe('Projects/Workflows/canvas/CanvasPalette', () => {
     const props = show({ actionsEnabled: false });
 
     expect(screen.queryByRole('button', { name: 'Action' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('list', { name: 'Blocks' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'This project' })).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Search blocks' })).not.toBeInTheDocument();
     expect(props.onWantBlocks).not.toHaveBeenCalled();
   });
@@ -87,7 +89,7 @@ describe('Projects/Workflows/canvas/CanvasPalette', () => {
     });
 
     expect(props.onWantBlocks).toHaveBeenCalled();
-    const list = screen.getByRole('list', { name: 'Blocks' });
+    const list = screen.getByRole('tabpanel');
     expect(within(list).getAllByRole('button')).toHaveLength(1);
     expect(within(list).getByRole('button', { name: 'File a bug Send' })).toBeInTheDocument();
   });
@@ -101,7 +103,7 @@ describe('Projects/Workflows/canvas/CanvasPalette', () => {
     });
 
     await userEvent.type(screen.getByRole('textbox', { name: 'Search blocks' }), 'linear');
-    const list = screen.getByRole('list', { name: 'Blocks' });
+    const list = screen.getByRole('tabpanel');
     expect(
       within(list)
         .getAllByRole('button')
@@ -117,13 +119,13 @@ describe('Projects/Workflows/canvas/CanvasPalette', () => {
     ['loading', 'Loading blocks…'],
     ['error', 'The blocks could not be loaded.'],
   ] as const)('says so while the blocks are %s', (status, text) => {
-    show({ blocks: { status, blocks: [] } });
+    show({ blocks: projectBlocks(status, []) });
     expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   it('says when the project has no blocks', () => {
     show();
-    expect(screen.getByText('No blocks are available in this project.')).toBeInTheDocument();
+    expect(screen.getByText('No blocks in this project yet.')).toBeInTheDocument();
   });
 
   it('shows a block label as text, not markup', () => {

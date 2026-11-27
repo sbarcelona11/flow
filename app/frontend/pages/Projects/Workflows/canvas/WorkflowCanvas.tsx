@@ -24,7 +24,7 @@ import {
 } from '@xyflow/react';
 import { type FocusEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import type { ModuleBlock, Step } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock, Step } from '@/types/generated';
 
 import { withoutPortBinding, withPortBinding } from '../actionArguments';
 import {
@@ -43,7 +43,7 @@ import {
 import { frameNodeId, groupNodeId, instanceOfNode, instancesOf, membersOf } from '../composites';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import type { Selection } from '../SessionTreeNav';
-import type { Blocks } from '../useBlocks';
+import { type Blocks, projectBlocks } from '../useBlocks';
 
 import { type CanvasActions, CanvasActionsContext } from './CanvasActions';
 import { CanvasPalette } from './CanvasPalette';
@@ -97,6 +97,9 @@ interface Props {
   blocks: ModuleBlock[];
   /** Load state of `blocks`, for the palette. */
   blocksStatus?: Blocks['status'];
+  /** The company and Aixle lists for the palette; without it the palette offers the project's blocks alone. */
+  library?: Blocks;
+  onInstallBlock?: (entry: CompanyBlock) => void;
   actionsEnabled?: boolean;
   /** The palette asks for the blocks when it opens; the builder fetches them lazily. */
   onWantBlocks?: () => void;
@@ -159,6 +162,8 @@ function Canvas({
   issues,
   blocks,
   blocksStatus = 'idle',
+  library,
+  onInstallBlock = noop,
   actionsEnabled = false,
   onWantBlocks = noop,
   selection,
@@ -804,7 +809,9 @@ function Canvas({
             <Panel position="top-left">
               <CanvasPalette
                 actionsEnabled={actionsEnabled}
-                blocks={{ status: blocksStatus, blocks }}
+                blocks={library ?? projectBlocks(blocksStatus, blocks)}
+                projectId={projectId}
+                onInstallBlock={onInstallBlock}
                 onWantBlocks={onWantBlocks}
                 onAdd={(kind: StepKind) => addFromPalette((current, at) => draftStep(current, '', kind, at))}
                 onAddBlock={(block) => addFromPalette((current, at) => draftBlockStep(current, block, at))}

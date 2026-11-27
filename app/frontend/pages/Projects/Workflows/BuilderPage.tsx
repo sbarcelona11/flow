@@ -262,6 +262,8 @@ const BuilderPage = () => {
     },
   });
 
+  const installBlock = useCallback(() => {}, []);
+
   const addBlock = useCallback(
     (block: ModuleBlock) =>
       isCompositeBlock(block) ? compositeInsertion.start(block, null) : createBlockSession(block),
@@ -807,6 +809,8 @@ const BuilderPage = () => {
                         issues={issues}
                         blocks={blocks.blocks}
                         blocksStatus={blocks.status}
+                        library={blocks}
+                        onInstallBlock={installBlock}
                         actionsEnabled={actionsEnabled}
                         onWantBlocks={wantBlocks}
                         selection={selection}
@@ -843,6 +847,8 @@ const BuilderPage = () => {
                     blocks={blocks}
                     onWantBlocks={wantBlocks}
                     onAddBlock={addBlock}
+                    onInstallBlock={installBlock}
+                    projectId={projectId}
                     onAddStep={addSubStep}
                     onReorderSessions={reorderSessions}
                     onReorderSteps={reorderSubSteps}

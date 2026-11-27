@@ -1,13 +1,12 @@
-import { ActionIcon, TextInput } from '@mantine/core';
+import { ActionIcon } from '@mantine/core';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useEffect, useId, useState } from 'react';
 
-import type { ModuleBlock } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock } from '@/types/generated';
 
-import { EFFECT_LABELS } from 'shared/lib/actionEffects';
-
+import { BlockLibrary } from '../BlockLibrary';
 import { KIND_LABELS, type StepKind } from '../builderDraft';
-import { type Blocks, isActionBlock, isCompositeBlock } from '../useBlocks';
+import { type Blocks, isCompositeBlock } from '../useBlocks';
 
 import classes from './WorkflowCanvas.module.css';
 
@@ -17,13 +16,12 @@ interface Props {
   onWantBlocks: () => void;
   onAdd: (kind: StepKind) => void;
   onAddBlock: (block: ModuleBlock) => void;
+  onInstallBlock: (entry: CompanyBlock) => void;
+  projectId: number | null;
   /** Inserts a composite block as a group of steps. */
   onAddComposite?: (block: ModuleBlock) => void;
   readOnly: boolean;
 }
-
-const matches = (block: ModuleBlock, query: string) =>
-  `${block.label} ${block.description ?? ''}`.toLowerCase().includes(query.trim().toLowerCase());
 
 export function CanvasPalette({
   actionsEnabled,
@@ -31,13 +29,13 @@ export function CanvasPalette({
   onWantBlocks,
   onAdd,
   onAddBlock,
+  onInstallBlock,
+  projectId,
   onAddComposite,
   readOnly,
 }: Props) {
   const [open, setOpen] = useState(true);
-  const [query, setQuery] = useState('');
   const stepsId = useId();
-  const blocksId = useId();
   const wantsBlocks = actionsEnabled && !readOnly;
 
   useEffect(() => {
@@ -47,9 +45,6 @@ export function CanvasPalette({
   if (readOnly) return null;
 
   const kinds: StepKind[] = actionsEnabled ? ['agent', 'approval', 'wait', 'action'] : ['agent', 'approval', 'wait'];
-  const choices = blocks.blocks
-    .filter((block) => isActionBlock(block) || (onAddComposite !== undefined && isCompositeBlock(block)))
-    .filter((block) => matches(block, query));
 
   return (
     <div className={`${classes.palette} nopan nodrag nowheel`}>
@@ -78,40 +73,14 @@ export function CanvasPalette({
           </ul>
           {actionsEnabled && (
             <>
-              <h3 id={blocksId} className={classes.paletteHeading}>
-                Blocks
-              </h3>
-              <TextInput
-                size="xs"
-                aria-label="Search blocks"
-                placeholder="Search blocks"
-                value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
+              <h3 className={classes.paletteHeading}>Blocks</h3>
+              <BlockLibrary
+                blocks={blocks}
+                projectId={projectId}
+                canInsertComposites={onAddComposite !== undefined}
+                onInstall={onInstallBlock}
+                onPick={(block) => (isCompositeBlock(block) ? onAddComposite?.(block) : onAddBlock(block))}
               />
-              {blocks.status === 'error' && <p className={classes.paletteNote}>The blocks could not be loaded.</p>}
-              {blocks.status !== 'error' && blocks.status !== 'ready' && (
-                <p className={classes.paletteNote}>Loading blocks…</p>
-              )}
-              {blocks.status === 'ready' && choices.length === 0 && (
-                <p className={classes.paletteNote}>
-                  {query.trim() ? 'No block matches.' : 'No blocks are available in this project.'}
-                </p>
-              )}
-              <ul aria-labelledby={blocksId} className={classes.paletteList}>
-                {choices.map((block) => (
-                  <li key={block.key}>
-                    <button
-                      type="button"
-                      className={classes.paletteEntry}
-                      title={block.description ?? undefined}
-                      onClick={() => (isCompositeBlock(block) ? onAddComposite?.(block) : onAddBlock(block))}
-                    >
-                      {block.label} {isCompositeBlock(block) && <span className={classes.paletteEffect}>Group</span>}
-                      {block.effect && <span className={classes.paletteEffect}>{EFFECT_LABELS[block.effect]}</span>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
             </>
           )}
         </>

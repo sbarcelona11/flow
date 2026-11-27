@@ -1,35 +1,123 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { ModuleBlock } from '@/types/generated';
+import type { AixleBlock, CompanyBlock, ModuleBlock } from '@/types/generated';
 
 import { apiRequest } from 'shared/lib/apiFetch';
-import { apiV1ProjectBlocksPath } from 'shared/routes';
+import { aixleApiV1ProjectBlocksPath, apiV1ProjectBlocksPath, companyApiV1ProjectBlocksPath } from 'shared/routes';
+
+type Status = 'idle' | 'loading' | 'ready' | 'error';
+
+export type BlockSource = 'company' | 'aixle';
 
 export interface Blocks {
-  status: 'idle' | 'loading' | 'ready' | 'error';
+  status: Status;
+  /** The project's own blocks. */
   blocks: ModuleBlock[];
-  /** Fetches the list again, for after a block was made. */
+  aixleStatus: Status;
+  aixle: AixleBlock[];
+  companyStatus: Status;
+  company: CompanyBlock[];
+  /** The company list stops at a fixed size. */
+  companyTruncated: boolean;
+  /** Fetches the lists again, for after a block was made. */
   reload?: () => void;
+  /** Asks for the company or Aixle list, which are fetched only once a tab shows them. */
+  wantSource?: (source: BlockSource) => void;
 }
 
-/** The reusable blocks of the project's modules, fetched once something in the builder needs them. */
-export function useBlocks(projectId: number | null, wanted: boolean): Blocks {
-  const [state, setState] = useState<Omit<Blocks, 'reload'>>({ status: 'idle', blocks: [] });
-  const [round, setRound] = useState(0);
-  const started = state.status !== 'idle';
+/** The project's blocks alone, for a caller that has no company or Aixle list. */
+export const projectBlocks = (status: Status, blocks: ModuleBlock[]): Blocks => ({
+  status,
+  blocks,
+  aixleStatus: 'idle',
+  aixle: [],
+  companyStatus: 'idle',
+  company: [],
+  companyTruncated: false,
+});
+
+interface Source<T> {
+  status: Status;
+  value: T;
+}
+
+function useSource<T>(path: string | null, wanted: boolean, round: number, initial: T, read: (body: never) => T) {
+  const [state, setState] = useState<Source<T>>({ status: 'idle', value: initial });
+  const fetchedRound = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!wanted || projectId == null || (started && round === 0)) return;
-    setState((was) => ({ status: 'loading', blocks: was.blocks }));
-    apiRequest<ModuleBlock[]>(apiV1ProjectBlocksPath(projectId))
-      .then((blocks) => setState({ status: 'ready', blocks }))
-      .catch(() => setState((was) => ({ status: 'error', blocks: was.blocks })));
-    // `started` is read once per round: flipping it must not start another fetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wanted, projectId, round]);
+    if (!wanted || path == null || fetchedRound.current === round) return;
+    fetchedRound.current = round;
+    setState((was) => ({ status: 'loading', value: was.value }));
+    apiRequest<never>(path)
+      .then((body) => setState({ status: 'ready', value: read(body) }))
+      .catch(() => setState((was) => ({ status: 'error', value: was.value })));
+  }, [wanted, path, round, read]);
+
+  return state;
+}
+
+interface CompanyList {
+  blocks: CompanyBlock[];
+  truncated: boolean;
+}
+
+const readProject = (body: ModuleBlock[]) => body;
+const readAixle = (body: { blocks: AixleBlock[] }) => body.blocks;
+const readCompany = (body: CompanyList) => body;
+const NO_PROJECT: ModuleBlock[] = [];
+const NO_AIXLE: AixleBlock[] = [];
+const NO_COMPANY: CompanyList = { blocks: [], truncated: false };
+
+/**
+ * The reusable blocks, fetched once something in the builder needs them. The project's come first; the company's and
+ * Aixle's follow when their tab is opened, and each fails on its own.
+ */
+export function useBlocks(projectId: number | null, wanted: boolean): Blocks {
+  const [round, setRound] = useState(0);
+  const [sources, setSources] = useState<ReadonlySet<BlockSource>>(new Set());
+  const project = useSource(
+    projectId == null ? null : apiV1ProjectBlocksPath(projectId),
+    wanted,
+    round,
+    NO_PROJECT,
+    readProject,
+  );
+  const aixle = useSource(
+    projectId == null ? null : aixleApiV1ProjectBlocksPath(projectId),
+    wanted && sources.has('aixle'),
+    round,
+    NO_AIXLE,
+    readAixle,
+  );
+  const company = useSource(
+    projectId == null ? null : companyApiV1ProjectBlocksPath(projectId),
+    wanted && sources.has('company'),
+    round,
+    NO_COMPANY,
+    readCompany,
+  );
 
   const reload = useCallback(() => setRound((n) => n + 1), []);
-  return useMemo(() => ({ ...state, reload }), [state, reload]);
+  const wantSource = useCallback(
+    (source: BlockSource) => setSources((was) => (was.has(source) ? was : new Set(was).add(source))),
+    [],
+  );
+
+  return useMemo(
+    () => ({
+      status: project.status,
+      blocks: project.value,
+      aixleStatus: aixle.status,
+      aixle: aixle.value,
+      companyStatus: company.status,
+      company: company.value.blocks,
+      companyTruncated: company.value.truncated,
+      reload,
+      wantSource,
+    }),
+    [project, aixle, company, reload, wantSource],
+  );
 }
 
 /** A block an action step can be created from: a valid one that wraps an operation. */
