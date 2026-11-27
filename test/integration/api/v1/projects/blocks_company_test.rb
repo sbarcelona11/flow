@@ -42,10 +42,21 @@ class Api::V1::Projects::BlocksCompanyTest < ActionDispatch::IntegrationTest
 
   test "aixle lists the four built-in blocks" do
     blocks = aixle.index_by { |block| block["key"] }
-    assert_equal 4, blocks.size
+    assert_equal 24, blocks.size
     draft = blocks.fetch("aixle/draft-with-agent@1")
     assert_equal [ "aixle", 1, true, nil, "composite" ], draft.values_at("source", "version", "available", "unavailableReason", "executor")
     assert_equal({ "in" => { "brief" => "aixle/string@1" }, "out" => { "draft" => "aixle/file@1" } }, draft["ports"])
+  end
+
+  test "aixle lists every shipped built-in block, available, with its area in the description" do
+    blocks = aixle.index_by { |block| block["key"] }
+    assert_equal Modules::BuiltinBlocks.all.map(&:key).sort, blocks.keys.sort
+    assert_equal 24, blocks.size
+    assert(blocks.values.all? { |block| block["available"] && block["source"] == "aixle" })
+    email = blocks.fetch("aixle/follow-up-email@1")
+    assert_equal "Follow-up email", email["label"]
+    assert_match(/\ASales: /, email["description"])
+    assert_equal({ "in" => { "notes" => "aixle/string@1", "next_step" => "aixle/string@1" }, "out" => { "email" => "aixle/file@1" } }, email["ports"])
   end
 
   test "one broken shipped block does not take the aixle listing down" do
