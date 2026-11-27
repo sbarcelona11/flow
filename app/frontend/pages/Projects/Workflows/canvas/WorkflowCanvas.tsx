@@ -518,11 +518,18 @@ function Canvas({
       if (!onInstallBlock) return;
       const target = pickTarget();
       onInstallBlock(entry, (block) => {
-        if (isCompositeBlock(block)) onInsertComposite?.(block, placeNew(null, target.anchor), target.afterId);
-        else addFromPalette((current, at) => draftBlockStep(current, block, at), target);
+        if (!isCompositeBlock(block)) {
+          addFromPalette((current, at) => draftBlockStep(current, block, at), target);
+          return;
+        }
+        if (target.afterId !== null && !latest.current.steps.some((step) => step.id === target.afterId)) {
+          say(`${block.label} was not added: the step it was to follow is no longer there`);
+          return;
+        }
+        onInsertComposite?.(block, placeNew(null, target.anchor), target.afterId);
       });
     },
-    [onInstallBlock, pickTarget, placeNew, onInsertComposite, addFromPalette],
+    [onInstallBlock, pickTarget, placeNew, onInsertComposite, addFromPalette, say],
   );
 
   const addApprovalBefore = useCallback(

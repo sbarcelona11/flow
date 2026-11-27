@@ -230,6 +230,9 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
         Select Draft spec
       </button>
       <button type="button">Elsewhere</button>
+      <button type="button" onClick={() => setDraft((prev) => prev.filter((s) => s.id !== 2))}>
+        Remove second
+      </button>
       <p>{`Selected: ${draft.find((s) => s.id === selectedId)?.name ?? 'none'}`}</p>
       <ul aria-label="Draft positions">
         {draft.map((s) => (
@@ -1322,5 +1325,43 @@ describe('Projects/Workflows/canvas/WorkflowCanvas installing a company block fr
 
     expect(picked).toBe(entry);
     expect(onInsertComposite).toHaveBeenCalledWith(flow, expect.objectContaining({ x: expect.any(Number) }), 2);
+  });
+
+  it('inserts nothing and says so when the step it was to follow is gone by the time the install is ready', async () => {
+    const onInstallBlock = vi.fn();
+    const onInsertComposite = vi.fn();
+    const announce = vi.fn();
+    const entry = buildCompanyBlock({ label: 'Lookup' });
+    const library: Blocks = {
+      status: 'ready',
+      blocks: [],
+      aixleStatus: 'ready',
+      aixle: [],
+      companyStatus: 'ready',
+      company: [entry],
+      companyTruncated: false,
+      wantSource: vi.fn(),
+    };
+    renderPage(
+      <Host
+        initial={steps}
+        selected={2}
+        actionsEnabled
+        blocksStatus="ready"
+        library={library}
+        announce={announce}
+        onInstallBlock={onInstallBlock}
+        onInsertComposite={onInsertComposite}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Your company' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Install and add Lookup' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove second' }));
+    const [, insert] = onInstallBlock.mock.calls[0] as [CompanyBlock, (block: ModuleBlock) => void];
+    act(() => insert(buildCompositeBlock()));
+
+    expect(onInsertComposite).not.toHaveBeenCalled();
+    expect(announce).toHaveBeenCalledWith(expect.stringMatching(/no longer there/));
   });
 });

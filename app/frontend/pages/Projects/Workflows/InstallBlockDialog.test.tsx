@@ -6,7 +6,7 @@ import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock } from 'test/factories/moduleBlock';
 import { buildPackagePermissions, buildTemplateDetail } from 'test/factories/template';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
-import { renderPage, screen, userEvent, waitFor } from 'test/renderPage';
+import { act, renderPage, screen, userEvent, waitFor } from 'test/renderPage';
 
 import { companyTemplateInstallsPath, newCompanyTemplateInstallPath } from 'shared/routes';
 
@@ -209,5 +209,42 @@ describe('Projects/Workflows/InstallBlockDialog', () => {
     await waitFor(() => expect(spy.mock.calls.length).toBeGreaterThan(before));
     expect(posts(spy)).toHaveLength(0);
     expect(String(spy.mock.calls.at(-1)?.[0])).toContain('secret_bindings');
+  });
+
+  it('says the block list could not be reloaded, not that the setup is unfinished, and lets the person leave', async () => {
+    const { onInsert, onClose } = setup(
+      { [INSTALL]: { installId: 5, setupPath: '/company/acme/projects/7/template_installs/5', pendingItems: 0 } },
+      async () => {
+        throw new Error('down');
+      },
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Install and add' }));
+
+    expect(await screen.findByText(/block list could not be reloaded/)).toBeInTheDocument();
+    expect(screen.queryByText('Installed. Finish the setup before adding it.')).not.toBeInTheDocument();
+    expect(onInsert).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('recovers when the block list never answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { onInsert } = setup(
+        { [INSTALL]: { installId: 5, setupPath: '/company/acme/projects/7/template_installs/5', pendingItems: 0 } },
+        () => new Promise<ModuleBlock[]>(() => {}),
+      );
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Install and add' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000);
+      });
+
+      expect(await screen.findByText(/block list could not be reloaded/)).toBeInTheDocument();
+      expect(onInsert).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

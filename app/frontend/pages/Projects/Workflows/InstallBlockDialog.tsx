@@ -48,6 +48,23 @@ const ACTION_LABELS: Record<InstallPlan['items'][number]['action'], string> = {
   error: 'Can’t install',
 };
 
+const RELOAD_TIMEOUT_MS = 15000;
+
+const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error('failed'));
+      },
+    );
+  });
+
 const FINISH_MESSAGE = 'Installed. Finish the setup before adding it.';
 
 export function InstallBlockDialog({ projectId, entry, reloadBlocks, onInsert, onClose }: Props) {
@@ -60,6 +77,7 @@ export function InstallBlockDialog({ projectId, entry, reloadBlocks, onInsert, o
   const [submitting, setSubmitting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [setupPath, setSetupPath] = useState<string | null>(null);
+  const [reloadFailed, setReloadFailed] = useState(false);
   const latestPlan = useRef(0);
 
   const installPageHref = newCompanyTemplateInstallPath({
@@ -145,8 +163,15 @@ export function InstallBlockDialog({ projectId, entry, reloadBlocks, onInsert, o
         setSetupPath(created.setupPath);
         return;
       }
-      const fresh = await reloadBlocks().catch(() => null);
-      const block = fresh?.find((candidate) => candidate.key === entry.key && candidate.available);
+      let fresh: ModuleBlock[];
+      try {
+        fresh = await withTimeout(reloadBlocks(), RELOAD_TIMEOUT_MS);
+      } catch {
+        setSetupPath(created.setupPath);
+        setReloadFailed(true);
+        return;
+      }
+      const block = fresh.find((candidate) => candidate.key === entry.key && candidate.available);
       if (!block) {
         setSetupPath(created.setupPath);
         return;
@@ -186,7 +211,11 @@ export function InstallBlockDialog({ projectId, entry, reloadBlocks, onInsert, o
     if (setupPath) {
       return (
         <Stack gap="sm">
-          <Text size="sm">{FINISH_MESSAGE}</Text>
+          <Text size="sm">
+            {reloadFailed
+              ? 'Installed, but the block list could not be reloaded. Close this and open the Blocks panel again to add it.'
+              : FINISH_MESSAGE}
+          </Text>
           <Anchor href={setupPath} target="_blank" rel="noopener noreferrer" size="sm">
             Finish the setup
           </Anchor>
