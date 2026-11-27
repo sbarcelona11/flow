@@ -51,10 +51,31 @@ class Api::V1::Projects::BlocksCompanyTest < ActionDispatch::IntegrationTest
   test "one broken shipped block does not take the aixle listing down" do
     broken = Modules::BuiltinBlocks::Loaded.new(blocks: Modules::BuiltinBlocks.all.first(1),
                                                 broken: [ Modules::BuiltinBlocks::Broken.new(file: "bad.json", message: "nope") ])
-    Modules::BuiltinBlocks.stub(:loadable, broken) do
-      assert_equal 1, aixle.size
-      assert_response :success
+    log = StringIO.new
+    previous = Rails.logger
+    Rails.logger = Logger.new(log)
+    begin
+      Modules::BuiltinBlocks.stub(:loadable, broken) { assert_equal 1, aixle.size }
+    ensure
+      Rails.logger = previous
     end
+    assert_response :success
+    assert_includes log.string, "bad.json"
+    refute_includes log.string, "nope"
+  end
+
+  test "company never shows another company's package, install or count" do
+    version = company_package("crm", version: 1)
+    other = create(:company)
+    other_owner = create(:user, :admin, :onboarding_completed, company: other)
+    other_project = create(:project, company: other, owner: other_owner)
+    theirs = record_version(api_package("secret", namespace: other.slug, modules: { "modules/block/lookup@1.json" => block_manifest(other.slug, "lookup", connection: "Secret API", operation: "list_items") }), company: other)
+    install!(theirs, project: other_project)
+    TemplateInstall.create!(project: other_project, package_version: version, namespace: version.namespace, slug: version.slug, version: 1,
+                            package_digest: version.package_digest, idempotency_key: SecureRandom.uuid, installed_by: other_owner)
+    with_feature(:workflow_action_steps, true, company: @company) { get company_api_v1_project_blocks_path(@project), as: :json }
+    block = response.parsed_body["blocks"].sole
+    assert_equal [ "#{@company.slug}/crm@1", "available", 0 ], [ block["package"]["ref"], block["state"], block["usedBy"] ]
   end
 
   test "built-in blocks have no diff" do

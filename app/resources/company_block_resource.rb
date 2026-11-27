@@ -7,7 +7,7 @@ class CompanyBlockResource < ApplicationResource
            ports: "{ in?: Record<string, string>; out?: Record<string, string> }",
            effect: "'read' | 'write' | 'send' | 'irreversible' | null", version: :number, source: "'company'",
            package: "{ ref: string; namespace: string; slug: string; version: number; name: string }",
-           state: "'available' | 'installed' | 'update_available'", installed_version: "number | null", install_id: "number | null",
+           state: "'available' | 'installed' | 'update_available' | 'revoked'", installed_version: "number | null", install_id: "number | null",
            used_by: :number, available: :boolean, unavailable_reason: "string | null"
 
   attribute(:key) { |entry| entry.key }
