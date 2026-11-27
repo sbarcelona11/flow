@@ -57,12 +57,71 @@ class Web::Company::TemplateInstallsJsonTest < ActionDispatch::IntegrationTest
     assert_equal 0, TemplateInstall.count
   end
 
-  test "create as JSON into the project the package was publish_billing from is refused and installs nothing" do
+  test "the JSON plan for the project the package was published from carries the reason and no plan" do
     publish_billing
     body = plan_json(project: @project)
-    create_install(project_id: @project.id, digest: body.dig("plan", "digest").to_s, idempotency_key: "k2")
-    assert_includes [ 409, 422 ], response.status
-    assert response.parsed_body["error"].present?
+    assert_response :success
+    assert_nil body["plan"]
+    assert_equal Modules::CompanyLibrary::PUBLISHED_HERE, body["error"]
+  end
+
+  test "create as JSON into the project the package was published from answers 422 with a valid digest and installs nothing" do
+    publish_billing
+    row = PackageVersion.for_company(@company).sole
+    digest = Templates::Installer.new(package_version: row, user: @user, target: { project: @project },
+                                      idempotency_key: "probe").plan(require_inputs: false).digest
+    create_install(project_id: @project.id, digest: digest, idempotency_key: "k2")
+    assert_response :unprocessable_content
+    assert_equal Modules::CompanyLibrary::PUBLISHED_HERE, response.parsed_body["error"]
+    assert_equal 0, TemplateInstall.count
+  end
+
+  test "create as JSON into the source project without a digest also answers the refusal, not a plan" do
+    publish_billing
+    create_install(project_id: @project.id, idempotency_key: "k3")
+    assert_response :unprocessable_content
+    assert_nil response.parsed_body["plan"]
+    assert_equal 0, TemplateInstall.count
+  end
+
+  test "a revoked, withdrawn or held version cannot be planned or created as JSON" do
+    publish_billing
+    row = PackageVersion.for_company(@company).sole
+    digest = plan_json.dig("plan", "digest")
+    { "revoked" => { revoked_at: Time.current, revocation_kind: "revoked", revocation_reason: "bad" },
+      "withdrawn" => { revoked_at: Time.current, revocation_kind: "withdrawn", revocation_reason: "old" },
+      "held" => { revoked_at: nil, revocation_kind: nil, revocation_reason: nil, review_state: "held" } }.each do |name, attributes|
+      row.update_columns(revoked_at: nil, revocation_kind: nil, revocation_reason: nil, review_state: "approved")
+      row.update_columns(attributes)
+
+      body = plan_json
+      assert body["error"].present? || body.dig("plan", "errors").present?, "#{name}: no plan problem"
+
+      create_install(digest: digest, idempotency_key: "k-#{name}")
+      assert_includes [ 409, 422 ], response.status, name
+      assert_equal 0, TemplateInstall.count, name
+    end
+  end
+
+  test "a member of the company without write access to the target project is refused as JSON" do
+    publish_billing
+    stranger = create(:user, :employee, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
+    sign_in_as(stranger)
+    get new_company_template_install_path(namespace: @company.slug, slug: "billing", version: 1, source: "company",
+                                          project_id: @target.id), as: :json
+    assert_response :not_found
+    create_install(digest: "anything", idempotency_key: "k4")
+    assert_response :not_found
+    assert_equal 0, TemplateInstall.count
+  end
+
+  test "create as JSON from an impersonated session answers a JSON refusal and installs nothing" do
+    publish_billing
+    body = plan_json
+    Authoring::Review.stubs(:web_reviewer).raises(Authoring::Review::ImpersonationRefused)
+    create_install(digest: body.dig("plan", "digest"), idempotency_key: body["idempotencyKey"])
+    assert_response :forbidden
+    assert_match(/own session/, response.parsed_body["error"])
     assert_equal 0, TemplateInstall.count
   end
 

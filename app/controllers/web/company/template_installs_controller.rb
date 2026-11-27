@@ -20,8 +20,12 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
                        Authoring::Review::Rejected, Authoring::Review::Archived, Authoring::Review::ConnectorNotReviewed,
                        Authoring::Review::WrongProject ].freeze
 
+  IMPERSONATION_REFUSED = "Installing a template needs the person's own session, not an impersonated one."
+
   rescue_from Authoring::Review::ImpersonationRefused do
-    redirect_back fallback_location: root_path, alert: "Installing a template needs the person's own session, not an impersonated one."
+    next render(json: { error: IMPERSONATION_REFUSED }, status: :forbidden) if request.format.json?
+
+    redirect_back fallback_location: root_path, alert: IMPERSONATION_REFUSED
   end
 
   def new
@@ -39,10 +43,12 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
     installer = build_installer(template, idempotency_key: params.require(:idempotency_key),
                                           secrets: params[:secrets], confirmed_digest: params[:digest], reviewer: reviewer,
                                           secret_bindings: secret_bindings_param(planning: false), enable_servers: enable_now)
+    if request.format.json? && (reason = json_refusal(template))
+      return render_json_refusal(reason)
+    end
     if (enable_now || request.format.json?) && params[:digest].blank?
       return render_plan_changed(template, "Review what this package may do, then press Install and enable again.")
     end
-    return render_json_refusal(Modules::CompanyLibrary::PUBLISHED_HERE) if request.format.json? && published_from_target?(template)
 
     result = enable_now ? installer.apply { |installed| approve_installed!(installed) } : installer.apply
     return render_json_created(result) if request.format.json?
@@ -99,14 +105,18 @@ class Web::Company::TemplateInstallsController < Web::Company::ApplicationContro
                    pendingItems: items.count { |item| %w[pending failed].include?(item.status) } }, status: :created
   end
 
-  def published_from_target?(template)
-    template.is_a?(PackageVersion) && params[:project_id].present? && template.source_project_id == params[:project_id].to_i
+  def json_refusal(template)
+    return unless template.is_a?(PackageVersion)
+    return "This package version is not approved for installing." unless template.approved?
+
+    Modules::CompanyLibrary::PUBLISHED_HERE if params[:project_id].present? && template.source_project_id == params[:project_id].to_i
   end
 
   def json_page_props(template, installer)
-    return page_props(template, installer) unless published_from_target?(template)
+    reason = json_refusal(template)
+    return page_props(template, installer) unless reason
 
-    base_props(template, installer).merge(plan: nil, error: Modules::CompanyLibrary::PUBLISHED_HERE)
+    base_props(template, installer).merge(plan: nil, error: reason)
   end
 
   def render_plan_changed(template, message)
