@@ -54,20 +54,23 @@ function useSource<T>(
   const [state, setState] = useState<Source<T>>({ status: 'idle', value: initial });
   const [attempt, setAttempt] = useState(0);
   const fetched = useRef<string | null>(null);
+  const latest = useRef(0);
 
   useEffect(() => {
     const turn = `${round}:${attempt}`;
     if (!wanted || path == null || fetched.current === turn) return;
     fetched.current = turn;
+    const request = ++latest.current;
+    const current = () => request === latest.current;
     setState((was) => ({ status: 'loading', value: was.value }));
     apiRequest<never>(path)
       .then((body) => {
         const value = read(body);
-        setState({ status: 'ready', value });
+        if (current()) setState({ status: 'ready', value });
         onSettled?.(round, { value });
       })
       .catch((error: unknown) => {
-        setState((was) => ({ status: 'error', value: was.value }));
+        if (current()) setState((was) => ({ status: 'error', value: was.value }));
         onSettled?.(round, { error });
       });
   }, [wanted, path, round, attempt, read, onSettled]);

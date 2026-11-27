@@ -26,6 +26,32 @@ describe('Projects/Workflows/useBlocks', () => {
     await waitFor(() => expect(result.current.status).toBe('error'));
     expect(result.current.blocks).toHaveLength(1);
   });
+
+  it('keeps the newer list when an older fetch answers after it', async () => {
+    const pending: ((response: Response) => void)[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>((resolve) => pending.push(resolve)));
+    const { result } = renderHook(() => useBlocks(7, true));
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    let fresh: Promise<ModuleBlock[]> | undefined;
+    act(() => {
+      fresh = result.current.reload?.();
+    });
+    await waitFor(() => expect(pending).toHaveLength(2));
+
+    const newer = buildBlock({ key: 'local/newer@1' });
+    await act(async () => {
+      pending[1](jsonResponse([newer]));
+      await fresh;
+    });
+    await act(async () => {
+      pending[0](jsonResponse([buildBlock({ key: 'local/older@1' })]));
+      await Promise.resolve();
+    });
+
+    expect(result.current.blocks.map((b) => b.key)).toEqual(['local/newer@1']);
+    expect(result.current.status).toBe('ready');
+  });
 });
 
 describe('Projects/Workflows/useBlocks: sources', () => {
