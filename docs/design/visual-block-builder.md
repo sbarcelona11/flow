@@ -153,7 +153,7 @@ pieces are platform features and the scenarios themselves are not.
 | Dependencies | none; an install copies resources | **As built (P6):** `requires.packages` pinned by version and digest, resolved and reused by the installer |
 | Versions | no upgrade after install | **As built (P6):** pinned (D8); **Update available**, a port diff and an explicit move of steps (the builder's **Upgrade** dialog, over the `step_upgrades` API). **As built (P11):** built-in blocks are never "update available" |
 | Visibility | public | **As built (P6):** project → company (private, **Your company**) → public; sharing with named companies is not built. **As built (P11):** a block is shared from its review drawer (**Share with your company**, **Shared as**, **Used by**) under the existing publication permission; the public catalog has no block in the **Aixle** tab yet (P10 blocks would join it) |
-| Install | setup checklist | **As built (P11):** **Install and add** in the builder's Blocks panel: a modal with the install plan, explicit confirmation, then insertion only once the install completed with no setup item pending |
+| Install | setup checklist | **As built (P11):** **Install and add** in the builder's Blocks panel: a modal with the install plan, explicit confirmation, then insertion only once the install completed with nothing pending (no setup item, no OAuth 2.0 connector left to connect) |
 
 ## 6. Open questions
 

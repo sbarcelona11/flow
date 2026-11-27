@@ -685,10 +685,15 @@ need the flag on the company.
     and resolved in memory: not rows, no migration, not merged into `Modules::Registry#blocks`.
     `Modules::Composite::Expander` resolves `aixle/<slug>` refs through `BuiltinBlocks`, so inserting one expands it
     into ordinary steps with `steps.composite` provenance and nothing pins to a module row. `/blocks/aixle` uses
-    `BuiltinBlocks.loadable`, which leaves a broken file out (and logs it) instead of failing the endpoint. Ports use
+    `BuiltinBlocks.loadable`, which leaves a broken file out (and logs it) instead of failing the endpoint; `find` reads
+    the same tolerant list, so one broken file doesn't stop the others from being inserted. Ports use
     built-in value types only; the agent is not a port, so the agent step takes the project's defaults. `blocks#diff`
     answers 422 for a built-in. Consequently built-in blocks never show "update available" (the step upgrade refuses
     composite instances); a changed built-in ships as a new version and applies to blocks inserted afterwards.
+    A step bound to the output of an agent step that a revising approval of the same group re-runs (`draft` of
+    **Draft, review and approve**) depends on that approval, not on the agent step, in both the Expander and the
+    builder's `withPortBinding`: `Approvals::RevisionRule` needs the approval to be the agent step's only dependent,
+    and the data-flow check accepts the agent's output upstream through the approval.
   - **Company blocks.** `Modules::CompanyLibrary` lists the blocks of the company's newest installable `module` and
     `api` package versions (capped at 200, `truncated` says so), one row per block keyed by package ref and key, with
     the package's state in the project: `available`, `installed`, `update_available` (a newer installable version
@@ -698,14 +703,19 @@ need the flag on the company.
     appears once, in the project list, with its `fromPackage`.
   - **Install and add.** The modal wraps the JSON branches of `Web::Company::TemplateInstallsController` (plan, then
     create against the confirmed plan digest), so the permissions and setup checklist are the install page's. The
-    block is inserted through the usual expand call only after the install completed, the block is enabled and no setup
-    item is pending; otherwise nothing is inserted and the modal links to the setup. The JSON branches also refuse an
+    block is inserted through the usual expand call only after the install completed, the block is enabled and nothing
+    is pending (`Templates::PendingSetup`: the open setup items plus any OAuth 2.0 authorization-code connector the
+    install made that is not connected, which the checklist doesn't track); otherwise nothing is inserted and the modal
+    links to the setup or the connector, or says the block is switched off or not in the list under its key. The JSON branches also refuse an
     install into the project the package was published from.
   - **Sharing.** `Packages::BlockSharing` feeds the "Sharing" section of the block review drawer: whether the block can
     be shared (made in this project, reviewed and enabled, not revoked), the package it is shared as, and the projects
     using it (the count, and names only for projects the viewer can open). Publishing goes through the existing
     publication flow and its policy (`PackagePublicationsPolicy`); a shared version is immutable, so a change is a new
-    version.
+    block version (**New version** on the Blocks page), reviewed and enabled, then **Publish a new version**. The
+    drawer passes what the package's newest version holds (block refs, connector and workflow names); the publish
+    dialog preselects the matching candidates, swaps in this block's new version, and lists anything the selection
+    would drop behind an acknowledgement. A block version already in that package offers nothing to publish.
   - **Not covered.** The agent tools `list_blocks` and `add_block_step` go through the registry and don't see built-in
     or company blocks. Only Aixle publishes to the `aixle` source today; public-catalog blocks would join it after P10.
 - **Example packages.** `test/fixtures/files/templates/` holds the four use cases as an `api` package per external

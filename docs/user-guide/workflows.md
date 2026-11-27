@@ -420,13 +420,15 @@ shown.
 
 - **This project** lists the project's own blocks, including the ones installed from a package. A block installed from
   a package shows once, with "from `<package>@<version>`".
-- **Your company** lists the blocks your company's other projects shared, with what state each is in here:
-  available, installed, update available or revoked. The list stops at the first 200 blocks and says so.
+- **Your company** lists the blocks your company's projects shared, with what state each is in here: available,
+  installed, update available or revoked. Blocks shared from this project are listed too, but can't be installed here
+  ("This block was published from this project."). The list stops at the first 200 blocks and says so.
 - **Aixle** lists four ready-made blocks that ship with Flow: **Draft with an agent**, **Draft, review and approve**,
   **Summarize text with an agent** and **Wait then continue**. They need no setup and are never installed: adding one
   puts ordinary steps in your workflow, like any other block. The agent steps use the agent chosen for the step, so
   change it in the step settings. **Draft, review and approve** is an agent step followed by an approval where the
-  reviewer can edit the text or ask for up to 3 new versions.
+  reviewer can edit the text or ask for up to 3 new versions. A step you connect to its draft waits for the approval,
+  so it runs only once the draft is approved.
 
 Each tab loads on its own. If one fails, the others still work and that tab offers **Try again**.
 
@@ -434,7 +436,8 @@ Each tab loads on its own. If one fails, the others still work and that tab offe
 The dialog shows what the install would create, the hosts and permissions involved and how many setup items are left.
 Confirm it, and the block is installed and then added where you opened the panel. If setup items are left (a secret
 to enter, for example), the block is installed but not added: use **Finish the setup**, then add it from **This
-project**. You can't install a block into the project it was published from, or into a project you can't add
+project**. The same goes for a REST connector the install made that signs in with OAuth 2.0: use **Connect it first**,
+then add the block. You can't install a block into the project it was published from, or into a project you can't add
 resources to; the entry says why. A block already installed shows **Installed**, or **Update available** with a link
 to the update page.
 
@@ -442,9 +445,24 @@ to the update page.
 **Share with your company** publishes it as a package only your company can see; once shared the section shows
 **Shared as** the package, and **Used by** the number of projects using it with the names of those you can open.
 Only a block made in this project that has been reviewed and enabled can be shared, and you need the permission to
-publish this project's packages (the button is disabled with a reason otherwise). A shared block is an immutable
-version: to change it, save the change as a new block version and use **Publish a new version**; projects that installed the old one are told
-an update is available.
+publish this project's packages (the button is disabled with a reason otherwise).
+
+A shared block version never changes. To change a shared block, make a new version of it and publish that:
+
+1. On **Connectors → Blocks**, use **New version** on the block. For a block over an operation, pick the operation
+   again; for any block you can instead paste its changed manifest under **Advanced options → Paste a manifest
+   instead**. The kind, namespace and slug must stay the same; the version number is set for you.
+2. Review and enable the new version.
+3. Open its details and use **Publish a new version**. The dialog keeps everything the package's previous version
+   held (its other blocks, connectors and workflows) and puts this version of the block in place of the old one. If
+   the selection would leave something out, the dialog lists it and asks you to confirm before publishing.
+
+Projects that installed the old version are told an update is available. A block version that is already in the
+package says so and offers nothing to publish.
+
+A group (a block of several steps) gets a new version only by pasting its manifest. **Save as block** on the canvas
+always makes a new block with its own name (`<slug>-2`, for example), which you share on its own with **Share with
+your company**.
 
 What the library doesn't do yet:
 
