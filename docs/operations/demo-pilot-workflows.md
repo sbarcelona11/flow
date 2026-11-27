@@ -88,3 +88,32 @@ A run makes real agent calls, so it uses the credential's quota. Nothing else le
   a schedule.
 - **Live AI answers.** The visibility snapshot reads written sample answers. It does not query any
   assistant or search engine.
+
+## Test connector
+
+A ready-made REST connector, **Demo posts API (JSONPlaceholder)**, so you can try **Blocks -> New block**
+end to end on a local instance. It points at `https://jsonplaceholder.typicode.com`, a public test API
+with fake posts and no sign-in. It calls the internet: a test call or a run sends a real request to that
+host, and nothing from your project goes with it. The connector is reviewed and enabled, with the project
+owner as its reviewer, so its operations show up in the New block dialog straight away.
+
+| Operation | Call | Effect |
+|---|---|---|
+| `list_posts` | `GET /posts`, optional `_page` and `_limit`; reads up to 3 pages of 10 | read |
+| `get_post` | `GET /posts/{id}` | read |
+| `create_post` | `POST /posts` with a JSON `title`, `body` and `userId` (the API pretends to save it) | write |
+
+```bash
+docker compose exec -T web bin/rails demo:test_connector                 # into Demo Alpha
+docker compose exec -T web bin/rails demo:test_connector PROJECT_ID=2    # into another project
+```
+
+The task prints the connector's page and the Blocks page, for example
+`http://localhost:4000/company/example/projects/1/api_connectors`. You can run it as often as you like: it
+finds the connector by name and updates it and its operations in place. It uses the same code as the Add a
+REST service wizard, so every connector and operation rule applies. It refuses to run outside development
+and test.
+
+To make a block from it: open **Blocks**, choose **New block**, pick `list_posts` as the operation, give
+the block a label and choose **Review**, then **Create block**. The block is available in workflows
+straight away.
