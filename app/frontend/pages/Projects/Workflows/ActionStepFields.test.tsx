@@ -38,6 +38,11 @@ const block = (overrides: Partial<ModuleBlock> = {}): ModuleBlock => ({
   ports: { in: {}, out: { result: 'aixle/record@1' } },
   target: null,
   composite: null,
+  source: 'project',
+  version: 1,
+  fromPackage: null,
+  available: true,
+  unavailableReason: null,
   ...overrides,
 });
 

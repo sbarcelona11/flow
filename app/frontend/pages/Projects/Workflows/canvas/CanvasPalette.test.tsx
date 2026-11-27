@@ -22,6 +22,11 @@ const block = (key: string, patch: Partial<ModuleBlock> = {}): ModuleBlock => ({
   effect: 'write',
   description: null,
   composite: null,
+  source: 'project',
+  version: 1,
+  fromPackage: null,
+  available: true,
+  unavailableReason: null,
   ports: { in: {}, out: {} },
   target: {
     type: 'wrapper',

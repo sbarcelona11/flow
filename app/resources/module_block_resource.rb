@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class ModuleBlockResource < ApplicationResource
+  NOT_ADDABLE = "Only action and composite blocks can be added as steps."
+
   preserve_keys :ports, :config, :composite
 
   typelize key: :string, label: :string, description: "string | null", executor: "'action' | 'agent' | 'control' | 'composite' | null",
@@ -15,6 +17,15 @@ class ModuleBlockResource < ApplicationResource
   typelize origin: "'web' | 'builder' | 'mcp' | 'package' | 'builtin' | null", review_state: "'reviewed' | 'waiting' | 'rejected' | null"
   attribute(:origin) { |entry| entry.builtin ? "builtin" : definition_for(entry)&.origin }
   attribute(:review_state) { |entry| entry.builtin ? "reviewed" : definition_for(entry)&.review_state }
+
+  typelize source: "'project' | 'aixle'", version: :number,
+           from_package: "{ ref: string; trust: 'company' | 'verified' | 'community' } | null",
+           available: :boolean, unavailable_reason: "string | null"
+  attribute(:source) { |entry| entry.builtin ? "aixle" : "project" }
+  attribute(:version) { |entry| entry.manifest&.version || Modules::Manifest.split_ref(entry.key)&.last }
+  attribute(:from_package) { |entry| entry.builtin ? nil : Packages::Permissions.source_of(definition_for(entry)) }
+  attribute(:available) { |entry| addable?(entry) }
+  attribute(:unavailable_reason) { |entry| addable?(entry) ? nil : (entry.reason || NOT_ADDABLE) }
 
   attribute(:description) { |entry| entry.manifest&.description }
   # A composite's ports carry more than a type; `composite` holds them in full, `ports` keeps the typed ones.
@@ -47,6 +58,8 @@ class ModuleBlockResource < ApplicationResource
   end
 
   private
+
+  def addable?(entry) = entry.status == "valid" && %w[action composite].include?(entry.executor)
 
   # The action arguments a port is the whole value of: the places binding it after insertion can write to.
   def port_targets(steps, name)

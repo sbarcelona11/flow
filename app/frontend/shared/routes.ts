@@ -598,6 +598,11 @@ export function diffApiV1ProjectBlocksPath(project_id: ScalarType, options?: obj
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "blocks" + "/" + "diff" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
 }
 
+/** /api/v1/projects/:project_id/blocks/company(.:format) */
+export function companyApiV1ProjectBlocksPath(project_id: ScalarType, options?: object): string {
+  return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "blocks" + "/" + "company" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
+}
+
 /** /api/v1/projects/:project_id/blocks(.:format) */
 export function apiV1ProjectBlocksPath(project_id: ScalarType, options?: object): string {
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "blocks" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);

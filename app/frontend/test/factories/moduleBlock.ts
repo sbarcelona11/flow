@@ -13,6 +13,11 @@ export const buildBlock = (overrides: Partial<ModuleBlock> = {}): ModuleBlock =>
   origin: 'web',
   reviewState: 'reviewed',
   description: null,
+  source: 'project',
+  version: 1,
+  fromPackage: null,
+  available: true,
+  unavailableReason: null,
   ports: { in: {}, out: {} },
   composite: null,
   target: {

@@ -13,16 +13,24 @@ module Api
         end
 
         def index
-          definitions = ModuleDefinition.for_project(current_project).where(kind: "block").index_by do |definition|
+          definitions = ModuleDefinition.for_project(current_project).where(kind: "block").includes(template_install: :package_version).index_by do |definition|
             "#{definition.namespace}/#{definition.slug}@#{definition.version}"
           end
-          render json: Modules::Registry.new(current_project).blocks.map { |entry|
-            ModuleBlockResource.new(entry, params: { definitions: definitions }).to_h
-          }
+          entries = Modules::Registry.new(current_project).blocks + builtin_entries
+          render json: entries.map { |entry| ModuleBlockResource.new(entry, params: { definitions: definitions }).to_h }
+        end
+
+        def company
+          result = Modules::CompanyLibrary.new(project: current_project, user: current_user).call
+          render json: { blocks: result.entries.map { |entry| CompanyBlockResource.new(entry).to_h }, truncated: result.truncated }
         end
 
         # What changes for a step that moves from one version of a block to another (`Modules::PortDiff`).
         def diff
+          if [ params.require(:from), params.require(:to) ].any? { |ref| Modules::Manifest.split_ref(ref)&.first == Modules::Registry::BUILTIN_NAMESPACE }
+            return render json: { error: "Built-in blocks have no diff." }, status: :unprocessable_content
+          end
+
           registry = Modules::Registry.new(current_project)
           manifests = [ params.require(:from), params.require(:to) ].map { |ref| registry.block(ref).manifest || raise(ActiveRecord::RecordNotFound) }
           render json: Modules::PortDiff.between(*manifests)
@@ -44,6 +52,15 @@ module Api
         end
 
         private
+
+        # One shipped file that fails its checks is left out rather than taking the listing down.
+        def builtin_entries
+          loaded = Modules::BuiltinBlocks.loadable
+          loaded.broken.each { |entry| Rails.logger.error("Built-in block #{entry.file} is broken and was left out of the listing") }
+          loaded.blocks.map do |manifest|
+            Modules::Registry::Entry.new(kind: "block", key: manifest.key, manifest: manifest, builtin: true, status: "valid", reason: nil)
+          end
+        end
 
         def bindings
           raw = params[:bindings]

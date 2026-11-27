@@ -33,12 +33,22 @@ module PackageHelper
     { "ref" => ref, "digest" => digest || package.digest, "source" => source }.compact
   end
 
-  def record_version(package, company: nil, publisher: nil)
+  def record_version(package, company: nil, publisher: nil, source_project: nil)
     PackageVersion.create!(
       namespace: package.namespace, slug: package.slug, version: package.version, kind: package.kind, name: package.name,
       definition: package.definition, files: CatalogTemplate.serialize_files(package), package_digest: package.digest,
-      commit_sha: company ? nil : SecureRandom.hex(20), company: company, published_by: publisher
+      commit_sha: company ? nil : SecureRandom.hex(20), company: company, published_by: publisher, source_project: source_project
     )
+  end
+
+  def company_package(slug, version:, label: "Lookup")
+    manifest = block_manifest(@company.slug, "lookup", connection: "#{slug.capitalize} API", operation: "list_items").merge("label" => label)
+    record_version(api_package(slug, namespace: @company.slug, version: version, modules: { "modules/block/lookup@1.json" => manifest }), company: @company)
+  end
+
+  def install!(version, project: @project)
+    TemplateInstall.create!(project: project, package_version: version, namespace: version.namespace, slug: version.slug, version: version.version,
+                            package_digest: version.package_digest, idempotency_key: SecureRandom.uuid, installed_by: @user)
   end
 
   def block_manifest(namespace, slug, connection:, operation:, version: 1, out: "items", type: "aixle/string@1")

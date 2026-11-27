@@ -282,6 +282,7 @@ namespace :api, defaults: { format: :json } do
         resources :blocks, only: %i[index] do
           post :expand, on: :collection
           get :diff, on: :collection
+          get :company, on: :collection
         end
         # Chat channels connected to the project's company, and the codes that connect them.
         resources :chat_channels, only: %i[index destroy]

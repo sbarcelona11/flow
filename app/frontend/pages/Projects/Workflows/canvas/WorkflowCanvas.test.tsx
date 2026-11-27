@@ -33,6 +33,11 @@ const block = (key: string, ports: ModuleBlock['ports']): ModuleBlock => ({
   effect: 'read',
   description: null,
   composite: null,
+  source: 'project',
+  version: 1,
+  fromPackage: null,
+  available: true,
+  unavailableReason: null,
   ports,
   target: {
     type: 'wrapper',
