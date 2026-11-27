@@ -6,7 +6,7 @@
   "version": 1,
   "executor": "composite",
   "label": "Meeting notes to action items",
-  "description": "Sales: Turns meeting notes or a transcript into the decisions made, the action items with owners and due dates, and the questions left open.",
+  "description": "General: Turns meeting notes or a transcript into the decisions made, the action items with owners and due dates, and the questions left open.",
   "ports": {
     "in": {
       "notes": {"type": "aixle/string@1", "description": "The meeting notes or transcript"}

@@ -6,7 +6,7 @@
   "version": 1,
   "executor": "composite",
   "label": "Repurpose content",
-  "description": "Marketing: Turns one piece of content, such as an article or a talk transcript, into a LinkedIn post, an X thread, a newsletter section and short snippets, then a person reviews it, can edit it or ask for another version.",
+  "description": "Marketing: Turns content from a long piece, such as an article or a talk transcript, into a LinkedIn post, an X thread, a newsletter section and short snippets, then a person reviews it, can edit it or ask for another version.",
   "ports": {
     "in": {
       "content": {"type": "aixle/string@1", "description": "The article, transcript or text to repurpose"},

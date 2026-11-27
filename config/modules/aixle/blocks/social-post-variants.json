@@ -6,7 +6,7 @@
   "version": 1,
   "executor": "composite",
   "label": "Post variants for each network",
-  "description": "Marketing: Writes a version of one announcement for each social network you name, then a person reviews it, can edit it or ask for another version.",
+  "description": "Marketing: Writes one short announcement as a post for each social network you name, then a person reviews it, can edit it or ask for another version.",
   "ports": {
     "in": {
       "message": {"type": "aixle/string@1", "description": "What you want to announce, with the facts and any link"},
