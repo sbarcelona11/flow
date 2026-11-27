@@ -412,6 +412,47 @@ and every check runs on **Save** as for any other step.
   group, not rebound later.
 - A workflow with blocks or REST actions exports as a template with the connectors and blocks it uses, but a group's "inserted from" mark is not carried.
 
+### The block library
+
+The **Blocks** panel in the builder (the list's **Add from a block** and the canvas palette) has three tabs and a
+search box that filters the tab you are on. This needs the `workflow_action_steps` flag; without it the panel is not
+shown.
+
+- **This project** lists the project's own blocks, including the ones installed from a package. A block installed from
+  a package shows once, with "from `<package>@<version>`".
+- **Your company** lists the blocks your company's other projects shared, with what state each is in here:
+  available, installed, update available or revoked. The list stops at the first 200 blocks and says so.
+- **Aixle** lists four ready-made blocks that ship with Flow: **Draft with an agent**, **Draft, review and approve**,
+  **Summarize text with an agent** and **Wait then continue**. They need no setup and are never installed: adding one
+  puts ordinary steps in your workflow, like any other block. The agent steps use the agent chosen for the step, so
+  change it in the step settings. **Draft, review and approve** is an agent step followed by an approval where the
+  reviewer can edit the text or ask for up to 3 new versions.
+
+Each tab loads on its own. If one fails, the others still work and that tab offers **Try again**.
+
+**Install and add** (on a company block). Nothing is installed until you press **Install and add** in the dialog.
+The dialog shows what the install would create, the hosts and permissions involved and how many setup items are left.
+Confirm it, and the block is installed and then added where you opened the panel. If setup items are left (a secret
+to enter, for example), the block is installed but not added: use **Finish the setup**, then add it from **This
+project**. You can't install a block into the project it was published from, or into a project you can't add
+resources to; the entry says why. A block already installed shows **Installed**, or **Update available** with a link
+to the update page.
+
+**Share with your company.** Open a block's details (**Connectors → Blocks**, then the block) and use **Sharing**.
+**Share with your company** publishes it as a package only your company can see; once shared the section shows
+**Shared as** the package, and **Used by** the number of projects using it with the names of those you can open.
+Only a block made in this project that has been reviewed and enabled can be shared, and you need the permission to
+publish this project's packages (the button is disabled with a reason otherwise). A shared block is an immutable
+version: to change it, save the change as a new block version and use **Publish a new version**; projects that installed the old one are told
+an update is available.
+
+What the library doesn't do yet:
+
+- The Aixle blocks never show **Update available**: a changed Aixle block applies to blocks you add afterwards, and
+  groups already in a workflow are not moved. They also have no version comparison.
+- Only Aixle publishes to the **Aixle** tab for now.
+- The Aixle Builder and other agents can't list or add the Aixle and company blocks; they see the project's blocks.
+
 ### Moving steps to a newer block version
 
 When a newer version of a block is installed, an action step that uses an older one shows **v3 available** (the Blocks

@@ -102,6 +102,7 @@ action executor acting as MCP client from Temporal. A block whose tool drifted i
 3. With an agent (reuses Aixle Builder): it reads docs, drafts the manifest, tests with the user's token in a sandbox, the user approves.
 4. In the canvas: select nodes → *Save as block* (composite, D3).
 5. With code: a container block, like today's Wrappers, with declared egress.
+6. Built in (P11): Aixle ships four blocks (`config/modules/aixle/blocks`) that the builder lists on its **Aixle** tab with no install and no setup.
 
 ### 3.6 Extension architecture (D13)
 
@@ -150,8 +151,9 @@ pieces are platform features and the scenarios themselves are not.
 | Integrity | mirror pinned by `commit_sha` + digest, `revoked_at` | **As built (P6):** every version is kept (`package_versions`); a revoked version stops new runs and switches its rows off, a withdrawn one only stops new installs |
 | Install | setup checklist (secret, oauth, trigger, …) | **As built (P6):** permissions screen (hosts, "SECRET → host", effects, trust), **Install and enable** or **Install for review**, approval as the signed-in person |
 | Dependencies | none; an install copies resources | **As built (P6):** `requires.packages` pinned by version and digest, resolved and reused by the installer |
-| Versions | no upgrade after install | **As built (P6):** pinned (D8); **Update available**, a port diff and an explicit move of steps (the builder's **Upgrade** dialog, over the `step_upgrades` API) |
-| Visibility | public | **As built (P6):** project → company (private, **Your company**) → public; sharing with named companies is not built |
+| Versions | no upgrade after install | **As built (P6):** pinned (D8); **Update available**, a port diff and an explicit move of steps (the builder's **Upgrade** dialog, over the `step_upgrades` API). **As built (P11):** built-in blocks are never "update available" |
+| Visibility | public | **As built (P6):** project → company (private, **Your company**) → public; sharing with named companies is not built. **As built (P11):** a block is shared from its review drawer (**Share with your company**, **Shared as**, **Used by**) under the existing publication permission; the public catalog has no block in the **Aixle** tab yet (P10 blocks would join it) |
+| Install | setup checklist | **As built (P11):** **Install and add** in the builder's Blocks panel: a modal with the install plan, explicit confirmation, then insertion only once the install completed with no setup item pending |
 
 ## 6. Open questions
 
@@ -175,7 +177,7 @@ blocks, the Blocks tab, composite blocks and the Builder's REST and block tools;
 are proposed and wait for review like connectors do. P6 (the module catalog: packages with REST connectors and blocks,
 dependencies, the private company catalog, install review, upgrades with a port diff, revocation and uninstall, and the four use
 cases as example packages) is built; see [Module packages](../architecture/workflows.md#module-packages-and-the-company-catalog).
-Its one leftover is composite instance replacement.
+Its one leftover is composite instance replacement. P11 (the block library: four built-in Aixle blocks, the three-tab Blocks panel, install-and-add of company blocks and sharing from the block drawer; see [Module packages](../architecture/workflows.md#module-packages-and-the-company-catalog)) is built. Its leftovers: public-catalog blocks under the `aixle` source after P10, no "update available" or diff for built-in blocks (the step upgrade refuses composite instances), and the agent tools (`list_blocks`, `add_block_step`) do not see built-in or company blocks.
 
 | Phase | Scope | Done when |
 |---|---|---|

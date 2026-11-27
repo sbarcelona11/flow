@@ -676,6 +676,38 @@ need the flag on the company.
   (removed from the repository, or withdrawn by its private publisher) only stops new installs and upgrades to it; what
   is installed keeps working. A **revoked** one also stops new runs and pending actions that use it, and switches its
   rows off. **Uninstall** archives and disables an install's rows and is refused, with the list, while a step uses them.
+- **Block library (P11).** The builder's Blocks panel reads three project-scoped endpoints, all behind
+  `workflow_action_steps` like the rest of `Api::V1::Projects::BlocksController`: `GET …/blocks` (the project's own
+  blocks, unchanged), `GET …/blocks/company` and `GET …/blocks/aixle`. Each loads and retries on its own; search is
+  client-side.
+  - **Built-in blocks** are four manifests in `config/modules/aixle/blocks/*.json` (`draft-with-agent`,
+    `draft-review-approve`, `summarize-text`, `wait-then-continue`), loaded and validated by `Modules::BuiltinBlocks`
+    and resolved in memory: not rows, no migration, not merged into `Modules::Registry#blocks`.
+    `Modules::Composite::Expander` resolves `aixle/<slug>` refs through `BuiltinBlocks`, so inserting one expands it
+    into ordinary steps with `steps.composite` provenance and nothing pins to a module row. `/blocks/aixle` uses
+    `BuiltinBlocks.loadable`, which leaves a broken file out (and logs it) instead of failing the endpoint. Ports use
+    built-in value types only; the agent is not a port, so the agent step takes the project's defaults. `blocks#diff`
+    answers 422 for a built-in. Consequently built-in blocks never show "update available" (the step upgrade refuses
+    composite instances); a changed built-in ships as a new version and applies to blocks inserted afterwards.
+  - **Company blocks.** `Modules::CompanyLibrary` lists the blocks of the company's newest installable `module` and
+    `api` package versions (capped at 200, `truncated` says so), one row per block keyed by package ref and key, with
+    the package's state in the project: `available`, `installed`, `update_available` (a newer installable version
+    exists; held, rejected and revoked ones never count) or `revoked`, plus the number of active projects using it.
+    An entry is not `available`, with `unavailable_reason`, when it was published from this project, when the viewer
+    can't install into the project, or when its executor is not action or composite. A block installed from a package
+    appears once, in the project list, with its `fromPackage`.
+  - **Install and add.** The modal wraps the JSON branches of `Web::Company::TemplateInstallsController` (plan, then
+    create against the confirmed plan digest), so the permissions and setup checklist are the install page's. The
+    block is inserted through the usual expand call only after the install completed, the block is enabled and no setup
+    item is pending; otherwise nothing is inserted and the modal links to the setup. The JSON branches also refuse an
+    install into the project the package was published from.
+  - **Sharing.** `Packages::BlockSharing` feeds the "Sharing" section of the block review drawer: whether the block can
+    be shared (made in this project, reviewed and enabled, not revoked), the package it is shared as, and the projects
+    using it (the count, and names only for projects the viewer can open). Publishing goes through the existing
+    publication flow and its policy (`PackagePublicationsPolicy`); a shared version is immutable, so a change is a new
+    version.
+  - **Not covered.** The agent tools `list_blocks` and `add_block_step` go through the registry and don't see built-in
+    or company blocks. Only Aixle publishes to the `aixle` source today; public-catalog blocks would join it after P10.
 - **Example packages.** `test/fixtures/files/templates/` holds the four use cases as an `api` package per external
   system (`projectx-api`, `slack-api`, `crm-api`, `company-data-api`, `invoicing-api`, `linkedin-api`) and a workflow
   package per use case (`projectx-weekly-report`, `lead-search`, `monthly-invoicing`, `marketing-text-post`), all
