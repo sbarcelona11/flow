@@ -839,7 +839,7 @@ function Canvas({
           />
           {graph.nodes.length > MINIMAP_FROM && <MiniMap pannable zoomable ariaLabel="Workflow overview" />}
           {editable && (
-            <Panel position="top-left">
+            <Panel position="top-left" className={classes.paletteDock}>
               <CanvasPalette
                 actionsEnabled={actionsEnabled}
                 blocks={library ?? projectBlocks(blocksStatus, blocks)}

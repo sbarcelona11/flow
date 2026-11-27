@@ -193,11 +193,22 @@
   pointer-events: all;
 }
 
+.paletteDock {
+  top: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  pointer-events: none;
+}
+
 .palette {
   box-sizing: border-box;
   width: 220px;
-  max-height: calc(100% - 24px);
+  max-height: 100%;
+  min-height: 0;
   overflow-y: auto;
+  pointer-events: auto;
   padding: 6px 8px;
   border: 1px solid var(--app-border-default);
   border-radius: 6px;
