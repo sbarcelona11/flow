@@ -3,7 +3,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { Alert, Badge, Button, Group, Loader, Modal, SegmentedControl, Text, TextInput, Tooltip } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconArrowLeft, IconDeviceFloppy, IconInfoCircle, IconPlayerPlay } from '@tabler/icons-react';
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type {
   AwsOidcRolePicker,
@@ -37,6 +37,7 @@ import { UnsavedChangesNotice } from 'shared/ui/UnsavedChangesNotice';
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
 
 import { BaseResourcesTab } from './BaseResourcesTab';
+import { withAixle } from './blockSections';
 import {
   aggregatePayload,
   draftBlockStep,
@@ -220,6 +221,13 @@ const BuilderPage = () => {
     actionsEnabled && (blocksWanted || steps.some((s) => s.kindConfig.block || s.composite)),
   );
 
+  const groupsFromAixle = steps.some((s) => s.composite?.ref.startsWith('aixle/'));
+  const { wantSource } = blocks;
+  useEffect(() => {
+    if (groupsFromAixle) wantSource?.('aixle');
+  }, [groupsFromAixle, wantSource]);
+  const known = useMemo(() => ({ ...blocks, blocks: withAixle(blocks.blocks, blocks.aixle) }), [blocks]);
+
   const sortedSteps = useMemo(() => [...steps].sort((a, b) => a.position - b.position), [steps]);
   const dirty = !readOnly && snapshotOf(workflow, steps) !== savedSnapshot;
   const { issues, replaceIssues } = useWorkflowIssues({ projectId, workflow, sortedSteps, initialIssues });
@@ -254,7 +262,7 @@ const BuilderPage = () => {
     projectId,
     workflowId: workflow.id,
     steps,
-    blocks: blocks.blocks,
+    blocks: known.blocks,
     setSteps,
     announce,
     onInserted: (stepId) => {
@@ -807,7 +815,7 @@ const BuilderPage = () => {
                       <WorkflowCanvas
                         steps={sortedSteps}
                         issues={issues}
-                        blocks={blocks.blocks}
+                        blocks={known.blocks}
                         blocksStatus={blocks.status}
                         library={blocks}
                         onInstallBlock={installBlock}
@@ -884,7 +892,7 @@ const BuilderPage = () => {
                     available={sessionInputs}
                     actionsEnabled={actionsEnabled}
                     actionTargets={actionTargets}
-                    blocks={blocks}
+                    blocks={known}
                     projectId={projectId}
                     stepUpgrade={stepUpgrade}
                     onStepFieldChange={updateStepField}

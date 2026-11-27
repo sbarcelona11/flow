@@ -1,5 +1,5 @@
 import { Tabs, TextInput } from '@mantine/core';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import type { AixleBlock, CompanyBlock, ModuleBlock } from '@/types/generated';
 
@@ -53,12 +53,14 @@ function Entry({
   onClick: () => void;
   extra?: React.ReactNode;
 }) {
+  const reasonId = useId();
   return (
     <li className={classes.entry}>
       <button
         type="button"
         className={classes.entryButton}
         disabled={disabled}
+        aria-describedby={reason ? reasonId : undefined}
         title={block.description ?? undefined}
         onClick={onClick}
       >
@@ -66,7 +68,11 @@ function Entry({
         {block.effect && <span className={classes.badge}>{EFFECT_LABELS[block.effect]}</span>}
       </button>
       <Details block={block}>{extra}</Details>
-      {reason && <div className={classes.reason}>{reason}</div>}
+      {reason && (
+        <div id={reasonId} className={classes.reason}>
+          {reason}
+        </div>
+      )}
     </li>
   );
 }
@@ -80,6 +86,7 @@ function CompanyEntry({
   projectId: number | null;
   onInstall: (entry: CompanyBlock) => void;
 }) {
+  const reasonId = useId();
   const installed = entry.state === 'installed' || entry.state === 'update_available';
   const upgrade =
     entry.state === 'update_available' && projectId != null && entry.installId != null
@@ -87,7 +94,7 @@ function CompanyEntry({
       : null;
   return (
     <li className={classes.entry}>
-      <div className={classes.entryButton} role="presentation">
+      <div className={classes.entryHead}>
         <span>{entry.label}</span>
         {entry.effect && <span className={classes.badge}>{EFFECT_LABELS[entry.effect]}</span>}
       </div>
@@ -95,25 +102,48 @@ function CompanyEntry({
         <span>from {entry.package.ref}</span>
         {installed && <span className={classes.badge}>Installed</span>}
         {entry.state === 'revoked' && <span className={classes.badge}>Revoked</span>}
-        {upgrade && <a href={upgrade}>Update available</a>}
+        {upgrade && (
+          <a
+            href={upgrade}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Update available for ${entry.label}`}
+          >
+            Update available
+          </a>
+        )}
       </Details>
       {entry.state === 'available' && (
         <button
           type="button"
           className={classes.entryButton}
           disabled={!entry.available}
+          aria-label={`Install and add ${entry.label}`}
+          aria-describedby={entry.unavailableReason ? reasonId : undefined}
           onClick={() => onInstall(entry)}
         >
           Install and add
         </button>
       )}
-      {entry.unavailableReason && <div className={classes.reason}>{entry.unavailableReason}</div>}
+      {entry.unavailableReason && (
+        <div id={reasonId} className={classes.reason}>
+          {entry.unavailableReason}
+        </div>
+      )}
     </li>
   );
 }
 
-function Note({ status, empty }: { status: Status; empty: string | null }) {
-  if (status === 'error') return <p className={classes.note}>The blocks could not be loaded.</p>;
+function Note({ status, empty, onRetry }: { status: Status; empty: string | null; onRetry: () => void }) {
+  if (status === 'error')
+    return (
+      <p className={classes.note}>
+        The blocks could not be loaded.{' '}
+        <button type="button" className={classes.retry} onClick={onRetry}>
+          Try again
+        </button>
+      </p>
+    );
   if (status !== 'ready') return <p className={classes.note}>Loading blocks…</p>;
   return empty ? <p className={classes.note}>{empty}</p> : null;
 }
@@ -125,7 +155,7 @@ export function BlockLibrary({ blocks, projectId, onPick, onInstall, canInsertCo
   const searching = query.trim() !== '';
   const sections = librarySections(blocks.blocks, blocks.company, blocks.aixle, query);
   const project = sections.project.filter((block) => canInsertComposites || !isCompositeBlock(block));
-  const aixle: AixleBlock[] = canInsertComposites ? sections.aixle : [];
+  const aixle: AixleBlock[] = sections.aixle;
   const noMatch = 'No block matches.';
 
   const open = (next: string | null) => {
@@ -147,11 +177,12 @@ export function BlockLibrary({ blocks, projectId, onPick, onInstall, canInsertCo
         <Tabs.List>
           <Tabs.Tab value="project">This project</Tabs.Tab>
           <Tabs.Tab value="company">Your company</Tabs.Tab>
-          <Tabs.Tab value="aixle">Aixle</Tabs.Tab>
+          {canInsertComposites && <Tabs.Tab value="aixle">Aixle</Tabs.Tab>}
         </Tabs.List>
 
         <Tabs.Panel value="project">
           <Note
+            onRetry={() => blocks.retry?.('project')}
             status={blocks.status}
             empty={project.length === 0 ? (searching ? noMatch : 'No blocks in this project yet.') : null}
           />
@@ -171,6 +202,7 @@ export function BlockLibrary({ blocks, projectId, onPick, onInstall, canInsertCo
 
         <Tabs.Panel value="company">
           <Note
+            onRetry={() => blocks.retry?.('company')}
             status={blocks.companyStatus}
             empty={
               sections.company.length === 0
@@ -193,23 +225,26 @@ export function BlockLibrary({ blocks, projectId, onPick, onInstall, canInsertCo
           {blocks.companyTruncated && <p className={classes.note}>Only the first 200 company blocks are listed.</p>}
         </Tabs.Panel>
 
-        <Tabs.Panel value="aixle">
-          <Note
-            status={blocks.aixleStatus}
-            empty={aixle.length === 0 ? (searching ? noMatch : 'No Aixle blocks match.') : null}
-          />
-          <ul className={classes.list}>
-            {aixle.map((block) => (
-              <Entry
-                key={block.key}
-                block={block}
-                disabled={!block.available}
-                reason={block.unavailableReason}
-                onClick={() => onPick(aixleAsBlock(block))}
-              />
-            ))}
-          </ul>
-        </Tabs.Panel>
+        {canInsertComposites && (
+          <Tabs.Panel value="aixle">
+            <Note
+              onRetry={() => blocks.retry?.('aixle')}
+              status={blocks.aixleStatus}
+              empty={aixle.length === 0 ? (searching ? noMatch : 'No Aixle blocks match.') : null}
+            />
+            <ul className={classes.list}>
+              {aixle.map((block) => (
+                <Entry
+                  key={block.key}
+                  block={block}
+                  disabled={!block.available}
+                  reason={block.unavailableReason}
+                  onClick={() => onPick(aixleAsBlock(block))}
+                />
+              ))}
+            </ul>
+          </Tabs.Panel>
+        )}
       </Tabs>
     </div>
   );

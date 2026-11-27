@@ -23,6 +23,8 @@ export interface Blocks {
   reload?: () => void;
   /** Asks for the company or Aixle list, which are fetched only once a tab shows them. */
   wantSource?: (source: BlockSource) => void;
+  /** Fetches one list again after it failed. */
+  retry?: (source: 'project' | BlockSource) => void;
 }
 
 /** The project's blocks alone, for a caller that has no company or Aixle list. */
@@ -43,18 +45,21 @@ interface Source<T> {
 
 function useSource<T>(path: string | null, wanted: boolean, round: number, initial: T, read: (body: never) => T) {
   const [state, setState] = useState<Source<T>>({ status: 'idle', value: initial });
-  const fetchedRound = useRef<number | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const fetched = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!wanted || path == null || fetchedRound.current === round) return;
-    fetchedRound.current = round;
+    const turn = `${round}:${attempt}`;
+    if (!wanted || path == null || fetched.current === turn) return;
+    fetched.current = turn;
     setState((was) => ({ status: 'loading', value: was.value }));
     apiRequest<never>(path)
       .then((body) => setState({ status: 'ready', value: read(body) }))
       .catch(() => setState((was) => ({ status: 'error', value: was.value })));
-  }, [wanted, path, round, read]);
+  }, [wanted, path, round, attempt, read]);
 
-  return state;
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return [state, retry] as const;
 }
 
 interface CompanyList {
@@ -76,21 +81,21 @@ const NO_COMPANY: CompanyList = { blocks: [], truncated: false };
 export function useBlocks(projectId: number | null, wanted: boolean): Blocks {
   const [round, setRound] = useState(0);
   const [sources, setSources] = useState<ReadonlySet<BlockSource>>(new Set());
-  const project = useSource(
+  const [project, projectRetry] = useSource(
     projectId == null ? null : apiV1ProjectBlocksPath(projectId),
     wanted,
     round,
     NO_PROJECT,
     readProject,
   );
-  const aixle = useSource(
+  const [aixle, aixleRetry] = useSource(
     projectId == null ? null : aixleApiV1ProjectBlocksPath(projectId),
     wanted && sources.has('aixle'),
     round,
     NO_AIXLE,
     readAixle,
   );
-  const company = useSource(
+  const [company, companyRetry] = useSource(
     projectId == null ? null : companyApiV1ProjectBlocksPath(projectId),
     wanted && sources.has('company'),
     round,
@@ -104,6 +109,12 @@ export function useBlocks(projectId: number | null, wanted: boolean): Blocks {
     [],
   );
 
+  const retry = useCallback(
+    (source: 'project' | BlockSource) =>
+      ({ project: projectRetry, aixle: aixleRetry, company: companyRetry })[source](),
+    [projectRetry, aixleRetry, companyRetry],
+  );
+
   return useMemo(
     () => ({
       status: project.status,
@@ -115,8 +126,9 @@ export function useBlocks(projectId: number | null, wanted: boolean): Blocks {
       companyTruncated: company.value.truncated,
       reload,
       wantSource,
+      retry,
     }),
-    [project, aixle, company, reload, wantSource],
+    [project, aixle, company, reload, wantSource, retry],
   );
 }
 

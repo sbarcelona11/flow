@@ -18,6 +18,7 @@ const loaded = (overrides: Partial<Blocks> = {}): Blocks => ({
   company: [],
   companyTruncated: false,
   wantSource: vi.fn(),
+  retry: vi.fn(),
   ...overrides,
 });
 
@@ -90,7 +91,7 @@ describe('Projects/Workflows/BlockLibrary', () => {
     const props = show(loaded({ company: [entry] }));
 
     await openTab('Your company');
-    await userEvent.click(screen.getByRole('button', { name: 'Install and add' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Install and add Lookup' }));
 
     expect(props.onInstall).toHaveBeenCalledWith(entry);
     expect(props.onPick).not.toHaveBeenCalled();
@@ -117,9 +118,10 @@ describe('Projects/Workflows/BlockLibrary', () => {
 
     expect(screen.queryByRole('button', { name: 'Install and add' })).not.toBeInTheDocument();
     expect(screen.getAllByText('Installed')).toHaveLength(2);
-    expect(screen.getByRole('link', { name: 'Update available' }).getAttribute('href')).toMatch(
-      /\/template_installs\/5\/upgrade\/new\?version=3$/,
-    );
+    const link = screen.getByRole('link', { name: 'Update available for Newer' });
+    expect(link.getAttribute('href')).toMatch(/\/template_installs\/5\/upgrade\/new\?version=3$/);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
   });
 
   it('shows a revoked install as revoked, with nothing to install', async () => {
@@ -159,8 +161,12 @@ describe('Projects/Workflows/BlockLibrary', () => {
 
     await openTab('Your company');
 
-    expect(screen.getAllByRole('button', { name: 'Install and add' })).toHaveLength(2);
-    expect(screen.getByText('Lookup B')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install and add Lookup A' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install and add Lookup B' })).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+      expect.stringContaining('from acme/crm@1'),
+      expect.stringContaining('from acme/other@1'),
+    ]);
   });
 
   it("shows a block that can't be added as disabled with its reason", async () => {
@@ -174,8 +180,10 @@ describe('Projects/Workflows/BlockLibrary', () => {
 
     await openTab('Your company');
 
-    expect(screen.getByText('This block was published from this project.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Install and add' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Install and add Lookup' })).toHaveAccessibleDescription(
+      'This block was published from this project.',
+    );
+    expect(screen.getByRole('button', { name: 'Install and add Lookup' })).toBeDisabled();
   });
 
   it('shows a project block that cannot be used as disabled with its reason', () => {
@@ -183,7 +191,7 @@ describe('Projects/Workflows/BlockLibrary', () => {
       loaded({ blocks: [buildBlock({ status: 'invalid', available: false, unavailableReason: 'It is broken.' })] }),
     );
 
-    expect(screen.getByText('It is broken.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Fetch/ })).toHaveAccessibleDescription('It is broken.');
     expect(screen.getByRole('button', { name: /Fetch/ })).toBeDisabled();
     expect(props.onPick).not.toHaveBeenCalled();
   });
@@ -238,5 +246,39 @@ describe('Projects/Workflows/BlockLibrary', () => {
     await openTab('Aixle');
 
     expect(screen.getByText('Loading blocks…')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['project', 'This project', { status: 'error' }],
+    ['company', 'Your company', { companyStatus: 'error' }],
+    ['aixle', 'Aixle', { aixleStatus: 'error' }],
+  ] as const)('offers Try again for a failed %s list, for that list only', async (source, tab, patch) => {
+    const blocks = loaded(patch);
+    show(blocks);
+
+    await openTab(tab);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(blocks.retry).toHaveBeenCalledExactlyOnceWith(source);
+  });
+
+  it('offers no Try again while the lists are fine', () => {
+    show(loaded());
+
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  it('has no Aixle tab where a composite cannot be inserted', () => {
+    show(loaded({ aixle: [buildAixleBlock()] }), { canInsertComposites: false });
+
+    expect(screen.queryByRole('tab', { name: 'Aixle' })).not.toBeInTheDocument();
+  });
+
+  it('does not make the name of a company block look like a button', async () => {
+    show(loaded({ company: [buildCompanyBlock({ label: 'Lookup' })] }));
+
+    await openTab('Your company');
+
+    expect(within(screen.getByRole('listitem')).getAllByRole('button')).toHaveLength(1);
   });
 });

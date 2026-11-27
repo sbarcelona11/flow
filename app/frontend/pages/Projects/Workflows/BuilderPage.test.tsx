@@ -5,6 +5,7 @@ import { router } from '@inertiajs/react';
 import { notifications } from '@mantine/notifications';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { buildAixleBlock } from 'test/factories/aixleBlock';
 import { buildAssetPicker } from 'test/factories/assetPicker';
 import { buildAwsOidcRolePicker } from 'test/factories/awsOidc';
 import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
@@ -2646,7 +2647,7 @@ describe('Projects/Workflows/BuilderPage block steps', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Your company' }));
 
     expect(await screen.findByText('Lookup')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Install and add' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install and add Lookup' })).toBeInTheDocument();
   });
 
   it('hides the block picker while the flag is off', () => {
@@ -3382,6 +3383,28 @@ describe('Projects/Workflows/BuilderPage composite blocks', () => {
     const aggregate = await save(bodies);
     expect(aggregate.steps.map((s) => s.composite)).toEqual([null, null]);
     expect(aggregate.steps).toHaveLength(2);
+  });
+
+  it('labels a group inserted from an Aixle block, fetching the Aixle list for it', async () => {
+    answerFetch({
+      [BLOCKS_ROUTE]: [],
+      'GET /api/v1/projects/7/blocks/aixle': { blocks: [buildAixleBlock({ label: 'Draft with an agent' })] },
+      [CHECK_ROUTE]: { issues: [] },
+    });
+    renderAuthedPage(<BuilderPage />, {
+      props: composeProps({
+        steps: [
+          makeStep({
+            id: 1,
+            name: 'Write a draft',
+            position: 1,
+            composite: { ref: 'aixle/draft-with-agent@1', instance: INSTANCE, node: 'draft' },
+          }),
+        ],
+      }),
+    });
+
+    expect(await screen.findByText('Part of Draft with an agent')).toBeInTheDocument();
   });
 
   it('keeps a group label for a block that is no longer listed', async () => {

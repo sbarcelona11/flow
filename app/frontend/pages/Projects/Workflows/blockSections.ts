@@ -61,9 +61,15 @@ export const aixleAsBlock = (block: AixleBlock): ModuleBlock => ({
       in: Object.fromEntries(
         Object.entries(block.ports.in ?? {}).map(([name, type]) => [name, { type, description: null, targets: [] }]),
       ),
-      out: {},
+      out: Object.fromEntries(
+        Object.entries(block.ports.out ?? {}).map(([name, type]) => [name, { type, step: '', output: '' }]),
+      ),
     },
     steps: [],
   },
   target: null,
 });
+
+/** The blocks a group or step can be looked up in: the project's and the loaded Aixle ones. */
+export const withAixle = (blocks: ModuleBlock[], aixle: AixleBlock[]): ModuleBlock[] =>
+  aixle.length === 0 ? blocks : [...blocks, ...aixle.map(aixleAsBlock)];

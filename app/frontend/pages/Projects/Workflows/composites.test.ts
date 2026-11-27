@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Step } from '@/types/generated';
+import { buildAixleBlock } from 'test/factories/aixleBlock';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
 import { buildStep } from 'test/factories/step';
 
+import { withAixle } from './blockSections';
 import {
   blockLabel,
   frameNodeId,
@@ -147,5 +149,24 @@ describe('versions and labels', () => {
     const odd = buildCompositeBlock({ label: 'Pay\n‮evil <b>x</b>' });
 
     expect(blockLabel(odd.key, [odd])).toBe('Pay evil <b>x</b>');
+  });
+});
+
+describe('summarizeGroup for an Aixle block', () => {
+  it('names the group and its ports from the loaded Aixle block, not as an unknown block', () => {
+    const steps = [
+      buildStep({
+        id: 2,
+        position: 2,
+        composite: { ref: 'aixle/draft-with-agent@1', instance: INSTANCE, node: 'draft' },
+      }),
+    ];
+
+    const summary = summarizeGroup(steps, withAixle([], [buildAixleBlock({ label: 'Draft with an agent' })]));
+
+    expect(summary.label).toBe('Draft with an agent');
+    expect(summary.known).toBe(true);
+    expect(summary.ports.in.map((p) => p.name)).toEqual(['brief']);
+    expect(summary.ports.out.map((p) => p.name)).toEqual(['draft']);
   });
 });

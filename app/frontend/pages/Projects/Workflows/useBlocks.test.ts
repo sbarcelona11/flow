@@ -74,6 +74,100 @@ describe('Projects/Workflows/useBlocks: sources', () => {
   });
 });
 
+describe('Projects/Workflows/useBlocks: retry and reload', () => {
+  const PROJECT = '/api/v1/projects/7/blocks';
+  const COMPANY = '/api/v1/projects/7/blocks/company';
+  const AIXLE = '/api/v1/projects/7/blocks/aixle';
+
+  const countsOf = (spy: ReturnType<typeof answerFetch>) => {
+    const urls = spy.mock.calls.map(([input]) => String(input));
+    return (path: string) => urls.filter((url) => url === path).length;
+  };
+
+  function failThenAnswer(ok: unknown) {
+    let calls = 0;
+    return () => (++calls === 1 ? jsonResponse({ error: 'down' }, 500) : ok);
+  }
+
+  it.each([
+    ['project', PROJECT, [buildBlock()], (r: ReturnType<typeof useBlocks>) => [r.status, r.blocks.length]],
+    [
+      'company',
+      COMPANY,
+      { blocks: [buildCompanyBlock()], truncated: false },
+      (r: ReturnType<typeof useBlocks>) => [r.companyStatus, r.company.length],
+    ],
+    [
+      'aixle',
+      AIXLE,
+      { blocks: [buildAixleBlock()] },
+      (r: ReturnType<typeof useBlocks>) => [r.aixleStatus, r.aixle.length],
+    ],
+  ] as const)('retries only the %s list after it failed', async (source, path, body, read) => {
+    const routes: Record<string, unknown> = {
+      [PROJECT]: [buildBlock()],
+      [COMPANY]: { blocks: [], truncated: false },
+      [AIXLE]: { blocks: [] },
+    };
+    routes[path] = failThenAnswer(body);
+    const spy = answerFetch(routes);
+    const { result } = renderHook(() => useBlocks(7, true));
+    act(() => {
+      result.current.wantSource?.('company');
+      result.current.wantSource?.('aixle');
+    });
+    const failed = () => read(result.current)[0];
+    await waitFor(() => expect(failed()).toBe('error'));
+    const before = countsOf(spy);
+    const others = [PROJECT, COMPANY, AIXLE].filter((p) => p !== path).map((p) => [p, before(p)]);
+
+    act(() => result.current.retry?.(source));
+
+    await waitFor(() => expect(read(result.current)).toEqual(['ready', 1]));
+    const after = countsOf(spy);
+    expect(after(path)).toBe(2);
+    expect(others.map(([p]) => after(p as string))).toEqual(others.map(([, n]) => n));
+  });
+
+  it('does not fetch a loaded list again when a tab asks for it again', async () => {
+    const spy = answerFetch({
+      [PROJECT]: [buildBlock()],
+      [COMPANY]: { blocks: [], truncated: false },
+      [AIXLE]: { blocks: [] },
+    });
+    const { result } = renderHook(() => useBlocks(7, true));
+    act(() => result.current.wantSource?.('company'));
+    await waitFor(() => expect(result.current.companyStatus).toBe('ready'));
+
+    act(() => {
+      result.current.wantSource?.('company');
+      result.current.wantSource?.('aixle');
+    });
+    await waitFor(() => expect(result.current.aixleStatus).toBe('ready'));
+    act(() => result.current.wantSource?.('company'));
+
+    expect(countsOf(spy)(COMPANY)).toBe(1);
+    expect(countsOf(spy)(PROJECT)).toBe(1);
+  });
+
+  it('reloads the lists that are wanted and leaves the others alone', async () => {
+    const spy = answerFetch({
+      [PROJECT]: [buildBlock()],
+      [COMPANY]: { blocks: [], truncated: false },
+      [AIXLE]: { blocks: [] },
+    });
+    const { result } = renderHook(() => useBlocks(7, true));
+    act(() => result.current.wantSource?.('company'));
+    await waitFor(() => expect(result.current.companyStatus).toBe('ready'));
+
+    act(() => result.current.reload?.());
+
+    await waitFor(() => expect(countsOf(spy)(COMPANY)).toBe(2));
+    expect(countsOf(spy)(PROJECT)).toBe(2);
+    expect(countsOf(spy)(AIXLE)).toBe(0);
+  });
+});
+
 describe('Projects/Workflows/useBlocks: newerVersion', () => {
   const at = (version: number, overrides = {}) => buildBlock({ key: `acme/items@${version}`, ...overrides });
 

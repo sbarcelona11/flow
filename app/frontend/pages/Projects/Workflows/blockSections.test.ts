@@ -4,7 +4,7 @@ import { buildAixleBlock } from 'test/factories/aixleBlock';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock } from 'test/factories/moduleBlock';
 
-import { aixleAsBlock, librarySections } from './blockSections';
+import { aixleAsBlock, librarySections, withAixle } from './blockSections';
 
 describe('Projects/Workflows/blockSections: librarySections', () => {
   it('keeps what can be inserted and an unusable project block for its reason', () => {
@@ -43,5 +43,20 @@ describe('Projects/Workflows/blockSections: aixleAsBlock', () => {
     expect(block.key).toBe('aixle/draft-with-agent@1');
     expect(Object.keys(block.composite?.ports.in ?? {})).toEqual(['brief']);
     expect(block.composite?.ports.in.brief?.type).toBe('aixle/string@1');
+  });
+
+  it('keeps the out ports the entry names', () => {
+    const block = aixleAsBlock(buildAixleBlock());
+
+    expect(block.ports).toEqual({ in: { brief: 'aixle/string@1' }, out: { draft: 'aixle/file@1' } });
+    expect(block.composite?.ports.out.draft?.type).toBe('aixle/file@1');
+  });
+});
+
+describe('Projects/Workflows/blockSections: withAixle', () => {
+  it('adds the Aixle blocks after the project ones', () => {
+    const merged = withAixle([buildBlock({ key: 'local/a@1' })], [buildAixleBlock()]);
+
+    expect(merged.map((b) => b.key)).toEqual(['local/a@1', 'aixle/draft-with-agent@1']);
   });
 });
