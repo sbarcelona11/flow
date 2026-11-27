@@ -24,55 +24,18 @@ import { AuthLayout } from 'layouts/AuthLayout';
 
 import { useUnsavedChanges } from 'shared/lib/unsaved-changes/useUnsavedChanges';
 import { plainLine } from 'shared/resources/connectors/reviewText';
+import { plannedBindings, postedBindings } from 'shared/resources/packages/installBindings';
+import { PermissionsSummary, type SecretChoice } from 'shared/resources/packages/PermissionsSummary';
+import type { InstallPlan, PlanItem } from 'shared/resources/packages/types';
 import { companyTemplateInstallsPath, newCompanyTemplateInstallPath } from 'shared/routes';
 import { PageHeader } from 'shared/ui/PageHeader';
 
 import { KindBadge } from './components/KindBadge';
-import { PermissionsSummary, type SecretChoice } from './components/PermissionsSummary';
-import {
-  type PackageDependency,
-  type PackagePermissions,
-  templatePath,
-  type TemplateDetail,
-  type TemplateInput,
-} from './types';
+import { templatePath, type TemplateDetail, type TemplateInput } from './types';
 
 interface Pair {
   key: string;
   value: string;
-}
-
-interface PlanItem {
-  section: string;
-  key: string;
-  name: string;
-  action: 'create' | 'reuse' | 'copy' | 'conflict' | 'error';
-  existingId?: number;
-  installName?: string;
-  package?: string;
-}
-
-interface PlanServer {
-  key: string;
-  name: string;
-  transport: string;
-  destination: string;
-  configItems: { name: string; goesTo: string }[];
-}
-
-interface Plan {
-  target: 'new_project' | 'existing_project';
-  projectName: string;
-  digest: string;
-  resolved: boolean;
-  items: PlanItem[];
-  boardAction: string;
-  warnings: string[];
-  errors?: string[];
-  checklist: { kind: string; ref: string }[];
-  permissions?: PackagePermissions | null;
-  dependencies?: PackageDependency[];
-  servers?: PlanServer[];
 }
 
 interface Props {
@@ -89,22 +52,11 @@ interface Props {
     resolutions: Pair[];
     secretBindings?: Pair[];
   };
-  plan: Plan | null;
+  plan: InstallPlan | null;
   error: string | null;
 }
 
 const toRecord = (pairs: Pair[]) => Object.fromEntries(pairs.map((p) => [p.key, p.value]));
-
-/** What the plan is computed with: the kind of each binding, never a typed value. */
-const plannedBindings = (choices: Record<string, SecretChoice>) =>
-  Object.fromEntries(
-    Object.entries(choices)
-      .filter(([, choice]) => choice !== '')
-      .map(([name, choice]) => [
-        name,
-        choice.startsWith('item:') ? { config_item_id: choice.slice('item:'.length) } : { value: '' },
-      ]),
-  );
 
 const ACTION_LABELS: Record<PlanItem['action'], string> = {
   create: 'Create',
@@ -204,18 +156,6 @@ const InstallPage = () => {
     );
   };
 
-  const postedBindings = () =>
-    Object.fromEntries(
-      Object.entries(choices)
-        .filter(([, choice]) => choice !== '')
-        .map(([name, choice]) => [
-          name,
-          choice.startsWith('item:')
-            ? { config_item_id: choice.slice('item:'.length) }
-            : { value: secretValues[name] ?? '' },
-        ]),
-    );
-
   const install = (enableNow = false) => {
     if (!plan) return;
     setSubmitting(true);
@@ -234,7 +174,7 @@ const InstallPage = () => {
         digest: plan.digest,
         idempotency_key: idempotencyKey,
         ...(reviewable ? { enable_now: enableNow } : {}),
-        ...(permissions ? { secret_bindings: postedBindings() } : {}),
+        ...(permissions ? { secret_bindings: postedBindings(choices, secretValues) } : {}),
       },
       { onFinish: () => setSubmitting(false) },
     );

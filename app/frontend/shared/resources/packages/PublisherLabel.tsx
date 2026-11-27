@@ -1,7 +1,7 @@
 import { Badge, Group, Text, Tooltip } from '@mantine/core';
 import { IconRosetteDiscountCheckFilled } from '@tabler/icons-react';
 
-import { type TemplatePublisher, type TemplateTrust, TRUST_LABELS } from '../types';
+import { type TemplatePublisher, type TemplateTrust, TRUST_LABELS } from './types';
 
 /** C14: the trust level changes the badge and the copy, never the review a package goes through. */
 export function TrustBadge({ trust }: { trust: TemplateTrust | null | undefined }) {

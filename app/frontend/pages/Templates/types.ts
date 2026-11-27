@@ -1,19 +1,11 @@
-export type TemplateKind = 'project' | 'workflow' | 'board' | 'agent' | 'skill' | 'api' | 'module' | 'connector';
+import type { PackageModule, TemplatePublisher, TemplateTrust } from 'shared/resources/packages/types';
 
-/** C14: who stands behind a package. Information for the reviewer, never a reason to skip review. */
-export type TemplateTrust = 'company' | 'verified' | 'community';
+export type TemplateKind = 'project' | 'workflow' | 'board' | 'agent' | 'skill' | 'api' | 'module' | 'connector';
 
 export interface TemplateRequires {
   integrations: string[];
   repositories: { key: string; purpose?: string }[];
   secrets: { name: string; description?: string; promptAtInstall?: boolean }[];
-}
-
-export interface TemplatePublisher {
-  name: string;
-  displayName: string;
-  url: string | null;
-  verified: boolean;
 }
 
 export interface TemplateSummary {
@@ -69,57 +61,6 @@ export interface TemplateApiConnector {
   operations: { label: string; effect: string; costCents: number | null }[];
 }
 
-export interface PackageModule {
-  ref: string;
-  kind: 'type' | 'capability' | 'block';
-  label: string;
-  effect: string | null;
-  composite: boolean;
-}
-
-/** What installing a package would allow, as the server computed it; its digest is part of the plan digest. */
-export interface PackagePermissions {
-  hosts: {
-    host: string;
-    connector: string;
-    authType?: string;
-    authHost: boolean;
-    scopes?: string[];
-    resultHost: boolean;
-    newToProject: boolean;
-  }[];
-  secrets: {
-    name: string;
-    host: string;
-    connector: string;
-    binding: { kind: 'value' | 'config_item' | 'unbound'; installName: string; configItemId?: number } | null;
-  }[];
-  operations: {
-    connector: string;
-    label: string;
-    effect: string;
-    costCents: number | null;
-    unitCostCents?: number | null;
-    quantityPath?: string | null;
-    package: string;
-  }[];
-  modules: PackageModule[];
-  packages: PackageRow[];
-  trust: TemplateTrust | null;
-}
-
-export interface PackageRow {
-  ref: string;
-  digest: string;
-  trust: TemplateTrust | null;
-  publisher: string | null;
-  dependency: boolean;
-}
-
-export interface PackageDependency extends PackageRow {
-  action: 'install' | 'reuse';
-}
-
 export interface TemplateDetail extends TemplateSummary {
   readme: string | null;
   setup: string | null;
@@ -152,12 +93,6 @@ export const KIND_COLORS: Record<TemplateKind, string> = {
   api: 'cyan',
   module: 'grape',
   connector: 'teal',
-};
-
-export const TRUST_LABELS: Record<TemplateTrust, string> = {
-  company: 'Your company',
-  verified: 'Verified publisher',
-  community: 'Community',
 };
 
 const INCLUDE_LABELS: Record<string, [string, string]> = {

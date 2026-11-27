@@ -6,9 +6,8 @@ import { type ActionEffect, EFFECT_LABELS } from 'shared/lib/actionEffects';
 import { formatCostCents } from 'shared/lib/formatUsage';
 import { plainLine } from 'shared/resources/connectors/reviewText';
 
-import type { PackageDependency, PackagePermissions, TemplateTrust } from '../types';
-
 import { TrustBadge } from './PublisherLabel';
+import type { PackageDependency, PackagePermissions, TemplateTrust } from './types';
 
 /** '' = later, from the checklist; 'value' = typed now; 'item:<id>' = an existing secret of the project. */
 export type SecretChoice = string;

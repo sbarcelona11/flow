@@ -1,4 +1,5 @@
-import type { PackagePermissions, TemplateDetail, TemplateSummary } from 'pages/Templates/types';
+import type { TemplateDetail, TemplateSummary } from 'pages/Templates/types';
+import type { PackagePermissions } from 'shared/resources/packages/types';
 
 export const buildTemplateSummary = (overrides: Partial<TemplateSummary> = {}): TemplateSummary => ({
   identifier: 'acme/dev-team-sdlc',

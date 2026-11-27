@@ -5,11 +5,11 @@ import { IconSearch, IconTemplate } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
 
 import { plainLine } from 'shared/resources/connectors/reviewText';
+import { PublisherLabel } from 'shared/resources/packages/PublisherLabel';
 import { EmptyState } from 'shared/ui';
 import { PageHeader } from 'shared/ui/PageHeader';
 
 import { KindBadge } from './components/KindBadge';
-import { PublisherLabel } from './components/PublisherLabel';
 import { TemplatesShell } from './components/TemplatesShell';
 import { describeIncludes, KIND_LABELS, templatePath, type TemplateKind, type TemplateSummary } from './types';
 

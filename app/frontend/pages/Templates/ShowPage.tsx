@@ -21,11 +21,11 @@ import remarkGfm from 'remark-gfm';
 
 import { type ActionEffect, EFFECT_LABELS } from 'shared/lib/actionEffects';
 import { plainLine } from 'shared/resources/connectors/reviewText';
+import { PublisherLabel } from 'shared/resources/packages/PublisherLabel';
 import { MarkdownLink } from 'shared/ui/MarkdownLink';
 import { PageHeader } from 'shared/ui/PageHeader';
 
 import { KindBadge } from './components/KindBadge';
-import { PublisherLabel } from './components/PublisherLabel';
 import { TemplatesShell } from './components/TemplatesShell';
 import type { TemplateDetail } from './types';
 
