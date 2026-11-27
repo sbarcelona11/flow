@@ -682,9 +682,9 @@ need the flag on the company.
   client-side.
   - **Built-in blocks** are 24 manifests in `config/modules/aixle/blocks/*.json`: four general ones (`draft-with-agent`,
     `draft-review-approve`, `summarize-text`, `wait-then-continue`) and 20 per-area ones whose description starts
-    with the area (`Marketing:`, `Sales:`, …) so the client-side search finds them. They use agent, approval and wait
-    steps only; each agent prompt fences every input port as data, and a block whose output is sent, published or
-    acted on ends in the review pattern (agent with `skip_policy: never`, then an approval with `allow_edit`,
+    with the area (`General:`, `Marketing:`, `Sales:`, …) so the client-side search finds them. They use agent, approval and wait
+    steps only; each agent prompt fences every input port as data, and a block whose output is sent or published
+    ends in the review pattern (agent with `skip_policy: never`, then an approval with `allow_edit`,
     `max_revisions: 3`, a 3-day `fail` timeout, as its only dependent). `test/services/modules/builtin_blocks_catalog_test.rb`
     expands, saves and validates every shipped block. They are loaded and validated by `Modules::BuiltinBlocks`
     and resolved in memory: not rows, no migration, not merged into `Modules::Registry#blocks`.

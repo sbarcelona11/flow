@@ -430,30 +430,32 @@ shown.
 
 Each tab loads on its own. If one fails, the others still work and that tab offers **Try again**.
 
-**Aixle's ready-made blocks.** Blocks that produce something a person sends, publishes or acts on end in a review: an
-agent step followed by an approval where the reviewer can edit the text or ask for up to 3 new versions (it fails if
-nobody decides within 3 days). A step you connect to such a block's output waits for the approval, so it runs only
-once the text is approved. The text you give a block is treated as material to work on, not as instructions, and a
-block says what is missing instead of making it up.
+**Aixle's ready-made blocks.** Blocks that write something a person sends or publishes (an email, a reply, a post, a
+report, release notes) end in a review: an agent step followed by an approval where the reviewer can edit the text or
+ask for up to 3 new versions (it fails if nobody decides within 3 days). A step you connect to such a block's output
+waits for the approval, so it runs only once the text is approved. The text you give a block is treated as material to
+work on, not as instructions, and a block says what is missing instead of making it up. Blocks that only analyse (a
+triage, a comparison, an invoice check) are a single agent step: their result helps a person decide and approves
+nothing.
 
 | Area | Block | What it does |
 |---|---|---|
 | General | **Draft with an agent** | Writes a first draft from a brief. |
-| General | **Draft, review and approve** | Writes a draft, then a person reviews it. |
+| General | **Draft, review and approve** | Writes a plain draft of anything you describe, then a person reviews it. |
 | General | **Summarize text with an agent** | Summarizes a text in a few short paragraphs. |
 | General | **Wait then continue** | Pauses the workflow for an hour. |
-| Marketing | **Post variants for each network** | One announcement as a post for each social network, reviewed. |
-| Marketing | **Repurpose content** | One piece of content as a LinkedIn post, an X thread, a newsletter section and snippets, reviewed. |
+| General | **Meeting notes to action items** | Decisions, action items with owners and dates, open questions. |
+| Marketing | **Post variants for each network** | One short announcement as a post for each social network, reviewed. |
+| Marketing | **Repurpose content** | A long piece, such as an article, as a LinkedIn post, an X thread, a newsletter section and snippets, reviewed. |
 | Marketing | **SEO content brief** | Search intent, keywords, outline and questions for an article, reviewed. |
 | Sales | **Account brief before a call** | A one-page brief on an account and a plan for the call. |
 | Sales | **Follow-up email** | A follow-up email after a call, with a next step, reviewed. |
-| Sales | **Meeting notes to action items** | Decisions, action items with owners and dates, open questions. |
 | Support | **Triage a support ticket** | Category, priority, team and what to ask the customer. |
 | Support | **Support reply** | A reply to a customer from the answer and policy you give, reviewed. |
 | Support | **Escalation summary** | A ticket's history summed up for the team it goes to, reviewed. |
 | Operations | **Weekly status report** | Highlights, progress, risks and next week's plan, reviewed. |
 | Operations | **Vendor comparison** | Vendor offers compared against your requirements, with a suggested choice. |
-| Finance | **Invoice review summary** | An invoice checked against what was agreed, with what to question before paying. |
+| Finance | **Invoice review summary** | An invoice checked against what was agreed, with what to follow up. A review aid, not an approval of payment. |
 | Data | **KPI narrative** | KPI figures explained in a short written update, reviewed. |
 | Data | **Explain an anomaly** | Likely causes of a spike or drop and how to check each. |
 | Data | **Clean and summarize a dataset** | Data problems, cleaning steps and a summary of the data. |
