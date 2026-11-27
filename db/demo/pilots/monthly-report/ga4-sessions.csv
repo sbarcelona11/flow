@@ -1,0 +1,13 @@
+# SIMULATED DATA for the Aixle Flow demo. Fictional company Lumenfold (lumenfold.example); not real metrics.
+# Shape of a GA4 "Traffic acquisition" export, one row per channel per month.
+month,channel,sessions,engaged_sessions,avg_engagement_seconds,key_events
+2026-09,Organic Search,4120,2650,71,96
+2026-09,Direct,1880,1170,64,41
+2026-09,Paid Search,960,520,38,33
+2026-09,Organic Social,740,390,29,12
+2026-09,Referral,410,280,82,15
+2026-10,Organic Search,4580,2990,74,118
+2026-10,Direct,1910,1190,61,39
+2026-10,Paid Search,1240,640,35,47
+2026-10,Organic Social,1020,560,33,19
+2026-10,Referral,380,250,79,11

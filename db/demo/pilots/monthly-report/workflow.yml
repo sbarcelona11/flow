@@ -1,0 +1,47 @@
+# Demo pilot: Monthly Report (pilots 253 and 283). See docs/operations/demo-pilot-workflows.md.
+name: Monthly Report (demo)
+description: >-
+  DEMO with simulated data. Builds Lumenfold's monthly marketing report from sample GA4, Search Console and
+  HubSpot exports, then waits for a reviewer to edit it or ask for another version. The result, report.md,
+  is the Drive-ready draft. No connector is called.
+steps:
+  - key: collect
+    name: Collect and normalise the channel exports
+    data: [ga4-sessions.csv, search-console.csv, hubspot-pipeline.json]
+    outputs: [metrics.json]
+    instructions: |
+      You prepare the numbers for Lumenfold's monthly marketing report (October 2026, compared with September 2026).
+      The three exports below stand in for GA4, Search Console and HubSpot. They are simulated sample data for a demo.
+
+      Write metrics.json with one object per source ("ga4", "search_console", "hubspot") and, for each metric,
+      the October value, the September value and the change in percent (one decimal). Include:
+      - ga4: sessions and key events per channel and in total, and the engagement rate (engaged / sessions).
+      - search_console: clicks, impressions and average position per query, and the three queries that gained most clicks.
+      - hubspot: new contacts, MQLs, SQLs, demos booked and held, deals won and won amount, and the published posts.
+      Add a "notes" list for anything that looks inconsistent or missing. Do not invent numbers that are not in the data.
+  - key: draft
+    name: Draft the monthly report
+    depends_on: [collect]
+    outputs: [report.md]
+    instructions: |
+      Write report.md, Lumenfold's monthly marketing report for October 2026, from {{output:collect:metrics.json}}.
+      It is a draft a person will paste into Google Drive, so use plain Markdown that survives the paste.
+
+      Sections, in this order:
+      1. Summary: three to five bullets a busy reader can act on.
+      2. Traffic (GA4): sessions, engagement and key events by channel, with the month-on-month change.
+      3. Search (Search Console): the queries that moved, and what that suggests for content.
+      4. Leads and demos (HubSpot): the funnel from new contacts to won deals.
+      5. Posts: what was published and how it did.
+      6. Next month: three concrete recommendations.
+      Add a first line saying the report was built from simulated demo data. Use only the numbers in metrics.json.
+      If a reviewer asked for another version, apply their feedback and keep everything they did not mention.
+  - key: review
+    kind: approval
+    name: Review the report
+    depends_on: [draft]
+    approval:
+      timeout_seconds: 259200
+      on_timeout: fail
+      allow_edit: true
+      max_revisions: 3

@@ -1,0 +1,61 @@
+# Demo pilot: Social Content Pipeline (pilot 252). See docs/operations/demo-pilot-workflows.md.
+name: Social Content Pipeline (demo)
+description: >-
+  DEMO with simulated data. Turns a sample product page into a LinkedIn post with a variant and an image brief,
+  waits for a reviewer, then repurposes the approved post for X, a newsletter and short snippets with a suggested
+  schedule. Nothing is generated as an image and nothing is published or scheduled.
+steps:
+  - key: brief
+    name: Pull the key points from the page
+    data: [page.md]
+    outputs: [content-brief.md]
+    instructions: |
+      Read the product page below (simulated sample data for a demo) and write content-brief.md for a social team:
+      the one idea the page sells, three supporting points, one proof point or quote (marked as fictional),
+      the audience, the call to action and the page URL. Quote the page; do not add claims it does not make.
+  - key: linkedin
+    name: Draft the LinkedIn post, a variant and the image brief
+    depends_on: [brief]
+    outputs: [linkedin-post.md, image-brief.md]
+    instructions: |
+      From {{output:brief:content-brief.md}}, write two files.
+
+      linkedin-post.md: a LinkedIn post (main version) and a variant with a different hook, each under
+      1,300 characters, formatted for LinkedIn: a first line that works before "see more", short paragraphs,
+      no Markdown headings or bold inside the post text, at most three hashtags, the page URL at the end.
+      Label them "Main" and "Variant".
+
+      image-brief.md: a brief for a designer or an image tool (no image is generated here): format 1200x627,
+      the scene, the text on the image (at most six words), colours and what to avoid. End with a single-paragraph
+      image prompt.
+      If a reviewer asked for another version, apply their feedback and keep everything they did not mention.
+  - key: review
+    kind: approval
+    name: Review the post and the image brief
+    depends_on: [linkedin]
+    approval:
+      timeout_seconds: 259200
+      on_timeout: fail
+      allow_edit: true
+      max_revisions: 3
+  - key: repurpose
+    name: Repurpose for X, newsletter and snippets
+    depends_on: [review]
+    outputs: [publishing-pack.md]
+    instructions: |
+      Repurpose the approved LinkedIn post in {{output:linkedin:linkedin-post.md}} (use the "Main" version) and
+      write publishing-pack.md with:
+      - X: a thread of three to five posts, each under 280 characters;
+      - Newsletter: a 120-word section with a title and a link to the page;
+      - Snippets: five one-line snippets for comments, captions or ads;
+      - Schedule: a suggested week (day, time in CET, channel, which piece), LinkedIn first.
+      Say on the first line that nothing has been published or scheduled: this is a draft pack from a demo.
+  - key: approve-pack
+    kind: approval
+    name: Approve the publishing pack
+    depends_on: [repurpose]
+    approval:
+      timeout_seconds: 259200
+      on_timeout: fail
+      allow_edit: true
+      max_revisions: 2

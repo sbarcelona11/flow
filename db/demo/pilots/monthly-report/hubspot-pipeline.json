@@ -1,0 +1,42 @@
+{
+  "_note": "SIMULATED DATA for the Aixle Flow demo. Fictional company Lumenfold (lumenfold.example); not real metrics, no real contacts.",
+  "_shape": "A HubSpot lifecycle and deals summary, as a CRM export would give it.",
+  "months": [
+    {
+      "month": "2026-09",
+      "new_contacts": 312,
+      "marketing_qualified_leads": 58,
+      "sales_qualified_leads": 21,
+      "demos_booked": 14,
+      "demos_held": 11,
+      "deals_created": 6,
+      "deals_won": 2,
+      "won_amount_eur": 18400,
+      "top_lead_sources": [
+        { "source": "Organic Search", "mqls": 27 },
+        { "source": "Paid Search", "mqls": 14 },
+        { "source": "Webinar", "mqls": 9 }
+      ]
+    },
+    {
+      "month": "2026-10",
+      "new_contacts": 371,
+      "marketing_qualified_leads": 66,
+      "sales_qualified_leads": 25,
+      "demos_booked": 19,
+      "demos_held": 15,
+      "deals_created": 8,
+      "deals_won": 3,
+      "won_amount_eur": 27900,
+      "top_lead_sources": [
+        { "source": "Organic Search", "mqls": 31 },
+        { "source": "Paid Search", "mqls": 19 },
+        { "source": "LinkedIn posts", "mqls": 8 }
+      ]
+    }
+  ],
+  "posts_published": [
+    { "month": "2026-10", "channel": "LinkedIn", "title": "Why every agent step needs a reviewer", "impressions": 6400, "clicks": 210 },
+    { "month": "2026-10", "channel": "Blog", "title": "A weekly marketing report in 15 minutes", "impressions": 2900, "clicks": 340 }
+  ]
+}

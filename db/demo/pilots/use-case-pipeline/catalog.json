@@ -1,0 +1,11 @@
+{
+  "_note": "SIMULATED DATA for the Aixle Flow demo: a made-up automation catalog of the fictional company Lumenfold (lumenfold.example). It stands in for the aixle.com catalog.",
+  "automations": [
+    { "id": "weekly-marketing-report", "name": "Weekly marketing report", "problem": "Numbers are copied by hand from three tools every Monday.", "outcome": "A reviewed report draft waiting each Monday morning.", "needs": ["web analytics", "CRM"] },
+    { "id": "content-repurposing", "name": "Content repurposing", "problem": "Every page becomes one post, then is forgotten.", "outcome": "A post per channel and a schedule from each new page.", "needs": ["website"] },
+    { "id": "ai-visibility", "name": "AI visibility snapshot", "problem": "Nobody knows whether AI assistants recommend the brand.", "outcome": "A weekly snapshot of brand share in AI answers.", "needs": ["list of queries"] },
+    { "id": "support-triage", "name": "Support ticket triage", "problem": "Urgent tickets wait behind routine ones.", "outcome": "Tickets labelled and routed with a suggested reply.", "needs": ["helpdesk"] },
+    { "id": "release-notes", "name": "Release notes", "problem": "Customers hear about changes late, or not at all.", "outcome": "Release notes drafted from merged work for review.", "needs": ["code repository"] },
+    { "id": "invoice-check", "name": "Invoice check", "problem": "Supplier invoices are checked line by line by hand.", "outcome": "Mismatches against orders flagged before payment.", "needs": ["accounting system"] }
+  ]
+}

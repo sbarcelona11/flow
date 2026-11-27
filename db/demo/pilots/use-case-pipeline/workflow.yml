@@ -1,0 +1,45 @@
+# Demo pilot: Use Case Pipeline (pilot 239). See docs/operations/demo-pilot-workflows.md.
+name: Use Case Pipeline (demo)
+description: >-
+  DEMO with simulated data. Matches a sample automation catalog to three fictional clients, writes the use cases
+  per client, waits for a reviewer, then builds a self-contained web gallery of the approved use cases.
+  No website is read and nothing is published.
+steps:
+  - key: match
+    name: Match the catalog to each client
+    data: [catalog.json, clients.json]
+    outputs: [matches.json]
+    instructions: |
+      Match the automation catalog to each client below. Both files are simulated sample data for a demo.
+
+      Write matches.json: for each client, the two or three catalog automations that fit best, each with the
+      catalog id, a fit score from 1 to 5, the client goal it serves, and whether the client already has the tools
+      the automation needs (list what is missing). Use only catalog entries; do not invent automations.
+  - key: write
+    name: Write the use cases per client
+    depends_on: [match]
+    outputs: [use-cases.md]
+    instructions: |
+      From {{output:match:matches.json}}, write use-cases.md: one section per client and, under it, one use case
+      per matched automation with a title, the problem in the client's words, what the workflow does step by step
+      (including where a person reviews), the expected outcome, what the client must connect first, and the fit score.
+      Say on the first line that the clients and the catalog are simulated demo data.
+      If a reviewer asked for another version, apply their feedback and keep everything they did not mention.
+  - key: review
+    kind: approval
+    name: Review the use cases
+    depends_on: [write]
+    approval:
+      timeout_seconds: 259200
+      on_timeout: fail
+      allow_edit: true
+      max_revisions: 3
+  - key: gallery
+    name: Build the web gallery
+    depends_on: [review]
+    outputs: [gallery.html]
+    instructions: |
+      Build gallery.html from the approved {{output:write:use-cases.md}}: one self-contained HTML file that opens
+      from disk. Inline all CSS; no scripts, fonts, images or links to external assets. Show a header, a filter-free
+      list of client sections, and a card per use case (title, client, outcome, fit score, what to connect first).
+      It must read well on a phone and print cleanly. Add a footer saying it shows simulated demo data.
