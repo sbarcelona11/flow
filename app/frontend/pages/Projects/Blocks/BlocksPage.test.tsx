@@ -347,4 +347,81 @@ describe('Projects/Blocks/BlocksPage', () => {
       expect(screen.queryByText('v5 available')).not.toBeInTheDocument();
     });
   });
+
+  describe('sharing a block with the company', () => {
+    const reviewed = buildModuleDefinition({ id: 31, label: 'Create invoice', reviewState: 'reviewed' });
+    const sharing = (overrides = {}) => ({
+      shareable: true,
+      reason: null,
+      package: null,
+      sharedThisVersion: false,
+      usedByCount: 0,
+      usedBy: [],
+      connectorIds: [9],
+      ...overrides,
+    });
+    const open = async (
+      shown_sharing: object,
+      props = {},
+      permissions: Record<string, boolean> = { canPublish: true },
+    ) => {
+      answerFetch({
+        [SHOW]: shown({ ...reviewed, sharing: shown_sharing }),
+        'GET /company/projects/7/package_publications/new': {
+          namespace: 'acme',
+          connectors: [{ id: 9, name: 'billing', host: 'api.example.com', operations: 1 }],
+          blocks: [{ id: 31, label: 'Create invoice', ref: 'local/create-invoice@1' }],
+          workflows: [],
+          published: [{ slug: 'billing', latestVersion: 2 }],
+        },
+      });
+      render({ definitions: [reviewed], ...props }, permissions);
+      await userEvent.click(screen.getByRole('button', { name: 'Details of Create invoice' }));
+      return screen.findByRole('dialog', { name: 'Review: Create invoice' });
+    };
+
+    it('Share with your company opens the publication with the block preselected', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      const drawer = await open(sharing());
+      await userEvent.click(await within(drawer).findByRole('button', { name: 'Share with your company' }));
+
+      const dialog = await screen.findByRole('dialog', { name: 'Publish to company catalog' });
+      expect(await within(dialog).findByRole('checkbox', { name: /Create invoice/ })).toBeChecked();
+      expect(within(dialog).getByRole('checkbox', { name: /billing/ })).toBeChecked();
+      expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    });
+
+    it('a shared block shows where it is shared and who uses it', async () => {
+      const drawer = await open(
+        sharing({
+          package: { slug: 'billing', name: 'Billing', ref: 'acme/billing@2', latestVersion: 2, revocationKind: null },
+          sharedThisVersion: true,
+          usedByCount: 3,
+          usedBy: ['Alpha', 'Beta'],
+        }),
+      );
+
+      expect(await within(drawer).findByText('Shared as acme/billing@2')).toBeInTheDocument();
+      expect(within(drawer).getByText("Used by 3 projects: Alpha, Beta and 1 more you can't open")).toBeInTheDocument();
+      expect(within(drawer).getByRole('button', { name: 'Publish a new version' })).toBeEnabled();
+    });
+
+    it('without permission the share button is disabled with the reason', async () => {
+      const drawer = await open(sharing(), {}, { canPublish: false });
+
+      expect(await within(drawer).findByRole('button', { name: 'Share with your company' })).toBeDisabled();
+      expect(within(drawer).getByText("You can't publish this project's packages.")).toBeInTheDocument();
+    });
+
+    it("a block from a package shows why it can't be shared", async () => {
+      const drawer = await open(
+        sharing({ shareable: false, reason: 'Only a block made in this project can be shared.' }),
+      );
+
+      expect(await within(drawer).findByText('Only a block made in this project can be shared.')).toBeInTheDocument();
+      expect(
+        within(drawer).queryByRole('button', { name: /Share with your company|Publish a new version/ }),
+      ).not.toBeInTheDocument();
+    });
+  });
 });

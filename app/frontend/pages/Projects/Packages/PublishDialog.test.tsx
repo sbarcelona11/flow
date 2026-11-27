@@ -120,4 +120,23 @@ describe('Projects/Packages/PublishDialog', () => {
 
     expect(await screen.findByText('billing SECRET - evil.example')).toBeInTheDocument();
   });
+
+  it('starts with the preselected block and connector ticked and the next version of the shared package suggested', async () => {
+    answerFetch({ [NEW]: candidates });
+    renderAuthedPage(
+      <PublishDialog
+        projectId={7}
+        opened
+        onClose={vi.fn()}
+        preselected={{ blockIds: [21], connectorIds: [11], slug: 'billing', name: 'Billing' }}
+      />,
+      { props: {} },
+    );
+
+    expect(await screen.findByRole('checkbox', { name: /Get invoice/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /billing/ })).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Billing');
+    expect(screen.getByRole('textbox', { name: /Slug/ })).toHaveValue('billing');
+    expect(screen.getByRole('textbox', { name: /Version/ })).toHaveValue('3');
+  });
 });

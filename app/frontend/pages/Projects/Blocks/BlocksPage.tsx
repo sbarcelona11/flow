@@ -21,7 +21,7 @@ import { PageHeader } from 'shared/ui/PageHeader';
 import { ResourceTableShell, ResourceTh } from 'shared/ui/ResourceTable';
 import { StatusBadge, type StatusTone } from 'shared/ui/StatusBadge';
 
-import { PublishDialog } from '../Packages/PublishDialog';
+import { PublishDialog, type PublishDialogProps } from '../Packages/PublishDialog';
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
 
 import { BlockReviewDrawer } from './BlockReviewDrawer';
@@ -85,7 +85,7 @@ const BlocksPage = () => {
   const { canExecute } = useProjectPermissions();
   const [reviewing, setReviewing] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  const [publishing, setPublishing] = useState<{ preselected?: PublishDialogProps['preselected'] } | null>(null);
   const [versioning, setVersioning] = useState<ModuleDefinition | null>(null);
 
   const blocks = definitions.filter((definition) => definition.kind === 'block');
@@ -129,7 +129,7 @@ const BlocksPage = () => {
                   <Button
                     variant="default"
                     leftSection={<IconBuildingCommunity size={16} />}
-                    onClick={() => setPublishing(true)}
+                    onClick={() => setPublishing({})}
                   >
                     Publish to company catalog
                   </Button>
@@ -278,10 +278,22 @@ const BlocksPage = () => {
         projectId={project.id}
         definitionId={reviewing}
         canAct={canExecute}
+        canPublish={canPublish}
+        onShare={(preselected) => {
+          setReviewing(null);
+          setPublishing({ preselected });
+        }}
         onClose={() => setReviewing(null)}
         onChanged={refresh}
       />
-      {publishing && <PublishDialog opened projectId={project.id} onClose={() => setPublishing(false)} />}
+      {publishing && (
+        <PublishDialog
+          opened
+          projectId={project.id}
+          preselected={publishing.preselected}
+          onClose={() => setPublishing(null)}
+        />
+      )}
       {(creating || versioning) && (
         <NewBlockDialog
           opened

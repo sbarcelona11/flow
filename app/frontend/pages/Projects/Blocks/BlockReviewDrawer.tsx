@@ -27,13 +27,30 @@ import {
 } from 'shared/routes';
 import { ResourceDrawer } from 'shared/ui/ResourceDrawer';
 
+import type { PublishDialogProps } from '../Packages/PublishDialog';
+import { slugOf } from '../Packages/slugOf';
+
 interface BlockReviewDrawerProps {
   projectId: number;
   definitionId: number | null;
   canAct: boolean;
+  canPublish: boolean;
+  onShare: (preselected: NonNullable<PublishDialogProps['preselected']>) => void;
   onClose: () => void;
   onChanged: () => void;
 }
+
+interface Sharing {
+  shareable: boolean;
+  reason: string | null;
+  package: { slug: string; name: string; ref: string; latestVersion: number; revocationKind: string | null } | null;
+  sharedThisVersion: boolean;
+  usedByCount: number;
+  usedBy: string[];
+  connectorIds: number[];
+}
+
+type ShownDefinition = ModuleDefinition & { packageSource?: PackageSource | null; sharing?: Sharing | null };
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
@@ -50,10 +67,16 @@ const failure = (error: unknown) =>
   error instanceof ApiError || error instanceof Error ? error.message : 'That did not work. Try again.';
 
 /** Approve and Reject only ever run on a click, and Approve sends the digest of the definition shown here. */
-export function BlockReviewDrawer({ projectId, definitionId, canAct, onClose, onChanged }: BlockReviewDrawerProps) {
-  const [definition, setDefinition] = useState<(ModuleDefinition & { packageSource?: PackageSource | null }) | null>(
-    null,
-  );
+export function BlockReviewDrawer({
+  projectId,
+  definitionId,
+  canAct,
+  canPublish,
+  onShare,
+  onClose,
+  onChanged,
+}: BlockReviewDrawerProps) {
+  const [definition, setDefinition] = useState<ShownDefinition | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61,11 +84,7 @@ export function BlockReviewDrawer({ projectId, definitionId, canAct, onClose, on
   const load = useCallback(
     async (id: number) => {
       try {
-        setDefinition(
-          await apiRequest<ModuleDefinition & { packageSource?: PackageSource | null }>(
-            companyProjectModuleDefinitionPath(projectId, id),
-          ),
-        );
+        setDefinition(await apiRequest<ShownDefinition>(companyProjectModuleDefinitionPath(projectId, id)));
       } catch (error) {
         setProblem(failure(error));
       }
@@ -226,10 +245,74 @@ export function BlockReviewDrawer({ projectId, definitionId, canAct, onClose, on
             {definition.reviewState === 'rejected' && <Text fz={13}>This block was rejected.</Text>}
             {definition.reviewState === 'reviewed' && <Text fz={13}>This block was already reviewed.</Text>}
 
+            {definition.sharing && (
+              <SharingSection
+                sharing={definition.sharing}
+                canPublish={canPublish}
+                onShare={() =>
+                  onShare({
+                    blockIds: [definition.id],
+                    connectorIds: definition.sharing?.connectorIds ?? [],
+                    slug: definition.sharing?.package?.slug ?? slugOf(definition.label),
+                    name: definition.sharing?.package?.name ?? definition.label,
+                  })
+                }
+              />
+            )}
+
             <AdvancedJson value={manifest} label="Advanced: the manifest" />
           </>
         )}
       </Stack>
     </ResourceDrawer>
+  );
+}
+
+const usedByLine = (sharing: Sharing) => {
+  const { usedByCount, usedBy } = sharing;
+  if (usedByCount === 0) return 'Not used by any project yet.';
+  const names = usedBy.map((name) => plainLine(name, 80));
+  const hidden = usedByCount - usedBy.length;
+  const unseen =
+    hidden > 0 ? `${names.length > 0 ? 'and ' : ''}${hidden} ${names.length > 0 ? 'more ' : ''}you can't open` : '';
+  const list = [names.join(', '), unseen].filter(Boolean).join(names.length > 0 ? ' ' : '');
+  return `Used by ${usedByCount} ${usedByCount === 1 ? 'project' : 'projects'}: ${list}`;
+};
+
+function SharingSection({
+  sharing,
+  canPublish,
+  onShare,
+}: {
+  sharing: Sharing;
+  canPublish: boolean;
+  onShare: () => void;
+}) {
+  if (!sharing.shareable) {
+    return (
+      <ReviewSection title="Sharing">
+        <Text fz={13}>{sharing.reason ? plainLine(sharing.reason, 200) : 'This block cannot be shared.'}</Text>
+      </ReviewSection>
+    );
+  }
+  return (
+    <ReviewSection title="Sharing">
+      {sharing.package ? (
+        <>
+          <Text fz={13}>{`Shared as ${plainLine(sharing.package.ref, 160)}`}</Text>
+          <Text fz={13}>{usedByLine(sharing)}</Text>
+        </>
+      ) : (
+        <Text fz={13}>Only this project can use this block.</Text>
+      )}
+      <Button variant="default" size="xs" disabled={!canPublish} onClick={onShare}>
+        {sharing.package ? 'Publish a new version' : 'Share with your company'}
+      </Button>
+      {!canPublish && (
+        <Text fz={12} c="dimmed">
+          You can&apos;t publish this project&apos;s packages.
+        </Text>
+      )}
+    </ReviewSection>
   );
 }

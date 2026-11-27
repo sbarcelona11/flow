@@ -18,6 +18,8 @@ import { ApiError, apiRequest } from 'shared/lib/apiFetch';
 import { plainLine } from 'shared/resources/connectors/reviewText';
 import { companyProjectPackagePublicationsPath, newCompanyProjectPackagePublicationPath } from 'shared/routes';
 
+import { slugOf } from './slugOf';
+
 interface Candidates {
   namespace: string;
   connectors: { id: number; name: string; host: string; operations: number }[];
@@ -33,32 +35,28 @@ interface Published {
   path: string;
 }
 
-interface PublishDialogProps {
+export interface PublishDialogProps {
   projectId: number;
   opened: boolean;
   onClose: () => void;
+  /** Initial state only; the suggested version stays the next one after the company's newest for the slug. */
+  preselected?: { blockIds: number[]; connectorIds: number[]; slug?: string; name?: string };
 }
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-const slugOf = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-
 const toggle = (list: number[], id: number, on: boolean) => (on ? [...list, id] : list.filter((item) => item !== id));
 
 /** Publishes some of the project's reviewed connectors, blocks and workflows to the company's private catalog. */
-export function PublishDialog({ projectId, opened, onClose }: PublishDialogProps) {
+export function PublishDialog({ projectId, opened, onClose, preselected }: PublishDialogProps) {
   const [candidates, setCandidates] = useState<Candidates | null>(null);
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
-  const [connectorIds, setConnectorIds] = useState<number[]>([]);
-  const [blockIds, setBlockIds] = useState<number[]>([]);
+  const [connectorIds, setConnectorIds] = useState<number[]>(preselected?.connectorIds ?? []);
+  const [blockIds, setBlockIds] = useState<number[]>(preselected?.blockIds ?? []);
   const [workflowIds, setWorkflowIds] = useState<number[]>([]);
-  const [name, setName] = useState('');
-  const [slug, setSlug] = useState('');
-  const [slugEdited, setSlugEdited] = useState(false);
+  const [name, setName] = useState(preselected?.name ?? '');
+  const [slug, setSlug] = useState(preselected?.slug ?? '');
+  const [slugEdited, setSlugEdited] = useState(Boolean(preselected?.slug));
   const [summary, setSummary] = useState('');
   const [version, setVersion] = useState<number | string>(1);
   const [versionEdited, setVersionEdited] = useState(false);
