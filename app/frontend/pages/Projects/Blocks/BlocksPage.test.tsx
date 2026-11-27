@@ -395,7 +395,6 @@ describe('Projects/Blocks/BlocksPage', () => {
       const drawer = await open(
         sharing({
           package: { slug: 'billing', name: 'Billing', ref: 'acme/billing@2', latestVersion: 2, revocationKind: null },
-          sharedThisVersion: true,
           usedByCount: 3,
           usedBy: ['Alpha', 'Beta'],
         }),
@@ -404,6 +403,66 @@ describe('Projects/Blocks/BlocksPage', () => {
       expect(await within(drawer).findByText('Shared as acme/billing@2')).toBeInTheDocument();
       expect(within(drawer).getByText("Used by 3 projects: Alpha, Beta and 1 more you can't open")).toBeInTheDocument();
       expect(within(drawer).getByRole('button', { name: 'Publish a new version' })).toBeEnabled();
+    });
+
+    it('a version already in the package is not offered for publishing again', async () => {
+      const drawer = await open(
+        sharing({
+          package: { slug: 'billing', name: 'Billing', ref: 'acme/billing@2', latestVersion: 2, revocationKind: null },
+          sharedThisVersion: true,
+        }),
+      );
+
+      expect(await within(drawer).findByText('This version is already in acme/billing@2.')).toBeInTheDocument();
+      expect(
+        within(drawer).queryByRole('button', { name: /Share with your company|Publish a new version/ }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('Publish a new version keeps the rest of the package the previous version held', async () => {
+      answerFetch({
+        [SHOW]: shown({
+          ...reviewed,
+          sharing: sharing({
+            package: {
+              slug: 'billing',
+              name: 'Billing',
+              ref: 'acme/billing@1',
+              latestVersion: 1,
+              revocationKind: null,
+              contents: {
+                blocks: ['acme/get-invoice@1', 'acme/list-invoices@1'],
+                connectors: ['billing'],
+                workflows: [],
+              },
+            },
+          }),
+        }),
+        'GET /company/projects/7/package_publications/new': {
+          namespace: 'acme',
+          connectors: [{ id: 9, name: 'billing', host: 'api.example.com', operations: 2 }],
+          blocks: [
+            { id: 30, label: 'Get invoice', ref: 'local/get-invoice@1' },
+            { id: 31, label: 'Get invoice', ref: 'local/get-invoice@2' },
+            { id: 32, label: 'List invoices', ref: 'local/list-invoices@1' },
+          ],
+          workflows: [],
+          published: [{ slug: 'billing', latestVersion: 1 }],
+        },
+      });
+      render({ definitions: [reviewed] }, { canPublish: true });
+      await userEvent.click(screen.getByRole('button', { name: 'Details of Create invoice' }));
+      const drawer = await screen.findByRole('dialog', { name: 'Review: Create invoice' });
+      await userEvent.click(await within(drawer).findByRole('button', { name: 'Publish a new version' }));
+
+      const dialog = await screen.findByRole('dialog', { name: 'Publish to company catalog' });
+      expect(await within(dialog).findByRole('checkbox', { name: /List invoices/ })).toBeChecked();
+      const [older, newer] = within(dialog).getAllByRole('checkbox', { name: /Get invoice/ });
+      expect(older).not.toBeChecked();
+      expect(newer).toBeChecked();
+      expect(within(dialog).getByRole('checkbox', { name: /billing/ })).toBeChecked();
+      expect(within(dialog).getByRole('textbox', { name: /Version/ })).toHaveValue('2');
+      expect(within(dialog).getByRole('button', { name: 'Publish' })).toBeEnabled();
     });
 
     it('without permission the share button is disabled with the reason', async () => {

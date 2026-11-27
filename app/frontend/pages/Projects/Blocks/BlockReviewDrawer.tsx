@@ -27,7 +27,7 @@ import {
 } from 'shared/routes';
 import { ResourceDrawer } from 'shared/ui/ResourceDrawer';
 
-import type { PublishDialogProps } from '../Packages/PublishDialog';
+import type { PreviousContents, PublishDialogProps } from '../Packages/PublishDialog';
 import { slugOf } from '../Packages/slugOf';
 
 interface BlockReviewDrawerProps {
@@ -43,7 +43,14 @@ interface BlockReviewDrawerProps {
 interface Sharing {
   shareable: boolean;
   reason: string | null;
-  package: { slug: string; name: string; ref: string; latestVersion: number; revocationKind: string | null } | null;
+  package: {
+    slug: string;
+    name: string;
+    ref: string;
+    latestVersion: number;
+    revocationKind: string | null;
+    contents?: PreviousContents;
+  } | null;
   sharedThisVersion: boolean;
   usedByCount: number;
   usedBy: string[];
@@ -256,6 +263,7 @@ export function BlockReviewDrawer({
                     slug: definition.sharing?.package?.slug ?? slugOf(definition.label),
                     name: definition.sharing?.package?.name ?? definition.label,
                     shared: Boolean(definition.sharing?.package),
+                    previous: definition.sharing?.package?.contents,
                   })
                 }
               />
@@ -302,6 +310,8 @@ function SharingSection({
       )}
       {!sharing.shareable ? (
         <Text fz={13}>{sharing.reason ? plainLine(sharing.reason, 200) : 'This block cannot be shared.'}</Text>
+      ) : shared && sharing.sharedThisVersion ? (
+        <Text fz={13}>{`This version is already in ${plainLine(shared.ref, 160)}.`}</Text>
       ) : (
         <>
           {!shared && <Text fz={13}>Only this project can use this block.</Text>}

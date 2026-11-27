@@ -12,7 +12,7 @@ import {
   Textarea,
   TextInput,
 } from '@mantine/core';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ApiError, apiRequest } from 'shared/lib/apiFetch';
 import { plainLine } from 'shared/resources/connectors/reviewText';
@@ -40,12 +40,63 @@ export interface PublishDialogProps {
   opened: boolean;
   onClose: () => void;
   /** Initial state only; the suggested version stays the next one after the company's newest for the slug. */
-  preselected?: { blockIds: number[]; connectorIds: number[]; slug?: string; name?: string; shared?: boolean };
+  preselected?: {
+    blockIds: number[];
+    connectorIds: number[];
+    slug?: string;
+    name?: string;
+    shared?: boolean;
+    /** What the package's newest version holds: kept selected, and named when the new version would leave it out. */
+    previous?: PreviousContents;
+  };
+}
+
+export interface PreviousContents {
+  /** Block refs as the package names them, in the company namespace. */
+  blocks: string[];
+  connectors: string[];
+  workflows: string[];
+}
+
+const REF_TAIL = /\/([^/@]+)@(\d+)$/;
+const blockSlug = (ref: string) => REF_TAIL.exec(ref)?.[1] ?? ref;
+const slugAndVersion = (ref: string) => REF_TAIL.exec(ref)?.slice(1).join('@') ?? ref;
+
+/** The candidates that carry the previous version's contents over; a block already picked replaces its older version. */
+function carriedOver(candidates: Candidates, previous: PreviousContents, pickedBlockIds: number[]) {
+  const pickedSlugs = new Set(
+    candidates.blocks.filter((block) => pickedBlockIds.includes(block.id)).map((block) => blockSlug(block.ref)),
+  );
+  const wanted = new Set(previous.blocks.filter((ref) => !pickedSlugs.has(blockSlug(ref))).map(slugAndVersion));
+  return {
+    blockIds: candidates.blocks.filter((block) => wanted.has(slugAndVersion(block.ref))).map((block) => block.id),
+    connectorIds: candidates.connectors.filter((c) => previous.connectors.includes(c.name)).map((c) => c.id),
+    workflowIds: candidates.workflows.filter((w) => previous.workflows.includes(w.name)).map((w) => w.id),
+  };
+}
+
+/** What the previous version held that the current selection leaves out, as a person reads it. */
+function droppedFrom(
+  candidates: Candidates,
+  previous: PreviousContents,
+  picked: { blockIds: number[]; connectorIds: number[]; workflowIds: number[] },
+): string[] {
+  const pickedNames = <T extends { id: number }>(items: T[], ids: number[], name: (item: T) => string) =>
+    new Set(items.filter((item) => ids.includes(item.id)).map(name));
+  const slugs = pickedNames(candidates.blocks, picked.blockIds, (block) => blockSlug(block.ref));
+  const connectors = pickedNames(candidates.connectors, picked.connectorIds, (c) => c.name);
+  const workflows = pickedNames(candidates.workflows, picked.workflowIds, (w) => w.name);
+  return [
+    ...previous.blocks.filter((ref) => !slugs.has(blockSlug(ref))).map((ref) => `the block ${ref}`),
+    ...previous.connectors.filter((name) => !connectors.has(name)).map((name) => `the connector ${name}`),
+    ...previous.workflows.filter((name) => !workflows.has(name)).map((name) => `the workflow ${name}`),
+  ];
 }
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const toggle = (list: number[], id: number, on: boolean) => (on ? [...list, id] : list.filter((item) => item !== id));
+const union = (list: number[], more: number[]) => [...list, ...more.filter((id) => !list.includes(id))];
 
 /** Publishes some of the project's reviewed connectors, blocks and workflows to the company's private catalog. */
 export function PublishDialog({ projectId, opened, onClose, preselected }: PublishDialogProps) {
@@ -63,6 +114,9 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Published | null>(null);
+  const [dropAccepted, setDropAccepted] = useState(false);
+  const previous = preselected?.previous;
+  const initial = useRef(preselected);
 
   useEffect(() => {
     if (!opened) return;
@@ -71,8 +125,21 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
       .then((loaded) => {
         if (!current) return;
         setCandidates(loaded);
-        setConnectorIds((ids) => ids.filter((id) => loaded.connectors.some((connector) => connector.id === id)));
-        setBlockIds((ids) => ids.filter((id) => loaded.blocks.some((block) => block.id === id)));
+        const first = initial.current;
+        const kept = first?.previous && carriedOver(loaded, first.previous, first.blockIds);
+        setConnectorIds((ids) =>
+          union(
+            ids.filter((id) => loaded.connectors.some((connector) => connector.id === id)),
+            kept?.connectorIds ?? [],
+          ),
+        );
+        setBlockIds((ids) =>
+          union(
+            ids.filter((id) => loaded.blocks.some((block) => block.id === id)),
+            kept?.blockIds ?? [],
+          ),
+        );
+        if (kept) setWorkflowIds((ids) => union(ids, kept.workflowIds));
       })
       .catch(
         (error) =>
@@ -90,7 +157,17 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
   const shownVersion = versionEdited ? version : suggested;
   const chosen = connectorIds.length + blockIds.length + workflowIds.length;
   const slugProblem = slug !== '' && !SLUG.test(slug) ? 'Use lowercase words joined by dashes.' : null;
-  const ready = candidates !== null && chosen > 0 && name.trim() !== '' && SLUG.test(slug) && Number(shownVersion) >= 1;
+  const dropped =
+    candidates && previous && preselected?.slug === slug
+      ? droppedFrom(candidates, previous, { blockIds, connectorIds, workflowIds })
+      : [];
+  const ready =
+    candidates !== null &&
+    chosen > 0 &&
+    name.trim() !== '' &&
+    SLUG.test(slug) &&
+    Number(shownVersion) >= 1 &&
+    (dropped.length === 0 || dropAccepted);
 
   const publish = async () => {
     setBusy(true);
@@ -248,6 +325,27 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
                 }}
               />
             </>
+          )}
+          {dropped.length > 0 && (
+            <Alert color="yellow" variant="light" role="alert" title="Something would be left out">
+              <Stack gap={6}>
+                <Text size="sm">
+                  {`This version leaves out what ${plainLine(slug, 80)}'s previous version held. Projects that update to it lose:`}
+                </Text>
+                <Stack gap={2} component="ul" m={0} pl="md">
+                  {dropped.map((item) => (
+                    <Text key={item} size="sm" component="li">
+                      {plainLine(item, 200)}
+                    </Text>
+                  ))}
+                </Stack>
+                <Checkbox
+                  label="Publish without them"
+                  checked={dropAccepted}
+                  onChange={(event) => setDropAccepted(event.currentTarget.checked)}
+                />
+              </Stack>
+            </Alert>
           )}
           {problems.length > 0 && (
             <Alert color="red" variant="light" role="alert" title="It was not published">

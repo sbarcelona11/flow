@@ -102,6 +102,18 @@ class Packages::BlockSharingTest < ActiveSupport::TestCase
     assert_equal "#{@company.slug}/billing@1", result[:package][:ref]
   end
 
+  test "a shared block names what the package's newest version holds, so the next version can keep it" do
+    get_invoice = block_manifest(@company.slug, "get-invoice", connection: "Billing API", operation: "list_items")
+    list_invoices = block_manifest(@company.slug, "list-invoices", connection: "Billing API", operation: "list_items")
+    record_version(api_package("billing", namespace: @company.slug, version: 1,
+                                          modules: { "modules/block/get-invoice@1.json" => get_invoice, "modules/block/list-invoices@1.json" => list_invoices },
+                                          extra: { "workflows" => [ { "key" => "monthly", "name" => "Monthly invoices", "steps" => [] } ] }),
+                   company: @company, source_project: @project)
+
+    assert_equal({ blocks: [ "#{@company.slug}/get-invoice@1", "#{@company.slug}/list-invoices@1" ], connectors: [ "Billing API" ],
+                   workflows: [ "Monthly invoices" ] }, sharing[:package][:contents])
+  end
+
   test "an admin sees the names of every project that uses it" do
     version = shared_package(version: 1)
     other = create(:project, company: @company, owner: create(:user, :admin, company: @company))

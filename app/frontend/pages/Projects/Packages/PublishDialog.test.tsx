@@ -190,6 +190,76 @@ describe('Projects/Packages/PublishDialog', () => {
       ).toBeInTheDocument();
     });
 
+    describe('a new version of a package that held more than this block', () => {
+      const billing = {
+        ...candidates,
+        blocks: [
+          { id: 21, label: 'Get invoice', ref: 'local/get-invoice@1' },
+          { id: 22, label: 'Get invoice', ref: 'local/get-invoice@2' },
+          { id: 23, label: 'List invoices', ref: 'local/list-invoices@1' },
+        ],
+      };
+      const previous = {
+        blocks: ['acme-corp/get-invoice@1', 'acme-corp/list-invoices@1'],
+        connectors: ['billing'],
+        workflows: ['Invoices'],
+      };
+      const newVersion = {
+        blockIds: [22],
+        connectorIds: [11],
+        slug: 'billing',
+        name: 'Billing',
+        shared: true,
+        previous,
+      };
+
+      it('keeps everything the previous version held and swaps in the new block version', async () => {
+        const fetchSpy = answerFetch({
+          [NEW]: billing,
+          [CREATE]: jsonResponse({ ref: 'acme-corp/billing@3', version: 3, name: 'Billing', path: '/p' }, 201),
+        });
+        openPreselected({ preselected: newVersion });
+
+        expect(await screen.findByRole('checkbox', { name: /List invoices/ })).toBeChecked();
+        expect(screen.getByRole('checkbox', { name: /Invoices$/ })).toBeChecked();
+        const [older, newer] = screen.getAllByRole('checkbox', { name: /Get invoice/ });
+        expect(older).not.toBeChecked();
+        expect(newer).toBeChecked();
+        expect(screen.queryByText(/leaves out/)).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Publish' }));
+
+        await waitFor(() => expect(body(fetchSpy).moduleDefinitionIds).toEqual([22, 23]));
+        expect(body(fetchSpy).apiConnectorIds).toEqual([11]);
+        expect(body(fetchSpy).workflowIds).toEqual([31]);
+      });
+
+      it('lists what the new version would drop and needs it acknowledged before publishing', async () => {
+        answerFetch({ [NEW]: billing });
+        openPreselected({ preselected: newVersion });
+
+        await userEvent.click(await screen.findByRole('checkbox', { name: /List invoices/ }));
+
+        const warning = screen.getByText(/leaves out what billing's previous version held/).closest('[role="alert"]');
+        expect(warning).toHaveTextContent('acme-corp/list-invoices@1');
+        expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+
+        await userEvent.click(screen.getByRole('checkbox', { name: /Publish without them/ }));
+        expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
+      });
+
+      it('warns about a previous item that can no longer be published', async () => {
+        answerFetch({ [NEW]: { ...billing, blocks: billing.blocks.slice(0, 2) } });
+        openPreselected({ preselected: newVersion });
+
+        const warning = (await screen.findByText(/leaves out what billing's previous version held/)).closest(
+          '[role="alert"]',
+        );
+        expect(warning).toHaveTextContent('acme-corp/list-invoices@1');
+        expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+      });
+    });
+
     it('does not warn for a block already shared as that package', async () => {
       answerFetch({ [NEW]: candidates });
       openPreselected({ preselected: { ...preselected, shared: true } });

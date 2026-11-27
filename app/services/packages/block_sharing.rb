@@ -22,7 +22,7 @@ module Packages
       {
         shareable: reason.nil?, reason: reason,
         package: package && { slug: package.slug, name: package.name, ref: package.ref, latest_version: package.version,
-                              revocation_kind: package.revocation_kind },
+                              revocation_kind: package.revocation_kind, contents: contents(package) },
         shared_this_version: entry.present? && entry["ref"].end_with?("@#{@definition.version}"),
         used_by_count: package ? used_by_projects.count : 0,
         used_by: package ? accessible_names : [],
@@ -55,6 +55,13 @@ module Packages
         best = [ package, entries ] if best.nil? || [ package.created_at, package.id ] > [ best[0].created_at, best[0].id ]
       end
       @shared_entry = best && [ best[0], best[1].find { |item| item["ref"].end_with?("@#{@definition.version}") } || best[1].first ]
+    end
+
+    def contents(package)
+      definition = PackageVersion.where(id: package.id).pick(:definition).to_h
+      names = ->(section) { Array(definition[section]).filter_map { |item| item["name"].presence if item.is_a?(Hash) }.sort }
+      blocks = Array(definition["modules"]).filter_map { |item| item["ref"].to_s if item.is_a?(Hash) && item["kind"] == "block" }
+      { blocks: blocks.sort, connectors: names.call("api_connectors"), workflows: names.call("workflows") }
     end
 
     def used_by_projects
