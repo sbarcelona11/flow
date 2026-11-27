@@ -161,6 +161,11 @@ module Modules
       def dependency_ids(value)
         InstructionReferences.scan(value).select { |ref| ref.valid? && %w[output step].include?(ref.type) }
                              .map { |ref| ref.id.match?(InstructionReferences::ID) ? ref.id.to_i : ref.id }
+                             .map { |id| anchors.fetch(id, id) }
+      end
+
+      def anchors
+        @anchors ||= @workflow ? Approvals::RevisionRule.anchors(@workflow.steps.not_deleted.to_a) : {}
       end
 
       def dependencies(step, extra)

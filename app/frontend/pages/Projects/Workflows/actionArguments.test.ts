@@ -148,6 +148,35 @@ describe('withPortBinding', () => {
     expect(withPortBinding([action(1, {}, [2]), action(2)], bind)).toBeNull();
   });
 
+  describe('an output of an agent step that a revising approval of its group re-runs', () => {
+    const group = { ref: 'aixle/draft-review-approve@1', instance: 'g1', node: 'draft' };
+    const agent: Step = { ...draftStep([], 'Write a draft', 'agent'), id: 1, position: 1, composite: group };
+    const approval = (patch: Partial<Step> = {}): Step => ({
+      ...draftStep([], 'Review the draft', 'approval'),
+      id: 3,
+      position: 3,
+      dependsOnStepIds: [1],
+      kindConfig: { maxRevisions: 3 },
+      composite: { ...group, node: 'review' },
+      ...patch,
+    });
+    const draftBind = { from: 1, port: 'draft', file: 'draft.md', to: 2, argument: 'input' };
+
+    it('waits on the approval and still reads the agent step output', () => {
+      const next = withPortBinding([agent, action(2), approval()], draftBind);
+      const target = next?.find((s) => s.id === 2);
+      expect(target?.dependsOnStepIds).toEqual([3]);
+      expect(target?.kindConfig.arguments).toEqual({ input: '{{output:1:draft.md}}' });
+    });
+
+    it('waits on the agent step when the approval does not revise or is in another group', () => {
+      const noRevise = withPortBinding([agent, action(2), approval({ kindConfig: { maxRevisions: 0 } })], draftBind);
+      expect(noRevise?.find((s) => s.id === 2)?.dependsOnStepIds).toEqual([1]);
+      const elsewhere = withPortBinding([agent, action(2), approval({ composite: null })], draftBind);
+      expect(elsewhere?.find((s) => s.id === 2)?.dependsOnStepIds).toEqual([1]);
+    });
+  });
+
   it('refuses a binding to itself', () => {
     expect(withPortBinding([action(1), action(2)], { ...bind, from: 2 })).toBeNull();
   });

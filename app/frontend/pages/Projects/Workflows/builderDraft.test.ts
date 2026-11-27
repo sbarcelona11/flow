@@ -290,6 +290,38 @@ describe('composite blocks in the draft', () => {
     expect(summarise.subSteps[0].instructions).toBe('see {{step:new-4}}');
   });
 
+  it('makes a step bound to an agent output that a revising approval of its group re-runs wait on the approval', () => {
+    const group = { ref: 'aixle/draft-review-approve@1', instance: 'g1', node: 'draft' };
+    const draft = [
+      buildStep({ id: -1, position: 1, kind: 'agent', composite: group }),
+      buildStep({
+        id: -2,
+        position: 2,
+        kind: 'approval',
+        dependsOnStepIds: [-1],
+        kindConfig: { maxRevisions: 3 },
+        composite: { ...group, node: 'review' },
+      }),
+    ];
+    const [summarise] = draftCompositeSteps(draft, {
+      instance: INSTANCE,
+      warnings: [],
+      unbound: [],
+      steps: [
+        {
+          key: 'new-3',
+          name: 'Summarize',
+          kind: 'agent',
+          instructions: 'Summarize {{output:new-1:draft.md}}',
+          depends_on_step_ids: ['new-1'],
+        },
+      ],
+    });
+
+    expect(summarise.dependsOnStepIds).toEqual([-2]);
+    expect(summarise.instructions).toBe('Summarize {{output:new-1:draft.md}}');
+  });
+
   it('reads the server shape into a draft step and keeps the provenance', () => {
     const [summarise, send] = draftCompositeSteps(existing, expansion());
 

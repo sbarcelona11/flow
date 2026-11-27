@@ -43,6 +43,21 @@ module Approvals
       nil
     end
 
+    # A consumer of a block's agent output that a revising approval of the same block re-runs must wait on that
+    # approval: waiting on the agent step itself breaks the "only step that waits on it" rule above.
+    def anchors(rows)
+      by_id = rows.index_by(&:id)
+      rows.each_with_object({}) do |approval, map|
+        instance = approval.composite.to_h["instance"]
+        next unless instance && approval.approval_max_revisions.positive?
+
+        producers = approval.depends_on_step_ids.filter_map { |id| by_id[id] }.select { |step| step.kind.to_s == "agent" }
+        next unless producers.one? && producers.first.composite.to_h["instance"] == instance
+
+        map[producers.first.id] = approval.id
+      end
+    end
+
     def agent?(step) = (step["kind"].presence || "agent").to_s == "agent"
   end
 end

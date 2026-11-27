@@ -169,6 +169,26 @@ export function draftStep(
 const DRAFT_KEY = /^new-([1-9]\d*)$/;
 
 /**
+ * The approval of the same group that re-runs agent step `id` (`max_revisions` above 0), or null. A step reading that
+ * agent's output waits on this approval instead: the server refuses a revising approval that is not the only step
+ * waiting on its agent step (`Approvals::RevisionRule`).
+ */
+export function revisingApprovalOf(steps: Step[], id: number): number | null {
+  const producer = steps.find((s) => s.id === id);
+  const instance = producer?.composite?.instance;
+  if (!producer || producer.kind !== 'agent' || !instance) return null;
+  const approval = steps.find(
+    (s) =>
+      s.kind === 'approval' &&
+      s.composite?.instance === instance &&
+      (s.kindConfig.maxRevisions ?? 0) > 0 &&
+      s.dependsOnStepIds.includes(id) &&
+      s.dependsOnStepIds.filter((dep) => steps.find((d) => d.id === dep)?.kind === 'agent').length === 1,
+  );
+  return approval?.id ?? null;
+}
+
+/**
  * The draft steps an expanded composite block makes, ready to append to `steps`. Each gets the next free draft id; the
  * `new-<n>` keys of the expansion become those ids' keys in `depends_on_step_ids` and in every `{{output:…}}` and
  * `{{step:…}}` token, so bindings the person chose carry over, and a binding naming a step already in the draft stays.
@@ -219,7 +239,15 @@ export function draftCompositeSteps(steps: Step[], expansion: Expansion, origin:
       configItemIds: (e.config_item_ids as number[] | undefined) ?? [],
       inputAssetSpecs: assetSpecsFrom(e.input_asset_specs) as Step['inputAssetSpecs'],
       outputAssetSpecs: assetSpecsFrom(e.output_asset_specs) as Step['outputAssetSpecs'],
-      dependsOnStepIds: (e.depends_on_step_ids ?? []).flatMap((dep) => dependency(dep) ?? []),
+      dependsOnStepIds: [
+        ...new Set(
+          (e.depends_on_step_ids ?? []).flatMap((dep) => {
+            const found = dependency(dep);
+            if (found === null) return [];
+            return typeof dep === 'string' && ids.has(dep) ? found : (revisingApprovalOf(steps, found) ?? found);
+          }),
+        ),
+      ],
       subSteps: (e.sub_steps ?? []).map((sub, i) => ({
         id: next--,
         stepId: id,

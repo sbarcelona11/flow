@@ -177,6 +177,37 @@ module Modules
       end
     end
 
+    test "a block bound to the draft of Draft, review and approve waits on the approval and saves" do
+      first = Composite::Expander.new(project: @project, ref: "aixle/draft-review-approve@1", workflow: @target,
+                                      bindings: { "brief" => "Quarterly update" }).call
+      Versions.save!(@target, actor: Versions::Actor.ui(@user)) { WorkflowAggregateSave.new(@target, { "steps" => first.steps }).validate!.apply! }
+      draft, review = @target.steps.not_deleted.reorder(:position).to_a
+
+      second = Composite::Expander.new(project: @project, ref: "aixle/summarize-text@1", workflow: @target, first_index: 3,
+                                       bindings: { "text" => "{{output:#{draft.id}:draft.md}}" }).call
+      assert_equal [ review.id ], second.steps.sole["depends_on_step_ids"]
+
+      steps = [ { "id" => draft.id }, { "id" => review.id, "depends_on_step_ids" => [ draft.id ] } ] + second.steps
+      Versions.save!(@target, actor: Versions::Actor.ui(@user)) { WorkflowAggregateSave.new(@target, { "steps" => steps }).validate!.apply! }
+
+      summary = @target.steps.not_deleted.reorder(:position).last
+      assert_equal [ review.id ], summary.depends_on_step_ids
+      assert_match "{{output:#{draft.id}:draft.md}}", summary.instructions
+      assert_nil Approvals::RevisionRule.verify!(@target)
+      assert_nil Actions::Governance.verify!(@target)
+      assert_empty DataFlow::Check.for_workflow(@target.reload, project: @project).errors
+    end
+
+    test "a binding to an agent step outside a revising approval's group still waits on that step" do
+      upstream = create(:step, workflow: @target, name: "Writer", position: 1, kind: "agent",
+                               output_asset_specs: [ { "name" => "notes.md", "asset_type" => "file", "required" => true } ])
+      create(:step, workflow: @target, name: "Check", position: 2, kind: "approval", depends_on_step_ids: [ upstream.id ],
+                    kind_config: { "max_revisions" => 1 })
+      result = Composite::Expander.new(project: @project, ref: "aixle/summarize-text@1", workflow: @target, first_index: 3,
+                                       bindings: { "text" => "{{output:#{upstream.id}:notes.md}}" }).call
+      assert_equal [ upstream.id ], result.steps.sole["depends_on_step_ids"]
+    end
+
     test "an agent block bound to an existing step's output saves with its rules intact" do
       %w[aixle/draft-review-approve@1 aixle/draft-with-agent@1 aixle/summarize-text@1].each do |ref|
         target = create(:workflow, scope: @project, name: "Bound #{ref}")

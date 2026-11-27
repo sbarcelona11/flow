@@ -1,6 +1,6 @@
 import type { Step } from '@/types/generated';
 
-import { outputTokens, stepKey, withDependency } from './builderDraft';
+import { outputTokens, revisingApprovalOf, stepKey, withDependency } from './builderDraft';
 
 export { ACTION_EFFECTS, type ActionEffect, allowedEffects } from 'shared/lib/actionEffects';
 
@@ -185,8 +185,10 @@ export function withPortBinding(steps: Step[], { from, port, to, argument, file 
   if (!target || target.kindConfig.target === 'wrapper') return null;
   const args = target.kindConfig.arguments ?? {};
   if (outputTokenCount(args, argument) >= MAX_OUTPUT_TOKENS) return null;
-  const ordered = target.dependsOnStepIds.includes(from) ? steps : withDependency(steps, to, from);
-  if (!ordered || from === to) return null;
+  if (from === to) return null;
+  const waitOn = revisingApprovalOf(steps, from) ?? from;
+  const ordered = target.dependsOnStepIds.includes(waitOn) ? steps : withDependency(steps, to, waitOn);
+  if (!ordered) return null;
   const token = `{{output:${stepKey(from)}:${file ?? `${port}.json`}}}`;
   return ordered.map((s) =>
     s.id === to ? { ...s, kindConfig: { ...s.kindConfig, arguments: { ...args, [argument]: token } } } : s,
