@@ -394,3 +394,8 @@
   color: var(--text-2);
   font-size: 11px;
 }
+
+.region[data-drop-active] {
+  outline: 2px dashed var(--app-border-active);
+  outline-offset: -2px;
+}

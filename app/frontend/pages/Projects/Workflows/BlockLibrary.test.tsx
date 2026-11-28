@@ -4,9 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildAixleBlock } from 'test/factories/aixleBlock';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
-import { renderPage, screen, userEvent, within } from 'test/renderPage';
+import { fireEvent, renderPage, screen, userEvent, within } from 'test/renderPage';
 
-import { BlockLibrary } from './BlockLibrary';
+import { BLOCK_DRAG_TYPE, BlockLibrary } from './BlockLibrary';
 import type { Blocks } from './useBlocks';
 
 const loaded = (overrides: Partial<Blocks> = {}): Blocks => ({
@@ -280,5 +280,66 @@ describe('Projects/Workflows/BlockLibrary', () => {
     await openTab('Your company');
 
     expect(within(screen.getByRole('listitem')).getAllByRole('button')).toHaveLength(1);
+  });
+});
+
+const dataTransfer = () => ({ setData: vi.fn(), effectAllowed: '' });
+const entryOf = (name: RegExp) => screen.getByRole('button', { name }).closest('li')!;
+
+describe('Projects/Workflows/BlockLibrary dragging', () => {
+  it('a block entry can be dragged and carries its key', () => {
+    show(loaded({ blocks: [buildBlock({ key: 'fetch@1', label: 'Fetch' })] }), { draggable: true });
+    const transfer = dataTransfer();
+
+    fireEvent.dragStart(entryOf(/Fetch/), { dataTransfer: transfer });
+
+    expect(entryOf(/Fetch/)).toHaveAttribute('draggable', 'true');
+    expect(transfer.setData).toHaveBeenCalledWith(BLOCK_DRAG_TYPE, 'fetch@1');
+    expect(transfer.effectAllowed).toBe('copy');
+  });
+
+  it('describes the drag to assistive tech while Enter still adds the block', async () => {
+    const props = show(loaded({ blocks: [buildBlock({ label: 'Fetch' })] }), { draggable: true });
+
+    const button = screen.getByRole('button', { name: /Fetch/ });
+
+    expect(button).toHaveAccessibleDescription('Drag onto the canvas to add it here, or press Enter to add it.');
+    button.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(props.onPick).toHaveBeenCalled();
+  });
+
+  it('does not make entries draggable unless asked', () => {
+    show(loaded({ blocks: [buildBlock({ label: 'Fetch' })] }));
+
+    expect(entryOf(/Fetch/)).not.toHaveAttribute('draggable');
+  });
+
+  it('does not make an unavailable block draggable', () => {
+    show(
+      loaded({ blocks: [buildBlock({ label: 'Fetch', available: false, unavailableReason: 'Needs a connection' })] }),
+      {
+        draggable: true,
+      },
+    );
+
+    expect(entryOf(/Fetch/)).not.toHaveAttribute('draggable', 'true');
+  });
+
+  it('makes Aixle blocks draggable by their key', async () => {
+    show(loaded({ aixle: [buildAixleBlock({ label: 'Draft with an agent' })] }), { draggable: true });
+    await openTab('Aixle');
+    const transfer = dataTransfer();
+
+    fireEvent.dragStart(entryOf(/Draft with an agent/), { dataTransfer: transfer });
+
+    expect(transfer.setData).toHaveBeenCalledWith(BLOCK_DRAG_TYPE, 'aixle/draft-with-agent@1');
+  });
+
+  it('keeps company blocks that are installed or not out of the drag', async () => {
+    show(loaded({ company: [buildCompanyBlock({ label: 'Lookup', state: 'available' })] }), { draggable: true });
+    await openTab('Your company');
+
+    expect(screen.getByRole('listitem')).not.toHaveAttribute('draggable', 'true');
   });
 });

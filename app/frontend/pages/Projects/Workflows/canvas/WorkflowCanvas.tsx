@@ -22,11 +22,23 @@ import {
   ReactFlowProvider,
   useReactFlow,
 } from '@xyflow/react';
-import { type FocusEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type DragEvent,
+  type FocusEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type { CompanyBlock, ModuleBlock, Step } from '@/types/generated';
 
 import { withoutPortBinding, withPortBinding } from '../actionArguments';
+import { BLOCK_DRAG_TYPE } from '../BlockLibrary';
+import { withAixle } from '../blockSections';
 import {
   CANVAS_LIMIT,
   ungroup as ungroupSteps,
@@ -44,7 +56,7 @@ import { frameNodeId, groupNodeId, instanceOfNode, instancesOf, membersOf } from
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import { isLegacyInstance, withoutStoredBinding, withStoredBinding } from '../portBindings';
 import type { Selection } from '../SessionTreeNav';
-import { type Blocks, isCompositeBlock, projectBlocks } from '../useBlocks';
+import { type Blocks, isActionBlock, isCompositeBlock, projectBlocks } from '../useBlocks';
 
 import { type CanvasActions, CanvasActionsContext } from './CanvasActions';
 import { CanvasPalette } from './CanvasPalette';
@@ -107,6 +119,8 @@ const VISIBLE_ONLY_FROM = 60;
 interface InsertTarget {
   afterId: number | null;
   anchor: Point | null;
+  /** A position the builder chose, such as a drop point; it wins over a spot beside the anchor. */
+  at?: Point | null;
 }
 
 interface Props {
@@ -682,7 +696,7 @@ function Canvas({
       const { steps: current, positions: resolved } = latest.current;
       const picked = target ?? pickTarget();
       const afterId = picked.afterId !== null && current.some((s) => s.id === picked.afterId) ? picked.afterId : null;
-      const step = make(current, placeNew(null, picked.anchor));
+      const step = make(current, picked.at ?? placeNew(null, picked.anchor));
       onStepsChange((prev) => {
         const next = [...pinAll(prev, resolved), step];
         return afterId !== null ? (withDependency(next, step.id, afterId) ?? next) : next;
@@ -712,6 +726,46 @@ function Canvas({
     },
     [onInstallBlock, pickTarget, placeNew, onInsertComposite, addFromPalette, say],
   );
+
+  const [dropActive, setDropActive] = useState(false);
+  const droppable = editable && actionsEnabled;
+  const acceptsDrag = (event: DragEvent<HTMLElement>) =>
+    droppable &&
+    event.dataTransfer.types.includes(BLOCK_DRAG_TYPE) &&
+    !(event.target instanceof Element && event.target.closest('[data-block-palette]'));
+
+  const handleBlockDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!acceptsDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    setDropActive(true);
+  };
+
+  const handleBlockDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setDropActive(false);
+  };
+
+  /** Inserts through the paths a click takes, at the drop point and with nothing to follow. */
+  const handleBlockDrop = (event: DragEvent<HTMLElement>) => {
+    if (!acceptsDrag(event)) return;
+    event.preventDefault();
+    setDropActive(false);
+    const key = event.dataTransfer.getData(BLOCK_DRAG_TYPE);
+    const known = withAixle(library?.blocks ?? latest.current.blocks, library?.aixle ?? []);
+    const block = known.find((candidate) => candidate.key === key);
+    if (!block) return;
+    if (!block.available) {
+      say(`${block.label} was not added: ${block.unavailableReason ?? 'it is not available'}`);
+      return;
+    }
+    const at = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    if (isCompositeBlock(block)) {
+      onInsertComposite?.(block, at, null);
+    } else if (isActionBlock(block)) {
+      addFromPalette((current, point) => draftBlockStep(current, block, point), { afterId: null, anchor: null, at });
+    }
+  };
 
   const addApprovalBefore = useCallback(
     (actionId: number) => {
@@ -1004,6 +1058,10 @@ function Canvas({
       aria-label="Workflow canvas"
       aria-describedby={helpId}
       className={classes.region}
+      data-drop-active={dropActive || undefined}
+      onDragOver={handleBlockDragOver}
+      onDragLeave={handleBlockDragLeave}
+      onDrop={handleBlockDrop}
       onFocus={() => setFocusWithin(true)}
       onBlur={handleBlur}
       onMouseDownCapture={(event) => {

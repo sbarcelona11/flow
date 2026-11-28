@@ -47,7 +47,7 @@ export function CanvasPalette({
   const kinds: StepKind[] = actionsEnabled ? ['agent', 'approval', 'wait', 'action'] : ['agent', 'approval', 'wait'];
 
   return (
-    <div className={`${classes.palette} nopan nodrag nowheel`}>
+    <div className={`${classes.palette} nopan nodrag nowheel`} data-block-palette>
       <ActionIcon
         size="sm"
         variant="subtle"
@@ -78,6 +78,7 @@ export function CanvasPalette({
                 blocks={blocks}
                 projectId={projectId}
                 canInsertComposites={onAddComposite !== undefined}
+                draggable
                 onInstall={onInstallBlock}
                 onPick={(block) => (isCompositeBlock(block) ? onAddComposite?.(block) : onAddBlock(block))}
               />

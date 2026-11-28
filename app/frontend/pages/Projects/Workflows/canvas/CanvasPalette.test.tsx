@@ -203,3 +203,11 @@ describe('Projects/Workflows/canvas/CanvasPalette composite blocks', () => {
     expect(screen.queryByRole('button', { name: /acme\/send@1/ })).not.toBeInTheDocument();
   });
 });
+
+describe('Projects/Workflows/canvas/CanvasPalette dragging', () => {
+  it('lists the blocks as draggable entries', () => {
+    show({ blocks: ready([block('fetch@1', { label: 'Fetch' })]) });
+
+    expect(screen.getByRole('button', { name: /Fetch/ }).closest('li')).toHaveAttribute('draggable', 'true');
+  });
+});

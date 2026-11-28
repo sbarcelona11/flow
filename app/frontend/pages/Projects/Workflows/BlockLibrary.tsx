@@ -10,6 +10,11 @@ import classes from './BlockLibrary.module.css';
 import { aixleAsBlock, librarySections } from './blockSections';
 import { type BlockSource, type Blocks, isCompositeBlock } from './useBlocks';
 
+/** The dataTransfer type a dragged library entry carries; its value is the block's key. */
+export const BLOCK_DRAG_TYPE = 'application/x-aixle-block';
+
+const DRAG_HINT = 'Drag onto the canvas to add it here, or press Enter to add it.';
+
 type Tab = 'project' | 'company' | 'aixle';
 type Status = Blocks['status'];
 
@@ -21,6 +26,8 @@ interface Props {
   onInstall: (entry: CompanyBlock) => void;
   /** Whether a composite block can be inserted from here. */
   canInsertComposites: boolean;
+  /** Entries can be dragged onto the canvas; click and Enter keep working. */
+  draggable?: boolean;
 }
 
 type Described = Pick<ModuleBlock, 'label' | 'description' | 'effect' | 'version' | 'ports' | 'executor'>;
@@ -46,21 +53,38 @@ function Entry({
   reason,
   onClick,
   extra,
+  dragKey,
 }: {
   block: Described & { description: string | null };
   disabled: boolean;
   reason: string | null;
   onClick: () => void;
   extra?: React.ReactNode;
+  /** The key a drag carries; omitted when the entry cannot be dragged. */
+  dragKey?: string;
 }) {
   const reasonId = useId();
+  const hintId = useId();
+  const draggable = dragKey !== undefined && !disabled;
+  const describedBy = [reason ? reasonId : null, draggable ? hintId : null].filter(Boolean).join(' ');
   return (
-    <li className={classes.entry}>
+    <li
+      className={classes.entry}
+      draggable={draggable || undefined}
+      onDragStart={
+        draggable
+          ? (event) => {
+              event.dataTransfer.setData(BLOCK_DRAG_TYPE, dragKey);
+              event.dataTransfer.effectAllowed = 'copy';
+            }
+          : undefined
+      }
+    >
       <button
         type="button"
         className={classes.entryButton}
         disabled={disabled}
-        aria-describedby={reason ? reasonId : undefined}
+        aria-describedby={describedBy || undefined}
         title={block.description ?? undefined}
         onClick={onClick}
       >
@@ -68,6 +92,11 @@ function Entry({
         {block.effect && <span className={classes.badge}>{EFFECT_LABELS[block.effect]}</span>}
       </button>
       <Details block={block}>{extra}</Details>
+      {draggable && (
+        <span id={hintId} className="app-visually-hidden">
+          {DRAG_HINT}
+        </span>
+      )}
       {reason && (
         <div id={reasonId} className={classes.reason}>
           {reason}
@@ -149,7 +178,7 @@ function Note({ status, empty, onRetry }: { status: Status; empty: string | null
 }
 
 /** The blocks the builder can add, from the project, the company and Aixle. */
-export function BlockLibrary({ blocks, projectId, onPick, onInstall, canInsertComposites }: Props) {
+export function BlockLibrary({ blocks, projectId, onPick, onInstall, canInsertComposites, draggable = false }: Props) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<Tab>('project');
   const searching = query.trim() !== '';
@@ -194,6 +223,7 @@ export function BlockLibrary({ blocks, projectId, onPick, onInstall, canInsertCo
                 disabled={!block.available}
                 reason={block.unavailableReason}
                 onClick={() => onPick(block)}
+                dragKey={draggable ? block.key : undefined}
                 extra={block.fromPackage && <span>from {block.fromPackage.ref}</span>}
               />
             ))}
@@ -240,6 +270,7 @@ export function BlockLibrary({ blocks, projectId, onPick, onInstall, canInsertCo
                   disabled={!block.available}
                   reason={block.unavailableReason}
                   onClick={() => onPick(aixleAsBlock(block))}
+                  dragKey={draggable ? block.key : undefined}
                 />
               ))}
             </ul>

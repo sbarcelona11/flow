@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CompanyBlock, ModuleBlock, Step } from '@/types/generated';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
-import { buildCompositeBlock } from 'test/factories/moduleBlock';
+import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
 import { reportResizes } from 'test/reactFlowEnvironment';
 import { act, fireEvent, renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
+import { BLOCK_DRAG_TYPE } from '../BlockLibrary';
 import { draftBlockStep, draftStep, withDependency } from '../builderDraft';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import type { Blocks } from '../useBlocks';
@@ -2323,5 +2324,148 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
 
     expect(await screen.findByRole('group', { name: /^Start, outputs/ })).toBeInTheDocument();
     expect(screen.getByTestId('handle:start:out:ctx:webhook.payload')).toBeInTheDocument();
+  });
+});
+
+describe('Projects/Workflows/canvas/WorkflowCanvas dropping a block from the library', () => {
+  let restoreResizeObserver: () => void;
+  beforeEach(() => {
+    restoreResizeObserver = reportResizes();
+  });
+  afterEach(() => restoreResizeObserver());
+
+  const transfer = (key: string | null) => ({
+    types: key === null ? ['Files'] : [BLOCK_DRAG_TYPE],
+    getData: (type: string) => (type === BLOCK_DRAG_TYPE && key !== null ? key : ''),
+    dropEffect: '',
+  });
+  const canvas = () => screen.getByRole('region', { name: 'Workflow canvas' });
+  const dropAt = (key: string | null, point = { clientX: 300, clientY: 200 }) =>
+    fireEvent.drop(canvas(), { dataTransfer: transfer(key), ...point });
+
+  it('dropping a composite inserts it at the drop position, without a step to follow', () => {
+    const onInsertComposite = vi.fn();
+    const flow = buildCompositeBlock();
+    renderPage(
+      <Host
+        initial={steps}
+        blocks={[flow]}
+        selected={2}
+        actionsEnabled
+        blocksStatus="ready"
+        onInsertComposite={onInsertComposite}
+      />,
+    );
+
+    dropAt(flow.key);
+
+    expect(onInsertComposite).toHaveBeenCalledTimes(1);
+    expect(onInsertComposite).toHaveBeenCalledWith(flow, { x: expect.any(Number), y: expect.any(Number) }, null);
+  });
+
+  it('dropping an action block adds a step at the drop position and announces it', () => {
+    const announce = vi.fn();
+    const block = buildBlock({ key: 'fetch@1', label: 'Fetch' });
+    renderPage(<Host initial={steps} blocks={[block]} actionsEnabled blocksStatus="ready" announce={announce} />);
+
+    dropAt('fetch@1');
+
+    expect(screen.getByRole('list', { name: 'Draft positions' })).toHaveTextContent(/Fetch: /);
+    expect(announce).toHaveBeenCalledWith('Fetch added');
+  });
+
+  it('dropping an unknown key does nothing', () => {
+    const onStepsChange = vi.fn();
+    const onInsertComposite = vi.fn();
+    renderPage(
+      <Host
+        initial={steps}
+        blocks={[buildBlock({ label: 'Fetch' })]}
+        actionsEnabled
+        blocksStatus="ready"
+        onStepsChange={onStepsChange}
+        onInsertComposite={onInsertComposite}
+      />,
+    );
+
+    dropAt('nope@1');
+    dropAt(null);
+
+    expect(onStepsChange).not.toHaveBeenCalled();
+    expect(onInsertComposite).not.toHaveBeenCalled();
+  });
+
+  it('refuses a block that click refuses, with the same reason', () => {
+    const announce = vi.fn();
+    const onStepsChange = vi.fn();
+    const block = buildBlock({
+      key: 'fetch@1',
+      label: 'Fetch',
+      available: false,
+      unavailableReason: 'Needs a connection',
+    });
+    renderPage(
+      <Host
+        initial={steps}
+        blocks={[block]}
+        actionsEnabled
+        blocksStatus="ready"
+        announce={announce}
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    dropAt('fetch@1');
+
+    expect(onStepsChange).not.toHaveBeenCalled();
+    expect(announce).toHaveBeenCalledWith('Fetch was not added: Needs a connection');
+  });
+
+  it('does not accept a drop when read-only', () => {
+    const onStepsChange = vi.fn();
+    const block = buildBlock({ key: 'fetch@1', label: 'Fetch' });
+    renderPage(
+      <Host
+        initial={steps}
+        blocks={[block]}
+        readOnly
+        actionsEnabled
+        blocksStatus="ready"
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    dropAt('fetch@1');
+
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('shows a drop target while a block is dragged over, and ignores a foreign drag', () => {
+    renderPage(<Host initial={steps} blocks={[buildBlock({ label: 'Fetch' })]} actionsEnabled blocksStatus="ready" />);
+
+    const foreign = fireEvent.dragOver(canvas(), { dataTransfer: transfer(null) });
+    expect(foreign).toBe(true);
+    expect(canvas()).not.toHaveAttribute('data-drop-active');
+
+    const accepted = fireEvent.dragOver(canvas(), { dataTransfer: transfer('fetch@1') });
+    expect(accepted).toBe(false);
+    expect(canvas()).toHaveAttribute('data-drop-active', 'true');
+
+    fireEvent.dragLeave(canvas(), { relatedTarget: document.body });
+    expect(canvas()).not.toHaveAttribute('data-drop-active');
+  });
+
+  it('creates at the drop position even when dropped on an existing node, without a dependency', () => {
+    const block = buildBlock({ key: 'fetch@1', label: 'Fetch' });
+    renderPage(<Host initial={steps} blocks={[block]} actionsEnabled blocksStatus="ready" />);
+
+    fireEvent.drop(screen.getByRole('group', { name: nodeName('Session', 'Draft spec') }), {
+      dataTransfer: transfer('fetch@1'),
+      clientX: 10,
+      clientY: 10,
+    });
+
+    expect(screen.getByRole('list', { name: 'Draft positions' })).toHaveTextContent(/Fetch: /);
+    expect(screen.queryByRole('group', { name: /^Action Fetch, runs after/ })).not.toBeInTheDocument();
   });
 });
