@@ -34,7 +34,11 @@ module Triggers
 
     # A draft has no triggers of its own: the live workflow it was copied from keeps running them. Only enabled
     # triggers provide anything, since a disabled one never starts a run.
-    def for_workflow(workflow)
+    def for_workflow(workflow, config: nil)
+      trigger_outputs(workflow) + input_outputs(workflow, config)
+    end
+
+    def trigger_outputs(workflow)
       bindings = (workflow.draft_of || workflow).trigger_bindings.active.to_a
       kinds = { "schedule" => bindings.any?(&:schedule?), "webhook" => bindings.any?(&:webhook?) }
       declarations = { "schedule" => SCHEDULE, "webhook" => WEBHOOK }
@@ -44,7 +48,13 @@ module Triggers
       end
     end
 
-    def keys_for(workflow) = for_workflow(workflow).to_set(&:key)
+    def input_outputs(workflow, config)
+      Workflows::RunInputs.declared(config || workflow.linked_config).map do |input|
+        Output.new(key: "input.#{input.name}", type: input.type, label: input.label, triggers: [ "manual" ])
+      end
+    end
+
+    def keys_for(workflow, config: nil) = for_workflow(workflow, config: config).to_set(&:key)
 
     def type_of(key)
       return nil if UNTYPED_PREFIXES.any? { |prefix| key.to_s.start_with?(prefix) }
@@ -53,8 +63,10 @@ module Triggers
     end
 
     # The keywords DataFlow::Check takes so a `context` binding is checked against what the workflow's triggers provide.
-    def check_options(workflow)
-      { context_keys: keys_for(workflow), context_types: (SCHEDULE + WEBHOOK).to_h { |key, type, _| [ key, type ] } }
+    def check_options(workflow, config: nil)
+      input_types = input_outputs(workflow, config).to_h { |output| [ output.key, output.type ] }
+      { context_keys: keys_for(workflow, config: config),
+        context_types: (SCHEDULE + WEBHOOK).to_h { |key, type, _| [ key, type ] }.merge(input_types) }
     end
   end
 end

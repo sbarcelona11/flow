@@ -1,0 +1,45 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class Web::Company::Projects::WorkflowRunsInputsTest < ActionDispatch::IntegrationTest
+  INPUTS = [ { "name" => "region", "label" => "Region", "type" => "aixle/string@1", "required" => true, "default" => "EU" },
+             { "name" => "since", "label" => "Since", "type" => "aixle/date@1", "required" => true } ].freeze
+
+  setup do
+    @company = create(:company)
+    @admin = create(:user, :admin, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
+    @project = create(:project, company: @company, owner: @admin)
+    create(:agent_credential, user: @admin, company: @company)
+    @workflow = create(:workflow, scope: @project, config: { "inputs" => INPUTS })
+    create(:step, workflow: @workflow, position: 1)
+    TemporalWorkflowRegistry.stubs(:start_workflow_execution).returns(ok: true)
+    sign_in_as(@admin)
+  end
+
+  test "posted inputs reach the run" do
+    post company_project_workflow_runs_path(@project),
+         params: { workflow_run: { workflow_id: @workflow.id, inputs: { region: "US", since: "2026-11-01" } } }
+
+    run = WorkflowRun.order(:id).last
+    assert_redirected_to company_project_workflow_run_path(@project, run)
+    assert_equal({ "region" => "US", "since" => "2026-11-01" }, run.shared_context["input"])
+  end
+
+  test "an invalid value comes back as an error" do
+    assert_no_difference "WorkflowRun.count" do
+      post company_project_workflow_runs_path(@project),
+           params: { workflow_run: { workflow_id: @workflow.id, inputs: { region: "US", since: "soon" } } }
+    end
+
+    assert_response :redirect
+    assert_match(/Since: must be a date like 2026-11-28/, flash[:alert])
+  end
+
+  test "an undeclared name is not permitted through" do
+    post company_project_workflow_runs_path(@project),
+         params: { workflow_run: { workflow_id: @workflow.id, inputs: { since: "2026-11-01", sneaky: "1" } } }
+
+    assert_equal({ "region" => "EU", "since" => "2026-11-01" }, WorkflowRun.order(:id).last.shared_context["input"])
+  end
+end

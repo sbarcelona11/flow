@@ -47,6 +47,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       repository_ids: workflow_run_params[:repository_ids] || [],
       agent_runtime: workflow_run_params[:agent_runtime],
       requested_model: workflow_run_params[:requested_model],
+      **inputs_pick(workflow),
       **runner_pick
     )
 
@@ -248,6 +249,15 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   def runner_pick
     run_params = params.require(:workflow_run)
     run_params.key?(:runner_id) ? { runner_id: run_params[:runner_id].presence } : {}
+  end
+
+  def inputs_pick(workflow)
+    raw = params.require(:workflow_run)
+    return {} unless raw.key?(:inputs)
+
+    names = Workflows::RunInputs.declared(workflow).map(&:name)
+    given = raw[:inputs].respond_to?(:permit) ? raw[:inputs] : ActionController::Parameters.new
+    { inputs: given.permit(*names).to_h }
   end
 
   def workflow_run_params

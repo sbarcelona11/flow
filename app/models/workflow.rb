@@ -30,7 +30,7 @@ class Workflow < ApplicationRecord
   ALLOWED_CONFIG_KEYS = %w[
     base_tool_ids base_skill_ids base_mcp_server_ids
     base_asset_ids base_repository_ids base_config_item_ids base_aws_oidc_role_ids
-    inherit_all_project_resources
+    inherit_all_project_resources inputs
   ].freeze
 
   decodes_html_entities :name
@@ -41,6 +41,7 @@ class Workflow < ApplicationRecord
   validates :scope_type, presence: true, inclusion: { in: %w[Project System] }
   validates :scope, presence: true, unless: -> { scope_type == "System" }
   validate :config_keys_whitelist
+  validate :run_inputs_valid
   validate :base_config_item_ids_belong_to_project
   validate :base_resource_ids_belong_to_project
   validate :draft_stays_a_draft, if: :draft?
@@ -241,6 +242,12 @@ class Workflow < ApplicationRecord
     errors.add(:base, "A draft cannot be published") if published_at.present?
     errors.add(:draft_of, "is a draft itself") if draft_of&.draft?
     errors.add(:draft_of, "belongs to another project") if draft_of && [ draft_of.scope_type, draft_of.scope_id ] != [ scope_type, scope_id ]
+  end
+
+  def run_inputs_valid
+    return unless config.is_a?(Hash) && config.key?("inputs")
+
+    Workflows::RunInputs.declaration_errors(config["inputs"]).each { |message| errors.add(:config, "inputs: #{message}") }
   end
 
   def config_keys_whitelist

@@ -15,6 +15,7 @@ class WorkflowService
   RUNNER_NOT_PICKED = Object.new.freeze
   # failure_reason of a run whose team had no member who could take it.
   TEAM_UNAVAILABLE = "team_unavailable"
+  MISSING_INPUT = "missing_input"
 
   EDITABLE_OUTPUT_EXTENSIONS = %w[.md .txt].freeze
   MAX_EDITED_OUTPUT_BYTES = 200 * 1024
@@ -58,7 +59,7 @@ class WorkflowService
     # or trigger author who caused it — with every step failed on the reason, and
     # #dispatch! ends it without an execution (docs/design/project-teams.md).
     def enqueue(workflow:, project:, user:, source:, task: nil, mode: :interactive, overrides: {}, input_asset_ids: [], repository_ids: [], agent_runtime: nil, requested_model: nil, shared_context: {},
-                retried_from: nil, idempotency_key: nil, runner_id: RUNNER_NOT_PICKED, team: nil, originating_run: Current.originating_run)
+                retried_from: nil, idempotency_key: nil, runner_id: RUNNER_NOT_PICKED, team: nil, originating_run: Current.originating_run, inputs: nil)
       runner_picked = !runner_id.equal?(RUNNER_NOT_PICKED)
       pick = team && ProjectTeams::Picker.call(team: team, workflow: workflow, agent_runtime: agent_runtime)
       user = pick.user if pick&.picked?
@@ -101,11 +102,19 @@ class WorkflowService
       validate_data_flow!(run, workflow, project, input_asset_ids)
       return run if run.errors.any?
 
+      resolved = Workflows::RunInputs.resolve(workflow, inputs)
+      if inputs && resolved.errors.any?
+        resolved.errors.each { |message| run.errors.add(:inputs, message) }
+        return run
+      end
+      run.shared_context = run.shared_context.merge(resolved.context)
+
       # Enrol the run in the outbox in the very write that creates it. From here
       # on a dispatch that never lands is a row the relay can find, instead of a
       # run indistinguishable from one the worker simply has not reached yet.
       run.relay_state = "pending"
       run.failure_reason = TEAM_UNAVAILABLE if pick && !pick.picked?
+      run.failure_reason ||= MISSING_INPUT if resolved.missing.any?
       return run unless run.save
 
       step_ids = workflow.steps.not_deleted.order(:position).pluck(:id)
@@ -119,6 +128,9 @@ class WorkflowService
 
       if run.failure_reason == TEAM_UNAVAILABLE
         run.step_runs.find_each { |step_run| step_run.mark_failed!(pick.message) }
+      elsif run.failure_reason == MISSING_INPUT
+        message = Workflows::RunInputs.missing_message(resolved.missing)
+        run.step_runs.find_each { |step_run| step_run.mark_failed!(message) }
       else
         record_activity(run, :workflow_started)
       end
@@ -157,7 +169,7 @@ class WorkflowService
     # A run on a runner is checked here, so every launch path and the relay pass
     # through Runners::Resolver before anything executes (DESIGN.md §3.4).
     def dispatch!(run)
-      return if fail_on_team_unavailable(run)
+      return if fail_before_start(run)
       return if fail_on_runner_refusal(run)
 
       run.increment!(:relay_attempts)
@@ -600,11 +612,11 @@ class WorkflowService
       true
     end
 
-    # A run whose team had nobody to take it (#enqueue) ends here, before an
-    # execution exists, the way a refused runner's does — after its dispatch is
-    # recorded, so the trigger that started it reports the failure.
-    def fail_on_team_unavailable(run)
-      return false unless run.failure_reason == TEAM_UNAVAILABLE
+    # A run whose team had nobody to take it, or that lacks a required input (#enqueue),
+    # ends here, before an execution exists, the way a refused runner's does — after its
+    # dispatch is recorded, so the trigger that started it reports the failure.
+    def fail_before_start(run)
+      return false unless [ TEAM_UNAVAILABLE, MISSING_INPUT ].include?(run.failure_reason)
 
       failed = run.with_lock do
         next false unless run.pending?

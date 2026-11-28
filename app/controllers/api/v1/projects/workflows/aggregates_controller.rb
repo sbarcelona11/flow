@@ -84,8 +84,10 @@ module Api
           end
 
           def check
-            issues = DataFlow::Check.for_payload(current_workflow, aggregate_params, project: current_project,
-                                                  **Triggers::OutputCatalog.check_options(current_workflow)).issues
+            payload = aggregate_params
+            config = current_workflow.linked_config.merge(payload["config"].to_h)
+            issues = DataFlow::Check.for_payload(current_workflow, payload, project: current_project,
+                                                  **Triggers::OutputCatalog.check_options(current_workflow, config: config)).issues
             render json: { issues: issues.map(&:as_json) }
           end
 

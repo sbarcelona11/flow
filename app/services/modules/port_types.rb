@@ -11,6 +11,7 @@ module Modules
     RECORD = "aixle/record@1"
     NUMBER = "aixle/number@1"
     INTEGER = "aixle/integer@1"
+    BOOLEAN = "aixle/boolean@1"
     DATE = "aixle/date@1"
     DATETIME = "aixle/datetime@1"
     TEXT_EXTENSIONS = %w[.md .txt .json].freeze

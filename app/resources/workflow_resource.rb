@@ -89,4 +89,9 @@ class WorkflowResource < ApplicationResource
   attribute :base_aws_oidc_role_ids do |workflow|
     workflow.base_aws_oidc_role_ids
   end
+
+  typelize "Array<{ name: string; label: string; type: 'aixle/string@1' | 'aixle/number@1' | 'aixle/integer@1' | 'aixle/boolean@1' | 'aixle/date@1' | 'aixle/datetime@1'; required: boolean; default?: string | number | boolean | null }>"
+  attribute :run_inputs do |workflow|
+    Workflows::RunInputs.declared(workflow).map(&:to_h)
+  end
 end

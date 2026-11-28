@@ -1,0 +1,78 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class Workflows::RunInputsTest < ActiveSupport::TestCase
+  INPUTS = [ { "name" => "region", "label" => "Region", "type" => "aixle/string@1", "required" => true, "default" => "EU" },
+             { "name" => "since", "label" => "Since", "type" => "aixle/date@1", "required" => true },
+             { "name" => "limit", "label" => "Limit", "type" => "aixle/integer@1", "required" => false, "default" => 10 } ].freeze
+
+  test "coercion per type" do
+    input = ->(type) { Workflows::RunInputs::Input.new(name: "x", label: "X", type: type, required: false, default: nil) }
+
+    assert_equal [ 12.5, nil ], Workflows::RunInputs.coerce(input.("aixle/number@1"), "12.5")
+    assert_equal [ 12, nil ], Workflows::RunInputs.coerce(input.("aixle/number@1"), "12")
+    assert_equal "must be a number", Workflows::RunInputs.coerce(input.("aixle/number@1"), "abc").last
+    assert_equal [ 7, nil ], Workflows::RunInputs.coerce(input.("aixle/integer@1"), "7")
+    assert_equal "must be a whole number", Workflows::RunInputs.coerce(input.("aixle/integer@1"), "7.5").last
+    assert_equal [ true, nil ], Workflows::RunInputs.coerce(input.("aixle/boolean@1"), "true")
+    assert_equal [ false, nil ], Workflows::RunInputs.coerce(input.("aixle/boolean@1"), false)
+    assert_equal "must be true or false", Workflows::RunInputs.coerce(input.("aixle/boolean@1"), "yes").last
+    assert_equal [ "2026-11-28", nil ], Workflows::RunInputs.coerce(input.("aixle/date@1"), "2026-11-28")
+    assert_equal "must be a date like 2026-11-28", Workflows::RunInputs.coerce(input.("aixle/date@1"), "28/11/2026").last
+    assert_equal "must be a date like 2026-11-28", Workflows::RunInputs.coerce(input.("aixle/date@1"), "2026-02-31").last
+    assert_equal [ "2026-11-28T09:00:00+01:00", nil ], Workflows::RunInputs.coerce(input.("aixle/datetime@1"), "2026-11-28T09:00:00+01:00")
+    assert_equal "must be a date and time like 2026-11-28T09:00:00+01:00", Workflows::RunInputs.coerce(input.("aixle/datetime@1"), "tomorrow").last
+    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input.("aixle/string@1"), "x" * 4097).last
+    assert_equal "must be plain text", Workflows::RunInputs.coerce(input.("aixle/string@1"), "a‮b").last
+  end
+
+  test "a form fills values, defaults and refusals" do
+    workflow = build(:workflow, config: { "inputs" => INPUTS })
+    result = Workflows::RunInputs.resolve(workflow, { "since" => "2026-11-01" })
+
+    assert_equal({ "input" => { "region" => "EU", "since" => "2026-11-01", "limit" => 10 } }, result.context)
+    assert_equal [ "Since: is required", "nope: is not an input of this workflow" ],
+                 Workflows::RunInputs.resolve(workflow, { "since" => "", "nope" => "1" }).errors
+    assert_equal [ "since" ], Workflows::RunInputs.resolve(workflow, nil).missing.map(&:name)
+    assert_equal "EU", Workflows::RunInputs.resolve(workflow, nil).context.dig("input", "region")
+  end
+
+  test "a workflow without inputs has an empty context" do
+    result = Workflows::RunInputs.resolve(build(:workflow, config: {}), nil)
+
+    assert_equal({}, result.context)
+    assert_empty result.missing
+    assert_empty Workflows::RunInputs.declared(build(:workflow, config: {}))
+  end
+
+  test "the missing message names the input" do
+    workflow = build(:workflow, config: { "inputs" => INPUTS })
+    missing = Workflows::RunInputs.resolve(workflow, nil).missing
+
+    assert_equal "The run has no value for Since (input.since): it is required and has no default.", Workflows::RunInputs.missing_message(missing)
+  end
+
+  test "declarations are checked" do
+    assert_equal [ "Region: the name must be lowercase like region" ],
+                 Workflows::RunInputs.declaration_errors([ { "name" => "Region", "label" => "R", "type" => "aixle/string@1", "required" => false } ])
+    assert_equal [ "since: the default must be a date like 2026-11-28" ],
+                 Workflows::RunInputs.declaration_errors([ { "name" => "since", "label" => "S", "type" => "aixle/date@1", "required" => false, "default" => "x" } ])
+    assert_equal [ "inputs must be a list" ], Workflows::RunInputs.declaration_errors("x")
+    assert_equal [ "at most 20 inputs" ], Workflows::RunInputs.declaration_errors(Array.new(21) { |i| { "name" => "a#{i}", "label" => "A", "type" => "aixle/string@1", "required" => false } })
+    twice = { "name" => "a", "label" => "A", "type" => "aixle/string@1", "required" => false }
+    assert_equal [ "a: is declared twice" ], Workflows::RunInputs.declaration_errors([ twice, twice ])
+    assert_match(/\Aa: type must be one of /, Workflows::RunInputs.declaration_errors([ twice.merge("type" => "aixle/file@1") ]).first)
+    assert_equal [ "a: the label must be 1 to 100 characters" ], Workflows::RunInputs.declaration_errors([ twice.merge("label" => "") ])
+    assert_equal [ "a: required must be true or false" ], Workflows::RunInputs.declaration_errors([ twice.merge("required" => "yes") ])
+    assert_empty Workflows::RunInputs.declaration_errors(INPUTS)
+  end
+
+  test "a workflow refuses a bad declaration on save and accepts a good one" do
+    workflow = build(:workflow, config: { "inputs" => [ { "name" => "Bad", "label" => "B", "type" => "aixle/string@1", "required" => false } ] })
+
+    assert_not workflow.valid?
+    assert_includes workflow.errors[:config], "inputs: Bad: the name must be lowercase like region"
+    assert_predicate build(:workflow, config: { "inputs" => INPUTS }), :valid?
+  end
+end

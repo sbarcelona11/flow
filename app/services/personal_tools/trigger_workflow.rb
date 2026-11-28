@@ -14,6 +14,8 @@ module PersonalTools
             description: "Any string unique to this launch, such as a UUID you generate once. Calling again with the " \
                          "same key returns the run the first call started instead of starting another, so pass it " \
                          "when you retry after a timeout or an error. Up to 255 characters."
+      param :inputs, type: :object,
+            description: "Values for the workflow's run inputs by name (see the workflow's inputs). Values are not secret: never pass credentials."
       runner = param :runner_id, type: :integer,
                      description: "Runner to run on instead of the workflow's own (null for hosted). Omit it to use " \
                                   "the workflow's runner. Refused unless external runners are enabled for the company."
@@ -35,7 +37,7 @@ module PersonalTools
           workflow: workflow, project: project, user: user, source: :mcp, idempotency_key: key,
           originating_run: session.try(:step_run)&.workflow_run,
           mode: (params[:mode].presence || "interactive").to_sym,
-          **runner_pick
+          **inputs_pick(workflow), **runner_pick
         )
       rescue ActiveRecord::RecordNotUnique
         raise unless key
@@ -48,6 +50,12 @@ module PersonalTools
     end
 
     private
+
+    def inputs_pick(workflow)
+      return {} if Workflows::RunInputs.declared(workflow).empty?
+
+      { inputs: params[:inputs].respond_to?(:to_h) ? params[:inputs].to_h : {} }
+    end
 
     def runner_pick = params.key?(:runner_id) ? { runner_id: params[:runner_id] } : {}
 
