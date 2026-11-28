@@ -126,6 +126,7 @@ module DataFlow
       @graph = Graph.new(nodes.to_h { |node| [ node.key, node.depends_on ] })
       @base_asset_ids = self.class.integers(config["base_asset_ids"])
       @base_ids = RESOURCES.transform_values { |r| self.class.integers(config[r.base_key]) }
+      @optional_inputs = Workflows::RunInputs.declared(config).reject { |input| input.required || !input.default.nil? }.to_set(&:name)
       @inherit_all = ActiveModel::Type::Boolean.new.cast(config["inherit_all_project_resources"]) || false
       @run_input_asset_ids = run_input_asset_ids && self.class.integers(run_input_asset_ids)
     end
@@ -136,7 +137,7 @@ module DataFlow
         reference_issues(node, upstream) + argument_reference_issues(node, upstream) + brace_issues(node) + spec_issues(node) +
           input_issues(node, upstream) + collision_issues(node, upstream) + type_issues(node) + budget_issues(node) + credential_issues(node) +
           awaiting_review_issues(node) + revocation_issues(node) + binding_issues(node, upstream) + binding_type_issues(node) +
-          block_unavailable_issues(node) + unbound_port_issues(node)
+          block_unavailable_issues(node) + unbound_port_issues(node) + optional_input_issues(node)
       end
     end
 
@@ -332,6 +333,22 @@ module DataFlow
 
       [ issue(node, "warning", "context_unavailable", field,
               "#{quote(node)} reads #{key}, which no trigger of this workflow provides; a run started another way fails this step.") ]
+    end
+
+    OPTIONAL_INPUT_TOKEN = /\{\{context:input\.([a-z0-9_]+)\}\}/
+
+    # A run input that is optional and has no default gets no key when left empty, so a step reading it fails at run time.
+    def optional_input_issues(node)
+      return [] if @optional_inputs.empty?
+
+      reads = []
+      reads += consumed_bindings(node).filter_map { |port, source| [ "bindings.#{port}", source["context"].to_s.delete_prefix("input.") ] if source["context"].to_s.start_with?("input.") }
+      reads += node.instructions.to_s.scan(OPTIONAL_INPUT_TOKEN).map { |(name)| [ "instructions", name ] }
+      reads += node.arguments.to_h.to_json.scan(OPTIONAL_INPUT_TOKEN).map { |(name)| [ "arguments", name ] }
+      reads.select { |_, name| @optional_inputs.include?(name) }.uniq { |_, name| name }.map do |field, name|
+        issue(node, "warning", "input_optional_empty", field,
+              "#{quote(node)} reads it, but input.#{name} is optional and may be empty: give it a default or make it required.")
+      end
     end
 
     # A field inside a record key is provided with it; a scalar key such as `period.day` has no fields.

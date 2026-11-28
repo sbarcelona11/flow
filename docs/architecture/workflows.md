@@ -1536,6 +1536,11 @@ before the merge, so a caller cannot smuggle a value past the check.
   revalidated, so a removed or renamed input does not block it; a value that no longer fits refuses the retry with the field
   error and "Start a new run from the form instead." (the hint is keyed on the ": is required" suffix, which is fragile). An unattended
   run stores the defaults it applied, and a retry passes them as typed values, so a later change of a default is not picked up.
+- An optional input left empty with no default gets no key in `shared_context["input"]` (`resolve_form` and
+  `resolve_unattended` skip it), so a step reading `input.<name>` fails at run (`Actions::Arguments::Missing`, or "Context check failed"
+  for an agent step). `OutputCatalog` still declares the key, so `DataFlow::Check#optional_input_issues` warns at save
+  (`input_optional_empty`, a warning, not an error) for a context port binding or a `{{context:input.<name>}}` token in
+  instructions or action arguments that reads one.
 - Inputs are not secrets: they live in the run's `shared_context` and the config, and a hostile value
   (`{{context:secret}}`, a forged "End of value" line) reaches a step as data under the fence. Use a Config Item for a password.
 
