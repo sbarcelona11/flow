@@ -1,9 +1,0 @@
-# SIMULATED DATA for the Aixle Flow demo. Fictional company Lumenfold (lumenfold.example); not real metrics.
-# Shape of a Search Console "Queries" export for October 2026, with September for comparison.
-query,clicks_2026_10,impressions_2026_10,position_2026_10,clicks_2026_09,impressions_2026_09,position_2026_09
-workflow automation for marketing teams,412,9800,6.1,350,9100,7.4
-ai agent approval workflow,265,5400,4.8,198,4700,5.9
-lumenfold,980,2100,1.0,940,2050,1.0
-automate weekly marketing report,148,3900,8.7,96,3300,11.2
-human in the loop automation,121,4100,9.3,130,4300,8.8
-ga4 report template,64,6200,14.5,71,6000,13.9

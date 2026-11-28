@@ -1,8 +1,0 @@
-{
-  "_note": "SIMULATED DATA for the Aixle Flow demo: fictional clients, no real companies or people.",
-  "clients": [
-    { "name": "Harbor & Pine Outfitters", "industry": "Outdoor retail (e-commerce)", "size": "45 people", "tools": ["website", "web analytics", "helpdesk", "CRM"], "goals": ["answer support faster in peak season", "publish more product content"] },
-    { "name": "Calloway Freight Partners", "industry": "Logistics", "size": "180 people", "tools": ["accounting system", "CRM", "website"], "goals": ["cut invoice errors", "monthly report for the board"] },
-    { "name": "Mirelle Health Studio", "industry": "Wellness clinics", "size": "20 people", "tools": ["website", "list of queries"], "goals": ["be recommended when people ask an assistant for a clinic"] }
-  ]
-}

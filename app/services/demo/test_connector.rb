@@ -2,7 +2,7 @@
 
 module Demo
   # Loads a ready-made REST connector for JSONPlaceholder, a public test API that needs no sign-in, into a project so a
-  # person can try Blocks -> New block end to end (docs/operations/demo-pilot-workflows.md). It goes through the same
+  # person can try Blocks -> New block end to end (docs/operations/demo-test-connector.md). It goes through the same
   # code as the Add a REST service wizard (Rest::ServiceSetup), so every connector and operation rule applies, but as
   # a tool does: everything is a proposal waiting for a person to review it on the connectors page. Nothing here
   # reviews or enables anything. Loading again adds only what is missing and leaves existing rows as they are.
