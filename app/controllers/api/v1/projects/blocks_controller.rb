@@ -8,6 +8,9 @@ module Api
         rate_limit to: 30, within: 1.minute, only: :expand, by: -> { current_user.id },
                    with: -> { render json: { error: "Too many requests. Try again in a minute." }, status: :too_many_requests }
 
+        rate_limit to: 120, within: 1.minute, only: :port_check, name: "port_check", by: -> { current_user.id },
+                   with: -> { render json: { error: "Too many requests. Try again in a minute." }, status: :too_many_requests }
+
         rescue_from Modules::Composite::Expander::Refused do |error|
           render json: { error: error.message }, status: :unprocessable_content
         end
@@ -64,6 +67,7 @@ module Api
         end
 
         PORT_CHECK_MAX_PAIRS = 50
+        PORT_CHECK_MAX_LENGTH = 255
 
         def port_check
           pairs = params[:pairs]
@@ -71,20 +75,26 @@ module Api
             return render json: { error: "Send between 1 and #{PORT_CHECK_MAX_PAIRS} pairs." }, status: :unprocessable_content
           end
 
+          malformed = pairs.index { |pair| !valid_port_pair?(pair) }
+          if malformed
+            return render json: { error: "Pair #{malformed + 1} is not valid: it needs text values for from, to and file." },
+                          status: :unprocessable_content
+          end
+
           verdicts = pairs.map do |pair|
-            pair = pair.respond_to?(:permit) ? pair.permit(:from, :to, :file) : {}
-            port_verdict(pair[:from].presence, pair[:to].presence, pair[:file].presence)
+            Modules::PortTypes.check(pair[:from].presence, pair[:to].presence, file: pair[:file].presence)
           end
           render json: { verdicts: verdicts.map(&:to_h) }
         end
 
         private
 
-        def port_verdict(from, to, file)
-          unknown = [ from, to ].compact.find { |ref| !Modules::Manifest.type_ref?(ref) }
-          return Modules::PortTypes::Verdict.new(ok: false, reason: "Unknown type #{unknown}.", note: nil) if unknown
+        def valid_port_pair?(pair)
+          return false unless pair.respond_to?(:permit)
 
-          Modules::PortTypes.check(from, to, file: file)
+          pair.to_unsafe_h.slice("from", "to", "file").all? do |_key, value|
+            value.nil? || (value.is_a?(String) && value.length <= PORT_CHECK_MAX_LENGTH && !value.include?("\u0000"))
+          end
         end
 
         def bindings

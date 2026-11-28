@@ -26,7 +26,7 @@ class Api::V1::Projects::BlocksPortCheckTest < ActionDispatch::IntegrationTest
       verdicts = response.parsed_body["verdicts"]
       assert_equal [ true, false, true ], verdicts.pluck("ok")
       assert_equal "The record is passed as JSON text.", verdicts[0]["note"]
-      assert_equal "This output is a file that isn't text (.md or .txt), so it can't feed a text input.", verdicts[1]["reason"]
+      assert_equal "This output is a file that isn't text (.md, .txt or .json), so it can't feed a text input.", verdicts[1]["reason"]
       assert_nil verdicts[2]["reason"]
     end
   end
@@ -71,6 +71,67 @@ class Api::V1::Projects::BlocksPortCheckTest < ActionDispatch::IntegrationTest
       assert_project_write(transport: :api) do
         post port_check_api_v1_project_blocks_path(@project), params: { pairs: [ { from: "aixle/string@1", to: "aixle/string@1" } ] }, as: :json
       end
+    end
+  end
+
+  test "accepts exactly 50 pairs" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      sign_in_as(@owner)
+      port_check(Array.new(50) { { from: "aixle/string@1", to: "aixle/string@1" } })
+      assert_response :success
+      assert_equal 50, response.parsed_body["verdicts"].size
+    end
+  end
+
+  test "a null byte in the file name is refused with a 422" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      sign_in_as(@owner)
+      port_check([ { from: "aixle/file@1", to: "aixle/record@1", file: "a\u0000.md" } ])
+      assert_response :unprocessable_content
+      assert_match(/Pair 1/, response.parsed_body["error"])
+    end
+  end
+
+  test "a non-hash pair is refused naming its position" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      sign_in_as(@owner)
+      port_check([ { from: "aixle/string@1", to: "aixle/string@1" }, "oops" ])
+      assert_response :unprocessable_content
+      assert_match(/Pair 2/, response.parsed_body["error"])
+    end
+  end
+
+  test "non-text values are refused" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      sign_in_as(@owner)
+      port_check([ { from: { a: 1 }, to: "aixle/string@1" } ])
+      assert_response :unprocessable_content
+    end
+  end
+
+  test "pairs that is not a list is refused" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      sign_in_as(@owner)
+      post port_check_api_v1_project_blocks_path(@project), params: { pairs: "x" }, as: :json
+      assert_response :unprocessable_content
+      post port_check_api_v1_project_blocks_path(@project), params: { pairs: { from: "a" } }, as: :json
+      assert_response :unprocessable_content
+    end
+  end
+
+  test "an over-long ref is refused" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      sign_in_as(@owner)
+      port_check([ { from: "x" * 300, to: "aixle/string@1" } ])
+      assert_response :unprocessable_content
+    end
+  end
+
+  test "an unknown to is refused with a reason" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      sign_in_as(@owner)
+      port_check([ { from: "aixle/string@1", to: "nonsense" } ])
+      assert_equal "Unknown type nonsense.", response.parsed_body["verdicts"].first["reason"]
     end
   end
 end
