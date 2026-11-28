@@ -78,9 +78,14 @@ module Activities
         texts = [ step_run.step.instructions, *step_run.step.sub_steps.pluck(:instructions) ].compact
         used = texts.flat_map { |text| text.scan(Modules::Composite::PORT_TOKEN).flatten }.uniq
         context = step_run.workflow_run.shared_context.to_h
-        used.filter_map { |name| map.dig(name, "context") }.uniq.filter_map do |key|
-          "the run's context has no value for #{key}" unless context_has?(context, key)
-        end
+        used.flat_map do |name|
+          binding = map[name]
+          next [] if binding.nil?
+          next [ "port #{name} has an invalid binding" ] unless binding.is_a?(Hash)
+
+          key = binding["context"]
+          key && !context_has?(context, key) ? [ "the run's context has no value for #{key}" ] : []
+        end.uniq
       end
 
       def context_has?(context, key)

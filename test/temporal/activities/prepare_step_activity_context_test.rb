@@ -40,6 +40,16 @@ module Activities
         refute result["failed"]
       end
 
+      test "a malformed binding fails the step with a known message instead of raising" do
+        @step.update_columns(port_bindings: { "when" => "oops", "who" => { "literal" => "x" } })
+        step_run = create(:step_run, workflow_run: @run, step: @step)
+
+        result = run_activity(PrepareStepActivity, { "step_run_id" => step_run.id })
+
+        assert result["failed"]
+        assert_equal [ "port when has an invalid binding" ], result["validation_errors"]
+      end
+
       test "a legacy step with the same text is not checked" do
         @step.update_columns(port_bindings: nil)
         step_run = create(:step_run, workflow_run: @run, step: @step)

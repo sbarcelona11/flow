@@ -174,6 +174,7 @@ module ContextBuilders
     def build_sub_steps
       lines = [ "## Sub-Steps Checklist", "" ]
 
+      renderer = InstructionReferences::Renderer.new(step: step, project: workflow_run.project, shared_context: workflow_run.shared_context)
       sub_step_run_map = step_run.sub_step_runs.includes(:sub_step).index_by(&:sub_step_id)
 
       sub_steps.each do |ss|
@@ -186,7 +187,7 @@ module ContextBuilders
 
         if ss.instructions.present?
           lines << ""
-          ss.instructions.each_line { |l| lines << "   #{l.chomp}" }
+          renderer.render_ports(ss.instructions).each_line { |l| lines << "   #{l.chomp}" }
           lines << ""
         end
 
