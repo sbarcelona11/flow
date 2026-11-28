@@ -69,4 +69,23 @@ class Nodes::ContractTest < ActiveSupport::TestCase
     assert_equal({ "text" => "aixle/string@1" }, node.in_ports)
     assert_equal manifest["config"], node.settings
   end
+
+  test "the settings schemas agree with what a save accepts" do
+    approval = nodes.find { |n| n.id == "step:approval" }.settings["properties"]
+    wait = nodes.find { |n| n.id == "step:wait" }.settings["properties"]
+
+    assert_equal Step::APPROVAL_ON_TIMEOUT, approval["on_timeout"]["enum"]
+    assert_equal [ Step::APPROVAL_TIMEOUT_SECONDS.min, Step::APPROVAL_TIMEOUT_SECONDS.max ],
+                 approval["timeout_seconds"].values_at("minimum", "maximum")
+    assert_equal [ Step::APPROVAL_MAX_REVISIONS.min, Step::APPROVAL_MAX_REVISIONS.max ], approval["max_revisions"].values_at("minimum", "maximum")
+    assert_equal Step::APPROVAL_REVIEWERS_MAX, approval["reviewers"]["maxItems"]
+    assert_equal [ Step::WAIT_DELAY_SECONDS.min, Step::WAIT_DELAY_SECONDS.max ], wait["delay_seconds"].values_at("minimum", "maximum")
+    %w[action:transform action:http_request].each do |id|
+      assert_equal({ "type" => "object" }, nodes.find { |n| n.id == id }.settings["properties"]["arguments"], id)
+    end
+  end
+
+  test "Read a URL takes its url from the step's arguments, not from a port" do
+    assert_empty nodes.find { |n| n.id == "action:http_request" }.in_ports
+  end
 end

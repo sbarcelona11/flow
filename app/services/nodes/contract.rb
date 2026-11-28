@@ -19,16 +19,16 @@ module Nodes
       "step:agent" => OBJECT.merge("properties" => {}),
       "step:action" => OBJECT.merge("properties" => {}),
       "step:wait" => OBJECT.merge("properties" => {
-        "delay_seconds" => { "type" => "integer", "minimum" => 0 },
+        "delay_seconds" => { "type" => "integer", "minimum" => Step::WAIT_DELAY_SECONDS.min, "maximum" => Step::WAIT_DELAY_SECONDS.max },
         "until_context_key" => { "type" => "string" }
       }),
       "step:approval" => OBJECT.merge("properties" => {
-        "timeout_seconds" => { "type" => "integer", "minimum" => 1 },
-        "on_timeout" => { "type" => "string", "enum" => %w[fail skip approve] },
+        "timeout_seconds" => { "type" => "integer", "minimum" => Step::APPROVAL_TIMEOUT_SECONDS.min, "maximum" => Step::APPROVAL_TIMEOUT_SECONDS.max },
+        "on_timeout" => { "type" => "string", "enum" => Step::APPROVAL_ON_TIMEOUT },
         "allow_edit" => { "type" => "boolean" },
-        "max_revisions" => { "type" => "integer", "minimum" => 0 },
+        "max_revisions" => { "type" => "integer", "minimum" => Step::APPROVAL_MAX_REVISIONS.min, "maximum" => Step::APPROVAL_MAX_REVISIONS.max },
         "reviewers" => {
-          "type" => "array",
+          "type" => "array", "maxItems" => Step::APPROVAL_REVIEWERS_MAX,
           "items" => OBJECT.merge("properties" => { "type" => { "type" => "string", "enum" => %w[user team] }, "id" => { "type" => "integer" } },
                                   "required" => %w[type id])
         },
@@ -36,11 +36,13 @@ module Nodes
       }),
       "action:transform" => OBJECT.merge("properties" => {
         "expression" => { "type" => "string", "maxLength" => 4096 },
+        "arguments" => { "type" => "object" },
         "output_format" => { "type" => "string", "enum" => %w[json text] },
         "output_name" => { "type" => "string" }
       }),
       "action:http_request" => OBJECT.merge("properties" => {
         "method" => { "const" => "GET" },
+        "arguments" => { "type" => "object" },
         "secret_id" => { "type" => "integer" },
         "secret_header" => { "type" => "string" },
         "secret_prefix" => { "type" => "string" },
@@ -94,8 +96,7 @@ module Nodes
     def targets
       [
         node("action:transform", "Transform data", "Data", out: { "result" => Modules::PortTypes::RECORD }, effect: "read"),
-        node("action:http_request", "Read a URL", "Data", in_ports: { "url" => Modules::PortTypes::STRING },
-                                                          out: { "response" => Modules::PortTypes::FILE }, effect: "read")
+        node("action:http_request", "Read a URL", "Data", out: { "response" => Modules::PortTypes::FILE }, effect: "read")
       ]
     end
 
