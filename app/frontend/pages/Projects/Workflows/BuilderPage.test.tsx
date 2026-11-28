@@ -3258,7 +3258,7 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
     answerFetch({
       [BLOCKS]: [linear],
       'GET /api/v1/projects/7/workflows/3/triggers/outputs': { outputs: [] },
-      'GET /api/v1/projects/7/nodes': [],
+      'GET /api/v1/projects/7/nodes': { nodes: [] },
       'GET /api/v1/projects/7/action_targets': [
         {
           type: 'mcp_tool',
@@ -3325,7 +3325,7 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
         [OUTPUTS]: () => answers.shift(),
         'GET /api/v1/projects/7/workflows/3/triggers': { triggers: [] },
         [BLOCKS]: [],
-        'GET /api/v1/projects/7/nodes': [],
+        'GET /api/v1/projects/7/nodes': { nodes: [] },
         [CHECK_ROUTE]: { issues: [] },
       });
       renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: true }) });
@@ -3343,7 +3343,7 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
       answerFetch({
         [OUTPUTS]: () => answers.shift()?.(),
         [BLOCKS]: [],
-        'GET /api/v1/projects/7/nodes': [],
+        'GET /api/v1/projects/7/nodes': { nodes: [] },
         [CHECK_ROUTE]: { issues: [] },
       });
       renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: true }) });

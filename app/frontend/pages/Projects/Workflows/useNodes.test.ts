@@ -19,12 +19,22 @@ const node: Node = {
 
 describe('Projects/Workflows/useNodes', () => {
   it('fetches the nodes once', async () => {
-    const spy = answerFetch({ 'GET /api/v1/projects/7/nodes': [node] });
+    const spy = answerFetch({ 'GET /api/v1/projects/7/nodes': { nodes: [node] } });
     const { result, rerender } = renderHook(() => useNodes(7, true));
 
     await waitFor(() => expect(result.current).toEqual([node]));
     rerender();
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives no nodes for a response that is not the { nodes } envelope', async () => {
+    const spy = answerFetch({ 'GET /api/v1/projects/7/nodes': [node] });
+    const { result } = renderHook(() => useNodes(7, true));
+
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(result.current).toEqual([]);
+    expect(Array.isArray(result.current)).toBe(true);
   });
 
   it('gives an empty list on failure and fetches nothing while disabled', async () => {

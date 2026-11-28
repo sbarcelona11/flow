@@ -13,8 +13,8 @@ export function useNodes(projectId: number | null, enabled: boolean): Node[] {
   useEffect(() => {
     if (!enabled || requested || projectId == null) return;
     setRequested(true);
-    apiRequest<Node[]>(apiV1ProjectNodesPath(projectId))
-      .then(setNodes)
+    apiRequest<{ nodes?: Node[] }>(apiV1ProjectNodesPath(projectId))
+      .then((body) => setNodes(Array.isArray(body?.nodes) ? body.nodes : []))
       .catch(() => setNodes([]));
   }, [enabled, requested, projectId]);
 
