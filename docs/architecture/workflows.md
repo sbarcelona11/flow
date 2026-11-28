@@ -216,7 +216,7 @@ holds the kind's settings:
 
 | Kind | `kind_config` |
 | --- | --- |
-| `approval` | `timeout_seconds` 60..518_400 (default 86_400); `on_timeout` `fail` (default) or `skip` |
+| `approval` | `timeout_seconds` 60..518_400 (default 86_400); `on_timeout` `fail` (default) or `skip`; optional `reviewers` (`[{ "type": "user" \| "team", "id": N }]`) and `notify` (default true), see "Named reviewers" |
 | `wait` | `delay_seconds` 1..518_400, or `until_context_key` — a dotted snake_case key into the run's `shared_context` holding an ISO 8601 time |
 
 `Step::CONTROL_STEP_MAX_SECONDS` (518_400, 6 days) keeps a gate below the 7-day
@@ -234,6 +234,7 @@ agent steps (`execute_steps_parallel` override).
   `approval_rejected`. On expiry `ExpireApprovalActivity` fails it
   (`approval_timeout`) or skips it per `on_timeout`. A late or second decision is
   refused. The MCP tool `approve_step_run` refuses approval and wait steps.
+  Who may decide is `Approvals::Deciders` (see "Named reviewers" below).
 - **Wait**: `StartWaitActivity` records the start and the resolved deadline
   (`step_runs.wait_until`, shown on the run page) under the step run's lock, a
   durable timer sleeps, and `FinishWaitActivity` completes the step and returns
@@ -397,6 +398,62 @@ there. The board card Retry starts a new run and is not covered.
 
 Error categories: `action_failed`, `action_outcome_unknown`, `action_auth_required`,
 `action_tool_drifted`, `action_invalid_arguments`, `action_output_too_large`,
+#### Named reviewers
+
+An approval's `kind_config` may name `reviewers` (users and project teams) and `notify`. They are
+resolved once, when `OpenApprovalActivity` opens the approval, into
+`step_runs.reviewer_user_ids` (jsonb, NULL when nothing is named): the listed users plus the members
+of the listed teams, filtered to `WorkflowTriggers::RunAs.eligible_users(project)`. The reviewers are
+read from the step run's `approval_snapshot` when it recorded some, otherwise from the config the
+workflow passes the activity (the run-start steps). The activity's return value and the workflow code
+are unchanged, so replay is unaffected (`history_replay_test`). Two migrations back this phase:
+`step_runs.reviewer_user_ids` and `step_runs.approval_snapshot`; operators run `bin/rails db:migrate`.
+
+`step_runs.approval_snapshot` (jsonb, NULL) is written when a step run is created
+(`WorkflowService.enqueue`, `StepRun` `before_create`, copied by `StepRun.next_attempt!`): a Hash
+(possibly `{}`) says the step run is an approval and holds what it named. The decision gates read it
+through `StepRun#approval?` rather than the live step, so a person who can edit the workflow and start
+a run cannot, mid-run, remove the reviewers, change the step's kind or restore it to get the right to
+decide. A NULL snapshot (a step run created before the release) falls back to the live step.
+
+`Approvals::Deciders` is the one rule:
+
+- `may_decide?(step_run, user)`: with reviewers named (`reviewer_user_ids` an Array, or a pending
+  step run whose snapshot names some, which only a company admin can decide), a listed user who is
+  still eligible or a company admin; otherwise `WorkflowRun#controllable_by?`, as before, which also
+  covers a step run open before the deploy (NULL). The starter has no right unless listed.
+- First decision wins: after an approve, reject or skip, any further decision (including a skip,
+  and a stale record) returns "already resolved" under the step run's lock.
+- A named approval that has not opened (still `pending`) cannot be skipped by anyone, an admin
+  included: nobody has been asked. A pending approval with no reviewers is still skippable.
+- `awaited_names` is the list "Waiting for" shows (`awaited_reviewers` on `StepRunResource`, visible to
+  everyone who can see the run); a user without a name is shown by email. `refusal` builds the
+  message; `portable` drops `reviewers` and `notify` from the stored config on template and package
+  export, block extraction and a copy to another project, and an imported template that still has
+  them is filtered at open.
+
+Decision paths (each passes `user:` and reaches `Deciders`; `test/lib/approval_decision_callers_test.rb`
+pins it): the web controller's approve, reject, revise, edit output and skip, `skip_step_run`
+(MCP; it still requires `run.controllable_by?` first, so it is stricter than the web for a listed
+reviewer who is not the starter) and `WorkflowService.resolve_approval`, `skip_step` and
+`edit_approval_output`. `approve_step_run` (MCP) refuses approvals. Teams, Slack and chat have no
+workflow-approval path today (`TeamsApprovalsController` is the Microsoft tenant consent).
+
+`Approvals::Notifier.opened` runs from `OpenApprovalActivity` after the approval is open (and only when
+it was opened by this call, so an activity retry sends nothing twice, and only when reviewers are named and `notify` is not
+false, which silences the reminder too): it mails each reviewer (`ApprovalMailer.requested`, `deliver_later`) and schedules
+`Approvals::ReminderJob` (Solid Queue, default queue) at half the timeout, unless `on_timeout` is
+`skip`. The reminder mails only listed people who can still decide, and only while the step run is
+`waiting_input` with no decision. No workflow or Temporal change. Email is the only channel.
+
+Known limits: emails are at-most-once if the notifier raises after the approval opened; a few seconds
+between enqueue and `PrepareStepListActivity` in which reviewers added to a step are not in the
+snapshot (they are still frozen at open); `approval_allow_edit?` and `max_revisions` still read the live
+step (fail closed); imported templates keep `reviewers` until open; the run page has an N+1 on
+`can_decide`/`editable_assets_props`. Pre-existing, not from this feature: `approve_step`'s refusals for wait
+and action steps read the live kind, so a workflow editor can switch a waiting wait or action step to
+`approval` and complete it as the starter. Follow up.
+
 `action_target_missing`, `action_not_approved`.
 
 ##### The action pipeline and the transport port
@@ -440,6 +497,55 @@ also reports `rate_limit`, `job_deadline_seconds` and `poll_hint_seconds` (see
 "Asynchronous REST operations"). A new transport is one class, its contract
 test and the literal edits listed in `docs/architecture/connector-transports.md`
 ("Literal touchpoints"); removing them is deferred.
+
+**Data targets: `transform` and `http_request`.** Two more transports register on the same port
+(`Connectors::Transports::Transform`, `HttpRequest`), listed in `Nodes::Contract::DATA_TARGETS` and
+`Step::ACTION_TARGETS`. Both are always effect `read`, so governance, output caps, approval rules,
+`ActionCall`, redaction and the data-flow check apply unchanged; neither has an operation catalogue, drift
+or asynchronous path. Their settings live in the action's `kind_config` (`expression`, `output_format`,
+`secret_id`, `secret_header`, `secret_prefix`, `timeout_seconds`, `max_bytes`, `output_name`), and the
+transport reads them through `Connectors::Context#kind_config`, a member added to the context. A transform's
+named inputs and a request's `url`/`query`/`headers` are stored in the existing `arguments`, so
+`{{output:…}}`, `{{context:…}}`, port bindings, `DataFlow` and export remapping work as they do for any
+action. A key of another target's settings (`expression`, `secret_id`, ...) on the wrong target is refused at save.
+Packages, `Modules::Composite::Extractor` (save as block) and the exporter refuse them through
+`Actions::PortableTargets.refusal` ("... steps can't be put in a package or a block yet.").
+
+*Transform* (`Transforms::{Expression,Evaluator,Functions,Size,Meter}`): a JMESPath expression over the
+`arguments` as the search root, via the `jmespath` gem (a direct dependency, `~> 1.6`). `sum`, `avg`, `min` and
+`max` are JMESPath's own; `round`, `diff`, `pct_change` and `format_date` are added, and `to_string` and
+`join` are replaced by bounded versions, all in the gem's process-global function table
+(`config/initializers/transform_functions.rb`; the bounded two behave as before outside an evaluation, so
+aws-sdk's use is unaffected). Limits: expression 4 KB and 256 parts (tokens), inputs 1 MB together
+(`Step::ACTION_OUTPUT_INPUT_MAX_BYTES`), result 10 MB as the writer will store it (pretty-printed), a
+cumulative `Meter` per evaluation of 2,000,000 elements and 50 MB of produced strings (hooks in
+`config/initializers/transform_metering.rb` prepended on the gem's projection, flatten, multiselect and
+function nodes; a flatten is charged before it is built) and a 5 s deadline (`Timeout`). Input values are data and
+are never evaluated. Known limit: Ruby's `Timeout` fires on the roughly 100 ms thread quantum, so a single C-level call
+over an allowed value (`sort`, `sort_by`) is not interrupted before then; the flatten hook reaches a
+`@child` instance variable of the jmespath 1.6.x node (coupled to that version). Any StandardError from the
+expression becomes "The expression failed: ...".
+
+*Read a URL* (`Egress::{UrlReader,RequestCheck,AllowedHosts}`): `https` GET only through `SafeHttp`
+(`UrlSafetyValidator` with `require_https`, the connection pinned to the vetted address and re-vetted at
+connect time, certificate verified, never retried), no redirect is followed (a 3xx fails before the body is
+read), `Accept-Encoding: identity`, the body capped while streaming (`max_bytes` 1 B to 10 MB, default
+1 MB), the DNS lookup and the request under one deadline (`timeout_seconds` 1..60, default 30), an error
+body read up to 16 KB, redacted and cut to 500 characters, and an answer that is not UTF-8 text is refused.
+`projects.settings["http_allowed_hosts"]` (at most 50, exact host match, edited from Project settings by
+whoever has `SettingsPolicy#update?`, so project writers) lists the hosts that may receive a secret: the
+step's `secret_id` (a secret Config Item) goes into `secret_header` (default `Authorization`, optional
+`secret_prefix` up to 20 characters) only to a listed host, declared as the literal host before the first
+`{{`, compared with the resolved URL's host after substitution and checked on the final host before the
+secret is loaded. Header names must be an RFC 7230 token (checked at save and again after substitution)
+and the credential, method-override, hop-by-hop and `Proxy-*` headers are blocked; values with control
+characters are refused. Query and headers take at most 20 entries. Limits: the allow-list is by host
+only, so any port on a public host is reachable; a partly literal host (`https://api.exa{{x}}`) saves and
+fails closed at run. `SafeHttp.http_for` now ignores `HTTP(S)_PROXY` for all its callers (operator
+CHANGELOG line); the callers that pin through Faraday (`Mcp::ToolCaller`, `Mcp::ToolListProbe`,
+`Auth::Methods::Oidc`) still honour the proxy. A workflow copied to another project keeps `secret_id`
+only if that project has a secret item of the same name that allows the host (the dropped one is
+listed in the copy's `needs_setup`).
 
 ##### Asynchronous REST operations
 
@@ -1387,7 +1493,7 @@ P12 makes the inputs of an inserted block *connections* rather than pasted text,
 
 **Known limits.**
 
-- No manual-run form: a manual run carries no `period.*`, no `fired_at` and no form to enter them, so an agent step reading one fails at prepare ("Context check failed") and an action step fails with "the run's context has no value for …". The save warns only when *no* trigger of the workflow provides the key (the workflow stays savable because a schedule may start it).
+- Manual runs and schedule values: a manual run still carries no `period.*` and no `fired_at`, so an agent step reading one fails at prepare ("Context check failed") and an action step fails with "the run's context has no value for …"; run inputs (see "Run inputs") let the person type such a value in by hand. The save warns only when *no* trigger of the workflow provides the key (the workflow stays savable because a schedule may start it).
 - Agent outputs are `string` or `file` only; a record or other structured output waits for P13/P14. The 24 built-in blocks are **not** retyped in this phase (inputs `aixle/string@1`, output a `.md` file); `builtin_blocks_ports_test.rb` is a generated check over them, not a retyping. A plain agent step's output cannot be connected unless it declares exactly one file (or is picked from the menu).
 - Webhook Start outputs expose `webhook.payload` as one record, fields unknown in advance. The Start node ships with schedule and webhook only.
 - The nominal fire time comes from the schedule's workflow id suffix (a `-<RFC3339>Z` tail) and has been tested with fakes, not against a real Temporal schedule: verify it once on a dev Temporal. `fired_at` in `schedule.fired` event data is now this nominal time, not the wall clock.
@@ -1398,9 +1504,72 @@ P12 makes the inputs of an inserted block *connections* rather than pasted text,
 
 ### Start outputs and the schedule run context
 
-A run started by a schedule trigger carries, in `shared_context` (`Schedules::RunContext`, merged by `TriggerEngine`): `fired_at` (ISO 8601 with the zone's offset) and `period.day`, `period.week_start`/`week_end`, `period.last_week_start`/`last_week_end`, `period.month_start`/`month_end`, `period.last_month_start`/`last_month_end`. Weeks are ISO (Monday first), ranges are inclusive `YYYY-MM-DD` dates, all in the trigger's `schedule_config["timezone"]` (UTC when blank or unknown). The time is the tick's nominal time (the schedule appends it to the tick's workflow id, `FireScheduleTriggerActivity`), so a late execution does not move the period; the wall clock is only the fallback. Runs from other triggers, or started by hand, have none of these keys: a `context` binding to one fails its step at prepare ("run's context has no value for ...").
+A run started by a schedule trigger carries, in `shared_context` (`Schedules::RunContext`, merged by `TriggerEngine`): `fired_at` (ISO 8601 with the zone's offset) and `period.day`, `period.week_start`/`week_end`, `period.last_week_start`/`last_week_end`, `period.month_start`/`month_end`, `period.last_month_start`/`last_month_end`. Weeks are ISO (Monday first), ranges are inclusive `YYYY-MM-DD` dates, all in the trigger's `schedule_config["timezone"]` (UTC when blank or unknown). The time is the tick's nominal time (the schedule appends it to the tick's workflow id, `FireScheduleTriggerActivity`), so a late execution does not move the period; the wall clock is only the fallback. Runs from other triggers have none of these keys, and a run started by hand has none unless its person types them into a run input: a `context` binding to a missing key fails its step at prepare ("run's context has no value for ...").
 
-`Triggers::OutputCatalog` declares, per trigger kind, the typed outputs the canvas Start node offers (`GET /api/v1/projects/:project_id/workflows/:workflow_id/triggers/outputs`): schedule gives `fired_at` (`aixle/datetime@1`) and the `period.*` keys (`aixle/date@1`); webhook gives `webhook.payload` (`aixle/record@1`, fields inside it are untyped). Only enabled triggers count, and a draft reads its live workflow's triggers. `DataFlow::Check` gets the catalog through `OutputCatalog.check_options`: a `context` binding to a key no trigger provides is a warning (the workflow can still run by hand), and key types are static, so a mistyped binding is refused at save whichever triggers exist.
+`Triggers::OutputCatalog` declares, per trigger kind, the typed outputs the canvas Start node offers (`GET /api/v1/projects/:project_id/workflows/:workflow_id/triggers/outputs`): schedule gives `fired_at` (`aixle/datetime@1`) and the `period.*` keys (`aixle/date@1`); webhook gives `webhook.payload` (`aixle/record@1`, fields inside it are untyped). Only enabled triggers count, and a draft reads its live workflow's triggers. The declared run inputs add one row each, `input.<name>` with the input's type and label (`aixle/string@1` ... `aixle/datetime@1`; `triggers: ["manual"]`), read from the workflow's config (`OutputCatalog` takes `config:` so a draft's unsaved inputs count). `DataFlow::Check` gets the catalog through `OutputCatalog.check_options`: a `context` binding to a key no trigger provides is a warning (the workflow can still run by hand), and key types are static, so a mistyped binding is refused at save whichever triggers exist.
+\n
+### Run inputs
+
+A workflow declares typed values a run is started with in `workflows.config["inputs"]`:
+`[{ "name", "label", "type", "required", "default" }]`, at most 20, a lowercase name (like `region`, letters, digits and
+underscores), a label of 1 to 100 characters, and a type in `aixle/string@1`, `aixle/number@1`,
+`aixle/integer@1`, `aixle/boolean@1`, `aixle/date@1` and `aixle/datetime@1`. No migration: the jsonb config is already
+validated (`Workflows::RunInputs.declaration_errors`), drafted, duplicated, snapshotted in versions and saved with the aggregate. A run
+stores the coerced values in `shared_context["input"]` (`WorkflowService.enqueue(inputs:)`), so steps read
+`{{context:input.<name>}}`, and a block input binds `context: input.<name>` from the Start node.
+`Workflows::RunInputs` coerces and checks each value (text up to 4 KB, a plain decimal with an absolute value of at
+most 1e15, an ISO date, an ISO date-time with an offset). The caller's own `shared_context["input"]` is discarded
+before the merge, so a caller cannot smuggle a value past the check.
+
+- Form and MCP starts (`inputs` on the web run endpoint and on `trigger_workflow`): a missing required value, or an
+  invalid one, is refused with an `inputs` error whose messages begin with the input's label
+  (`"<Label>: is required"`), and no run is created. The web controller passes `{}` whenever the workflow
+  declares inputs, so a post without the `inputs` key is refused too. The client matches errors to fields by the
+  longest label prefix (the server error map is keyed by label text, not by input name; an exact mapping would need a
+  server change).
+- Unattended starts (schedule, webhook, board column or card, chat): no prompt exists, so each input takes its default
+  (coerced the same way), and a required input with no default makes the run fail before it starts:
+  `WorkflowService::MISSING_INPUT` is the `failure_reason`, every step run is marked failed with "The run has no value for
+  Region (input.region): it is required and has no default.", and a board card gets the failure comment. Board-card and chat
+  manual starts use this path too: they fail rather than prompt.
+- Retry (`retry_closed_run`) passes the stored `input` values back, sliced to the inputs declared now and
+  revalidated, so a removed or renamed input does not block it; a value that no longer fits refuses the retry with the field
+  error and "Start a new run from the form instead." (the hint is keyed on the ": is required" suffix, which is fragile). An unattended
+  run stores the defaults it applied, and a retry passes them as typed values, so a later change of a default is not picked up.
+- Inputs are not secrets: they live in the run's `shared_context` and the config, and a hostile value
+  (`{{context:secret}}`, a forged "End of value" line) reaches a step as data under the fence. Use a Config Item for a password.
+
+UI: the run drawer (`RunWorkflowDrawer`) renders a field per input, sends `inputs` only when the workflow declares
+some, holds **Run** while a required value is missing and shows the server's `inputs` errors; `RunInputsEditor` in the Resources
+tab declares them (shown only with `workflow_action_steps`; the client copy of the 20-input cap is pinned by
+`test/lib/run_inputs_client_cap_test.rb`). Deferred: `OutputCatalog` loads all resource lists to read `inputs`, a
+declaration that holds an invalid row is not filtered out of `run_inputs`, and the namespace `Workflows::RunInputs`
+is shadowed inside `Api::V1::Projects::Workflows`.
+
+### The node contract
+
+`Nodes::Contract.for_project(project)` (`app/services/nodes/contract.rb`) describes everything the builder can place
+as one list of descriptors (`id`, `name`, `origin`, `category`, `in_ports`, `out_ports`, `settings`, `effect`), served
+by `GET /api/v1/projects/:project_id/nodes` (`NodeResource`; `requires_feature :workflow_action_steps`, so it is 404
+without the flag; policy `Api::V1::Projects::NodesPolicy`). Ids are `step:<kind>` for each of `Step::KINDS`,
+`action:transform` and `action:http_request` (`DATA_TARGETS`), and `block:<key>` for each built-in and project block
+(registry-invalid blocks are skipped). Categories (`Start AI Apps Data Review Delivery Media`) are derived by the contract, never
+stored in a manifest: `wait` is Review, the generic action kind is Apps, the two data targets are Data, an
+`aixle/*` block comes from a fixed table (Review or AI), any other block with effect `send` or `irreversible` is Delivery
+and the rest are Apps. Start and Media have no node yet. A node's `effect` is the registry entry's: nil for the
+built-in composite blocks (every built-in is a composite and `Registry::Entry#effect` is nil without an operation), so a
+composite's effect is not derived from its action steps; that is deferred to the library UI (P15). The canvas palette
+fetches it once (`useNodes`) and lists the Data nodes in a **Data** section, only with the flag; the list view
+(`SessionTreeNav`) cannot add them. `Nodes::Contract.output_type` types a data step's output (a transform's JSON is
+`aixle/record@1`, its text `aixle/string@1`, a request's file `aixle/file@1`) for `DataFlow::Check`.
+Deferred: the `step:agent` and `step:action` `settings` schemas have empty `properties` with
+`additionalProperties: false`, so they describe but would reject any config if validated.
+
+UI limits: browser behaviour of the data panels, the reviewers field, the run drawer and the inputs editor is
+tested with jsdom only, not in a real browser; the transform panel's function list is static text (keep it in step with
+`Transforms::Functions::REGISTRY`); step validation errors reach the author as the save-failure notice, with no inline channel;
+and the palette's Data section exists on the canvas only.
+
 
 ### 2.3 SubStep
 

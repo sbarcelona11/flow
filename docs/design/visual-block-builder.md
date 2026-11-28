@@ -36,6 +36,7 @@ working in a sandbox, under approval, with traceability and cost.
 | D11 | The marketplace extends the templates repository (`Templates::Package`), it is not a new distribution channel. | Namespaces, CI review, commit/digest pinning, revocation and setup checklists already exist. |
 | D12 | UI: a sidebar entry **Automations** under *Work*, behind the company-scoped flag `automations_canvas`. | Default taken pending product confirmation; it opens the same workflows. |
 | D13 | Integrations plug in through ports and adapters (§3.6): one `Connectors::Transport` port, a self-registering registry, a fixed action pipeline the platform owns, a shared contract test suite and a generator. Adding a connection type is one class; adding a connection over an existing type is a manifest. | Today each connection type (MCP, Wrapper, REST) is a branch in the action activity, the catalog, the target check and the call labels, so every new type edits the engine. |
+| D14 | **As built (P13a):** every node the builder can place is described by one contract, `Nodes::Contract` (`GET /api/v1/projects/:id/nodes`): id, name, ports, settings and effect, plus a category the contract derives (Start, AI, Apps, Data, Review, Delivery, Media; never stored in a block manifest). The built-in composite blocks have no effect (nil). Start and Media have no node yet. See [The node contract](../architecture/workflows.md#the-node-contract). | The palette, the API and the data-flow check ask one place; a category is a presentation choice, not a module claim. |
 
 ## 3. Module kinds
 
@@ -190,6 +191,8 @@ Its one leftover is composite instance replacement. P11 (the block library: four
 | P5 | Agent-assisted authoring, composite blocks (OpenAPI / cURL import already shipped in P2b) | a non-developer adds an integration and a reusable block without editing YAML |
 | P6 | Module catalog: new kinds in the templates repository, dependencies, private company catalog, permissions screen, pinned versions with upgrade diff | a module from one company installs in another with its dependencies |
 | P8 | Open marketplace: external publishers, code modules in containers, ranking, monetisation | Partner catalog built: a partner's own GitHub repository as a catalog source, admin review of each new version before listing, suspension. Code modules in containers, ranking and monetisation remain open (`docs/superpowers/specs/2026-11-24-automations-p8-partner-catalog-design.md`) |
+
+**P13a (built).** Two data nodes, Transform data and Read a URL, are action targets with the effect `read`; an approval can name its reviewers; a workflow can declare run inputs that a form asks for; and one node contract describes every node. See [Workflows](../architecture/workflows.md) (the action pipeline, named reviewers, run inputs, the node contract) and the user guide.
 
 **Outside the core — module packs.** Integrations for specific domains (media generation
 capabilities and providers, social publishing, CRMs, invoicing systems, …) are built as

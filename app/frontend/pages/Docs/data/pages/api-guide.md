@@ -114,6 +114,30 @@ POST /company/:company_slug/projects/:project_id/workflow_runs/:id/retry_step
 POST /company/:company_slug/projects/:project_id/workflow_runs/:id/skip_step
 ```
 
+`approve_step` and `skip_step` act on an approval step as its decider. When the approval names reviewers
+(`kind_config.reviewers`), only a listed person, a member of a listed team or a company admin may call them; the
+run's starter may not unless listed, and the first decision wins. The rule is frozen on the step run
+when the approval opens (`step_runs.reviewer_user_ids`), so editing the step mid-run changes nothing. A named
+approval that has not opened yet can't be skipped, not even by an admin. An approval with no reviewers
+keeps the old rule: the run's starter or a company admin. `reject` and `revise` follow the same rule.
+
+A start (`POST …/workflow_runs`) of a workflow that declares run inputs (`workflows.config.inputs`) sends
+`inputs` as an object of `name: value`. A missing required value is refused with an `inputs` error that
+starts with the input's label and creates no run; a start without the `inputs` key is refused too. The values
+are stored under `shared_context.input`. The MCP tool `trigger_workflow` takes the same `inputs`.
+
+The builder's node contract:
+
+```
+GET /api/v1/projects/:project_id/nodes
+```
+
+It lists every node a workflow can place: one per step kind (`step:<kind>`), one per data target
+(`action:transform`, `action:http_request`) and one per block (`block:<key>`). Each has `id`, `name`, `origin` (`core`, `builtin` or `project`), `category`
+(`Start`, `AI`, `Apps`, `Data`, `Review`, `Delivery` or `Media`), `in_ports`, `out_ports` (typed), `effect` and a JSON-schema
+`settings`. The category is derived by Flow, not stored in a block manifest; a built-in block is a composite and
+has no `effect` (null). The endpoint answers 404 unless the company has `workflow_action_steps`.
+
 Asset endpoints for a workflow run are in `/api/v1`:
 
 ```

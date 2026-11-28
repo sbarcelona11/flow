@@ -144,6 +144,9 @@ one.
 - **Expires after** is 1 to 144 hours (default 24).
 - **If no one decides** is **Fail** (default) or **Skip**: when the time runs
   out the step fails, or is skipped and the run goes on.
+- **Who can decide** (optional) names the people, or a team of the project, who
+  decide this approval. Without it, the person who started the run or a company
+  admin decides, as before. See "Naming who decides" below.
 - **Allow the reviewer to edit the text** (off by default) lets the reviewer
   change the text outputs the step is holding before approving.
 - **Versions the reviewer can request** (0 to 5, default 0, which turns
@@ -158,10 +161,37 @@ rejecting fails the step ("Rejected by NAME"). The step waits for a person
 even in a non-interactive run. Once someone has decided, a second decision is
 refused. Agents cannot approve it through the `approve_step_run` tool.
 
+**Naming who decides.** In **Who can decide** (shown in the builder when the
+`workflow_action_steps` flag is on) pick people and teams of the project. When
+the approval opens, the people it names are fixed on that step of the run, a
+team by the members it has at that moment. Then:
+
+- Only a listed person or a company admin can approve, reject, request another
+  version, edit the text or skip it. The person who started the run loses that
+  right, unless they are listed. The first decision wins; a later one is refused.
+- A listed person who no longer has access to the project is not counted. If none
+  of them can still decide, only a company admin can.
+- The rule is read when the approval opens, so editing the step while the run is
+  under way changes nothing for that run. A company admin cannot skip a named
+  approval before it has opened, because nobody has been asked yet.
+- Approvals with no one named keep the old rule (the person who started the run or
+  a company admin).
+- Each listed person gets an email when the approval opens, with a link to the run.
+  A reminder goes halfway to the timeout, to those who can still decide and only
+  while nobody has decided. There is no reminder when **If no one decides** is
+  **Skip**. Untick **Email them when the approval opens** to send nothing. If the
+  email step is retried, nobody is emailed twice.
+- The run page shows **Waiting for** and the names (a person's email stands in for
+  a name they have not set), to everyone who can see the run, and a person who
+  cannot decide is told so.
+- Only the web run page and the `skip_step_run` tool decide an approval today; Slack,
+  Teams and chat have no approval path. A person who is not the run's starter can't use
+  `skip_step_run` even when listed.
+
 **Editing before approving.** When **Allow the reviewer to edit the text** is on,
 the approval panel lists the output files, ending in `.md` or `.txt`, of the
-steps this approval waits on, and the reviewer (the run's owner or a company
-admin) can open one, change it and save it. Approving then
+steps this approval waits on, and a person who can decide the approval (see
+**Who can decide**) can open one, change it and save it. Approving then
 sends the edited text to the next steps; the original is kept and the edit is
 noted on the step. Each file can be up to 200 KB, and the run page loads at most
 20 files and 1 MB of text at a time. A file that is larger, of another kind (for
@@ -179,8 +209,8 @@ The run page labels the re-run as a revision, not a retry. While a new version
 is pending the approval cannot be edited or decided. At the limit the box goes
 away and the reviewer can only approve or reject. If the re-run writes a file
 under a new name, the steps after the approval receive that file beside the
-old ones; a file with the same name replaces the earlier one. Only the run's
-owner or a company admin can request another version.
+old ones; a file with the same name replaces the earlier one. Only someone who can
+decide the approval can request another version.
 
 **Wait.** The run pauses at this step, then continues by itself.
 
@@ -272,6 +302,67 @@ retrying. Retrying a run that already sent something, or whose outcome is unknow
 asks you to confirm on the run page. On the run page the action card shows what was
 called; **Skip action** stops waiting for it, though a call or Wrapper it already
 started may still complete. An action cannot be approved or rejected.
+
+### Transform data
+
+A **Transform data** step shapes data without an agent: it reads named inputs, runs
+one expression and saves the result as a file. It is an action step with the effect
+**read**, so it never needs an approval before it. Add it from the **Data** list in
+the canvas palette (the list view cannot add it yet), behind the
+`workflow_action_steps` flag.
+
+- **Inputs** are names you choose, each filled with `{{output:<step>:<file>}}` or
+  `{{context:key}}` (for example `{{context:input.region}}`, see "Run inputs"). A
+  `.json` file arrives as the data it holds, any other file as text. Together the inputs
+  can be up to 1 MB.
+- **Expression** is a [JMESPath](https://jmespath.org) expression, up to 4 KB and
+  256 parts, that uses the input names. A value that looks like an expression or a
+  reference stays data and is never evaluated.
+- **Result as** is JSON (default, `result.json`) or text. The result can be up to 10 MB.
+
+Besides JMESPath's own functions (`sum`, `avg`, `min`, `max`, `sort_by`, `join` and the
+rest), these are added:
+
+| Function | Example | Result |
+|---|---|---|
+| `round(number, digits)` | `round(avg(rows[].amount), 2)` | rounds to 0 to 10 digits |
+| `diff(a, b)` | `diff(this_week, last_week)` | `a - b` |
+| `pct_change(from, to)` | `pct_change(last_week, this_week)` | percent change, null when `from` is 0 |
+| `format_date(text, pattern)` | `format_date(since, '%d %b %Y')` | a date written another way; the pattern may use `%Y %m %d %e %B %b %A %a %H %M %j %G %V %%` |
+
+A transform that goes too far fails with a message instead of using up the server: more than 5 seconds,
+more than about 2 million elements or 50 MB built along the way, or a result over 10 MB. One
+call such as `sort_by` on a very large value cannot be interrupted for a moment (about 0.1 s) before the
+time limit takes effect. A step that fails writes no file.
+
+### Read a URL
+
+A **Read a URL** step fetches a public page or API with `GET` and saves the answer as a
+file, with the effect **read**. It is behind the `workflow_action_steps` flag and is added from the
+**Data** list on the canvas.
+
+- **URL** must start with `https://` and a host name, written out before any `{{…}}`
+  value. Only `GET` exists. Redirects are never followed: a 3xx answer fails the step.
+  Private, loopback, link-local and cloud-metadata addresses are refused, whether
+  written or looked up. Any port on a public host is reachable.
+- **Query** and **Headers** take up to 20 entries each, and values can use `{{context:key}}` and
+  `{{output:<step>:<file>}}`. A header name must be a plain token. Authorization, Cookie,
+  Host, Content-Length, Transfer-Encoding, Connection, Upgrade, TE, Keep-Alive, Proxy-* and the
+  method-override headers can't be set by hand.
+- **Secret**: pick a secret Config Item of the project to send in a header (default
+  `Authorization`, with an optional prefix such as `Bearer `, up to 20 characters). It is sent
+  only to a host in the project's allow-list, checked again after the `{{…}}` values are
+  filled in, so a value can't point the request at another host.
+- **Timeout** is 1 to 60 seconds (default 30). **Largest answer** is up to 10 MB (default 1 MB); a
+  larger answer fails the step. An answer that is not text (not valid UTF-8, or with null bytes) fails the step; otherwise it is saved in the output file
+  (default `response.json`). A non-2xx status fails the step, with the start of the answer
+  (secrets removed) in the message.
+
+**Hosts that may receive secrets.** The allow-list is in **Project settings**, one host per line,
+exact match, at most 50. Anyone who can change the project can edit it. A step with a secret for a host that
+is not on the list is refused when you save it and again when it runs. Copying a workflow to another project
+keeps the secret only if that project has an item with the same name and allows the host. Packages and
+saved blocks don't carry Transform data or Read a URL steps yet; saving them is refused.
 
 ## Adding REST services and blocks
 
@@ -672,6 +763,28 @@ are versioned the same way, one version per Save of their form.
   while a run is in progress affects the sessions that have not started yet —
   the run page then says so.
 
+## Run inputs
+
+A workflow can ask for values when it starts. Under **Run inputs** in the builder (behind the
+`workflow_action_steps` flag), add up to 20 inputs, each with a lowercase name (letters, digits and
+underscores, like `region`), a label, a type, **Required** and an optional default. The types are **Text**,
+**Number**, **Whole number**, **Yes or no**, **Date** and **Date and time**.
+
+- **Run** shows a form with one field per input. A required input with no value keeps **Run**
+  disabled, and a start that reaches the server without one is refused and creates nothing.
+- A step reads an input as `{{context:input.<name>}}`, or you connect it from the **Start** node, which
+  lists the inputs with their types. The value is handed to an agent as data, never as instructions.
+- A run that starts without a person (a schedule, a webhook, a board card or a chat message) uses each
+  input's default. If a required input has no default, the run is created and fails before it starts, with
+  a message such as "The run has no value for Region (input.region): it is required and has no default."
+  on every step. The board card shows the same message.
+- **Retry** keeps the values that were typed, checks them again against the workflow as it is now, and
+  drops values of inputs that no longer exist. If an input was added or changed so a value no longer
+  fits, the retry is refused: start a new run from the form instead.
+- `trigger_workflow` accepts the values as `inputs`.
+- Inputs are not secrets: they are stored on the run, so use a Config Item for a password.
+- If the form says a value is wrong, the message names the input by its label.
+
 ## Building on the canvas
 
 When your company has the **Automations** canvas turned on, a workflow can be built on a
@@ -697,8 +810,8 @@ Keyboard: Tab moves between steps, Enter or Space selects one, the arrow keys mo
 selected step, and Delete removes the selected connection or, after a confirmation, the step.
 Delete only works while focus is inside the canvas.
 
-Not available yet: warnings about approvals on the canvas itself, and a form that asks for
-connected values when you start a run by hand.
+Not available yet: warnings about approvals on the canvas itself. The Data nodes, the reviewers field and the
+run inputs editor were tested without a real browser. The list view can't add Data nodes.
 
 ## Connecting blocks on the canvas
 
@@ -732,8 +845,8 @@ Things to know:
 
 - **Inputs fixed when inserted.** A block added before this feature had its values pasted in, so they can't be
   reconnected; the group says "Inputs fixed when inserted". Insert the block again to connect its inputs.
-- **Manual runs have no schedule values.** A run you start by hand has no `fired_at`, no `period.*` dates and no form
-  to type them in. A step that reads one fails before it starts ("Context check failed" for an agent step, "the run's
+- **Manual runs have no schedule values.** A run you start by hand still has no `fired_at` and no `period.*` dates, but
+  run inputs (see "Run inputs") let you type such values in by hand. A step that reads one fails before it starts ("Context check failed" for an agent step, "the run's
   context has no value for ..." for an action). Saving warns only when none of the workflow's triggers provides the value.
 - **Unconnected inputs.** If you disconnect an input, or delete the step it read from, the step still runs: an agent
   sees the input's name where the value was, and an action gets an empty value. The builder warns about each unconnected
