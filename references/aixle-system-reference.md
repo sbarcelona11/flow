@@ -69,6 +69,7 @@ the provider never reported (stale stops blocking). Step agents open gates with
 | `base_config_item_ids` | secrets/variables every step may read |
 | `base_aws_oidc_role_ids` | AWS roles every step may assume (the project's `aws_oidc` integration) |
 | `inherit_all_project_resources` | fall back to every project tool, skill, MCP server and repository |
+| `inputs` | run inputs, up to 20 `{name, label, type, required, default}` rows (`aixle/string@1`, `number`, `integer`, `boolean`, `date`, `datetime`); a run reads them as `input.<name>` |
 
 Unknown config keys are rejected.
 
