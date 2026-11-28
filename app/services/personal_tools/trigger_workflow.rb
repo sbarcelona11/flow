@@ -28,6 +28,8 @@ module PersonalTools
       workflow = Workflow.editable_for_project(project).find_by(id: params[:workflow_id])
       return error("Workflow not found in this project") unless workflow
 
+      return error("inputs must be an object of values by input name") unless params[:inputs].nil? || params[:inputs].respond_to?(:to_unsafe_h) || params[:inputs].is_a?(Hash)
+
       key = params[:idempotency_key].presence
       earlier = key && WorkflowRun.find_by(user: user, idempotency_key: key)
       return replay(earlier, workflow, project) if earlier
@@ -44,7 +46,7 @@ module PersonalTools
 
         return replay(WorkflowRun.find_by!(user: user, idempotency_key: key), workflow, project)
       end
-      return error("Could not start run: #{run.errors.full_messages.to_sentence}") unless run.persisted?
+      return error("Could not start run: #{WorkflowService.error_sentence(run)}") unless run.persisted?
 
       success(run_id: run.id, workflow_id: workflow.id, state: run.state)
     end
@@ -54,7 +56,9 @@ module PersonalTools
     def inputs_pick(workflow)
       return {} if Workflows::RunInputs.declared(workflow).empty?
 
-      { inputs: params[:inputs].respond_to?(:to_h) ? params[:inputs].to_h : {} }
+      given = params[:inputs]
+      given = given.to_unsafe_h if given.respond_to?(:to_unsafe_h)
+      { inputs: given.is_a?(Hash) ? given : {} }
     end
 
     def runner_pick = params.key?(:runner_id) ? { runner_id: params[:runner_id] } : {}

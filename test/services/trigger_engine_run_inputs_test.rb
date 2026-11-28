@@ -59,4 +59,14 @@ class TriggerEngineRunInputsTest < ActiveSupport::TestCase
     assert_nil run.failure_reason
     assert_equal({ "region" => "EU", "limit" => 5 }, run.shared_context["input"])
   end
+
+  test "a schedule fire stores the same values a form start would" do
+    TemporalWorkflowRegistry.stubs(:start_workflow_execution).returns(ok: true)
+    workflow = workflow_with([ { "name" => "flag", "label" => "Flag", "type" => "aixle/boolean@1", "required" => false, "default" => "false" },
+                               { "name" => "n", "label" => "N", "type" => "aixle/number@1", "required" => false, "default" => "12" } ])
+    form = WorkflowService.enqueue(workflow: workflow, project: @project, user: @user, source: :web, inputs: {})
+
+    assert_equal form.shared_context["input"], fire(workflow).shared_context["input"]
+    assert_equal({ "flag" => false, "n" => 12 }, form.shared_context["input"])
+  end
 end

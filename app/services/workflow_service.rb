@@ -107,7 +107,7 @@ class WorkflowService
         resolved.errors.each { |message| run.errors.add(:inputs, message) }
         return run
       end
-      run.shared_context = run.shared_context.merge(resolved.context)
+      run.shared_context = run.shared_context.except("input").merge(resolved.context)
 
       # Enrol the run in the outbox in the very write that creates it. From here
       # on a dispatch that never lands is a row the relay can find, instead of a
@@ -374,6 +374,11 @@ class WorkflowService
       Rails.logger.error("[WorkflowService] Failed to signal container_finished for step_run ##{step_run.id}: #{e.message}")
     end
 
+    # An input's message already names its field ("Since: is required"), so it reads without the attribute prefix.
+    def error_sentence(run)
+      (run.errors[:inputs].presence || run.errors.full_messages).to_sentence.presence
+    end
+
     private
 
     # Under the lock: an approval is skipped only while it is open, or, when nothing names reviewers
@@ -493,17 +498,26 @@ class WorkflowService
         repository_ids: run.repository_ids,
         agent_runtime: run.agent_runtime,
         shared_context: run.shared_context,
+        **retry_inputs(run),
         source: :retry,
         retried_from: run,
         team: run.team
       )
 
       unless new_run.persisted?
-        return { ok: false, error: new_run.errors.full_messages.to_sentence.presence || "Could not start a new run." }
+        return { ok: false, error: error_sentence(new_run) || "Could not start a new run." }
       end
 
       { ok: true, run: new_run }
     end
+
+    # The values the person gave, checked again against what the workflow declares now.
+    def retry_inputs(run)
+      return {} if Workflows::RunInputs.declared(run.workflow).empty?
+
+      { inputs: run.shared_context["input"].to_h }
+    end
+
 
     def workflow_execution_id(run)
       run.execution_workflow_id
@@ -627,10 +641,16 @@ class WorkflowService
       end
       if failed
         record_activity(run, :workflow_failed)
-        post_failure_comment(run, run.step_runs.with_state(:failed).pick(:error_message))
+        post_failure_comment(run, run.step_runs.with_state(:failed).pick(:error_message) || missing_input_message(run))
         broadcast_task_updated(run)
       end
       true
+    end
+
+    def missing_input_message(run)
+      return unless run.failure_reason == MISSING_INPUT
+
+      Workflows::RunInputs.missing_message(Workflows::RunInputs.missing_from(run.workflow, run.shared_context["input"]))
     end
 
     def post_failure_comment(run, message)

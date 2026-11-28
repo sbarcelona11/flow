@@ -7,8 +7,12 @@ module Workflows
     TYPES = [ Modules::PortTypes::STRING, Modules::PortTypes::NUMBER, Modules::PortTypes::INTEGER,
               Modules::PortTypes::BOOLEAN, Modules::PortTypes::DATE, Modules::PortTypes::DATETIME ].freeze
     MAX = 20
+    UNKNOWN_SHOWN = 5
     NAME = /\A[a-z][a-z0-9_]{0,63}\z/
     LABEL_MAX = 100
+    DECIMAL = /\A-?\d+(\.\d+)?\z/
+    NUMBER_MAX = 10**15
+    OFFSET = /(Z|[+-]\d{2}:\d{2})\z/i
     DATE_FORMAT = /\A\d{4}-\d{2}-\d{2}\z/
 
     Input = Data.define(:name, :label, :type, :required, :default)
@@ -65,6 +69,11 @@ module Workflows
       values.nil? ? resolve_unattended(inputs) : resolve_form(inputs, values.to_h.stringify_keys)
     end
 
+    def missing_from(workflow, values)
+      given = values.to_h
+      declared(workflow).select { |input| input.required && !given.key?(input.name) }
+    end
+
     def missing_message(inputs)
       inputs.map do |input|
         "The run has no value for #{input.label} (input.#{input.name}): it is required and has no default."
@@ -80,7 +89,8 @@ module Workflows
         if input.default.nil?
           missing << input if input.required
         else
-          values[input.name] = input.default
+          value, error = coerce(input, input.default)
+          if error then missing << input if input.required else values[input.name] = value end
         end
       end
       Result.new(context: { "input" => values }, errors: [], missing: missing)
@@ -100,7 +110,9 @@ module Workflows
         value, error = coerce(input, raw)
         error ? errors << "#{input.label}: #{error}" : values[input.name] = value
       end
-      (given.keys - inputs.map(&:name)).each { |key| errors << "#{key}: is not an input of this workflow" }
+      unknown = given.keys - inputs.map(&:name)
+      unknown.first(UNKNOWN_SHOWN).each { |key| errors << "#{key.to_s.truncate(40)}: is not an input of this workflow" }
+      errors << "and #{unknown.size - UNKNOWN_SHOWN} more are not inputs of this workflow" if unknown.size > UNKNOWN_SHOWN
       Result.new(context: { "input" => values }, errors: errors, missing: [])
     end
 
@@ -127,8 +139,9 @@ module Workflows
     end
 
     def coerce_number(raw)
-      number = raw.is_a?(String) ? Float(raw.strip, exception: false) : raw
-      return [ nil, "must be a number" ] unless number.is_a?(Numeric) && number.to_f.finite?
+      text = raw.is_a?(String) ? raw.strip : nil
+      number = text ? (text.match?(DECIMAL) ? Float(text, exception: false) : nil) : raw
+      return [ nil, "must be a number" ] unless number.is_a?(Numeric) && number.to_f.finite? && number.abs <= NUMBER_MAX
 
       whole = number.is_a?(Float) && number == number.floor && number.abs < 2**53
       [ whole ? number.to_i : number, nil ]
@@ -157,7 +170,10 @@ module Workflows
     end
 
     def coerce_datetime(raw)
-      [ Time.iso8601(raw.to_s.strip).iso8601, nil ]
+      text = raw.to_s.strip
+      raise ArgumentError unless text.match?(OFFSET)
+
+      [ Time.iso8601(text).iso8601, nil ]
     rescue ArgumentError
       [ nil, "must be a date and time like 2026-11-28T09:00:00+01:00" ]
     end

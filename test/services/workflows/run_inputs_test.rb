@@ -75,4 +75,37 @@ class Workflows::RunInputsTest < ActiveSupport::TestCase
     assert_includes workflow.errors[:config], "inputs: Bad: the name must be lowercase like region"
     assert_predicate build(:workflow, config: { "inputs" => INPUTS }), :valid?
   end
+
+  test "unattended defaults are coerced like a form's" do
+    inputs = [ { "name" => "flag", "label" => "Flag", "type" => "aixle/boolean@1", "required" => false, "default" => "false" },
+               { "name" => "n", "label" => "N", "type" => "aixle/number@1", "required" => false, "default" => "12" },
+               { "name" => "i", "label" => "I", "type" => "aixle/integer@1", "required" => false, "default" => "7" },
+               { "name" => "d", "label" => "D", "type" => "aixle/date@1", "required" => false, "default" => " 2026-11-28 " },
+               { "name" => "t", "label" => "T", "type" => "aixle/datetime@1", "required" => false, "default" => "2026-11-28T09:00:00Z" } ]
+    workflow = build(:workflow, config: { "inputs" => inputs })
+    unattended = Workflows::RunInputs.resolve(workflow, nil).context
+    form = Workflows::RunInputs.resolve(workflow, {}).context
+
+    assert_equal({ "input" => { "flag" => false, "n" => 12, "i" => 7, "d" => "2026-11-28", "t" => "2026-11-28T09:00:00Z" } }, unattended)
+    assert_equal form, unattended
+  end
+
+  test "a datetime without an offset is refused" do
+    input = Workflows::RunInputs::Input.new(name: "x", label: "X", type: "aixle/datetime@1", required: false, default: nil)
+
+    assert_equal "must be a date and time like 2026-11-28T09:00:00+01:00", Workflows::RunInputs.coerce(input, "2026-11-28T09:00:00").last
+    assert_equal "must be a date and time like 2026-11-28T09:00:00+01:00", Workflows::RunInputs.coerce(input, "2026-11-28").last
+  end
+
+  test "numbers are plain decimals within 1e15" do
+    number = Workflows::RunInputs::Input.new(name: "x", label: "X", type: "aixle/number@1", required: false, default: nil)
+    integer = number.with(type: "aixle/integer@1")
+
+    %w[0x1A 1_000 Infinity NaN].each { |text| assert_equal "must be a number", Workflows::RunInputs.coerce(number, text).last, text }
+    assert_equal "must be a number", Workflows::RunInputs.coerce(number, 10**16).last
+    assert_equal "must be a number", Workflows::RunInputs.coerce(number, "99999999999999999999").last
+    assert_equal "must be a whole number", Workflows::RunInputs.coerce(integer, "0x1A").last
+    assert_equal "must be a whole number", Workflows::RunInputs.coerce(integer, 10**30).last
+    assert_equal [ -3, nil ], Workflows::RunInputs.coerce(integer, "-3")
+  end
 end

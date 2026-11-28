@@ -32,4 +32,18 @@ class PersonalTools::TriggerWorkflowInputsTest < ActiveSupport::TestCase
   test "the tool advertises an inputs object" do
     assert_equal "object", PersonalTools::TriggerWorkflow.tool_definition.input_schema.dig("properties", "inputs", "type")
   end
+
+  test "inputs that are not an object are a clean error" do
+    result = call(inputs: [ 1, 2 ])
+
+    assert_equal 1, result[:exit_code]
+    assert_match(/inputs must be an object/, result[:stderr])
+  end
+
+  test "unknown keys are reported once each, capped" do
+    result = call(inputs: { "since" => "2026-11-01" }.merge((1..40).to_h { |i| [ "k#{i}", "x" ] }))
+
+    assert_equal 1, result[:exit_code]
+    assert_operator result[:stderr].scan("is not an input").size, :<=, 10
+  end
 end

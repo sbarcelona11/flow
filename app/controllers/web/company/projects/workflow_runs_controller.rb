@@ -57,7 +57,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       redirect_back(
         fallback_location: company_project_workflow_runs_path(current_project),
         inertia: { errors: run.errors },
-        alert: run.errors.full_messages.to_sentence.presence || "Could not start the workflow run."
+        alert: WorkflowService.error_sentence(run) || "Could not start the workflow run."
       )
     end
   end
@@ -252,10 +252,10 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   end
 
   def inputs_pick(workflow)
-    raw = params.require(:workflow_run)
-    return {} unless raw.key?(:inputs)
-
     names = Workflows::RunInputs.declared(workflow).map(&:name)
+    return {} if names.empty?
+
+    raw = params.require(:workflow_run)
     given = raw[:inputs].respond_to?(:permit) ? raw[:inputs] : ActionController::Parameters.new
     { inputs: given.permit(*names).to_h }
   end

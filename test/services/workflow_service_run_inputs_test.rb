@@ -63,4 +63,23 @@ class WorkflowServiceRunInputsTest < ActiveSupport::TestCase
     assert_not enqueue(workflow).shared_context.key?("input")
     assert_not enqueue(workflow, inputs: {}).shared_context.key?("input")
   end
+
+  test "stale input values do not survive a workflow that declares none" do
+    workflow = create(:workflow, scope: @project)
+    create(:step, workflow: workflow, position: 1, allow_non_interactive: true)
+
+    assert_not enqueue(workflow, shared_context: { "input" => { "region" => "old" } }).shared_context.key?("input")
+  end
+
+  test "a zero-step workflow missing an input still posts the board comment" do
+    TemporalWorkflowRegistry.expects(:start_workflow_execution).never
+    board = create(:board, project: @project)
+    task = create(:board_task, board: board, board_column: create(:board_column, board: board))
+    workflow = create(:workflow, scope: @project, config: { "inputs" => INPUTS })
+    run = enqueue(workflow, task: task)
+    WorkflowService.dispatch!(run)
+
+    assert_predicate run.reload, :failed?
+    assert_match(/input\.since/, task.task_comments.last.body)
+  end
 end

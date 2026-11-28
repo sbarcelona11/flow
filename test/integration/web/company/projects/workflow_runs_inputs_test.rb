@@ -33,7 +33,8 @@ class Web::Company::Projects::WorkflowRunsInputsTest < ActionDispatch::Integrati
     end
 
     assert_response :redirect
-    assert_match(/Since: must be a date like 2026-11-28/, flash[:alert])
+    assert_equal "Since: must be a date like 2026-11-28", flash[:alert]
+    assert_equal [ "Since: must be a date like 2026-11-28" ], Array(session[:inertia_errors].with_indifferent_access[:inputs])
   end
 
   test "an undeclared name is not permitted through" do
@@ -41,5 +42,27 @@ class Web::Company::Projects::WorkflowRunsInputsTest < ActionDispatch::Integrati
          params: { workflow_run: { workflow_id: @workflow.id, inputs: { since: "2026-11-01", sneaky: "1" } } }
 
     assert_equal({ "region" => "EU", "since" => "2026-11-01" }, WorkflowRun.order(:id).last.shared_context["input"])
+  end
+
+  test "a start without the inputs key is refused with a field error" do
+    assert_no_difference "WorkflowRun.count" do
+      post company_project_workflow_runs_path(@project), params: { workflow_run: { workflow_id: @workflow.id } }
+    end
+
+    assert_response :redirect
+    assert_equal "Since: is required", flash[:alert]
+    assert_equal [ "Since: is required" ], Array(session[:inertia_errors].with_indifferent_access[:inputs])
+  end
+
+  test "retrying a failed run keeps the typed values" do
+    run = WorkflowService.start(workflow: @workflow, project: @project, user: @admin, source: :web, inputs: { "region" => "US", "since" => "2026-11-01" })
+    run.update_columns(state: "failed")
+    TemporalService.stubs(:workflow_open?).returns(false)
+    step_run = run.step_runs.first
+    step_run.update_columns(state: "failed")
+
+    post retry_step_company_project_workflow_run_path(@project, run), params: { step_run_id: step_run.id, confirm_resend: "1" }
+
+    assert_equal({ "region" => "US", "since" => "2026-11-01" }, WorkflowRun.order(:id).last.shared_context["input"])
   end
 end
