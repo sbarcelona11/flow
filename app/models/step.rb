@@ -475,10 +475,10 @@ class Step < ApplicationRecord
   def materialize_left_ports
     @left_ports = nil
     old = port_bindings_in_database
-    return unless persisted? && old.is_a?(Hash)
+    was = composite_in_database.to_h.stringify_keys["instance"]
+    return unless persisted? && old.is_a?(Hash) && was.present?
 
-    instance = composite.to_h.stringify_keys["instance"]
-    return if instance.present? && instance == composite_in_database.to_h["instance"]
+    return if composite.to_h.stringify_keys["instance"] == was
 
     self.port_bindings = nil if composite.nil?
     @left_ports = old.except(*port_bindings.to_h.keys)
