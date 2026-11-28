@@ -1,6 +1,20 @@
 # frozen_string_literal: true
 
 namespace :catalog do
+  desc "List the first-wave connector packages of catalog/templates/ in this local template catalog (idempotent). Development and test only."
+  task load_first_wave: :environment do
+    result = Catalog::LocalFirstWave.load!
+    abort "Catalog sync failed: #{result.error}" if result.error
+    result.skipped.each { |entry| warn "skipped #{entry[:identifier]}: #{entry[:reason]}" }
+    puts "Catalog sync: #{result}"
+    CatalogTemplate.listed.where(namespace: Catalog::LocalFirstWave::NAMESPACE).order(:slug).each do |template|
+      puts "#{template.identifier}@#{template.version}\t#{template.name}\t#{Settings.protocol}://#{Settings.domain}/templates/#{template.namespace}/#{template.slug}"
+    end
+    abort "#{result.skipped.size} package(s) were skipped." if result.skipped.any?
+  rescue Catalog::LocalFirstWave::Refused => e
+    abort e.message
+  end
+
   namespace :featured do
     desc "Load the committed featured catalog seed (idempotent; never overwrites synced rows)"
     task load: :environment do
