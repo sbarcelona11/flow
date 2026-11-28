@@ -1,0 +1,294 @@
+format_version: 1
+namespace: "aixle-connectors"
+slug: "google-analytics-4"
+version: 1
+name: "Google Analytics 4"
+summary: "Run Google Analytics 4 reports (historical and realtime) and read a property's dimensions and metrics. Not verified against the live service yet."
+categories:
+  - "integrations"
+authors:
+  - github: "AixleHQ"
+    name: "Aixle"
+requires:
+  secrets:
+    - name: "GOOGLE_CLIENT_ID"
+      description: "OAuth client ID of a Google Cloud OAuth client (type Web application)."
+      prompt_at_install: true
+    - name: "GOOGLE_CLIENT_SECRET"
+      description: "OAuth client secret of the same Google Cloud OAuth client."
+      prompt_at_install: true
+api_connectors:
+  - key: "google_analytics"
+    name: "Google Analytics 4"
+    description: "The Google Analytics Data API (v1beta), read only. Not verified against the live service."
+    base_url: "https://analyticsdata.googleapis.com/v1beta"
+    auth_type: "oauth2"
+    auth_config:
+      flow: "authorization_code"
+      token_url: "https://oauth2.googleapis.com/token"
+      authorization_url: "https://accounts.google.com/o/oauth2/v2/auth"
+      scopes:
+        - "https://www.googleapis.com/auth/analytics.readonly"
+      client_id_item: "GOOGLE_CLIENT_ID"
+      client_secret_item: "GOOGLE_CLIENT_SECRET"
+      token_auth: "body"
+      extra_authorize_params:
+        access_type: "offline"
+        prompt: "consent"
+    operations:
+      - name: "run_report"
+        http_method: "POST"
+        path: "/properties/{property_id}:runReport"
+        summary: "Run a GA4 report for a date range."
+        description: "Runs a report on one GA4 property: the metrics and dimensions you name, over one to four date ranges. It only reads data, but the call is a POST, so Flow treats it as a write: it is never paginated and never re-sent after a 401. One call returns at most `limit` rows (10,000 when left out, at most 250,000); the answer's rowCount says how many rows exist in all. For the next rows, run it again with `offset` set to the number of rows already read."
+        effect: "write"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            path:
+              type: "object"
+              additionalProperties: false
+              properties:
+                property_id:
+                  type: "string"
+                  maxLength: 20
+                  pattern: "^[0-9]{1,20}$"
+                  description: "The numeric GA4 property id (GA4 Admin > Property details), for example 123456789. Not the G- measurement id."
+              required:
+                - "property_id"
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                dateRanges:
+                  type: "array"
+                  items:
+                    type: "object"
+                    additionalProperties: false
+                    properties:
+                      startDate:
+                        type: "string"
+                        maxLength: 16
+                        pattern: "^([0-9]{4}-[0-9]{2}-[0-9]{2}|today|yesterday|[0-9]{1,4}daysAgo)$"
+                        description: "YYYY-MM-DD, today, yesterday or NdaysAgo."
+                      endDate:
+                        type: "string"
+                        maxLength: 16
+                        pattern: "^([0-9]{4}-[0-9]{2}-[0-9]{2}|today|yesterday|[0-9]{1,4}daysAgo)$"
+                        description: "YYYY-MM-DD, today, yesterday or NdaysAgo."
+                      name:
+                        type: "string"
+                        maxLength: 64
+                        description: "Optional name for this range in the answer."
+                    required:
+                      - "startDate"
+                      - "endDate"
+                  maxItems: 4
+                  minItems: 1
+                  description: "1 to 4 date ranges."
+                dimensions:
+                  type: "array"
+                  items:
+                    type: "object"
+                    additionalProperties: false
+                    properties:
+                      name:
+                        type: "string"
+                        maxLength: 100
+                        description: "An API name, for example sessions or country."
+                    required:
+                      - "name"
+                  maxItems: 9
+                  description: "Up to 9 dimensions, for example [{\"name\": \"country\"}]."
+                metrics:
+                  type: "array"
+                  items:
+                    type: "object"
+                    additionalProperties: false
+                    properties:
+                      name:
+                        type: "string"
+                        maxLength: 100
+                        description: "An API name, for example sessions or country."
+                    required:
+                      - "name"
+                  maxItems: 10
+                  minItems: 1
+                  description: "1 to 10 metrics, for example [{\"name\": \"activeUsers\"}]."
+                dimensionFilter:
+                  type: "object"
+                  maxProperties: 20
+                  description: "A GA4 FilterExpression on dimensions, as the Data API documents it."
+                metricFilter:
+                  type: "object"
+                  maxProperties: 20
+                  description: "A GA4 FilterExpression on metrics, as the Data API documents it."
+                orderBys:
+                  type: "array"
+                  items:
+                    type: "object"
+                    maxProperties: 20
+                    description: "One GA4 OrderBy."
+                  maxItems: 10
+                  description: "How to sort the rows."
+                limit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 250000
+                  description: "Rows to return in this call: 10,000 when left out, at most 250,000."
+                returnPropertyQuota:
+                  type: "boolean"
+                  description: "Also return how much of the property's quota is left."
+                offset:
+                  type: "integer"
+                  minimum: 0
+                  maximum: 100000000
+                  description: "The first row to return, counting from 0. Use it to read the rows after the first `limit`."
+                keepEmptyRows:
+                  type: "boolean"
+                  description: "Also return rows whose metrics are all 0."
+                currencyCode:
+                  type: "string"
+                  maxLength: 3
+                  pattern: "^[A-Z]{3}$"
+                  description: "A currency code such as EUR; the property's currency when left out."
+              required:
+                - "dateRanges"
+                - "metrics"
+      - name: "get_metadata"
+        http_method: "GET"
+        path: "/properties/{property_id}/metadata"
+        summary: "List the dimensions and metrics a property can report on."
+        description: "Returns every dimension and metric (with their API names) that reports on this property can use, including the property's custom dimensions and metrics."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            path:
+              type: "object"
+              additionalProperties: false
+              properties:
+                property_id:
+                  type: "string"
+                  maxLength: 20
+                  pattern: "^[0-9]{1,20}$"
+                  description: "The numeric GA4 property id (GA4 Admin > Property details), for example 123456789. Not the G- measurement id."
+              required:
+                - "property_id"
+      - name: "run_realtime_report"
+        http_method: "POST"
+        path: "/properties/{property_id}:runRealtimeReport"
+        summary: "Run a GA4 realtime report on the last 30 minutes."
+        description: "Reports on events of the last 30 minutes (up to 60 on GA4 360 properties). It only reads data, but the call is a POST, so Flow treats it as a write: it is never paginated and never re-sent after a 401. One call returns at most `limit` rows (10,000 when left out, at most 250,000); realtime reports have no offset."
+        effect: "write"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            path:
+              type: "object"
+              additionalProperties: false
+              properties:
+                property_id:
+                  type: "string"
+                  maxLength: 20
+                  pattern: "^[0-9]{1,20}$"
+                  description: "The numeric GA4 property id (GA4 Admin > Property details), for example 123456789. Not the G- measurement id."
+              required:
+                - "property_id"
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                dimensions:
+                  type: "array"
+                  items:
+                    type: "object"
+                    additionalProperties: false
+                    properties:
+                      name:
+                        type: "string"
+                        maxLength: 100
+                        description: "An API name, for example sessions or country."
+                    required:
+                      - "name"
+                  maxItems: 9
+                  description: "Up to 9 dimensions, for example [{\"name\": \"country\"}]."
+                metrics:
+                  type: "array"
+                  items:
+                    type: "object"
+                    additionalProperties: false
+                    properties:
+                      name:
+                        type: "string"
+                        maxLength: 100
+                        description: "An API name, for example sessions or country."
+                    required:
+                      - "name"
+                  maxItems: 10
+                  minItems: 1
+                  description: "1 to 10 metrics, for example [{\"name\": \"activeUsers\"}]."
+                dimensionFilter:
+                  type: "object"
+                  maxProperties: 20
+                  description: "A GA4 FilterExpression on dimensions, as the Data API documents it."
+                metricFilter:
+                  type: "object"
+                  maxProperties: 20
+                  description: "A GA4 FilterExpression on metrics, as the Data API documents it."
+                orderBys:
+                  type: "array"
+                  items:
+                    type: "object"
+                    maxProperties: 20
+                    description: "One GA4 OrderBy."
+                  maxItems: 10
+                  description: "How to sort the rows."
+                limit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 250000
+                  description: "Rows to return in this call: 10,000 when left out, at most 250,000."
+                returnPropertyQuota:
+                  type: "boolean"
+                  description: "Also return how much of the property's quota is left."
+                minuteRanges:
+                  type: "array"
+                  items:
+                    type: "object"
+                    additionalProperties: false
+                    properties:
+                      name:
+                        type: "string"
+                        maxLength: 64
+                        description: "Optional name for this range."
+                      startMinutesAgo:
+                        type: "integer"
+                        minimum: 0
+                        maximum: 59
+                        description: "Start, in minutes before now."
+                      endMinutesAgo:
+                        type: "integer"
+                        minimum: 0
+                        maximum: 59
+                        description: "End, in minutes before now."
+                  maxItems: 2
+                  description: "Up to 2 ranges of minutes; the last 30 minutes when left out."
+              required:
+                - "metrics"
+modules:
+  - kind: "block"
+    ref: "aixle-connectors/ga4-run-report@1"
+    path: "modules/block/ga4-run-report@1.json"
+    sha256: "e260fd1b5953a30978ae968af1ec8f0a92de6435b344e6a5edff61f886074ba5"
+  - kind: "block"
+    ref: "aixle-connectors/ga4-get-metadata@1"
+    path: "modules/block/ga4-get-metadata@1.json"
+    sha256: "a9bc2b4ec91d8cefe5c1e0abb688047e3b4634e98d2e35109383a47270a2847e"
+  - kind: "block"
+    ref: "aixle-connectors/ga4-run-realtime-report@1"
+    path: "modules/block/ga4-run-realtime-report@1.json"
+    sha256: "ec71004c13366017c0cab94dbfbd024d0607951b021b044ade730d249239203f"

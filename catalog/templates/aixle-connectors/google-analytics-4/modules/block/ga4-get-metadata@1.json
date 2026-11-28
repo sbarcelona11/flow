@@ -1,0 +1,43 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "ga4-get-metadata",
+  "version": 1,
+  "label": "List GA4 dimensions and metrics",
+  "description": "Returns every dimension and metric (with their API names) that reports on this property can use, including the property's custom dimensions and metrics.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "metadata": "aixle/record@1"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "maxLength": 20,
+            "pattern": "^[0-9]{1,20}$",
+            "description": "The numeric GA4 property id (GA4 Admin > Property details), for example 123456789. Not the G- measurement id."
+          }
+        },
+        "required": [
+          "property_id"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Analytics 4",
+    "operation": "get_metadata"
+  }
+}

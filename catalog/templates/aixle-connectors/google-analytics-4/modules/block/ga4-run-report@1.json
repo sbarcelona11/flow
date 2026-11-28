@@ -1,0 +1,171 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "ga4-run-report",
+  "version": 1,
+  "label": "Run a GA4 report",
+  "description": "Runs a report on one GA4 property: the metrics and dimensions you name, over one to four date ranges. It only reads data, but the call is a POST, so Flow treats it as a write: it is never paginated and never re-sent after a 401. One call returns at most `limit` rows (10,000 when left out, at most 250,000); the answer's rowCount says how many rows exist in all. For the next rows, run it again with `offset` set to the number of rows already read.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "report": "aixle/record@1"
+    }
+  },
+  "effect": "write",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "maxLength": 20,
+            "pattern": "^[0-9]{1,20}$",
+            "description": "The numeric GA4 property id (GA4 Admin > Property details), for example 123456789. Not the G- measurement id."
+          }
+        },
+        "required": [
+          "property_id"
+        ]
+      },
+      "body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "dateRanges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "startDate": {
+                  "type": "string",
+                  "maxLength": 16,
+                  "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}|today|yesterday|[0-9]{1,4}daysAgo)$",
+                  "description": "YYYY-MM-DD, today, yesterday or NdaysAgo."
+                },
+                "endDate": {
+                  "type": "string",
+                  "maxLength": 16,
+                  "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}|today|yesterday|[0-9]{1,4}daysAgo)$",
+                  "description": "YYYY-MM-DD, today, yesterday or NdaysAgo."
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "description": "Optional name for this range in the answer."
+                }
+              },
+              "required": [
+                "startDate",
+                "endDate"
+              ]
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "description": "1 to 4 date ranges."
+          },
+          "dimensions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "description": "An API name, for example sessions or country."
+                }
+              },
+              "required": [
+                "name"
+              ]
+            },
+            "maxItems": 9,
+            "description": "Up to 9 dimensions, for example [{\"name\": \"country\"}]."
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "description": "An API name, for example sessions or country."
+                }
+              },
+              "required": [
+                "name"
+              ]
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "description": "1 to 10 metrics, for example [{\"name\": \"activeUsers\"}]."
+          },
+          "dimensionFilter": {
+            "type": "object",
+            "maxProperties": 20,
+            "description": "A GA4 FilterExpression on dimensions, as the Data API documents it."
+          },
+          "metricFilter": {
+            "type": "object",
+            "maxProperties": 20,
+            "description": "A GA4 FilterExpression on metrics, as the Data API documents it."
+          },
+          "orderBys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "maxProperties": 20,
+              "description": "One GA4 OrderBy."
+            },
+            "maxItems": 10,
+            "description": "How to sort the rows."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 250000,
+            "description": "Rows to return in this call: 10,000 when left out, at most 250,000."
+          },
+          "returnPropertyQuota": {
+            "type": "boolean",
+            "description": "Also return how much of the property's quota is left."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000,
+            "description": "The first row to return, counting from 0. Use it to read the rows after the first `limit`."
+          },
+          "keepEmptyRows": {
+            "type": "boolean",
+            "description": "Also return rows whose metrics are all 0."
+          },
+          "currencyCode": {
+            "type": "string",
+            "maxLength": 3,
+            "pattern": "^[A-Z]{3}$",
+            "description": "A currency code such as EUR; the property's currency when left out."
+          }
+        },
+        "required": [
+          "dateRanges",
+          "metrics"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Analytics 4",
+    "operation": "run_report"
+  }
+}
