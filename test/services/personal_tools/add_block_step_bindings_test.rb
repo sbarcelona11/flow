@@ -21,27 +21,31 @@ module PersonalTools
       run_tool(AddBlockStep, { workflow_id: @target.id, ref: "local/invoice-flow@1", bindings: bindings, base_version: @target.reload.current_version_number })
     end
 
-    test "a literal is substituted into the text and no unresolved port token or map is stored" do
+    test "a literal is stored as the instance map and the token stays for run time" do
       body = assert_ok(add({ "fetch_invoice_invoice" => "the leadership team" }))
 
       steps = Step.where(id: body["step_ids"]).order(:position)
-      assert_equal "Summarise the leadership team", steps.first.instructions
-      assert(steps.all? { |step| step.port_bindings.nil? })
+      assert_equal "Summarise {{port:fetch_invoice_invoice}}", steps.first.instructions
+      assert(steps.all? { |step| step.port_bindings == { "fetch_invoice_invoice" => { "literal" => "the leadership team" } } })
       assert_equal [], body["unbound_ports"]
     end
 
-    test "an output string is substituted and becomes a dependency" do
+    test "an output string is stored as an output binding and becomes a dependency" do
       body = assert_ok(add({ "fetch_invoice_invoice" => "{{output:#{@upstream.id}:doc.json}}" }))
 
       steps = Step.where(id: body["step_ids"]).order(:position)
-      assert_equal "Summarise {{output:#{@upstream.id}:doc.json}}", steps.first.instructions
+      assert_equal "Summarise {{port:fetch_invoice_invoice}}", steps.first.instructions
+      assert_equal({ "output" => { "step" => @upstream.id, "file" => "doc.json" }, "creates_dependency" => true },
+                   steps.first.port_bindings["fetch_invoice_invoice"])
       assert_equal [ @upstream.id ], steps.first.depends_on_step_ids
     end
 
-    test "an unbound port leaves no port token for an agent to read raw" do
+    test "an unbound port is reported and renders as its name at run time" do
       body = assert_ok(add({}))
 
-      assert(Step.where(id: body["step_ids"]).none? { |step| step.instructions.to_s.include?("{{port:") })
+      step = Step.where(id: body["step_ids"]).order(:position).first
+      assert_equal({}, step.port_bindings)
+      assert_equal "Summarise fetch_invoice_invoice", InstructionReferences::Renderer.new(step: step, project: @project).render(step.instructions)
       assert_equal [ "fetch_invoice_invoice" ], body["unbound_ports"]
     end
   end

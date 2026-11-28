@@ -40,6 +40,7 @@ module Actions
     def initialize(step_run, kind_config)
       @step_run = step_run
       @config = kind_config.to_h
+      resolve_ports
     end
 
     def start(depends_on)
@@ -85,6 +86,17 @@ module Actions
     end
 
     private
+
+    # Port tokens become the existing placeholders of the stored binding, so what the arguments can read, and the
+    # errors a missing value gives, are the ones `{{context:…}}` and `{{output:…}}` already have.
+    def resolve_ports
+      map = @step_run&.step&.port_bindings
+      return unless map.is_a?(Hash) && @config["arguments"]
+
+      @config["arguments"] = OutputInputs.map_strings(@config["arguments"]) do |text|
+        Modules::PortBindings.materialize(text, map, whole: text.match?(/\A\{\{port:[^{}\n]*\}\}\z/))
+      end
+    end
 
     # A missing handle is a Wrapper that never started: it has no tool result to look up.
     def decode_handle(value) = value.nil? ? [ :tool_result, nil ] : JobHandle.decode(value)

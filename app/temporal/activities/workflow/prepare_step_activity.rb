@@ -12,6 +12,9 @@ module Activities
         references = check_references(step_run)
         return fail_step(step_run, "Reference check failed", references) if references.any?
 
+        contexts = check_context(step_run)
+        return fail_step(step_run, "Context check failed", contexts) if contexts.any?
+
         validation = validate_inputs(step_run)
         return fail_step(step_run, "Input validation failed", validation.errors) unless validation.valid?
 
@@ -53,7 +56,7 @@ module Activities
       # A reference the agent would read as "[missing reference]" fails the step
       # here, before a session is spent on it.
       def check_references(step_run)
-        return [] if InstructionReferences.scan(step_run.step.instructions).empty?
+        return [] if InstructionReferences.scan(step_run.step.instructions).empty? && !step_run.step.port_bindings.is_a?(Hash)
 
         workflow_run = step_run.workflow_run
         DataFlow::Check.for_workflow(step_run.step.workflow, project: workflow_run.project,
@@ -64,6 +67,29 @@ module Activities
       rescue StandardError => e
         Rails.logger.error("[PrepareStepActivity] Reference check crashed: #{e.class}: #{e.message}")
         [ "reference check could not run: #{e.message}" ]
+      end
+
+      # An agent reads a context binding as text, so a key the run lacks is refused here rather than rendered as a
+      # placeholder. An action step's arguments report the same gap from the pipeline.
+      def check_context(step_run)
+        map = step_run.step.port_bindings
+        return [] unless map.is_a?(Hash)
+
+        texts = [ step_run.step.instructions, *step_run.step.sub_steps.pluck(:instructions) ].compact
+        used = texts.flat_map { |text| text.scan(Modules::Composite::PORT_TOKEN).flatten }.uniq
+        context = step_run.workflow_run.shared_context.to_h
+        used.filter_map { |name| map.dig(name, "context") }.uniq.filter_map do |key|
+          "the run's context has no value for #{key}" unless context_has?(context, key)
+        end
+      end
+
+      def context_has?(context, key)
+        key.to_s.split(".").reduce(context) do |node, part|
+          return false unless node.is_a?(Hash) && node.key?(part)
+
+          node[part]
+        end
+        true
       end
 
       # A validator that crashed has not judged the step's inputs, so the step does

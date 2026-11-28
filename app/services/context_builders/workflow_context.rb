@@ -125,7 +125,7 @@ module ContextBuilders
       if instructions_are_the_prompt?
         lines << "This step's instructions are the prompt this session started with."
       else
-        lines << InstructionReferences::Renderer.new(step: step, project: workflow_run.project).render(step.instructions) if step.instructions.present?
+        lines << InstructionReferences::Renderer.new(step: step, project: workflow_run.project, shared_context: workflow_run.shared_context).render(step.instructions) if step.instructions.present?
         lines << "" << "Reviewer feedback: #{step_run.revision_instruction}" if step_run.revision_instruction.present?
       end
       lines.join("\n")

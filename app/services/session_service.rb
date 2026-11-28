@@ -155,7 +155,7 @@ class SessionService
       workflow_run = step_run.workflow_run
       step = step_run.step
 
-      instructions = InstructionReferences::Renderer.new(step: step, project: workflow_run.project).render(step.instructions)
+      instructions = InstructionReferences::Renderer.new(step: step, project: workflow_run.project, shared_context: workflow_run.shared_context).render(step.instructions)
       prompt = instructions.presence || "Execute step: #{step.name}"
       runtime = step.required_agent_runtime.presence ||
                 workflow_run.agent_runtime.presence ||

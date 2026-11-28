@@ -246,7 +246,8 @@ module ContainerStrategies
     def build_workflow_prompt(step, step_run)
       return nil unless step
 
-      prompt = InstructionReferences::Renderer.new(step: step, project: step_run&.workflow_run&.project).render(step.instructions)
+      prompt = InstructionReferences::Renderer.new(step: step, project: step_run&.workflow_run&.project,
+                                                      shared_context: step_run&.workflow_run&.shared_context).render(step.instructions)
       feedback = step_run&.revision_instruction
       feedback.present? ? "#{prompt}\n\nReviewer feedback: #{feedback}" : prompt
     end

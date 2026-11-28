@@ -21,12 +21,14 @@ module InternalTools
         .includes(:sub_step)
         .order("sub_steps.position")
 
+      renderer = InstructionReferences::Renderer.new(step: step_run.step, project: step_run.workflow_run.project,
+                                                     shared_context: step_run.workflow_run.shared_context)
       result = sub_step_runs.map do |ssr|
         {
           id: ssr.id,
           position: ssr.sub_step.position,
           name: ssr.sub_step.name,
-          instructions: ssr.sub_step.instructions,
+          instructions: renderer.render_ports(ssr.sub_step.instructions),
           status: ssr.state,
           note: ssr.note,
           data: ssr.data
