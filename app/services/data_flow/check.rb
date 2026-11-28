@@ -136,7 +136,7 @@ module DataFlow
         reference_issues(node, upstream) + argument_reference_issues(node, upstream) + brace_issues(node) + spec_issues(node) +
           input_issues(node, upstream) + collision_issues(node, upstream) + type_issues(node) + budget_issues(node) + credential_issues(node) +
           awaiting_review_issues(node) + revocation_issues(node) + binding_issues(node, upstream) + binding_type_issues(node) +
-          block_unavailable_issues(node)
+          block_unavailable_issues(node) + unbound_port_issues(node)
       end
     end
 
@@ -407,10 +407,30 @@ module DataFlow
       map = node.port_bindings
       return {} unless map.is_a?(Hash)
 
+      (read_ports(node) + waiting_ports(node)).uniq.filter_map { |name| [ name, map[name] ] if map[name].is_a?(Hash) }.to_h
+    end
+
+    def read_ports(node)
       names = node.instructions.scan(Modules::Composite::PORT_TOKEN).flatten
       Modules::Composite.each_string(node.arguments) { |text| names.concat(text.scan(Modules::Composite::PORT_TOKEN).flatten) }
-      names.concat(waiting_ports(node))
-      names.uniq.filter_map { |name| [ name, map[name] ] if map[name].is_a?(Hash) }.to_h
+      names
+    end
+
+    # A stored instance whose map has no entry for a port its text reads renders the port's name (an agent) or nothing
+    # (a whole argument). One it waits on no longer orders it, which the Expander refuses at insertion.
+    def unbound_port_issues(node)
+      map = node.port_bindings
+      return [] unless map.is_a?(Hash)
+
+      reads = read_ports(node).uniq.reject { |name| map[name].is_a?(Hash) }.map do |name|
+        issue(node, "warning", "port_unbound", "bindings.#{name}",
+              "#{quote(node)} reads the input #{name}, which is not connected, so it runs with #{name} left out.")
+      end
+      waits = node.depends_on.empty? ? waiting_ports(node).reject { |name| map[name].is_a?(Hash) } : []
+      reads + waits.map do |name|
+        issue(node, "error", "port_wait_unbound", "bindings.#{name}",
+              "#{quote(node)} waits on the input #{name}, which is not connected: without it the order would be lost.")
+      end
     end
 
     def waiting_ports(node)

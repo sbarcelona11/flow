@@ -346,4 +346,39 @@ class DataFlow::CheckPortBindingsTest < ActiveSupport::TestCase
     assert_equal 1, found("context_unavailable", context_keys: [ "fired_at" ]).size
     assert_empty found("context_unavailable", context_keys: [ "webhook.payload" ])
   end
+
+  test "a port the text reads with no entry in the map is reported as unbound" do
+    consumer = insert("local/consume-free@1", "doc" => { "literal" => "the board" })
+    assert_empty found("port_unbound")
+
+    consumer.update!(port_bindings: {})
+
+    issue = found("port_unbound").sole
+    assert_equal "warning", issue.severity
+    assert_equal consumer.id.to_s, issue.step_key
+    assert_equal "bindings.doc", issue.field
+    assert_match(/doc/, issue.message)
+  end
+
+  test "an unbound port the block waits on is an error when the step then waits on nothing" do
+    producer = insert("local/produce@1")
+    consumer = insert("local/consume@1", "doc" => output(producer, "status-report.md"))
+    consumer.update!(port_bindings: {})
+
+    assert_equal [ "port_unbound" ], found("port_unbound").map(&:code)
+    assert_empty found("port_wait_unbound"), "the step still depends on the producer"
+
+    consumer.update_columns(depends_on_step_ids: [])
+    issue = found("port_wait_unbound").sole
+    assert_equal "error", issue.severity
+    assert_equal "bindings.doc", issue.field
+    assert_match(/order would be lost/, issue.message)
+  end
+
+  test "a step with no map reports no unbound port" do
+    consumer = insert("local/consume-free@1", "doc" => { "literal" => "x" })
+    consumer.update_columns(port_bindings: nil, composite: nil)
+
+    assert_empty found("port_unbound")
+  end
 end
