@@ -6,6 +6,7 @@ import { blockLabel, instanceOfNode, membersOf } from '../composites';
 import { isLegacyInstance } from '../portBindings';
 
 import type { PortPair } from './usePortCheck';
+import type { StartOutput } from './useStartOutputs';
 
 export type Refusal = 'self' | 'exists' | 'cycle';
 
@@ -151,6 +152,7 @@ export function bindingRefusalMessage(steps: Step[], { from, to }: PortBinding):
 
 export const PORT_HANDLE = /^(in|out):(.+)$/;
 export const NOT_PORTS = 'Connect an output port to an input port';
+const START_TO_GROUPS = 'The start outputs connect to the inputs of a block group';
 
 /** One end of a port connection: the port's name and declared type, and the step or instance it belongs to. */
 interface PortEnd {
@@ -166,12 +168,22 @@ interface PortEnd {
   open: boolean;
 }
 
+/** The handle of one Start output; the key is what a `context` binding stores. */
+export const START_HANDLE = /^out:ctx:(.+)$/;
+export const START_NODE = 'start';
+
 function portEnd(
   steps: Step[],
   blocks: ModuleBlock[],
   nodeId: string,
   handle: string | null | undefined,
+  startOutputs: StartOutput[] = [],
 ): PortEnd | null {
+  if (nodeId === START_NODE) {
+    const key = handle ? START_HANDLE.exec(handle)?.[1] : undefined;
+    const output = startOutputs.find((o) => o.key === key);
+    return output ? { name: output.key, type: output.type, file: '', step: null, instance: null, open: true } : null;
+  }
   const side = handle ? PORT_HANDLE.exec(handle) : null;
   if (!side) return handle === 'out' ? agentEnd(steps, nodeId) : null;
   const [, direction, name] = side;
@@ -229,10 +241,23 @@ export type ConnectionPlan =
       sourcePort: string;
       pair: PortPair;
     }
+  | {
+      kind: 'context';
+      instance: string;
+      port: string;
+      label: string;
+      /** The key a `context` binding stores. */
+      key: string;
+      sourceName: string;
+      /** What the Start output is called to a person. */
+      sourcePort: string;
+      pair: PortPair;
+    }
   | { kind: 'action'; binding: PortBinding; sourceName: string; label: string; pair: PortPair }
   | { kind: 'refused'; message: string };
 
 export type GroupPlan = Extract<ConnectionPlan, { kind: 'group' }>;
+export type ContextPlan = Extract<ConnectionPlan, { kind: 'context' }>;
 
 interface Linked {
   source: string;
@@ -248,7 +273,12 @@ const plain = (handle: string | null | undefined) => handle == null || handle ==
  * the pair of types goes to the server, and only the way the result is written differs between a block instance and an
  * action step. Structural rules (loops) are checked here, type rules are not.
  */
-export function planConnection(steps: Step[], blocks: ModuleBlock[], link: Linked): ConnectionPlan {
+export function planConnection(
+  steps: Step[],
+  blocks: ModuleBlock[],
+  link: Linked,
+  startOutputs: StartOutput[] = [],
+): ConnectionPlan {
   if (plain(link.sourceHandle) && plain(link.targetHandle)) {
     const stepId = Number(link.target);
     const dependencyId = Number(link.source);
@@ -256,8 +286,8 @@ export function planConnection(steps: Step[], blocks: ModuleBlock[], link: Linke
       return { kind: 'refused', message: NOT_PORTS };
     return { kind: 'dependency', stepId, dependencyId };
   }
-  const from = portEnd(steps, blocks, link.source, link.sourceHandle);
-  const to = portEnd(steps, blocks, link.target, link.targetHandle);
+  const from = portEnd(steps, blocks, link.source, link.sourceHandle, startOutputs);
+  const to = portEnd(steps, blocks, link.target, link.targetHandle, startOutputs);
   const agent = link.sourceHandle === 'out' ? steps.find((s) => String(s.id) === link.source) : undefined;
   if (!from && agent && link.targetHandle?.startsWith('in:') && to)
     return {
@@ -272,10 +302,24 @@ export function planConnection(steps: Step[], blocks: ModuleBlock[], link: Linke
     return { kind: 'refused', message: NOT_PORTS };
   if (!to.open) return { kind: 'refused', message: 'Inputs fixed when inserted: this block cannot be re-wired' };
   const pair: PortPair = { from: from.type, to: to.type, ...(from.file ? { file: from.file } : {}) };
+  const members = to.instance === null ? [] : membersOf(steps, to.instance);
+  const label = blockLabel(members[0]?.composite?.ref ?? '', blocks);
+  if (link.source === START_NODE) {
+    if (to.instance === null) return { kind: 'refused', message: START_TO_GROUPS };
+    const output = startOutputs.find((o) => o.key === from.name) as StartOutput;
+    return {
+      kind: 'context',
+      instance: to.instance,
+      port: to.name,
+      label,
+      key: from.name,
+      sourceName: 'Start',
+      sourcePort: output.label,
+      pair,
+    };
+  }
   const producer = from.step as Step;
   if (to.instance !== null) {
-    const members = membersOf(steps, to.instance);
-    const label = blockLabel(members[0]?.composite?.ref ?? '', blocks);
     if (from.instance === to.instance) return { kind: 'refused', message: `${label} cannot read its own output` };
     return {
       kind: 'group',
@@ -312,6 +356,7 @@ export function pairsFrom(
   steps: Step[],
   blocks: ModuleBlock[],
   start: { nodeId: string; handleId: string | null | undefined; type: HandleType },
+  startOutputs: StartOutput[] = [],
 ): PortPair[] {
   const ends = (direction: 'in' | 'out') => {
     const found: { type: string | null; file: string }[] = [];
@@ -324,6 +369,7 @@ export function pairsFrom(
       if (direction === 'in') Object.values(composite.ports.in).forEach((p) => names(p.type, ''));
       else Object.values(composite.ports.out).forEach((p) => names(p.type, p.output));
     }
+    if (direction === 'out') startOutputs.forEach((o) => names(o.type, ''));
     for (const step of steps) {
       const block =
         step.kind === 'action' && step.kindConfig.block
@@ -337,7 +383,7 @@ export function pairsFrom(
     }
     return found;
   };
-  const known = portEnd(steps, blocks, start.nodeId, start.handleId);
+  const known = portEnd(steps, blocks, start.nodeId, start.handleId, startOutputs);
   if (!known) return [];
   if (start.type === 'source')
     return ends('in').map((to) => ({ from: known.type, to: to.type, ...(known.file ? { file: known.file } : {}) }));
@@ -399,5 +445,28 @@ export function planStoredBinding(
     sourceName: option.stepName,
     sourcePort: option.port,
     pair: { from: option.type, to: input.type, file },
+  };
+}
+
+/** The plan a "Bind to…" choice of a Start output stands for: the same one a drag from its handle onto the port makes. */
+export function planStartBinding(
+  steps: Step[],
+  blocks: ModuleBlock[],
+  instance: string,
+  port: string,
+  output: StartOutput,
+): ContextPlan | null {
+  const members = membersOf(steps, instance);
+  const input = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite?.ports.in[port];
+  if (!input || isLegacyInstance(members)) return null;
+  return {
+    kind: 'context',
+    instance,
+    port,
+    label: blockLabel(members[0]?.composite?.ref ?? '', blocks),
+    key: output.key,
+    sourceName: 'Start',
+    sourcePort: output.label,
+    pair: { from: output.type, to: input.type },
   };
 }

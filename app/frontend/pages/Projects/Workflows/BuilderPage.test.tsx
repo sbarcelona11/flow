@@ -3199,6 +3199,7 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
   it('creates a block action step, as the list view does, and opens it in the editor', async () => {
     answerFetch({
       [BLOCKS]: [linear],
+      'GET /api/v1/projects/7/workflows/3/triggers/outputs': { outputs: [] },
       'GET /api/v1/projects/7/action_targets': [
         {
           type: 'mcp_tool',
@@ -3221,6 +3222,31 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
 
     expect(await screen.findByRole('group', { name: /^Action File a bug, runs after Draft spec/ })).toBeInTheDocument();
     expect(await screen.findByRole('textbox', { name: /title/ })).toBeInTheDocument();
+  });
+
+  it('asks for the start outputs only with both flags on, and draws the start node from them', async () => {
+    const OUTPUTS = 'GET /api/v1/projects/7/workflows/3/triggers/outputs';
+    answerFetch({
+      [OUTPUTS]: {
+        outputs: [
+          { key: 'fired_at', type: 'aixle/datetime@1', label: 'When the schedule fired', triggers: ['schedule'] },
+        ],
+      },
+      [BLOCKS]: [],
+      [CHECK_ROUTE]: { issues: [] },
+    });
+    const view = renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: false }) });
+    await screen.findByRole('group', { name: /^Session Draft spec/ });
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/triggers/outputs'), expect.anything());
+    expect(screen.queryByRole('group', { name: /^Start/ })).not.toBeInTheDocument();
+    view.unmount();
+
+    renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: true }) });
+    expect(
+      await screen.findByRole('group', {
+        name: 'Start, outputs: When the schedule fired (aixle/datetime@1), from schedule',
+      }),
+    ).toBeInTheDocument();
   });
 
   it('has no palette on a read-only workflow', async () => {

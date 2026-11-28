@@ -56,6 +56,7 @@ import {
 import { ungroup as ungroupSteps } from './builderDraft';
 import classes from './BuilderPage.module.css';
 import { useCanvasAnnouncer } from './canvas/useCanvasAnnouncer';
+import { useStartOutputs } from './canvas/useStartOutputs';
 import { type IssueFix, isPlainSpecName, sessionLabel, type WorkflowIssue } from './dataFlow';
 import { DraftActions } from './DraftActions';
 import { InstallBlockDialog } from './InstallBlockDialog';
@@ -221,6 +222,13 @@ const BuilderPage = () => {
   const blocks = useBlocks(
     projectId,
     actionsEnabled && (blocksWanted || steps.some((s) => s.kindConfig.block || s.composite)),
+  );
+
+  // Read again each time the canvas comes back into view, so triggers edited on their tab are reflected.
+  const startOutputs = useStartOutputs(
+    projectId,
+    workflow.id,
+    canvasView && actionsEnabled && activeTab === 'sessions',
   );
 
   const groupsFromAixle = steps.some((s) => s.composite?.ref.startsWith('aixle/'));
@@ -851,6 +859,7 @@ const BuilderPage = () => {
                         dirty={dirty}
                         onInsertComposite={compositeInsertion.start}
                         onBlocksChanged={blocks.reload}
+                        startOutputs={startOutputs}
                       />
                     </Suspense>
                     <div role="status" aria-live="polite" className="app-visually-hidden">

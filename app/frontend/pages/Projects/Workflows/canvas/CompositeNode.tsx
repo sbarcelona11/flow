@@ -109,7 +109,14 @@ function PortBindMenu({ instance, port, label }: { instance: string; port: Group
 
 /** An instance that stores its bindings: the options are the same ones a drag onto the port offers, plus a typed value. */
 function StoredBindMenu({ instance, port, label }: { instance: string; port: GroupPort; label: string }) {
-  const { storedBindingOptions, bindStoredPort, setStoredLiteral, unbindStoredPort } = useCanvasActions();
+  const {
+    storedBindingOptions,
+    bindStoredPort,
+    startBindingOptions,
+    bindStartOutput,
+    setStoredLiteral,
+    unbindStoredPort,
+  } = useCanvasActions();
   const [typing, setTyping] = useState(false);
   const [value, setValue] = useState('');
   const field = useRef<HTMLInputElement>(null);
@@ -164,6 +171,7 @@ function StoredBindMenu({ instance, port, label }: { instance: string; port: Gro
   }
 
   const options = storedBindingOptions(instance, port.name);
+  const startOptions = startBindingOptions();
   return (
     <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
       <Menu position="bottom-start" withinPortal>
@@ -174,13 +182,20 @@ function StoredBindMenu({ instance, port, label }: { instance: string; port: Gro
         </Menu.Target>
         <Menu.Dropdown>
           <Menu.Label>{`Bind ${port.name} to…`}</Menu.Label>
-          {options.length === 0 && <Menu.Label>No other step has an output port</Menu.Label>}
+          {options.length === 0 && startOptions.length === 0 && (
+            <Menu.Label>No other step has an output port</Menu.Label>
+          )}
           {options.map((option) => (
             <Menu.Item
               key={`${option.stepId}:${option.port}`}
               onClick={() => bindStoredPort(instance, port.name, option)}
             >
               {`${option.stepName}: ${option.port} (${option.type ?? 'any'})`}
+            </Menu.Item>
+          ))}
+          {startOptions.map((output) => (
+            <Menu.Item key={`start:${output.key}`} onClick={() => bindStartOutput(instance, port.name, output)}>
+              {`Start: ${output.label} (${output.type ?? 'any'})`}
             </Menu.Item>
           ))}
           <Menu.Divider />

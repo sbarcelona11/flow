@@ -29,6 +29,10 @@
   border-left-color: var(--app-info-border);
 }
 
+.node[data-kind='start'] {
+  border-left-color: var(--app-success-border, var(--app-border-strong));
+}
+
 .node[data-kind='agent'] {
   border-left-color: var(--app-primary);
 }

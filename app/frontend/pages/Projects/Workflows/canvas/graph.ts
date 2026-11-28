@@ -9,7 +9,8 @@ import { frameNodeId, groupNodeId, type GroupSummary, instancesOf, rerouteEdges,
 import type { WorkflowIssue } from '../dataFlow';
 import { bindingsOf, producerHandle } from '../portBindings';
 
-import { NODE_HEIGHT, NODE_WIDTH, resolvePositions, type LayoutStep } from './layout';
+import { LAYER_GAP, NODE_HEIGHT, NODE_WIDTH, resolvePositions, type LayoutStep } from './layout';
+import type { StartOutput } from './useStartOutputs';
 
 export interface PortChip {
   name: string;
@@ -39,7 +40,27 @@ export interface CompositeNodeData extends Record<string, unknown> {
 }
 
 export type CompositeNode = Node<CompositeNodeData, 'composite'>;
-export type CanvasNode = StepNode | CompositeNode;
+
+/** Where a `context` binding is drawn from: the Start node, one handle per context key. */
+export const START_NODE_ID = 'start';
+
+export interface StartNodeOutput {
+  key: string;
+  type: string | null;
+  triggers: string[];
+  /** The plain name of the value. */
+  title: string;
+  /** What assistive tech reads: the name, the type and where it comes from. */
+  label: string;
+  handle: string;
+}
+
+export interface StartNodeData extends Record<string, unknown> {
+  outputs: StartNodeOutput[];
+}
+
+export type StartNode = Node<StartNodeData, 'start'>;
+export type CanvasNode = StepNode | CompositeNode | StartNode;
 
 export const COMPOSITE_HEIGHT = 140;
 const FRAME_PADDING = 24;
@@ -55,15 +76,14 @@ export interface CanvasGraphInput {
   expanded?: ReadonlySet<string>;
   /** Whether the Start node is on the canvas. Without it a `context` binding has nothing to be drawn from. */
   hasStart?: boolean;
+  /** What the workflow's triggers provide. Given (even empty), the Start node is drawn and its outputs can be wired. */
+  startOutputs?: StartOutput[];
   /** Precomputed `resolvePositions(steps)`, so a caller can memoise the layout on `layoutKey`. */
   positions?: Map<number, { x: number; y: number }>;
 }
 
 const MISMATCH_FIELD = /^arguments\.(.+)$/;
 const BINDING_MISMATCH_FIELD = /^bindings\.(.+)$/;
-
-/** Where a `context` binding is drawn from: the Start node, one handle per context key. */
-export const START_NODE_ID = 'start';
 
 const chipsEqual = (a: PortChip[], b: PortChip[]) =>
   a.length === b.length &&
@@ -114,12 +134,15 @@ export function toCanvasGraph({
   readOnly,
   expanded = new Set<string>(),
   hasStart = false,
+  startOutputs,
   positions: given,
 }: CanvasGraphInput): {
   /** The steps drawn as nodes: all of them, except the ones inside a collapsed instance. */
   nodes: StepNode[];
   /** Frames behind expanded instances and the one node of each collapsed one. */
   groups: CompositeNode[];
+  /** The virtual Start node; null when the canvas has no outputs list to draw it from. */
+  start: StartNode | null;
   edges: Edge[];
 } {
   const blockByKey = new Map(blocks.map((b) => [b.key, b]));
@@ -209,7 +232,15 @@ export function toCanvasGraph({
     };
   });
 
-  const { edges: bindingEdges, justified } = bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart });
+  const startKeys = startOutputs ? new Set(startOutputs.map((o) => o.key)) : null;
+  const { edges: bindingEdges, justified } = bindingEdgesOf({
+    steps,
+    blocks,
+    expanded,
+    invalidBindings,
+    hasStart: hasStart || startOutputs !== undefined,
+    startKeys,
+  });
   const ids = new Set(steps.map((s) => s.id));
   const dependencyEdges: Edge[] = steps.flatMap((to) =>
     to.dependsOnStepIds
@@ -232,6 +263,7 @@ export function toCanvasGraph({
   return {
     nodes: stepNodes.filter((n) => !hidden.has(n.id)),
     groups: [...groups.frames, ...groups.collapsed],
+    start: startOutputs ? startNode(startOutputs, positions, readOnly) : null,
     edges: [...rerouteEdges([...dependencyEdges, ...dataEdges], steps, expanded), ...bindingEdges],
   };
 }
@@ -242,13 +274,15 @@ interface BindingEdgesInput {
   expanded: ReadonlySet<string>;
   invalidBindings: Map<string, Set<string>>;
   hasStart: boolean;
+  /** The context keys the Start node has a handle for; null when that is not known, so any key is drawn. */
+  startKeys: Set<string> | null;
 }
 
 /**
  * One edge per stored binding, from what it reads to the group's in port. A literal draws none. `justified` holds the
  * producer -> consumer pairs of a binding that created its dependency, so the dependency edge is not drawn twice.
  */
-function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart }: BindingEdgesInput) {
+function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart, startKeys }: BindingEdgesInput) {
   const edges: Edge[] = [];
   const justified = new Set<string>();
   for (const [instance, members] of instancesOf(steps)) {
@@ -271,7 +305,7 @@ function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart }: 
             if (member.composite && consumers.includes(member.composite.node))
               justified.add(`${producerId}->${member.id}`);
         }
-      } else if (source.context && hasStart) {
+      } else if (source.context && hasStart && (startKeys === null || startKeys.has(source.context))) {
         from = { node: START_NODE_ID, handle: `out:ctx:${source.context}` };
       }
       if (!from) continue;
@@ -286,6 +320,39 @@ function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart }: 
     }
   }
   return { edges, justified };
+}
+
+/** The Start node, one column left of the left-most step and level with the top-most one. */
+function startNode(
+  outputs: StartOutput[],
+  positions: Map<number, { x: number; y: number }>,
+  readOnly: boolean,
+): StartNode {
+  const spots = [...positions.values()];
+  const rows = outputs.map((output) => ({
+    key: output.key,
+    type: output.type,
+    triggers: output.triggers,
+    title: output.label,
+    label: `${output.label} (${output.type ?? 'any'}), from ${output.triggers.join(', ')}`,
+    handle: `out:ctx:${output.key}`,
+  }));
+  return {
+    id: START_NODE_ID,
+    type: 'start',
+    position: {
+      x: (spots.length > 0 ? Math.min(...spots.map((p) => p.x)) : 0) - NODE_WIDTH - LAYER_GAP,
+      y: spots.length > 0 ? Math.min(...spots.map((p) => p.y)) : 0,
+    },
+    initialWidth: NODE_WIDTH,
+    initialHeight: NODE_HEIGHT,
+    data: { outputs: rows },
+    draggable: false,
+    deletable: false,
+    selectable: false,
+    connectable: !readOnly,
+    ariaLabel: rows.length === 0 ? 'Start, no outputs yet' : `Start, outputs: ${rows.map((r) => r.label).join('; ')}`,
+  };
 }
 
 interface CompositeNodeInput {

@@ -58,12 +58,14 @@ import {
   eligibleDependencies,
   groupPortBindable,
   groupPortTargetStepId,
+  type ContextPlan,
   type GroupPlan,
   type HandleType,
   isPortHandle,
   NOT_PORTS,
   pairsFrom,
   planConnection,
+  planStartBinding,
   planStoredBinding,
   refusalMessage,
   storedBindingOptions,
@@ -72,7 +74,7 @@ import {
 } from './connections';
 import { DataEdge } from './DataEdge';
 import { DependencyEdge } from './DependencyEdge';
-import { type CanvasNode, edgesSignature, toCanvasGraph } from './graph';
+import { type CanvasNode, edgesSignature, START_NODE_ID, toCanvasGraph } from './graph';
 import {
   autoLayout,
   freeSpot,
@@ -84,11 +86,14 @@ import {
   resolvePositions,
 } from './layout';
 import { SaveAsBlockDialog } from './SaveAsBlockDialog';
+import { StartNodeComponent } from './StartNode';
 import { StepNodeComponent } from './StepNode';
 import { usePortCheck } from './usePortCheck';
+import type { StartOutput } from './useStartOutputs';
 import classes from './WorkflowCanvas.module.css';
 
-const nodeTypes: NodeTypes = { step: StepNodeComponent, composite: CompositeNodeComponent };
+const nodeTypes: NodeTypes = { step: StepNodeComponent, composite: CompositeNodeComponent, start: StartNodeComponent };
+const NO_START: StartOutput[] = [];
 const edgeTypes: EdgeTypes = { dependency: DependencyEdge, data: DataEdge };
 const NODE_EXTENT: CoordinateExtent = [
   [-CANVAS_LIMIT, -CANVAS_LIMIT],
@@ -140,6 +145,8 @@ interface Props {
   onInsertComposite?: (block: ModuleBlock, at: Point, after?: number | null) => void;
   /** A block was made, so the builder's list of blocks is out of date. */
   onBlocksChanged?: () => void;
+  /** What the workflow's triggers provide. Given (even empty), the canvas draws the virtual Start node. */
+  startOutputs?: StartOutput[];
 }
 
 const noop = () => {};
@@ -201,6 +208,7 @@ function Canvas({
   dirty = false,
   onInsertComposite,
   onBlocksChanged = noop,
+  startOutputs,
 }: Props) {
   const reducedMotion = useReducedMotion();
   const colorScheme = useComputedColorScheme('light');
@@ -233,14 +241,14 @@ function Canvas({
   const [saveOpen, setSaveOpen] = useState(false);
 
   const graph = useMemo(
-    () => toCanvasGraph({ steps, issues, blocks, selectedId, readOnly: !editable, expanded, positions }),
-    [steps, issues, blocks, selectedId, editable, expanded, positions],
+    () => toCanvasGraph({ steps, issues, blocks, selectedId, readOnly: !editable, expanded, positions, startOutputs }),
+    [steps, issues, blocks, selectedId, editable, expanded, positions, startOutputs],
   );
 
   // Event handlers read the latest values here, so the context and callbacks below keep their identity.
-  const latest = useRef({ steps, positions, blocks, groups: graph.groups, expanded });
+  const latest = useRef({ steps, positions, blocks, groups: graph.groups, expanded, start: startOutputs ?? NO_START });
   useEffect(() => {
-    latest.current = { steps, positions, blocks, groups: graph.groups, expanded };
+    latest.current = { steps, positions, blocks, groups: graph.groups, expanded, start: startOutputs ?? NO_START };
   });
 
   const graphNodes = useMemo<CanvasNode[]>(() => {
@@ -255,7 +263,12 @@ function Canvas({
       const members = groups.get(instance) ?? [];
       return mark(n, !n.data.expanded && members.length > 0 && members.every((s) => picked.has(s.id)));
     });
-    return [...groupNodes.filter((n) => n.data.expanded), ...stepNodes, ...groupNodes.filter((n) => !n.data.expanded)];
+    return [
+      ...(graph.start ? [graph.start] : []),
+      ...groupNodes.filter((n) => n.data.expanded),
+      ...stepNodes,
+      ...groupNodes.filter((n) => !n.data.expanded),
+    ];
   }, [graph, picked, steps]);
 
   // Nodes are local React Flow state so a drag never touches the draft; it is written once, when the drag ends.
@@ -317,7 +330,13 @@ function Canvas({
     (changes: NodeChange<CanvasNode>[]) => {
       setNodes((current) => applyNodeChanges(changes, current));
       for (const change of changes) {
-        if (change.type === 'select' && change.selected && !shiftHeld.current && instanceOfNode(change.id) === null)
+        if (
+          change.type === 'select' &&
+          change.selected &&
+          !shiftHeld.current &&
+          instanceOfNode(change.id) === null &&
+          change.id !== START_NODE_ID
+        )
           onSelect(Number(change.id));
         if (change.type === 'position' && change.position && !dragging.current) keyMoved.current.add(change.id);
       }
@@ -398,7 +417,7 @@ function Canvas({
 
   /** Writes a stored binding, after the server has said the types fit. The drag and the "Bind to…" menu both end here. */
   const connectGroup = useCallback(
-    async (plan: GroupPlan) => {
+    async (plan: GroupPlan | ContextPlan) => {
       const ticket = ++connectTicket.current;
       const verdict = await portCheck.ensure(plan.pair);
       if (ticket !== connectTicket.current) return;
@@ -407,11 +426,13 @@ function Canvas({
         return;
       }
       const { steps: current, blocks: known } = latest.current;
-      const source = { output: plan.source };
+      const source = plan.kind === 'group' ? { output: plan.source } : { context: plan.key };
       if (!withStoredBinding(current, known, plan.instance, plan.port, source)) {
         const members = membersOf(current, plan.instance);
         const intact =
-          members.length > 0 && !isLegacyInstance(members) && current.some((s) => s.id === plan.source.step);
+          members.length > 0 &&
+          !isLegacyInstance(members) &&
+          (plan.kind === 'context' || current.some((s) => s.id === plan.source.step));
         refuse(
           intact
             ? refusalMessage('cycle', plan.label, plan.sourceName)
@@ -430,10 +451,10 @@ function Canvas({
 
   const handleConnect = useCallback(
     async (connection: Connection) => {
-      const plan = planConnection(latest.current.steps, latest.current.blocks, connection);
+      const plan = planConnection(latest.current.steps, latest.current.blocks, connection, latest.current.start);
       if (plan.kind === 'dependency') runAfter(plan.stepId, plan.dependencyId);
       else if (plan.kind === 'refused') refuse(plan.message);
-      else if (plan.kind === 'group') await connectGroup(plan);
+      else if (plan.kind === 'group' || plan.kind === 'context') await connectGroup(plan);
       else {
         const ticket = ++connectTicket.current;
         const verdict = await portCheck.ensure(plan.pair);
@@ -464,7 +485,12 @@ function Canvas({
     ) => {
       if (!nodeId || !handleType || !(isPortHandle(handleId) || handleId === 'out')) return;
       portCheck.prefetch(
-        pairsFrom(latest.current.steps, latest.current.blocks, { nodeId, handleId, type: handleType }),
+        pairsFrom(
+          latest.current.steps,
+          latest.current.blocks,
+          { nodeId, handleId, type: handleType },
+          latest.current.start,
+        ),
       );
     },
     [portCheck],
@@ -487,12 +513,17 @@ function Canvas({
       if (isPortHandle(fromHandle.id) || isPortHandle(toHandle.id)) {
         if (fromHandle.type === toHandle.type) return refuse(NOT_PORTS);
         const fromIsSource = fromHandle.type === 'source';
-        const plan = planConnection(latest.current.steps, latest.current.blocks, {
-          source: (fromIsSource ? state.fromNode : state.toNode).id,
-          target: (fromIsSource ? state.toNode : state.fromNode).id,
-          sourceHandle: (fromIsSource ? fromHandle : toHandle).id,
-          targetHandle: (fromIsSource ? toHandle : fromHandle).id,
-        });
+        const plan = planConnection(
+          latest.current.steps,
+          latest.current.blocks,
+          {
+            source: (fromIsSource ? state.fromNode : state.toNode).id,
+            target: (fromIsSource ? state.toNode : state.fromNode).id,
+            sourceHandle: (fromIsSource ? fromHandle : toHandle).id,
+            targetHandle: (fromIsSource ? toHandle : fromHandle).id,
+          },
+          latest.current.start,
+        );
         if (plan.kind === 'refused') return refuse(plan.message);
         if (plan.kind === 'dependency') return;
         const reason = portCheck.verdict(plan.pair)?.reason;
@@ -512,7 +543,7 @@ function Canvas({
 
   const isValidConnection = useCallback(
     (connection: { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }) => {
-      const plan = planConnection(latest.current.steps, latest.current.blocks, connection);
+      const plan = planConnection(latest.current.steps, latest.current.blocks, connection, latest.current.start);
       if (plan.kind === 'dependency')
         return dependencyRefusal(latest.current.steps, plan.stepId, plan.dependencyId) === null;
       if (plan.kind === 'refused') return false;
@@ -586,7 +617,7 @@ function Canvas({
     }
     const doomed = nodeId ?? nodesRef.current.find((n) => n.selected && instanceOfNode(n.id) === null)?.id;
     // A group is never deleted as one; Ungroup it, then remove the steps.
-    if (!doomed || instanceOfNode(doomed) !== null) return;
+    if (!doomed || instanceOfNode(doomed) !== null || doomed === START_NODE_ID) return;
     event.preventDefault();
     onRequestDelete?.(Number(doomed));
   };
@@ -745,6 +776,14 @@ function Canvas({
     [connectGroup],
   );
 
+  const bindStartOutput = useCallback(
+    (instance: string, port: string, output: StartOutput) => {
+      const plan = planStartBinding(latest.current.steps, latest.current.blocks, instance, port, output);
+      if (plan) void connectGroup(plan);
+    },
+    [connectGroup],
+  );
+
   const setStoredLiteral = useCallback(
     (instance: string, port: string, text: string) => {
       const source = { literal: text };
@@ -792,12 +831,15 @@ function Canvas({
       storedBindingOptions: (instance, port) =>
         storedBindingOptions(latest.current.steps, latest.current.blocks, instance, port),
       bindStoredPort,
+      startBindingOptions: () => latest.current.start,
+      bindStartOutput,
       setStoredLiteral,
       unbindStoredPort,
     }),
     [
       wiring,
       bindStoredPort,
+      bindStartOutput,
       setStoredLiteral,
       unbindStoredPort,
       editable,
@@ -816,6 +858,7 @@ function Canvas({
   );
 
   const names = new Map([
+    [START_NODE_ID, 'Start'],
     ...steps.map((s) => [String(s.id), s.name] as const),
     ...graph.groups.map((g) => [g.id, g.data.summary.label] as const),
   ]);
@@ -862,6 +905,7 @@ function Canvas({
   );
 
   const handleNodeClick = (event: { shiftKey: boolean }, node: { id: string }) => {
+    if (node.id === START_NODE_ID) return;
     if (event.shiftKey && editable) {
       togglePick(node.id);
       return;

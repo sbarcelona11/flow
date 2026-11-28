@@ -3,6 +3,7 @@ import { createContext, useContext } from 'react';
 import type { IssueFix } from '../dataFlow';
 
 import type { BindingOption } from './connections';
+import type { StartOutput } from './useStartOutputs';
 
 export interface CanvasActions {
   editable: boolean;
@@ -35,6 +36,9 @@ export interface CanvasActions {
   storedBindingOptions: (instance: string, port: string) => BindingOption[];
   /** Binds the port as a drag onto it would: the server checks the types first. */
   bindStoredPort: (instance: string, port: string, option: BindingOption) => void;
+  /** The outputs of the Start node, offered by every in port's "Bind to…" menu. */
+  startBindingOptions: () => StartOutput[];
+  bindStartOutput: (instance: string, port: string, output: StartOutput) => void;
   setStoredLiteral: (instance: string, port: string, text: string) => void;
   /** Removes the binding from every step of the instance, and the dependency it created. */
   unbindStoredPort: (instance: string, port: string) => void;
@@ -60,6 +64,8 @@ const none: CanvasActions = {
   wiring: false,
   storedBindingOptions: () => [],
   bindStoredPort: () => {},
+  startBindingOptions: () => [],
+  bindStartOutput: () => {},
   setStoredLiteral: () => {},
   unbindStoredPort: () => {},
 };

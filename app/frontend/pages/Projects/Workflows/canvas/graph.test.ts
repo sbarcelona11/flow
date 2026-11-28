@@ -429,3 +429,60 @@ describe('toCanvasGraph with bound block ports', () => {
     expect(edges.map((e) => e.id)).toEqual([`grp:group:${A}->group:${B}`]);
   });
 });
+
+describe('toCanvasGraph start node', () => {
+  const A = '11111111-1111-4111-8111-111111111111';
+  const outputs = [
+    { key: 'fired_at', type: 'aixle/datetime@1', label: 'When the schedule fired', triggers: ['schedule'] },
+    { key: 'webhook.payload', type: 'aixle/record@1', label: 'The request body', triggers: ['webhook'] },
+  ];
+
+  it('draws the start node left of the steps with one handle per output', () => {
+    const steps = [agent(1), agent(2, [1])];
+    const { nodes, start } = toCanvasGraph(input(steps, { startOutputs: outputs }));
+    const left = Math.min(...nodes.map((n) => n.position.x));
+    const top = Math.min(...nodes.map((n) => n.position.y));
+
+    expect(start).toMatchObject({
+      id: 'start',
+      type: 'start',
+      draggable: false,
+      deletable: false,
+      selectable: false,
+      position: { x: left - 240 - 120, y: top },
+    });
+    expect(start?.data.outputs.map((o) => o.handle)).toEqual(['out:ctx:fired_at', 'out:ctx:webhook.payload']);
+    expect(start?.data.outputs[0].label).toBe('When the schedule fired (aixle/datetime@1), from schedule');
+    expect(start?.ariaLabel).toBe(
+      'Start, outputs: When the schedule fired (aixle/datetime@1), from schedule; The request body (aixle/record@1), from webhook',
+    );
+  });
+
+  it('draws no start node without a list of outputs, and a start node with a hint when the list is empty', () => {
+    const steps = [agent(1)];
+
+    expect(toCanvasGraph(input(steps)).start).toBeNull();
+    const empty = toCanvasGraph(input(steps, { startOutputs: [] })).start;
+    expect(empty?.data.outputs).toEqual([]);
+    expect(empty?.ariaLabel).toBe('Start, no outputs yet');
+  });
+
+  it('draws the edge of a context binding from the start node only when the node provides that key', () => {
+    const steps = [
+      withId(draftBlockStep([], fetchBlock), 1),
+      ...[2, 3].map((id, i) =>
+        withId(draftStep([], `M${i}`), id, {
+          composite: { ref: buildCompositeBlock().key, instance: A, node: i === 0 ? 'summarise' : 'send_invoice' },
+          portBindings: { invoice: { context: 'fired_at' } },
+        }),
+      ),
+    ];
+    const edges = (list: typeof outputs) =>
+      toCanvasGraph(input(steps, { blocks: [fetchBlock, buildCompositeBlock()], startOutputs: list })).edges;
+
+    expect(edges(outputs).map((e) => [e.id, e.source, e.sourceHandle])).toEqual([
+      [`bind:${A}.invoice`, 'start', 'out:ctx:fired_at'],
+    ]);
+    expect(edges([])).toEqual([]);
+  });
+});

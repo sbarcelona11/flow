@@ -15,6 +15,7 @@ import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import type { Blocks } from '../useBlocks';
 
 import { autoLayout } from './layout';
+import type { StartOutput } from './useStartOutputs';
 import WorkflowCanvas from './WorkflowCanvas';
 
 const step = (id: number, name: string, patch: Partial<Step> = {}): Step => ({
@@ -192,6 +193,8 @@ interface HostProps {
   library?: Blocks;
   onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
   projectId?: number | null;
+  startOutputs?: StartOutput[];
+  onSelect?: (id: number | null) => void;
 }
 
 /** The builder's side of the contract: the draft and the selection live here, the canvas edits them. */
@@ -211,7 +214,10 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
           onWantBlocks={spies.onWantBlocks}
           selection={selectedId == null ? null : { mode: 'session', sessionId: selectedId }}
           readOnly={readOnly}
-          onSelect={setSelectedId}
+          onSelect={(id) => {
+            spies.onSelect?.(id);
+            setSelectedId(id);
+          }}
           onStepsChange={(updater) => {
             spies.onStepsChange?.(updater);
             setDraft(updater);
@@ -223,6 +229,7 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
           library={spies.library}
           onInstallBlock={spies.onInstallBlock}
           projectId={spies.projectId}
+          startOutputs={spies.startOutputs}
           onFix={(stepId, fix) => {
             if (fix.kind !== 'add_dependency') return;
             const dependency = draft.find((s) => String(s.id) === fix.stepKey);
@@ -1937,5 +1944,215 @@ describe('Projects/Workflows/canvas/WorkflowCanvas connecting block ports', () =
     );
     await open();
     expect(await screen.findByTestId('handle:3:in:row')).toHaveClass('connectable');
+  });
+});
+
+describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
+  let restoreResizeObserver: () => void;
+  beforeEach(() => {
+    restoreResizeObserver = reportResizes();
+    notifications.clean();
+  });
+  afterEach(() => {
+    restoreResizeObserver();
+    vi.restoreAllMocks();
+  });
+
+  const B = '22222222-2222-4222-8222-222222222222';
+  const flow = buildCompositeBlock();
+  const ROUTE = 'POST /api/v1/projects/1/blocks/port_check';
+  const fits = { ok: true, reason: null, note: null };
+  const outputs: StartOutput[] = [
+    {
+      key: 'period.last_week_start',
+      type: 'aixle/date@1',
+      label: 'Start of last week (Monday)',
+      triggers: ['schedule'],
+    },
+    { key: 'webhook.payload', type: 'aixle/record@1', label: 'The request body (untrusted)', triggers: ['webhook'] },
+  ];
+  const group = () => [
+    step(2, 'Summarise', { composite: { ref: flow.key, instance: B, node: 'summarise' }, portBindings: {} }),
+    step(3, 'Send', {
+      composite: { ref: flow.key, instance: B, node: 'send_invoice' },
+      portBindings: {},
+      dependsOnStepIds: [2],
+    }),
+  ];
+  const answers = () =>
+    answerFetch({
+      [ROUTE]: (init?: RequestInit) => ({
+        verdicts: (JSON.parse(String(init?.body)).pairs as unknown[]).map(() => fits),
+      }),
+    });
+
+  async function drag(from: string, to: string) {
+    const target = await screen.findByTestId(to);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] });
+    fireEvent.mouseDown(await screen.findByTestId(from), { button: 0, clientX: 1, clientY: 1 });
+    fireEvent.mouseMove(document, { clientX: 50, clientY: 50 });
+    fireEvent.mouseUp(document, { clientX: 50, clientY: 50 });
+  }
+
+  it('names the start node by its outputs and shows each with a plain label and its type', async () => {
+    renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+
+    const node = await screen.findByRole('group', {
+      name: 'Start, outputs: Start of last week (Monday) (aixle/date@1), from schedule; The request body (untrusted) (aixle/record@1), from webhook',
+    });
+    expect(node).toHaveTextContent('Schedule');
+    expect(node).toHaveTextContent('Start of last week (Monday)');
+    expect(node).toHaveTextContent('aixle/date@1');
+    expect(node).toHaveTextContent('Webhook');
+  });
+
+  it('shows a hint and no outputs for a workflow without triggers, and nothing without a start list', async () => {
+    const { unmount } = renderPage(
+      <Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={[]} />,
+    );
+    expect(await screen.findByRole('group', { name: 'Start, no outputs yet' })).toHaveTextContent(
+      'Add a trigger to give this flow a start (schedule, webhook…)',
+    );
+    unmount();
+
+    renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled />);
+    await screen.findByRole('group', { name: /^Group Invoice flow/ });
+    expect(screen.queryByRole('group', { name: /^Start/ })).not.toBeInTheDocument();
+  });
+
+  it('connects a start output to a group input as a context binding', async () => {
+    const fetchSpy = answers();
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(
+      <Host
+        initial={group()}
+        blocks={[flow]}
+        projectId={1}
+        actionsEnabled
+        startOutputs={outputs}
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    await drag('handle:start:out:ctx:period.last_week_start', `handle:${B}:in:invoice`);
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    const next = onStepsChange.mock.calls[0][0](group()) as Step[];
+    expect(next.map((s) => s.portBindings)).toEqual([
+      { invoice: { context: 'period.last_week_start' } },
+      { invoice: { context: 'period.last_week_start' } },
+    ]);
+    expect(next.map((s) => s.dependsOnStepIds)).toEqual([[], [2]]);
+    const [, init] = fetchSpy.mock.calls.find(([url]) => String(url).endsWith('/blocks/port_check')) as [
+      string,
+      RequestInit,
+    ];
+    expect(JSON.parse(String(init.body)).pairs).toContainEqual({ from: 'aixle/date@1', to: 'string' });
+    expect(announce).toHaveBeenCalledWith(expect.stringContaining('Start of last week (Monday)'));
+    expect(await screen.findByLabelText('Start feeds invoice of Invoice flow')).toBeInTheDocument();
+  });
+
+  it('shows the server reason and changes nothing when the start output does not fit', async () => {
+    const reason = 'This input takes a text, but the output is a date.';
+    answerFetch({
+      [ROUTE]: (init?: RequestInit) => ({
+        verdicts: (JSON.parse(String(init?.body)).pairs as unknown[]).map(() => ({ ok: false, reason, note: null })),
+      }),
+    });
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host
+        initial={group()}
+        blocks={[flow]}
+        projectId={1}
+        actionsEnabled
+        startOutputs={outputs}
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    await drag('handle:start:out:ctx:period.last_week_start', `handle:${B}:in:invoice`);
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('offers the start outputs in the Bind to… menu and writes the same context binding', async () => {
+    answers();
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host
+        initial={group()}
+        blocks={[flow]}
+        projectId={1}
+        actionsEnabled
+        startOutputs={outputs}
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Bind invoice of Invoice flow to…' }));
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Start: Start of last week (Monday) (aixle/date@1)' }),
+    );
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    const next = onStepsChange.mock.calls[0][0](group()) as Step[];
+    expect(next.map((s) => s.portBindings)).toEqual([
+      { invoice: { context: 'period.last_week_start' } },
+      { invoice: { context: 'period.last_week_start' } },
+    ]);
+  });
+
+  it('is not selectable, deletable or movable, and its handles take no drag on a read-only canvas', async () => {
+    const onSelect = vi.fn();
+    const onRequestDelete = vi.fn();
+    renderPage(
+      <Host
+        initial={group()}
+        blocks={[flow]}
+        projectId={1}
+        actionsEnabled
+        readOnly
+        startOutputs={outputs}
+        onRequestDelete={onRequestDelete}
+        onSelect={onSelect}
+      />,
+    );
+
+    const node = await screen.findByRole('group', { name: /^Start, outputs/ });
+    fireEvent.click(node);
+    fireEvent.keyDown(node, { key: 'Delete' });
+
+    expect(onRequestDelete).not.toHaveBeenCalled();
+    expect(screen.getByText('Selected: none')).toBeInTheDocument();
+    expect(await screen.findByTestId('handle:start:out:ctx:webhook.payload')).not.toHaveClass('connectable');
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('does not select or delete a step for a click or the Delete key on the start node when editable', async () => {
+    const onRequestDelete = vi.fn();
+    const onSelect = vi.fn();
+    renderPage(
+      <Host
+        initial={group()}
+        blocks={[flow]}
+        projectId={1}
+        actionsEnabled
+        startOutputs={outputs}
+        onRequestDelete={onRequestDelete}
+        onSelect={onSelect}
+      />,
+    );
+
+    const node = await screen.findByRole('group', { name: /^Start, outputs/ });
+    fireEvent.click(node);
+    fireEvent.keyDown(node, { key: 'Delete' });
+
+    expect(onRequestDelete).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });
