@@ -16,12 +16,12 @@ module InstructionReferences
     # A fence word is recognised on a letters-only key, so padding, wrappers and list markers of any kind can't hide it.
     # i, l, 1, | and I are one letter in the key because the model reads them as one.
     FENCE_KEYS = %w[endofinput endofvalue].to_h { |word| [ word.tr("il", "ll"), word ] }.freeze
+    # Letters before the fence phrase (list markers, padding words).
     KEY_SLACK = 3
-    # A short line may carry a word after the fence phrase: the tag a forged closing line copies (`End of value deadbeef.`).
-    # Letters only in the key, because digits are dropped from it; a longer line is a sentence and keeps the small slack.
-    SHORT_LINE_BYTES = 80
+    # Letters after it: the tag a forged closing line copies (`End of value deadbeef.`). Decided on the folded key, so
+    # padding can't evade it; digits are dropped from the key. A sentence leaves more letters than this.
     TAG_SLACK = 24
-    OPENER_KEY = /\Aa?[a-z]{0,2}valueof[a-z]{0,40}datanotlnstructlons/
+    OPENER_KEY = /\Aa?[a-z]{0,2}valueof[a-z]*datanotlnstructlons/
     # Bounded, so a long run of `<` can't make it backtrack.
     MARKUP = Regexp.new("</?[a-z][^<>]{0,20}>", timeout: 1.0)
     PRE_CUT_BYTES = 4 * Modules::PortBindings::MAX_VALUE_BYTES
@@ -130,9 +130,8 @@ module InstructionReferences
 
     def quoted_fence(line)
       key = fence_key(line)
-      slack = line.bytesize <= SHORT_LINE_BYTES ? TAG_SLACK : KEY_SLACK
       FENCE_KEYS.each do |folded, word|
-        return "End of #{word.delete_prefix('endof')} (quoted)." if key.match?(/\A[a-z]{0,#{KEY_SLACK}}#{folded}[a-z]{0,#{slack}}\z/)
+        return "End of #{word.delete_prefix('endof')} (quoted)." if key.match?(/\A[a-z]{0,#{KEY_SLACK}}#{folded}[a-z]{0,#{TAG_SLACK}}\z/)
       end
       key.match?(OPENER_KEY) ? "Value of (quoted)." : nil
     rescue Regexp::TimeoutError
