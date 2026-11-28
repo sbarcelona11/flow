@@ -173,7 +173,7 @@ function portEnd(
   handle: string | null | undefined,
 ): PortEnd | null {
   const side = handle ? PORT_HANDLE.exec(handle) : null;
-  if (!side) return null;
+  if (!side) return handle === 'out' ? agentEnd(steps, nodeId) : null;
   const [, direction, name] = side;
   const instance = instanceOfNode(nodeId);
   if (instance !== null) {
@@ -195,6 +195,26 @@ function portEnd(
   if (!step || !block || !ports || !(name in ports)) return null;
   const open = direction === 'out' || step.kindConfig.target !== 'wrapper';
   return { name, type: ports[name] ?? null, file: `${name}.json`, step, instance: null, open };
+}
+
+const TEXT_FILE = /\.(md|txt)$/i;
+const STRING_TYPE = 'aixle/string@1';
+const FILE_TYPE = 'aixle/file@1';
+
+/** The type an agent's declared output file is offered as: text for .md/.txt, a file otherwise. */
+export const agentFileType = (name: string) => (TEXT_FILE.test(name) ? STRING_TYPE : FILE_TYPE);
+
+/** The files a step that is not an action writes and a block input could read: its named output specs. */
+const declaredFiles = (step: Step) =>
+  step.kind === 'agent' ? step.outputAssetSpecs.filter((spec) => !spec.namePattern && spec.name) : [];
+
+/** A plain agent step's `out` handle stands for its one declared output file; with none or several it is no port. */
+function agentEnd(steps: Step[], nodeId: string): PortEnd | null {
+  const step = steps.find((s) => String(s.id) === nodeId);
+  const files = step ? declaredFiles(step) : [];
+  if (!step || files.length !== 1) return null;
+  const { name } = files[0];
+  return { name, type: agentFileType(name), file: name, step, instance: null, open: true };
 }
 
 export type ConnectionPlan =
@@ -238,7 +258,17 @@ export function planConnection(steps: Step[], blocks: ModuleBlock[], link: Linke
   }
   const from = portEnd(steps, blocks, link.source, link.sourceHandle);
   const to = portEnd(steps, blocks, link.target, link.targetHandle);
-  if (!from || !to || !link.sourceHandle?.startsWith('out:') || !link.targetHandle?.startsWith('in:'))
+  const agent = link.sourceHandle === 'out' ? steps.find((s) => String(s.id) === link.source) : undefined;
+  if (!from && agent && link.targetHandle?.startsWith('in:') && to)
+    return {
+      kind: 'refused',
+      message:
+        declaredFiles(agent).length > 1
+          ? "Choose the file from the input's Bind to… menu"
+          : 'This step declares no output file to connect',
+    };
+  const fromPort = link.sourceHandle?.startsWith('out:') || link.sourceHandle === 'out';
+  if (!from || !to || !fromPort || !link.targetHandle?.startsWith('in:'))
     return { kind: 'refused', message: NOT_PORTS };
   if (!to.open) return { kind: 'refused', message: 'Inputs fixed when inserted: this block cannot be re-wired' };
   const pair: PortPair = { from: from.type, to: to.type, ...(from.file ? { file: from.file } : {}) };
@@ -264,7 +294,7 @@ export function planConnection(steps: Step[], blocks: ModuleBlock[], link: Linke
     binding: {
       from: producer.id,
       port: from.name,
-      file: from.instance === null ? undefined : from.file,
+      file: from.file,
       to: target.id,
       argument: to.name,
     },
@@ -328,7 +358,16 @@ export function storedBindingOptions(
   const nodes = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite?.ports.in[port]?.consumers ?? [];
   const consumers = members.filter((m) => m.composite && nodes.includes(m.composite.node));
   const own = new Set(members.map((m) => m.id));
-  return bindingOptions(steps, blocks, null).filter(
+  const agentOptions: BindingOption[] = steps.flatMap((step) =>
+    declaredFiles(step).map((spec) => ({
+      stepId: step.id,
+      stepName: step.name,
+      port: spec.name,
+      type: agentFileType(spec.name),
+      file: spec.name,
+    })),
+  );
+  return [...bindingOptions(steps, blocks, null), ...agentOptions].filter(
     (option) =>
       !own.has(option.stepId) &&
       consumers.every((c) => {

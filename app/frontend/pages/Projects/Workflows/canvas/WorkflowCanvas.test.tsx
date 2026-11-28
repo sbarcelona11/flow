@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompanyBlock, ModuleBlock, Step } from '@/types/generated';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
-import { answerFetch } from 'test/fetchStub';
+import { answerFetch, jsonResponse } from 'test/fetchStub';
 import { reportResizes } from 'test/reactFlowEnvironment';
 import { act, fireEvent, renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
@@ -1723,5 +1723,219 @@ describe('Projects/Workflows/canvas/WorkflowCanvas connecting block ports', () =
       { invoice: { literal: 'INV-7' } },
     ]);
     expect(announce).toHaveBeenCalledWith('Invoice flow now reads invoice as the value you typed');
+  });
+
+  const planMd = [{ name: 'plan.md', assetType: 'file' as const, required: true }];
+  const withAgent = (outputs: Step['outputAssetSpecs']) => [
+    ...twoGroups(),
+    step(6, 'Draft plan', { outputAssetSpecs: outputs }),
+  ];
+
+  it("connects an agent step's one declared output file to a group in port by drag", async () => {
+    answers(fits);
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host initial={withAgent(planMd)} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />,
+    );
+
+    await drag('handle:6:out', `handle:${B}:in:invoice`);
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    expect(mapsOf(updated(onStepsChange, withAgent(planMd)), B)[0]).toEqual({
+      invoice: { output: { step: 6, file: 'plan.md' }, creates_dependency: true },
+    });
+  });
+
+  it('sends the agent file with the type a text file has, and asks the server about it', async () => {
+    const fetchSpy = answers(fits);
+    renderPage(<Host initial={withAgent(planMd)} blocks={blocks} projectId={1} actionsEnabled />);
+
+    await drag('handle:6:out', `handle:${B}:in:invoice`);
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+    const pairs = fetchSpy.mock.calls.flatMap(([, init]) => JSON.parse(String(init?.body)).pairs);
+    expect(pairs).toContainEqual({ from: 'aixle/string@1', to: 'string', file: 'plan.md' });
+  });
+
+  it('sends the agent to the Bind to… menu when it declares several output files', async () => {
+    answers(fits);
+    const onStepsChange = vi.fn();
+    const two = [...planMd, { name: 'notes.md', assetType: 'file' as const, required: false }];
+    renderPage(
+      <Host initial={withAgent(two)} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />,
+    );
+
+    await drag('handle:6:out', `handle:${B}:in:invoice`);
+
+    expect(await screen.findByText("Choose the file from the input's Bind to… menu")).toBeInTheDocument();
+    expect(onStepsChange).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Bind invoice of Invoice flow to…' })[1]);
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: 'Draft plan: plan.md (aixle/string@1)' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Draft plan: notes.md (aixle/string@1)' })).toBeInTheDocument();
+  });
+
+  it('offers an agent output in the menu, binds it, and offers nothing for a step with no declared output', async () => {
+    answers(fits);
+    const onStepsChange = vi.fn();
+    const initial = [...withAgent(planMd), step(7, 'Silent agent')];
+    renderPage(<Host initial={initial} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />);
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Bind invoice of Invoice flow to…' })[0]);
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByText(/Silent agent/)).not.toBeInTheDocument();
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Draft plan: plan.md (aixle/string@1)' }));
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    expect(mapsOf(updated(onStepsChange, initial), A)[0]).toEqual({
+      invoice: { output: { step: 6, file: 'plan.md' }, creates_dependency: true },
+    });
+  });
+
+  it('explains a refusal already cached when the drag ends, and changes nothing', async () => {
+    const fetchSpy = answers({ ok: false, reason: REASON, note: null });
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host initial={twoGroups()} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />,
+    );
+    const target = await screen.findByTestId(`handle:${B}:in:invoice`);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] });
+
+    fireEvent.mouseDown(await screen.findByTestId('handle:1:out:rows'), { button: 0, clientX: 1, clientY: 1 });
+    fireEvent.mouseMove(document, { clientX: 20, clientY: 20 });
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.mouseMove(document, { clientX: 50, clientY: 50 });
+    fireEvent.mouseUp(document, { clientX: 50, clientY: 50 });
+
+    expect(await screen.findByText(REASON)).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('says the check could not be reached when the endpoint fails, and writes nothing', async () => {
+    answerFetch({ [ROUTE]: jsonResponse({ error: 'down' }, 500) });
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host initial={twoGroups()} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />,
+    );
+
+    await drag('handle:1:out:rows', `handle:${B}:in:invoice`);
+
+    expect(await screen.findByText('The type check could not be reached. Try again.')).toBeInTheDocument();
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('cannot reach the check without a project, and writes nothing', async () => {
+    const onStepsChange = vi.fn();
+    renderPage(<Host initial={twoGroups()} blocks={blocks} actionsEnabled onStepsChange={onStepsChange} />);
+
+    await drag('handle:1:out:rows', `handle:${B}:in:invoice`);
+
+    expect(await screen.findByText('The type check could not be reached. Try again.')).toBeInTheDocument();
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('applies only the latest of two drops that finish out of order', async () => {
+    const releases: (() => void)[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const pairs = JSON.parse(String(init?.body)).pairs as { from: string }[];
+      if (pairs[0].from === 'list<row>') return jsonResponse({ verdicts: pairs.map(() => fits) });
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return jsonResponse({ verdicts: pairs.map(() => fits) });
+    });
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host initial={twoGroups()} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />,
+    );
+
+    await drag(`handle:${A}:out:sent`, `handle:${B}:in:invoice`);
+    await drag('handle:1:out:rows', `handle:${B}:in:invoice`);
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      releases.forEach((release) => release());
+    });
+
+    expect(onStepsChange).toHaveBeenCalledTimes(1);
+    expect(mapsOf(updated(onStepsChange, twoGroups()), B)[0]?.invoice.output?.step).toBe(1);
+  });
+
+  it('removes a binding with the Delete key on its selected edge', async () => {
+    const onStepsChange = vi.fn();
+    const entry = { invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true } };
+    const bound = twoGroups().map((s) => (s.composite?.instance === B ? { ...s, portBindings: entry } : s));
+    renderPage(<Host initial={bound} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />);
+
+    const edge = await screen.findByLabelText('Fetch rows feeds invoice of Invoice flow');
+    fireEvent.click(edge);
+    edge.focus();
+    await userEvent.keyboard('{Delete}');
+
+    expect(mapsOf(updated(onStepsChange, bound), B)).toEqual([{}, {}]);
+  });
+
+  it('neither selects nor deletes a bind edge while port wiring is off', async () => {
+    const entry = { invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true } };
+    const bound = twoGroups().map((s) => (s.composite?.instance === B ? { ...s, portBindings: entry } : s));
+    renderPage(<Host initial={bound} blocks={blocks} projectId={1} />);
+
+    fireEvent.click(await screen.findByLabelText('Fetch rows feeds invoice of Invoice flow'));
+
+    expect(screen.queryByRole('button', { name: /Remove binding/ })).not.toBeInTheDocument();
+  });
+
+  it('returns focus to the menu button when the typed-value form is cancelled or escaped', async () => {
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host initial={twoGroups()} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />,
+    );
+    const open = async () => {
+      await userEvent.click(screen.getAllByRole('button', { name: 'Bind invoice of Invoice flow to…' })[0]);
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Set a value…' }));
+    };
+
+    await open();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Bind invoice of Invoice flow to…' })[0]).toHaveFocus(),
+    );
+
+    await open();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Bind invoice of Invoice flow to…' })[0]).toHaveFocus(),
+    );
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the argument ports of an expanded stored instance's action step out of drags", async () => {
+    const innerAction = (instance: string, portBindings: Step['portBindings']) => [
+      fetchRows(),
+      member(instance, 2, 'summarise', { portBindings }),
+      member(instance, 3, 'send_invoice', {
+        kind: 'action',
+        kindConfig: { target: 'mcp_tool', block: 'send', arguments: {}, effect: 'send' },
+        dependsOnStepIds: [2],
+        portBindings,
+      }),
+    ];
+    const open = async () => userEvent.click(await screen.findByRole('button', { name: 'Expand Invoice flow' }));
+
+    const { unmount: unmountStored } = renderPage(
+      <Host initial={innerAction(A, {})} blocks={[fetchBlock, sendBlock, flow]} projectId={1} actionsEnabled />,
+    );
+    await open();
+    expect(await screen.findByTestId('handle:3:in:row')).not.toHaveClass('connectable');
+    unmountStored();
+
+    renderPage(
+      <Host initial={innerAction(A, null)} blocks={[fetchBlock, sendBlock, flow]} projectId={1} actionsEnabled />,
+    );
+    await open();
+    expect(await screen.findByTestId('handle:3:in:row')).toHaveClass('connectable');
   });
 });

@@ -42,7 +42,7 @@ import {
 } from '../builderDraft';
 import { frameNodeId, groupNodeId, instanceOfNode, instancesOf, membersOf } from '../composites';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
-import { withoutStoredBinding, withStoredBinding } from '../portBindings';
+import { isLegacyInstance, withoutStoredBinding, withStoredBinding } from '../portBindings';
 import type { Selection } from '../SessionTreeNav';
 import { type Blocks, isCompositeBlock, projectBlocks } from '../useBlocks';
 
@@ -393,10 +393,15 @@ function Canvas({
     [say],
   );
 
+  // Only the latest drop or menu choice is applied: an older answer arriving late must not overwrite it.
+  const connectTicket = useRef(0);
+
   /** Writes a stored binding, after the server has said the types fit. The drag and the "Bind to…" menu both end here. */
   const connectGroup = useCallback(
     async (plan: GroupPlan) => {
+      const ticket = ++connectTicket.current;
       const verdict = await portCheck.ensure(plan.pair);
+      if (ticket !== connectTicket.current) return;
       if (!verdict.ok) {
         refuse(verdict.reason ?? 'These ports cannot be connected');
         return;
@@ -404,7 +409,14 @@ function Canvas({
       const { steps: current, blocks: known } = latest.current;
       const source = { output: plan.source };
       if (!withStoredBinding(current, known, plan.instance, plan.port, source)) {
-        refuse(refusalMessage('cycle', plan.label, plan.sourceName));
+        const members = membersOf(current, plan.instance);
+        const intact =
+          members.length > 0 && !isLegacyInstance(members) && current.some((s) => s.id === plan.source.step);
+        refuse(
+          intact
+            ? refusalMessage('cycle', plan.label, plan.sourceName)
+            : `${plan.label} cannot read ${plan.port} from ${plan.sourceName}: the workflow changed while the types were checked`,
+        );
         return;
       }
       onStepsChange?.(
@@ -423,7 +435,9 @@ function Canvas({
       else if (plan.kind === 'refused') refuse(plan.message);
       else if (plan.kind === 'group') await connectGroup(plan);
       else {
+        const ticket = ++connectTicket.current;
         const verdict = await portCheck.ensure(plan.pair);
+        if (ticket !== connectTicket.current) return;
         if (!verdict.ok) {
           refuse(verdict.reason ?? 'These ports cannot be connected');
           return;
@@ -448,7 +462,7 @@ function Canvas({
         handleType,
       }: { nodeId: string | null; handleId: string | null; handleType: HandleType | null },
     ) => {
-      if (!nodeId || !handleType || !isPortHandle(handleId)) return;
+      if (!nodeId || !handleType || !(isPortHandle(handleId) || handleId === 'out')) return;
       portCheck.prefetch(
         pairsFrom(latest.current.steps, latest.current.blocks, { nodeId, handleId, type: handleType }),
       );
@@ -813,10 +827,11 @@ function Canvas({
       type: isDependencyEdge(edge) ? 'dependency' : 'data',
       ariaLabel: label,
       animated: false,
-      deletable: editable && !isGroupEdge(edge),
+      // A binding can be removed only where it could be made again: with port wiring on.
+      deletable: editable && !isGroupEdge(edge) && (!isBindEdge(edge) || wiring),
       selected: edge.id === selectedEdgeId,
       // An edge to a group stands for several steps; it is changed by expanding the group.
-      selectable: !isGroupEdge(edge),
+      selectable: !isGroupEdge(edge) && (!isBindEdge(edge) || wiring),
       className: invalid ? classes.edgeInvalid : undefined,
       data: { ...edge.data, label },
     } satisfies Edge;
@@ -910,7 +925,7 @@ function Canvas({
       // Our own live region announces the move once the key is released.
       'node.a11yDescription.ariaLiveMessage': () => '',
       'edge.a11yDescription.default': editable
-        ? 'Press Enter or Space to select this connection. A dependency can then be removed with Delete.'
+        ? 'Press Enter or Space to select this connection. A dependency or a port binding can then be removed with Delete.'
         : 'Press Enter or Space to select this connection.',
     }),
     [editable, nodeHelp],
@@ -942,7 +957,7 @@ function Canvas({
     >
       <p id={helpId} className="app-visually-hidden">
         {editable
-          ? 'Tab moves between steps. Enter selects the focused step and opens it in the editor. With a step selected, arrow keys move it, Delete removes it after you confirm, and the Run after button next to its name connects it to another step. Select a connection and press Delete to remove it.'
+          ? 'Tab moves between steps. Enter selects the focused step and opens it in the editor. With a step selected, arrow keys move it, Delete removes it after you confirm, and the Run after button next to its name connects it to another step. Select a dependency or a port binding and press Delete to remove it.'
           : 'Tab moves between steps. Enter opens the focused step in the editor.'}
       </p>
       <CanvasActionsContext.Provider value={actions}>

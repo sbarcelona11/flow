@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { answerFetch, jsonResponse } from 'test/fetchStub';
 
@@ -53,6 +53,35 @@ describe('usePortCheck', () => {
     healthy = true;
     expect((await result.current.ensure(pair)).ok).toBe(true);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again for another project and keeps no answer of the first', async () => {
+    const fetchSpy = answerFetch({
+      [ROUTE]: { verdicts: [{ ok: true, reason: null, note: null }] },
+      'POST /api/v1/projects/2/blocks/port_check': { verdicts: [{ ok: false, reason: 'no', note: null }] },
+    });
+    const { result, rerender } = renderHook(({ id }) => usePortCheck(id), { initialProps: { id: 1 } });
+    const pair = { from: STRING, to: STRING };
+
+    await result.current.ensure(pair);
+    rerender({ id: 2 });
+
+    expect(result.current.verdict(pair)).toBeUndefined();
+    expect((await result.current.ensure(pair)).ok).toBe(false);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('says the check is busy when the server is rate limiting, and unreachable when the network fails', async () => {
+    answerFetch({ [ROUTE]: jsonResponse({ error: 'slow down' }, 429) });
+    const { result } = renderHook(() => usePortCheck(1));
+    expect((await result.current.ensure({ from: STRING, to: STRING })).reason).toBe(
+      'The type check is busy. Try again in a moment.',
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'));
+    expect((await result.current.ensure({ from: STRING, to: NUMBER })).reason).toBe(
+      'The type check could not be reached. Try again.',
+    );
   });
 
   it('asks nothing without a project', async () => {

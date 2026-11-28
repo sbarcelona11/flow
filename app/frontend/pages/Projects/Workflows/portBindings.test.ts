@@ -179,6 +179,41 @@ describe('portBindings', () => {
       expect(withoutStoredBinding(next, [twoPorts], INSTANCE, 'b')[2].dependsOnStepIds).toEqual([2]);
     });
 
+    it('never removes a manual dependency on a port with several consumers', () => {
+      const wide = buildCompositeBlock(
+        { key: 'local/wide@1' },
+        {
+          ports: {
+            in: {
+              invoice: {
+                type: 'string',
+                description: null,
+                targets: [],
+                consumers: ['summarise', 'send_invoice'],
+              },
+            },
+            out: {},
+          },
+        },
+      );
+      const steps = stored().map((s) =>
+        s.composite
+          ? {
+              ...s,
+              dependsOnStepIds: s.id === 2 ? [1] : s.dependsOnStepIds,
+              composite: { ref: 'local/wide@1', instance: INSTANCE, node: s.composite.node },
+            }
+          : s,
+      );
+
+      const next = withStoredBinding(steps, [wide], INSTANCE, 'invoice', { output: out }) as Step[];
+      expect(next[2].dependsOnStepIds).toEqual([2, 1]);
+      expect(next[1].portBindings?.invoice.creates_dependency).toBe(false);
+
+      const gone = withoutStoredBinding(next, [wide], INSTANCE, 'invoice');
+      expect(gone[1].dependsOnStepIds).toEqual([1]);
+    });
+
     it("keeps a dependency the consumer's text still names", () => {
       const withBinding = withStoredBinding(stored(), [flow], INSTANCE, 'invoice', { output: out }) as Step[];
       const named = withBinding.map((s) => (s.id === 3 ? { ...s, instructions: 'Use {{output:1:rows.json}}' } : s));
@@ -218,6 +253,35 @@ describe('portBindings', () => {
 
       expect(bound(next)).toEqual([{}, {}]);
       expect(next[2].dependsOnStepIds).toEqual([2]);
+    });
+
+    it('drops the bindings that read a member of another instance when that member is removed', () => {
+      const other = [
+        member(2, 'summarise', { portBindings: {} }),
+        member(3, 'send_invoice', { dependsOnStepIds: [2], portBindings: {} }),
+      ].map((s) => ({ ...s, composite: s.composite && { ...s.composite, instance: OTHER } }));
+      const readers = [
+        buildStep({
+          id: 10,
+          position: 10,
+          composite: { ref: 'local/invoice-flow@1', instance: INSTANCE, node: 'summarise' },
+          portBindings: {},
+        }),
+        buildStep({
+          id: 11,
+          position: 11,
+          composite: { ref: 'local/invoice-flow@1', instance: INSTANCE, node: 'send_invoice' },
+          portBindings: {},
+        }),
+      ];
+      const bound = withStoredBinding([...other, ...readers], [flow], INSTANCE, 'invoice', {
+        output: { step: 3, file: 'sent.json' },
+      }) as Step[];
+
+      const next = withoutBindingsTo(bound, [flow], 3);
+
+      expect(next.filter((s) => s.composite?.instance === INSTANCE).map((s) => s.portBindings)).toEqual([{}, {}]);
+      expect(next.find((s) => s.id === 11)?.dependsOnStepIds).toEqual([]);
     });
 
     it('sends the draft key of a step not saved yet', () => {

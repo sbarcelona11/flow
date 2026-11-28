@@ -113,15 +113,25 @@ function StoredBindMenu({ instance, port, label }: { instance: string; port: Gro
   const [typing, setTyping] = useState(false);
   const [value, setValue] = useState('');
   const field = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
   useEffect(() => {
     if (typing) field.current?.focus();
+    else if (returnFocus.current) {
+      returnFocus.current = false;
+      trigger.current?.focus();
+    }
   }, [typing]);
+  const stopTyping = () => {
+    returnFocus.current = true;
+    setTyping(false);
+  };
 
   const finish = (event: FormEvent) => {
     event.preventDefault();
     if (value.trim() === '') return;
     setStoredLiteral(instance, port.name, value);
-    setTyping(false);
+    stopTyping();
   };
 
   if (typing) {
@@ -131,7 +141,7 @@ function StoredBindMenu({ instance, port, label }: { instance: string; port: Gro
         onSubmit={finish}
         onKeyDown={(event) => {
           event.stopPropagation();
-          if (event.key === 'Escape') setTyping(false);
+          if (event.key === 'Escape') stopTyping();
         }}
         onClick={keepClicks}
       >
@@ -146,7 +156,7 @@ function StoredBindMenu({ instance, port, label }: { instance: string; port: Gro
         <Button size="compact-xs" type="submit" disabled={value.trim() === ''}>
           Use value
         </Button>
-        <Button size="compact-xs" variant="default" onClick={() => setTyping(false)}>
+        <Button size="compact-xs" variant="default" onClick={stopTyping}>
           Cancel
         </Button>
       </form>
@@ -158,7 +168,7 @@ function StoredBindMenu({ instance, port, label }: { instance: string; port: Gro
     <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
       <Menu position="bottom-start" withinPortal>
         <Menu.Target>
-          <ActionIcon size="xs" variant="subtle" aria-label={`Bind ${port.name} of ${label} to…`}>
+          <ActionIcon ref={trigger} size="xs" variant="subtle" aria-label={`Bind ${port.name} of ${label} to…`}>
             <IconPlugConnected size={12} aria-hidden />
           </ActionIcon>
         </Menu.Target>

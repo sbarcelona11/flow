@@ -185,7 +185,13 @@ export function toCanvasGraph({
             out: portChips(block.ports.out, new Set()),
           }
         : null,
-      binding: block ? { bound: [...(bound.get(key) ?? [])], bindable: step.kindConfig.target !== 'wrapper' } : null,
+      binding: block
+        ? {
+            bound: [...(bound.get(key) ?? [])],
+            // An inner step of an instance that stores its bindings reads its inputs from the map, not from arguments.
+            bindable: step.kindConfig.target !== 'wrapper' && !(step.composite && step.portBindings != null),
+          }
+        : null,
     });
     return {
       id: String(step.id),

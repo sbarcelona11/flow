@@ -60,7 +60,9 @@ const withMap = (steps: Step[], instance: string, map: PortMap): Step[] =>
 /**
  * The steps with `port` of `instance` bound to `source`: the full map on every step of the instance, and for an
  * `output` source each consumer running after the producer (or its revising approval). `creates_dependency` is true
- * only when one of those dependencies is new, so removing the binding never takes a manual one. A port that was bound
+ * only when every one of those dependencies is new: removing the binding takes the dependency from all consumers, so
+ * it must never be set when any of them already had one of its own. A mixed port stores false and leaves the
+ * dependencies behind as ordinary, deletable ones. A port that was bound
  * is re-pointed. `null` for a legacy instance, a producer inside the instance, or a dependency that would loop.
  */
 export function withStoredBinding(
@@ -77,6 +79,7 @@ export function withStoredBinding(
   const entry: PortSource = { ...source };
   delete entry.creates_dependency;
   let created = false;
+  let existing = false;
 
   if (source.output) {
     const producer = producerOf(result, source);
@@ -84,7 +87,10 @@ export function withStoredBinding(
     const anchor = anchorOf(result, producer);
     for (const consumer of consumersOf(blocks, membersOf(result, instance), port)) {
       const current = result.find((s) => s.id === consumer.id) as Step;
-      if (current.dependsOnStepIds.includes(anchor)) continue;
+      if (current.dependsOnStepIds.includes(anchor)) {
+        existing = true;
+        continue;
+      }
       const ordered = withDependency(result, consumer.id, anchor);
       if (!ordered) return null;
       result = ordered;
@@ -94,7 +100,7 @@ export function withStoredBinding(
 
   const stored: PortMap = {
     ...(bindingsOf(membersOf(result, instance)) ?? {}),
-    [port]: source.output ? { ...entry, creates_dependency: created } : entry,
+    [port]: source.output ? { ...entry, creates_dependency: created && !existing } : entry,
   };
   return withMap(result, instance, stored);
 }

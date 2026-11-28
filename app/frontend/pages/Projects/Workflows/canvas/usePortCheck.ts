@@ -1,6 +1,6 @@
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 
-import { apiRequest } from 'shared/lib/apiFetch';
+import { ApiError, apiRequest } from 'shared/lib/apiFetch';
 import { portCheckApiV1ProjectBlocksPath } from 'shared/routes';
 
 export interface PortPair {
@@ -23,7 +23,10 @@ export interface PortCheck {
   ensure: (pair: PortPair) => Promise<Verdict>;
 }
 
-const UNREACHABLE: Verdict = { ok: false, reason: 'The type check could not be reached. Try again.', note: null };
+const failure = (reason: string): Verdict => ({ ok: false, reason, note: null });
+const UNREACHABLE = failure('The type check could not be reached. Try again.');
+const BUSY = failure('The type check is busy. Try again in a moment.');
+const failureOf = (error: unknown) => (error instanceof ApiError && error.status === 429 ? BUSY : UNREACHABLE);
 /** The server's most pairs per request. */
 const BATCH = 50;
 
@@ -39,10 +42,9 @@ const keyOf = (pair: PortPair) => JSON.stringify(normal(pair));
  * Nothing here decides: a pair with no answer yet is simply unknown.
  */
 export function usePortCheck(projectId: number | null): PortCheck {
-  const cache = useRef(new Map<string, Verdict>());
-  const pending = useRef(new Map<string, Promise<Verdict>>());
-
   return useMemo<PortCheck>(() => {
+    const cache = { current: new Map<string, Verdict>() };
+    const pending = { current: new Map<string, Promise<Verdict>>() };
     const request = (pairs: PortPair[]) => {
       const fresh = pairs.filter((pair, i) => {
         const key = keyOf(pair);
@@ -60,15 +62,12 @@ export function usePortCheck(projectId: number | null): PortCheck {
               });
         batch.forEach((pair, index) => {
           const key = keyOf(pair);
-          const settled = answered.then(
-            ({ verdicts }) => {
-              const verdict = verdicts[index];
-              if (!verdict) return UNREACHABLE;
-              cache.current.set(key, verdict);
-              return verdict;
-            },
-            () => UNREACHABLE,
-          );
+          const settled = answered.then(({ verdicts }) => {
+            const verdict = verdicts[index];
+            if (!verdict) return UNREACHABLE;
+            cache.current.set(key, verdict);
+            return verdict;
+          }, failureOf);
           pending.current.set(key, settled);
           void settled.finally(() => pending.current.delete(key));
         });
