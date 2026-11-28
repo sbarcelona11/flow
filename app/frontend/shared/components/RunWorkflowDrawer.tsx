@@ -228,6 +228,8 @@ export function RunWorkflowDrawer({
     if (!canSubmit || !workflow) return;
 
     setStarting(true);
+    setInputErrors({});
+    setFormErrors([]);
     router.post(
       companyProjectWorkflowRunsPath(projectId),
       {
@@ -336,8 +338,8 @@ export function RunWorkflowDrawer({
             </Stack>
             {formErrors.length > 0 && (
               <Alert color="red" variant="light" mt="sm" p="xs">
-                {formErrors.map((message) => (
-                  <div key={message}>{message}</div>
+                {formErrors.map((message, index) => (
+                  <div key={`${index}-${message}`}>{message}</div>
                 ))}
               </Alert>
             )}

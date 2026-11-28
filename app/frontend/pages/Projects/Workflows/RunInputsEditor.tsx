@@ -143,6 +143,9 @@ function DefaultField({
 }) {
   const label = `Default of input ${index + 1}`;
   const [typed, setTyped] = useState(typeof input.default === 'number' ? String(input.default) : '');
+  const typedNumber = typed.trim() === '' ? NaN : Number(typed);
+  const inSync = typeof input.default === 'number' ? typedNumber === input.default : Number.isNaN(typedNumber);
+  const shown = inSync ? typed : typeof input.default === 'number' ? String(input.default) : '';
 
   if (input.type === 'aixle/number@1' || input.type === 'aixle/integer@1') {
     return (
@@ -151,7 +154,7 @@ function DefaultField({
         aria-label={label}
         size="xs"
         allowDecimal={input.type === 'aixle/number@1'}
-        value={typed}
+        value={shown}
         disabled={readOnly}
         onChange={(value) => {
           const raw = value === '' ? '' : String(value);

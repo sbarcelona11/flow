@@ -678,4 +678,26 @@ describe('RunWorkflowDrawer — run inputs', () => {
 
     expect(screen.getByLabelText(/Since/)).toBeInTheDocument();
   });
+
+  it('clears the field and form errors when the next start begins', async () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: sinceOnly });
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-01');
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+    const first = vi.mocked(router.post).mock.calls.at(-1)?.[2] as {
+      onError: (e: unknown) => void;
+      onFinish: () => void;
+    };
+    await act(async () => {
+      first.onError({ inputs: ['Since: is not a valid date', 'zzz: is not an input of this workflow'] });
+      first.onFinish();
+    });
+    expect(screen.getByText('is not a valid date')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+
+    expect(screen.queryByText('is not a valid date')).not.toBeInTheDocument();
+    expect(
+      screen.queryAllByRole('alert').some((el) => el.textContent === 'zzz: is not an input of this workflow'),
+    ).toBe(false);
+  });
 });

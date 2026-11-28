@@ -132,4 +132,24 @@ describe('Projects/Workflows/RunInputsEditor', () => {
     expect(screen.getByRole('button', { name: 'Add input' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: 'Name of input 20' })).toBeInTheDocument();
   });
+
+  it('shows each number row its own default after the first row is removed', async () => {
+    const onChange = vi.fn();
+    renderPage(
+      <Harness
+        initial={[
+          text({ name: 'a', label: 'A', type: 'aixle/number@1', default: 1.5 }),
+          text({ name: 'b', label: 'B', type: 'aixle/number@1', default: 7 }),
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Remove input A' }));
+
+    const field = screen.getByRole('textbox', { name: 'Default of input 1' });
+    expect(field).toHaveValue('7');
+    await userEvent.type(field, '1');
+    expect(onChange).toHaveBeenLastCalledWith([text({ name: 'b', label: 'B', type: 'aixle/number@1', default: 71 })]);
+  });
 });
