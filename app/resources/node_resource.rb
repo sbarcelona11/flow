@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 class NodeResource < ApplicationResource
   preserve_keys :in_ports, :out_ports, :settings
 
