@@ -113,6 +113,14 @@ function PortRow({
   const unconnected = side === 'in' && port.connected === false;
   return (
     <div className={classes.portRow} data-side={side}>
+      <Handle
+        type={side === 'in' ? 'target' : 'source'}
+        position={side === 'in' ? Position.Left : Position.Right}
+        id={`${side}:${port.name}`}
+        isConnectable={false}
+        className={classes.portHandle}
+        aria-label={`${side === 'in' ? 'Input' : 'Output'} port ${port.name}`}
+      />
       <span
         role="group"
         aria-label={`${side === 'in' ? 'Input' : 'Output'} ${port.name}, type ${typeText(port)}${unconnected ? ', not connected' : ''}`}
@@ -145,6 +153,7 @@ function Chips({ data }: { data: CompositeNodeData }) {
       )}
       {summary.newerVersion != null && <span className={classes.count}>{`v${summary.newerVersion} available`}</span>}
       {!summary.known && <span className={classes.count}>block not available</span>}
+      {summary.legacy && summary.known && <span className={classes.count}>Inputs fixed when inserted</span>}
       <GroupProblems problems={problems} />
     </>
   );
@@ -174,8 +183,22 @@ function Actions({ data }: { data: CompositeNodeData }) {
   );
 }
 
+function PortRows({ data }: { data: CompositeNodeData }) {
+  const { summary, instance } = data;
+  return (
+    <>
+      {summary.ports.in.map((port) => (
+        <PortRow key={`in:${port.name}`} side="in" port={port} instance={instance} label={summary.label} />
+      ))}
+      {summary.ports.out.map((port) => (
+        <PortRow key={`out:${port.name}`} side="out" port={port} instance={instance} label={summary.label} />
+      ))}
+    </>
+  );
+}
+
 function CompositeNodeView({ data }: NodeProps<CompositeNodeType>) {
-  const { summary, expanded, instance } = data;
+  const { summary, expanded } = data;
 
   if (expanded) {
     return (
@@ -184,6 +207,9 @@ function CompositeNodeView({ data }: NodeProps<CompositeNodeType>) {
           <span className={classes.nodeName}>{summary.label}</span>
           <Chips data={data} />
           <Actions data={data} />
+          <div className={classes.framePorts}>
+            <PortRows data={data} />
+          </div>
         </div>
       </div>
     );
@@ -198,12 +224,7 @@ function CompositeNodeView({ data }: NodeProps<CompositeNodeType>) {
       </div>
       <div className={classes.nodeName}>{summary.label}</div>
       <div className={classes.ports}>
-        {summary.ports.in.map((port) => (
-          <PortRow key={`in:${port.name}`} side="in" port={port} instance={instance} label={summary.label} />
-        ))}
-        {summary.ports.out.map((port) => (
-          <PortRow key={`out:${port.name}`} side="out" port={port} instance={instance} label={summary.label} />
-        ))}
+        <PortRows data={data} />
       </div>
       <Actions data={data} />
     </div>

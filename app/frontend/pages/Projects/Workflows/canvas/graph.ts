@@ -7,6 +7,7 @@ import { scanReferences } from 'shared/lib/references';
 import { KIND_LABELS, stepKey } from '../builderDraft';
 import { frameNodeId, groupNodeId, type GroupSummary, instancesOf, rerouteEdges, summarizeGroup } from '../composites';
 import type { WorkflowIssue } from '../dataFlow';
+import { bindingsOf, producerHandle } from '../portBindings';
 
 import { NODE_HEIGHT, NODE_WIDTH, resolvePositions, type LayoutStep } from './layout';
 
@@ -57,6 +58,10 @@ export interface CanvasGraphInput {
 }
 
 const MISMATCH_FIELD = /^arguments\.(.+)$/;
+const BINDING_MISMATCH_FIELD = /^bindings\.(.+)$/;
+
+/** Where a `context` binding is drawn from: the Start node, one handle per context key. */
+export const START_NODE_ID = 'start';
 
 const chipsEqual = (a: PortChip[], b: PortChip[]) =>
   a.length === b.length &&
@@ -121,10 +126,13 @@ export function toCanvasGraph({
 
   const problemsByKey = new Map<string, WorkflowIssue[]>();
   const invalidArgs = new Map<string, Set<string>>();
+  const invalidBindings = new Map<string, Set<string>>();
   for (const issue of issues) {
     problemsByKey.set(issue.stepKey, [...(problemsByKey.get(issue.stepKey) ?? []), issue]);
     const arg = issue.code === 'type_mismatch' ? MISMATCH_FIELD.exec(issue.field)?.[1] : undefined;
     if (arg) invalidArgs.set(issue.stepKey, (invalidArgs.get(issue.stepKey) ?? new Set()).add(arg));
+    const port = issue.code === 'type_mismatch' ? BINDING_MISMATCH_FIELD.exec(issue.field)?.[1] : undefined;
+    if (port) invalidBindings.set(issue.stepKey, (invalidBindings.get(issue.stepKey) ?? new Set()).add(port));
   }
 
   const dataEdges: Edge[] = [];
@@ -192,10 +200,11 @@ export function toCanvasGraph({
     };
   });
 
+  const { edges: bindingEdges, justified } = bindingEdgesOf({ steps, blocks, expanded, invalidBindings });
   const ids = new Set(steps.map((s) => s.id));
   const dependencyEdges: Edge[] = steps.flatMap((to) =>
     to.dependsOnStepIds
-      .filter((from) => ids.has(from) && !joined.has(`${from}->${to.id}`))
+      .filter((from) => ids.has(from) && !joined.has(`${from}->${to.id}`) && !justified.has(`${from}->${to.id}`))
       .map((from) => ({
         id: `dep:${from}->${to.id}`,
         source: String(from),
@@ -214,8 +223,54 @@ export function toCanvasGraph({
   return {
     nodes: stepNodes.filter((n) => !hidden.has(n.id)),
     groups: [...groups.frames, ...groups.collapsed],
-    edges: rerouteEdges([...dependencyEdges, ...dataEdges], steps, expanded),
+    edges: [...rerouteEdges([...dependencyEdges, ...dataEdges], steps, expanded), ...bindingEdges],
   };
+}
+
+interface BindingEdgesInput {
+  steps: Step[];
+  blocks: ModuleBlock[];
+  expanded: ReadonlySet<string>;
+  invalidBindings: Map<string, Set<string>>;
+}
+
+/**
+ * One edge per stored binding, from what it reads to the group's in port. A literal draws none. `justified` holds the
+ * step pairs a binding already explains (the producer, or an approval right after it, to any step of the instance),
+ * so no second, merged edge is drawn for them.
+ */
+function bindingEdgesOf({ steps, blocks, expanded, invalidBindings }: BindingEdgesInput) {
+  const edges: Edge[] = [];
+  const justified = new Set<string>();
+  for (const [instance, members] of instancesOf(steps)) {
+    const bindings = bindingsOf(members);
+    if (!bindings) continue;
+    const target = expanded.has(instance) ? frameNodeId(instance) : groupNodeId(instance);
+    for (const [port, source] of Object.entries(bindings)) {
+      let from: { node: string; handle: string } | null = null;
+      if (source.output) {
+        from = producerHandle(steps, blocks, expanded, source.output);
+        const producerId = steps.find((s) => stepKey(s.id) === String(source.output?.step))?.id;
+        if (producerId !== undefined) {
+          const anchors = steps.filter((s) => s.kind === 'approval' && s.dependsOnStepIds.includes(producerId));
+          for (const member of members)
+            for (const origin of [producerId, ...anchors.map((a) => a.id)]) justified.add(`${origin}->${member.id}`);
+        }
+      } else if (source.context) {
+        from = { node: START_NODE_ID, handle: `out:ctx:${source.context}` };
+      }
+      if (!from) continue;
+      edges.push({
+        id: `bind:${instance}.${port}`,
+        source: from.node,
+        target,
+        sourceHandle: from.handle,
+        targetHandle: `in:${port}`,
+        data: { invalid: members.some((m) => invalidBindings.get(stepKey(m.id))?.has(port)) },
+      });
+    }
+  }
+  return { edges, justified };
 }
 
 interface CompositeNodeInput {

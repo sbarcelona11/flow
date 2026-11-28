@@ -972,6 +972,31 @@ describe('Projects/Workflows/canvas/WorkflowCanvas composite blocks', () => {
     expect(await screen.findByLabelText('Invoice flow runs after Fetch rows')).toBeInTheDocument();
   });
 
+  it('marks a legacy instance as fixed when inserted, and gives its ports handles', () => {
+    renderPage(<Host initial={grouped()} blocks={blocks} />);
+
+    const node = screen.getByRole('group', { name: collapsed });
+    expect(node).toHaveTextContent('Inputs fixed when inserted');
+    expect(within(node).getByLabelText('Input port invoice')).toBeInTheDocument();
+    expect(within(node).getByLabelText('Output port sent')).toBeInTheDocument();
+  });
+
+  it('shows a stored instance with a handle per port, on the collapsed node and on the expanded frame', async () => {
+    const stored = { invoice: { literal: 'INV-1' } };
+    const steps = grouped().map((s) => (s.composite ? { ...s, portBindings: stored } : s));
+    renderPage(<Host initial={steps} blocks={blocks} />);
+
+    const node = screen.getByRole('group', { name: collapsed });
+    expect(node).not.toHaveTextContent('Inputs fixed when inserted');
+    expect(within(node).getByLabelText('Input port invoice')).toBeInTheDocument();
+    expect(within(node).getByLabelText('Output port sent')).toBeInTheDocument();
+
+    await userEvent.click(within(node).getByRole('button', { name: 'Expand Invoice flow' }));
+    const frame = await screen.findByRole('group', { name: 'Group Invoice flow, 2 steps, 0 problems, expanded' });
+    expect(within(frame).getByLabelText('Input port invoice')).toBeInTheDocument();
+    expect(within(frame).getByLabelText('Output port sent')).toBeInTheDocument();
+  });
+
   it('says when a newer version of the block is available', () => {
     renderPage(<Host initial={grouped()} blocks={[...blocks, buildCompositeBlock({ key: 'local/invoice-flow@2' })]} />);
 

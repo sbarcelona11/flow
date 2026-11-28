@@ -49,7 +49,14 @@ export const buildCompositeBlock = (
     ports: { in: { invoice: 'string' }, out: { sent: 'string' } },
     composite: {
       ports: {
-        in: { invoice: { type: 'string', description: null, targets: [{ node: 'send_invoice', argument: 'body' }] } },
+        in: {
+          invoice: {
+            type: 'string',
+            description: null,
+            targets: [{ node: 'send_invoice', argument: 'body' }],
+            consumers: ['send_invoice'],
+          },
+        },
         out: { sent: { type: 'string', step: 'send_invoice', output: 'sent.json' } },
       },
       steps: [

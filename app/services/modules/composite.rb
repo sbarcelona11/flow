@@ -18,6 +18,12 @@ module Modules
     ID_LISTS = { "tool_ids" => :tools, "skill_ids" => :skills, "mcp_server_ids" => :mcp_servers, "repository_ids" => :repositories,
                  "asset_ids" => :assets, "config_item_ids" => :config_items }.freeze
 
+    # The TypeScript shape of `port_summary`, for the resources that expose it.
+    SUMMARY_TYPE = "{ ports: { in: Record<string, { type: string | null; description: string | null; " \
+                   "targets: Array<{ node: string; argument: string }>; consumers: string[] }>; " \
+                   "out: Record<string, { type: string | null; step: string; output: string }> }; " \
+                   "steps: Array<{ key: string; name: string; kind: 'agent' | 'approval' | 'wait' | 'action' }> }"
+
     Invalid = Class.new(StandardError)
 
     module_function
@@ -52,6 +58,28 @@ module Modules
         texts = [ step["instructions"], *Array(step["sub_steps"]).map { |sub| sub["instructions"] } ]
         each_string(step.dig("kind_config", "arguments")) { |text| texts << text }
         step["key"] if texts.any? { |text| text.to_s.include?(token) } || Array(step["depends_on"]).include?("port:#{port}")
+      end
+    end
+
+    # The ports and steps of a composite as the block listings show them: each in port with the action arguments it is
+    # the whole value of (`targets`) and the graph keys of the steps that read it (`consumers`).
+    def port_summary(manifest)
+      steps = Array(manifest.graph&.dig("steps"))
+      ports = manifest.ports
+      { ports: { in: ports["in"].to_h do |name, port|
+                       [ name, { type: port["type"], description: port["description"], targets: port_targets(steps, name),
+                                 consumers: port_consumers(manifest, name) } ]
+                     end,
+                 out: ports["out"].transform_values { |port| { type: port["type"], step: port["step"], output: port["output"] } } },
+        steps: steps.map { |step| { key: step["key"], name: step["name"], kind: step["kind"] } } }
+    end
+
+    # The action arguments a port is the whole value of: the places binding it after insertion can write to.
+    def port_targets(steps, name)
+      steps.flat_map do |step|
+        (step.dig("kind_config", "arguments") || {}).filter_map do |argument, value|
+          { node: step["key"], argument: argument } if value == "{{port:#{name}}}"
+        end
       end
     end
 

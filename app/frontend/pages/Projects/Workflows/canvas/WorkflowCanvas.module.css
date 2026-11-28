@@ -330,6 +330,18 @@
   pointer-events: auto;
 }
 
+.framePorts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  width: 100%;
+}
+
+.framePorts .portRow {
+  margin: 0;
+  padding: 0 4px;
+}
+
 .groupActions {
   display: flex;
   gap: 6px;

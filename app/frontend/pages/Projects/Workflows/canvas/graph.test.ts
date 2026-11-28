@@ -246,3 +246,121 @@ describe('toCanvasGraph with composite blocks', () => {
     expect(composites({ readOnly: true }).groups[0].draggable).toBe(false);
   });
 });
+
+describe('toCanvasGraph with bound block ports', () => {
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+  const producerBlock = buildCompositeBlock(
+    { key: 'local/producer@1', label: 'Producer', ports: { in: {}, out: { summary: 'string', goal: 'string' } } },
+    {
+      ports: {
+        in: {},
+        out: {
+          summary: { type: 'string', step: 'work', output: 'summary.md' },
+          goal: { type: 'string', step: 'work', output: 'goal.md' },
+        },
+      },
+      steps: [{ key: 'work', name: 'Work', kind: 'agent' }],
+    },
+  );
+  const consumerBlock = buildCompositeBlock(
+    { key: 'local/consumer@1', label: 'Consumer', ports: { in: { notes: 'string', goal: 'string' }, out: {} } },
+    {
+      ports: {
+        in: {
+          notes: { type: 'string', description: null, targets: [], consumers: ['write'] },
+          goal: { type: 'string', description: null, targets: [], consumers: ['write'] },
+          fixed: { type: 'string', description: null, targets: [], consumers: ['write'] },
+        },
+        out: {},
+      },
+      steps: [{ key: 'write', name: 'Write', kind: 'agent' }],
+    },
+  );
+  const blocks = [producerBlock, consumerBlock];
+  const instanceStep = (id: number, instance: string, ref: string, node: string, patch: Partial<Step> = {}) =>
+    withId(draftStep([], `Inner ${id}`), id, { composite: { ref, instance, node }, ...patch });
+  const upstream = (patch: Partial<Step> = {}) => instanceStep(2, A, producerBlock.key, 'work', patch);
+  const downstream = (bindings: Step['portBindings'], patch: Partial<Step> = {}) =>
+    instanceStep(3, B, consumerBlock.key, 'write', { portBindings: bindings, dependsOnStepIds: [2], ...patch });
+  const bound = {
+    notes: { output: { step: 2, file: 'summary.md' }, creates_dependency: true },
+    goal: { output: { step: 2, file: 'goal.md' }, creates_dependency: true },
+  };
+  const graph = (steps: Step[], extra: Partial<Parameters<typeof toCanvasGraph>[0]> = {}) =>
+    toCanvasGraph(input(steps, { blocks, ...extra }));
+
+  it('draws one edge per bound port between two collapsed groups, and no merged edge between them', () => {
+    const { edges } = graph([upstream({ portBindings: {} }), downstream(bound)]);
+
+    expect(edges).toEqual([
+      {
+        id: `bind:${B}.notes`,
+        source: `group:${A}`,
+        target: `group:${B}`,
+        sourceHandle: 'out:summary',
+        targetHandle: 'in:notes',
+        data: { invalid: false },
+      },
+      {
+        id: `bind:${B}.goal`,
+        source: `group:${A}`,
+        target: `group:${B}`,
+        sourceHandle: 'out:goal',
+        targetHandle: 'in:goal',
+        data: { invalid: false },
+      },
+    ]);
+  });
+
+  it('draws the edge to the frame of an expanded group, from the step that writes the file', () => {
+    const { edges } = graph([upstream({ portBindings: {} }), downstream(bound)], { expanded: new Set([A, B]) });
+
+    expect(edges.map((e) => [e.id, e.source, e.target, e.sourceHandle, e.targetHandle])).toEqual([
+      [`bind:${B}.notes`, '2', `frame:${B}`, 'out', 'in:notes'],
+      [`bind:${B}.goal`, '2', `frame:${B}`, 'out', 'in:goal'],
+    ]);
+  });
+
+  it('keeps a dependency that no binding explains', () => {
+    const other = withId(draftStep([], 'Other'), 1);
+    const { edges } = graph([other, upstream({ portBindings: {} }), downstream(bound, { dependsOnStepIds: [1, 2] })]);
+
+    expect(edges.map((e) => e.id)).toEqual([`grp:1->group:${B}`, `bind:${B}.notes`, `bind:${B}.goal`]);
+  });
+
+  it('marks a bound port edge invalid from a bindings type_mismatch', () => {
+    const { edges } = graph([upstream({ portBindings: {} }), downstream(bound)], {
+      issues: [issue({ stepKey: '3', field: 'bindings.goal' })],
+    });
+
+    expect(edges.map((e) => [e.id, (e.data as { invalid: boolean }).invalid])).toEqual([
+      [`bind:${B}.notes`, false],
+      [`bind:${B}.goal`, true],
+    ]);
+  });
+
+  it('draws no edge for a literal, and one from the start node for a context value', () => {
+    const { edges } = graph([
+      upstream({ portBindings: {} }),
+      downstream({ notes: { literal: 'hello' }, goal: { context: 'period.week_start' } }, { dependsOnStepIds: [] }),
+    ]);
+
+    expect(edges).toEqual([
+      {
+        id: `bind:${B}.goal`,
+        source: 'start',
+        target: `group:${B}`,
+        sourceHandle: 'out:ctx:period.week_start',
+        targetHandle: 'in:goal',
+        data: { invalid: false },
+      },
+    ]);
+  });
+
+  it('draws no per-port edge for a legacy instance and keeps the merged one', () => {
+    const { edges } = graph([upstream(), downstream(null)]);
+
+    expect(edges.map((e) => e.id)).toEqual([`grp:group:${A}->group:${B}`]);
+  });
+});

@@ -20,7 +20,8 @@ export interface WorkflowIssue {
     | 'outputAssetSpecs'
     | 'dependsOnStepIds'
     | 'budgetCents'
-    | `arguments.${string}`;
+    | `arguments.${string}`
+    | `bindings.${string}`;
   message: string;
   token?: string;
   fix?: IssueFix;

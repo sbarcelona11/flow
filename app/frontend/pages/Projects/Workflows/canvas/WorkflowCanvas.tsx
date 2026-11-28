@@ -136,12 +136,18 @@ interface Props {
 const noop = () => {};
 
 const isGroupEdge = (edge: Pick<Edge, 'id'>) => edge.id.startsWith('grp:');
+const isBindEdge = (edge: Pick<Edge, 'id'>) => edge.id.startsWith('bind:');
 const isDependencyEdge = (edge: Pick<Edge, 'id'>) => edge.id.startsWith('dep:') || isGroupEdge(edge);
 
 function edgeLabel(edge: Edge, names: Map<string, string>): string {
   const from = names.get(edge.source) ?? 'a step';
   const to = names.get(edge.target) ?? 'a step';
   if (isDependencyEdge(edge)) return `${to} runs after ${from}`;
+  if (isBindEdge(edge)) {
+    const invalid = (edge.data as { invalid?: boolean } | undefined)?.invalid;
+    const port = edge.targetHandle?.replace(/^in:/, '');
+    return `${from} feeds ${port} of ${to}${invalid ? ', output type does not match' : ''}`;
+  }
   const invalid = (edge.data as { invalid?: boolean } | undefined)?.invalid;
   return `${from} feeds ${to}${invalid ? ', output type does not match' : ''}`;
 }
@@ -666,10 +672,10 @@ function Canvas({
       type: isDependencyEdge(edge) ? 'dependency' : 'data',
       ariaLabel: label,
       animated: false,
-      deletable: editable && !isGroupEdge(edge),
+      deletable: editable && !isGroupEdge(edge) && !isBindEdge(edge),
       selected: edge.id === selectedEdgeId,
       // An edge to a group stands for several steps; it is changed by expanding the group.
-      selectable: !isGroupEdge(edge),
+      selectable: !isGroupEdge(edge) && !isBindEdge(edge),
       className: invalid ? classes.edgeInvalid : undefined,
       data: { ...edge.data, label },
     } satisfies Edge;

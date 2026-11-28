@@ -4,6 +4,8 @@ import type { ModuleBlock, Step } from '@/types/generated';
 
 import { plainLine } from 'shared/resources/connectors/reviewText';
 
+import { bindingsOf, isLegacyInstance } from './portBindings';
+
 /** A step as `POST blocks/expand` returns it: the aggregate's snake_case shape, keyed `new-<n>`. */
 export interface ExpandedStep {
   key: string;
@@ -155,6 +157,8 @@ export interface GroupPort {
   type: string | null;
   /** Null when binding the port later is not possible, or it is not known whether it is connected. */
   connected: boolean | null;
+  /** True for an in port of an instance that stores its bindings; a legacy instance's inputs are fixed. */
+  rebindable: boolean;
 }
 
 export interface GroupSummary {
@@ -163,6 +167,8 @@ export interface GroupSummary {
   /** False when the module is no longer listed (disabled, archived), so nothing is known of its ports. */
   known: boolean;
   steps: Step[];
+  /** Made before bindings were stored: its inputs were fixed when inserted. */
+  legacy: boolean;
   ports: { in: GroupPort[]; out: GroupPort[] };
   /** The sum of the inner steps' caps, for display only; null when none has one. */
   capCents: number | null;
@@ -182,22 +188,27 @@ export function summarizeGroup(members: Step[], blocks: ModuleBlock[]): GroupSum
       : targets.every(({ node, argument }) =>
           members.some((s) => s.composite?.node === node && hasValue(s.kindConfig.arguments?.[argument])),
         );
+  const bindings = bindingsOf(members);
+  const legacy = isLegacyInstance(members);
   const capped = members.filter((s) => (s.kind === 'agent' || s.kind === 'action') && s.budgetCents != null);
   return {
     ref,
     label: blockLabel(ref, blocks),
     known: composite !== null,
     steps: members,
+    legacy,
     ports: {
       in: Object.entries(composite?.ports.in ?? {}).map(([name, port]) => ({
         name,
         type: port.type,
-        connected: connected(port.targets),
+        connected: bindings ? name in bindings : connected(port.targets),
+        rebindable: !legacy,
       })),
       out: Object.entries(composite?.ports.out ?? {}).map(([name, port]) => ({
         name,
         type: port.type,
         connected: null,
+        rebindable: false,
       })),
     },
     capCents: capped.length > 0 ? capped.reduce((sum, s) => sum + (s.budgetCents ?? 0), 0) : null,

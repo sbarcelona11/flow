@@ -107,9 +107,9 @@ describe('summarizeGroup', () => {
 
     expect(summary.label).toBe('Invoice flow');
     expect(summary.capCents).toBe(65);
-    expect(summary.ports.out).toEqual([{ name: 'sent', type: 'string', connected: null }]);
+    expect(summary.ports.out).toEqual([{ name: 'sent', type: 'string', connected: null, rebindable: false }]);
     // body is not set, so the invoice port is not connected
-    expect(summary.ports.in).toEqual([{ name: 'invoice', type: 'string', connected: false }]);
+    expect(summary.ports.in).toEqual([{ name: 'invoice', type: 'string', connected: false, rebindable: false }]);
   });
 
   it('calls a port connected once the argument it feeds has a value', () => {
@@ -119,6 +119,21 @@ describe('summarizeGroup', () => {
     );
 
     expect(summary.ports.in[0].connected).toBe(true);
+  });
+
+  it('a legacy instance is not rebindable and a stored one is connected by its map', () => {
+    const legacy = summarizeGroup([member(3, 'send_invoice')], [block]);
+    const stored = summarizeGroup(
+      [member(3, 'send_invoice', { portBindings: { invoice: { literal: 'x' } } })],
+      [block],
+    );
+    const empty = summarizeGroup([member(3, 'send_invoice', { portBindings: {} })], [block]);
+
+    expect(legacy.ports.in[0].rebindable).toBe(false);
+    expect(legacy.legacy).toBe(true);
+    expect(stored.ports.in[0]).toMatchObject({ rebindable: true, connected: true });
+    expect(stored.legacy).toBe(false);
+    expect(empty.ports.in[0]).toMatchObject({ rebindable: true, connected: false });
   });
 
   it('has no cap when no inner step has one, and ignores the cap of a step that cannot carry one', () => {

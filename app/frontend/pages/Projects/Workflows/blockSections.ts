@@ -56,17 +56,7 @@ export const aixleAsBlock = (block: AixleBlock): ModuleBlock => ({
   unavailableReason: block.unavailableReason,
   description: block.description,
   ports: block.ports,
-  composite: {
-    ports: {
-      in: Object.fromEntries(
-        Object.entries(block.ports.in ?? {}).map(([name, type]) => [name, { type, description: null, targets: [] }]),
-      ),
-      out: Object.fromEntries(
-        Object.entries(block.ports.out ?? {}).map(([name, type]) => [name, { type, step: '', output: '' }]),
-      ),
-    },
-    steps: [],
-  },
+  composite: block.composite,
   target: null,
 });
 
