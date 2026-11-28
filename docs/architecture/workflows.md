@@ -247,6 +247,74 @@ agent steps (`execute_steps_parallel` override).
 Signals: `step_completed` (approval granted), `step_rejected` (new). Error
 categories: `approval_rejected`, `approval_timeout`, `wait_invalid_time`.
 
+#### Named reviewers
+
+An approval's `kind_config` may name `reviewers` (users and project teams) and `notify`. They are
+resolved once, when `OpenApprovalActivity` opens the approval, into
+`step_runs.reviewer_user_ids` (jsonb, NULL when nothing is named): the listed users plus the members
+of the listed teams, filtered to `WorkflowTriggers::RunAs.eligible_users(project)`. The reviewers are
+read from the step run's `approval_snapshot` when it recorded some, otherwise from the config the
+workflow passes the activity (the run-start steps). The activity's return value and the workflow code
+are unchanged, so replay is unaffected (`history_replay_test`). Two migrations back this phase:
+`step_runs.reviewer_user_ids` and `step_runs.approval_snapshot`; operators run `bin/rails db:migrate`.
+
+`step_runs.approval_snapshot` (jsonb, NULL) is written when a step run is created
+(`WorkflowService.enqueue`, `StepRun` `before_create`, copied by `StepRun.next_attempt!`): a Hash
+(possibly `{}`) says the step run is an approval and holds what it named. The decision gates read it
+through `StepRun#approval?` rather than the live step, so a person who can edit the workflow and start
+a run cannot, mid-run, remove the reviewers, change the step's kind or restore it to get the right to
+decide. A NULL snapshot falls back to the live step. Only approvals get a snapshot, so the NULL rows are the
+step runs from before the release and every wait, action and agent step run created since; for those the live kind is
+still read (the pre-existing `approve_step` issue below is therefore not closed by the snapshot, though it cannot
+bypass named reviewers: a NULL snapshot never named any). Follow up: write a sentinel for non-approvals and fall
+back only on truly legacy rows. `reviewer_user_ids` is written later, when the approval opens.
+
+`Approvals::Deciders` is the one rule:
+
+- `may_decide?(step_run, user)`: with reviewers named (`reviewer_user_ids` an Array, or a pending
+  step run whose snapshot names some, which only a company admin can decide), a listed user who is
+  still eligible or a company admin; otherwise `WorkflowRun#controllable_by?`, as before, which also
+  covers a step run open before the deploy (NULL). The starter has no right unless listed.
+- First decision wins: after an approve, reject or skip, any further decision (including a skip,
+  and a stale record) returns "already resolved" under the step run's lock.
+- A named approval that has not opened (still `pending`) cannot be skipped by anyone, an admin
+  included: nobody has been asked. A pending approval with no reviewers is still skippable.
+- `awaited_names` is the list "Waiting for" shows (`awaited_reviewers` on `StepRunResource`, visible to
+  everyone who can see the run); a user without a name is shown by email. `refusal` builds the
+  message; `portable` drops `reviewers` and `notify` from the stored config on template and package
+  export, block extraction and a copy to another project, and an imported template that still has
+  them is filtered at open.
+
+Decision paths (each passes `user:` and reaches `Deciders`; `test/lib/approval_decision_callers_test.rb`
+pins it): the web controller's approve, reject, revise, edit output and skip, `skip_step_run`
+(MCP; it still requires `run.controllable_by?` first, so it is stricter than the web for a listed
+reviewer who is not the starter) and `WorkflowService.resolve_approval`, `skip_step` and
+`edit_approval_output`. `approve_step_run` (MCP) refuses approvals. Teams, Slack and chat have no
+workflow-approval path today (`TeamsApprovalsController` is the Microsoft tenant consent).
+
+`Approvals::Notifier.opened` runs from `OpenApprovalActivity` after the approval is open (and only when
+it was opened by this call, so an activity retry sends nothing twice, and only when reviewers are named and `notify` is not
+false, which silences the reminder too): it mails each reviewer (`ApprovalMailer.requested`, `deliver_later`) and schedules
+`Approvals::ReminderJob` (Solid Queue, default queue) at half the timeout, unless `on_timeout` is
+`skip`. The reminder mails only listed people who can still decide, and only while the step run is
+`waiting_input` with no decision. No workflow or Temporal change. Email is the only channel.
+
+If every named reviewer has left the project by the time the approval opens, `reviewer_user_ids` is `[]`: nobody is
+emailed, and the approval waits for a company admin or the timeout.
+
+Copies, drafts and reverts: `Step#validate_added_reviewers` and the Read a URL allow-list check refuse only
+reviewers and hosts a save adds. `Step#inherited_kind_config` (set by `WorkflowStepSync` with `inherit: true` for a
+draft and a revert, and by `WorkflowDuplicator` for a same-project copy) carries what the new row inherits, so a
+reviewer or host that has since left does not block them.
+
+Known limits: emails are at-most-once if the notifier raises after the approval opened; a few seconds
+between enqueue and `PrepareStepListActivity` in which reviewers added to a step are not in the
+snapshot (they are still frozen at open); `approval_allow_edit?` and `max_revisions` still read the live
+step (fail closed); imported templates keep `reviewers` until open; the run page has an N+1 on
+`can_decide`/`editable_assets_props`. Pre-existing, not from this feature: `approve_step`'s refusals for wait
+and action steps read the live kind, so a workflow editor can switch a waiting wait or action step to
+`approval` and complete it as the starter. Follow up.
+
 #### Action steps
 
 `kind: "action"` runs one tool call without an agent session. It needs the company
@@ -399,75 +467,6 @@ there. The board card Retry starts a new run and is not covered.
 Error categories: `action_failed`, `action_outcome_unknown`, `action_auth_required`,
 `action_tool_drifted`, `action_invalid_arguments`, `action_output_too_large`,
 `action_target_missing`, `action_not_approved`.
-
-#### Named reviewers
-
-An approval's `kind_config` may name `reviewers` (users and project teams) and `notify`. They are
-resolved once, when `OpenApprovalActivity` opens the approval, into
-`step_runs.reviewer_user_ids` (jsonb, NULL when nothing is named): the listed users plus the members
-of the listed teams, filtered to `WorkflowTriggers::RunAs.eligible_users(project)`. The reviewers are
-read from the step run's `approval_snapshot` when it recorded some, otherwise from the config the
-workflow passes the activity (the run-start steps). The activity's return value and the workflow code
-are unchanged, so replay is unaffected (`history_replay_test`). Two migrations back this phase:
-`step_runs.reviewer_user_ids` and `step_runs.approval_snapshot`; operators run `bin/rails db:migrate`.
-
-`step_runs.approval_snapshot` (jsonb, NULL) is written when a step run is created
-(`WorkflowService.enqueue`, `StepRun` `before_create`, copied by `StepRun.next_attempt!`): a Hash
-(possibly `{}`) says the step run is an approval and holds what it named. The decision gates read it
-through `StepRun#approval?` rather than the live step, so a person who can edit the workflow and start
-a run cannot, mid-run, remove the reviewers, change the step's kind or restore it to get the right to
-decide. A NULL snapshot falls back to the live step. Only approvals get a snapshot, so the NULL rows are the
-step runs from before the release and every wait, action and agent step run created since; for those the live kind is
-still read (the pre-existing `approve_step` issue below is therefore not closed by the snapshot, though it cannot
-bypass named reviewers: a NULL snapshot never named any). Follow up: write a sentinel for non-approvals and fall
-back only on truly legacy rows. `reviewer_user_ids` is written later, when the approval opens.
-
-`Approvals::Deciders` is the one rule:
-
-- `may_decide?(step_run, user)`: with reviewers named (`reviewer_user_ids` an Array, or a pending
-  step run whose snapshot names some, which only a company admin can decide), a listed user who is
-  still eligible or a company admin; otherwise `WorkflowRun#controllable_by?`, as before, which also
-  covers a step run open before the deploy (NULL). The starter has no right unless listed.
-- First decision wins: after an approve, reject or skip, any further decision (including a skip,
-  and a stale record) returns "already resolved" under the step run's lock.
-- A named approval that has not opened (still `pending`) cannot be skipped by anyone, an admin
-  included: nobody has been asked. A pending approval with no reviewers is still skippable.
-- `awaited_names` is the list "Waiting for" shows (`awaited_reviewers` on `StepRunResource`, visible to
-  everyone who can see the run); a user without a name is shown by email. `refusal` builds the
-  message; `portable` drops `reviewers` and `notify` from the stored config on template and package
-  export, block extraction and a copy to another project, and an imported template that still has
-  them is filtered at open.
-
-Decision paths (each passes `user:` and reaches `Deciders`; `test/lib/approval_decision_callers_test.rb`
-pins it): the web controller's approve, reject, revise, edit output and skip, `skip_step_run`
-(MCP; it still requires `run.controllable_by?` first, so it is stricter than the web for a listed
-reviewer who is not the starter) and `WorkflowService.resolve_approval`, `skip_step` and
-`edit_approval_output`. `approve_step_run` (MCP) refuses approvals. Teams, Slack and chat have no
-workflow-approval path today (`TeamsApprovalsController` is the Microsoft tenant consent).
-
-`Approvals::Notifier.opened` runs from `OpenApprovalActivity` after the approval is open (and only when
-it was opened by this call, so an activity retry sends nothing twice, and only when reviewers are named and `notify` is not
-false, which silences the reminder too): it mails each reviewer (`ApprovalMailer.requested`, `deliver_later`) and schedules
-`Approvals::ReminderJob` (Solid Queue, default queue) at half the timeout, unless `on_timeout` is
-`skip`. The reminder mails only listed people who can still decide, and only while the step run is
-`waiting_input` with no decision. No workflow or Temporal change. Email is the only channel.
-
-If every named reviewer has left the project by the time the approval opens, `reviewer_user_ids` is `[]`: nobody is
-emailed, and the approval waits for a company admin or the timeout.
-
-Copies, drafts and reverts: `Step#validate_added_reviewers` and the Read a URL allow-list check refuse only
-reviewers and hosts a save adds. `Step#inherited_kind_config` (set by `WorkflowStepSync` with `inherit: true` for a
-draft and a revert, and by `WorkflowDuplicator` for a same-project copy) carries what the new row inherits, so a
-reviewer or host that has since left does not block them.
-
-Known limits: emails are at-most-once if the notifier raises after the approval opened; a few seconds
-between enqueue and `PrepareStepListActivity` in which reviewers added to a step are not in the
-snapshot (they are still frozen at open); `approval_allow_edit?` and `max_revisions` still read the live
-step (fail closed); imported templates keep `reviewers` until open; the run page has an N+1 on
-`can_decide`/`editable_assets_props`. Pre-existing, not from this feature: `approve_step`'s refusals for wait
-and action steps read the live kind, so a workflow editor can switch a waiting wait or action step to
-`approval` and complete it as the starter. Follow up.
-
 
 ##### The action pipeline and the transport port
 
@@ -1552,10 +1551,13 @@ before the merge, so a caller cannot smuggle a value past the check.
   error and "Start a new run from the form instead." (the hint is keyed on the ": is required" suffix, which is fragile). An unattended
   run stores the defaults it applied, and a retry passes them as typed values, so a later change of a default is not picked up.
 - An optional input left empty with no default gets no key in `shared_context["input"]` (`resolve_form` and
-  `resolve_unattended` skip it), so a step reading `input.<name>` fails at run (`Actions::Arguments::Missing`, or "Context check failed"
-  for an agent step). `OutputCatalog` still declares the key, so `DataFlow::Check#optional_input_issues` warns at save
-  (`input_optional_empty`, a warning, not an error) for a context port binding or a `{{context:input.<name>}}` token in
-  instructions or action arguments that reads one.
+  `resolve_unattended` skip it), so an action reading `input.<name>` fails at run (`Actions::Arguments::Missing`), and an agent step fails
+  ("Context check failed") when it reads it through a context port binding; agent text never resolves a
+  `{{context:…}}` token, so a token in agent instructions does not fail the step. `OutputCatalog` still declares the key,
+  so `DataFlow::Check#optional_input_issues` warns at save (`input_optional_empty`, a warning, not an error) for a context
+  port binding or a `{{context:input.<name>}}` token in instructions or action arguments that reads one. Limits of the
+  warning: an optional input whose default is an empty string is not warned (the empty default counts as empty at run),
+  and a `{{port:x}}` read only inside sub-step instructions is not seen by the save-time check.
 - Inputs are not secrets: they live in the run's `shared_context` and the config, and a hostile value
   (`{{context:secret}}`, a forged "End of value" line) reaches a step as data under the fence. Use a Config Item for a password.
 

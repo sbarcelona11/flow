@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Node } from '@/types/generated';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
-import { renderHook, waitFor } from 'test/renderPage';
+import { act, renderHook, waitFor } from 'test/renderPage';
 
 import { useNodes } from './useNodes';
 
@@ -32,7 +32,10 @@ describe('Projects/Workflows/useNodes', () => {
     const { result } = renderHook(() => useNodes(7, true));
 
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The stubbed fetch settles through microtasks only, so one macrotask turn runs the hook's whole chain.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(result.current).toEqual([]);
     expect(Array.isArray(result.current)).toBe(true);
   });

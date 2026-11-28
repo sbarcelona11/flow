@@ -791,9 +791,11 @@ underscores, like `region`), a label, a type, **Required** and an optional defau
   drops values of inputs that no longer exist. If an input was added or changed so a value no longer
   fits, the retry is refused: start a new run from the form instead.
 - `trigger_workflow` accepts the values as `inputs`.
-- An optional input left empty, with no default, has no value in the run: a step that reads it fails before it
-  starts ("the run's context has no value for input.note", or "Context check failed" for an agent step). The builder
-  warns when a step reads such an input: give it a default or make it required.
+- An optional input left empty, with no default, has no value in the run: an action step that reads it fails before it
+  starts ("the run's context has no value for input.note"), and so does an agent step that gets it through a connected
+  input ("Context check failed"). The builder warns when a step reads such an input: give it a default or make it
+  required. It does not warn for an optional input whose default is an empty text, which counts as empty, nor when the
+  input is read only inside a sub-step's instructions.
 - Inputs are not secrets: they are stored on the run, so use a Config Item for a password.
 - If the form says a value is wrong, the message names the input by its label.
 
