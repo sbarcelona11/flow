@@ -1,0 +1,202 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class DataFlow::CheckPortBindingsTest < ActiveSupport::TestCase
+  include CompositeHelper
+
+  setup do
+    build_composite_project
+    @target = create(:workflow, scope: @project, name: "Target")
+    stamp_composite(producer_manifest("produce", "status-report.md", "aixle/file@1"))
+    stamp_composite(producer_manifest("produce-pdf", "report.pdf", "aixle/file@1"))
+    stamp_composite(consumer_manifest("consume", "aixle/string@1"))
+    stamp_composite(consumer_manifest("consume-free", "aixle/string@1", waits: false))
+  end
+
+  def producer_manifest(slug, file, type)
+    { "kind" => "block", "namespace" => "local", "slug" => slug, "version" => 1, "label" => slug, "executor" => "composite",
+      "ports" => { "in" => {}, "out" => { "report" => { "step" => "write", "output" => file, "type" => type } } },
+      "graph" => { "steps" => [ { "key" => "write", "kind" => "agent", "name" => "Write", "instructions" => "Write it.",
+                                  "output_asset_specs" => [ { "name" => file } ] } ] } }
+  end
+
+  def consumer_manifest(slug, type, waits: true)
+    { "kind" => "block", "namespace" => "local", "slug" => slug, "version" => 1, "label" => slug, "executor" => "composite",
+      "ports" => { "in" => { "doc" => { "type" => type } }, "out" => {} },
+      "graph" => { "steps" => [ { "key" => "work", "kind" => "agent", "name" => "Work", "instructions" => "Use {{port:doc}}",
+                                  "depends_on" => waits ? [ "port:doc" ] : [] } ] } }
+  end
+
+  def insert(ref, bindings = {})
+    Modules::BlockInsertion.call(project: @project, workflow: @target, ref: ref, bindings: bindings, stored: true).steps.first
+  end
+
+  def output(step, file, creates_dependency: nil)
+    binding = { "output" => { "step" => step.id, "file" => file } }
+    binding["creates_dependency"] = creates_dependency unless creates_dependency.nil?
+    binding
+  end
+
+  def check(**options) = DataFlow::Check.for_workflow(@target.reload, project: @project, **options)
+
+  def found(code, **options) = check(**options).issues.select { |issue| issue.code == code }
+
+  test "a composite out port feeding a composite in port is type-checked" do
+    producer = insert("local/produce@1")
+    insert("local/consume@1", "doc" => output(producer, "status-report.md"))
+
+    assert_empty check.issues
+
+    other = insert("local/produce-pdf@1")
+    consumer = insert("local/consume@1", "doc" => output(other, "report.pdf"))
+
+    issue = found("type_mismatch").sole
+    assert_equal consumer.id.to_s, issue.step_key
+    assert_equal "bindings.doc", issue.field
+    assert_equal "error", issue.severity
+    assert_equal Modules::PortTypes.check("aixle/file@1", "aixle/string@1", file: "report.pdf").reason, issue.message
+  end
+
+  test "a binding to a producer that does not run before is an error" do
+    producer = insert("local/produce@1")
+    consumer = insert("local/consume@1", "doc" => output(producer, "status-report.md", creates_dependency: false))
+
+    issue = found("output_not_upstream").sole
+
+    assert_equal consumer.id.to_s, issue.step_key
+    assert_equal "bindings.doc", issue.field
+    assert_equal({ kind: "add_dependency", stepKey: producer.id.to_s }, issue.fix)
+    assert_includes issue.message, "status-report.md"
+    assert_includes issue.message, "Write"
+  end
+
+  test "a binding to a file the producer never declares names the step and the file" do
+    producer = insert("local/produce@1")
+    insert("local/consume@1", "doc" => output(producer, "other.md"))
+
+    issue = found("output_undeclared").sole
+
+    assert_equal "bindings.doc", issue.field
+    assert_includes issue.message, "other.md"
+    assert_includes issue.message, "\"Write\""
+  end
+
+  test "a binding to a deleted step is an error" do
+    producer = insert("local/produce@1")
+    insert("local/consume@1", "doc" => output(producer, "status-report.md"))
+    producer.soft_delete!
+
+    issue = found("ref_missing").sole
+
+    assert_equal "bindings.doc", issue.field
+    assert_includes issue.message, "reads an output of a step that is no longer in this workflow"
+  end
+
+  test "a binding to a step that runs after is refused as a cycle, with no fix" do
+    producer = insert("local/produce@1")
+    consumer = insert("local/consume@1", "doc" => output(producer, "status-report.md", creates_dependency: false))
+    producer.update!(depends_on_step_ids: [ consumer.id ])
+
+    issue = found("binding_cycle").sole
+
+    assert_equal consumer.id.to_s, issue.step_key
+    assert_includes issue.message, "would create a cycle"
+    assert_nil issue.fix
+    assert_empty found("output_not_upstream")
+  end
+
+  test "a binding to the step's own output is an error" do
+    own = create(:step, workflow: @target, name: "Work", position: 1, output_asset_specs: [ { "name" => "x.md" } ], instructions: "Use {{port:doc}}",
+                        composite: { "ref" => "local/consume@1", "instance" => SecureRandom.uuid, "node" => "work" })
+    own.update_columns(port_bindings: { "doc" => output(own, "x.md") })
+
+    issue = found("output_not_upstream").sole
+
+    assert_includes issue.message, "its own output"
+  end
+
+  test "a binding to a step of the same block is an error" do
+    same = SecureRandom.uuid
+    sibling = create(:step, workflow: @target, name: "Sibling", position: 1, output_asset_specs: [ { "name" => "x.md" } ],
+                            composite: { "ref" => "local/consume@1", "instance" => same, "node" => "other" })
+    consumer = create(:step, workflow: @target, name: "Work", position: 2, instructions: "Use {{port:doc}}",
+                             depends_on_step_ids: [ sibling.id ],
+                             composite: { "ref" => "local/consume@1", "instance" => same, "node" => "work" },
+                             port_bindings: { "doc" => output(sibling, "x.md") })
+
+    issue = found("output_not_upstream").sole
+
+    assert_equal consumer.id.to_s, issue.step_key
+    assert_includes issue.message, "same block"
+  end
+
+  test "a literal and a context key are typed too" do
+    consumer = insert("local/consume-free@1", "doc" => "plain text")
+    assert_empty check.issues
+
+    consumer.workflow.steps.where(composite: consumer.composite).update_all(port_bindings: { "doc" => { "context" => "files.report" } })
+    issue = found("type_mismatch", context_keys: [ "files.report" ], context_types: { "files.report" => "aixle/file@1" }).sole
+
+    assert_equal "bindings.doc", issue.field
+    assert_empty found("type_mismatch", context_keys: [ "files.report" ], context_types: { "files.report" => "aixle/integer@1" })
+  end
+
+  test "an unknown context key warns" do
+    consumer = insert("local/consume-free@1", "doc" => "x")
+    @target.steps.where(composite: consumer.composite).update_all(port_bindings: { "doc" => { "context" => "period.week_start" } })
+
+    assert_empty found("context_unavailable")
+    assert_empty found("context_unavailable", context_keys: [ "period.week_start" ])
+
+    issue = found("context_unavailable", context_keys: [ "webhook.payload" ]).sole
+
+    assert_equal "warning", issue.severity
+    assert_equal "bindings.doc", issue.field
+    assert_equal "\"Work\" reads period.week_start, which no trigger of this workflow provides; a run started another way fails this step.", issue.message
+  end
+
+  test "credential-looking literal warns" do
+    key = "sk-ant-#{'a1' * 20}"
+    insert("local/consume-free@1", "doc" => key)
+
+    issue = found("credential_in_binding").sole
+
+    assert_equal "warning", issue.severity
+    assert_equal "bindings.doc looks like a secret key. Put it in a Config Item and reference it instead, so it is not stored in the workflow.", issue.message
+  end
+
+  test "port tokens of a stored instance are not unknown braces" do
+    insert("local/consume-free@1", "doc" => "plain text")
+
+    assert_empty found("unknown_braces")
+  end
+
+  test "port tokens of a legacy step still are" do
+    create(:step, workflow: @target, name: "Legacy", position: 1, instructions: "Use {{port:doc}}")
+
+    assert_equal [ "{{port:doc}}" ], found("unknown_braces").map(&:token)
+  end
+
+  test "for_payload reads draft keys" do
+    producer = { "key" => "new-1", "name" => "Write", "output_asset_specs" => [ { "name" => "status-report.md" } ],
+                 "composite" => { "ref" => "local/produce@1", "instance" => SecureRandom.uuid, "node" => "write" } }
+    consumer = { "key" => "new-2", "name" => "Work", "instructions" => "Use {{port:doc}}",
+                 "composite" => { "ref" => "local/consume@1", "instance" => SecureRandom.uuid, "node" => "work" },
+                 "port_bindings" => { "doc" => { "output" => { "step" => "new-1", "file" => "other.md" } } } }
+
+    issues = DataFlow::Check.for_payload(@target, { "steps" => [ producer, consumer ] }, project: @project).issues
+
+    assert_equal [ [ "output_undeclared", "new-2" ] ], issues.map { |issue| [ issue.code, issue.step_key ] }
+  end
+
+  test "binding_reference_issues are the errors a save refuses" do
+    producer = insert("local/produce@1")
+    insert("local/consume@1", "doc" => output(producer, "other.md"))
+    insert("local/consume@1", "doc" => output(producer, "status-report.md", creates_dependency: false))
+
+    codes = check.binding_reference_issues.map(&:code)
+
+    assert_equal %w[output_not_upstream output_undeclared], codes.sort
+  end
+end

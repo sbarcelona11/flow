@@ -9,10 +9,12 @@ module Actions
     module_function
 
     def verify!(workflow)
-      return nil unless Step.where(workflow_id: workflow.id, kind: "action").not_deleted.exists?
+      steps = Step.where(workflow_id: workflow.id).not_deleted
+      return nil unless steps.where(kind: "action").exists? || steps.where.not(port_bindings: nil).exists?
 
       project = workflow.scope if workflow.scope_type == "Project"
-      issue = DataFlow::Check.for_workflow(workflow, project: project).argument_issues.first
+      check = DataFlow::Check.for_workflow(workflow, project: project)
+      issue = check.argument_issues.first || check.binding_reference_issues.first
       return nil unless issue
 
       offender = Step.find_by!(id: issue.step_key, workflow_id: workflow.id)

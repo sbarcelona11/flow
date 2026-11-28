@@ -14,9 +14,10 @@ module DataFlow
     # action step's, whose `{{output:…}}` tokens read the files of earlier steps.
     # `budget_cents` and `runtime` are an agent step's cap and pinned runtime (`required_agent_runtime`), nil on any other.
     # `target` is an action step's kind_config.
+    # `port_bindings` and `composite` are a block instance's stored port map (nil for a legacy step) and its `{ref, instance, node}`.
     Node = Data.define(:key, :name, :instructions, :depends_on, :asset_ids, :attached, :inputs, :outputs, :block, :arguments,
-                       :budget_cents, :runtime, :target) do
-      def initialize(block: nil, arguments: nil, budget_cents: nil, runtime: nil, target: nil, **attributes) = super
+                       :budget_cents, :runtime, :target, :port_bindings, :composite) do
+      def initialize(block: nil, arguments: nil, budget_cents: nil, runtime: nil, target: nil, port_bindings: nil, composite: nil, **attributes) = super
     end
 
     # A reference to a resource a session is entitled to the way
@@ -48,9 +49,14 @@ module DataFlow
     # that cannot be honoured fails the step before its session starts.
     REFERENCE_CODES = %w[ref_missing ref_not_attached output_not_upstream output_undeclared].freeze
 
+    # What a save refuses about a block instance's wiring, on top of the reference codes.
+    BINDING_SAVE_CODES = (REFERENCE_CODES + %w[binding_cycle type_mismatch]).freeze
+
     SPEC_FIELDS = { inputs: [ "inputAssetSpecs", "input" ], outputs: [ "outputAssetSpecs", "output" ] }.freeze
 
-    def self.for_workflow(workflow, project:, run_input_asset_ids: nil)
+    # `context_keys` and `context_types` are what the workflow's triggers provide to a `context` binding (key => type):
+    # nil while no catalog is wired in, which skips the check.
+    def self.for_workflow(workflow, project:, run_input_asset_ids: nil, context_keys: nil, context_types: nil)
       nodes = workflow.steps.not_deleted.order(:position).includes(:resource_links).map do |step|
         Node.new(key: step.id.to_s, name: step.name, instructions: step.instructions.to_s,
                  depends_on: Array(step.depends_on_step_ids).map(&:to_s),
@@ -59,13 +65,15 @@ module DataFlow
                  inputs: step.input_specs, outputs: step.output_specs,
                  block: (block_of(step.kind_config) if step.action?), arguments: (arguments_of(step.kind_config) if step.action?),
                  budget_cents: (step.budget_cents if step.kind_agent?), runtime: (step.required_agent_runtime.presence if step.kind_agent?),
-                 target: (step.kind_config.to_h.stringify_keys if step.action?))
+                 target: (step.kind_config.to_h.stringify_keys if step.action?),
+                 port_bindings: step.port_bindings, composite: step.composite)
       end
-      new(project: project, nodes: nodes, config: workflow.linked_config, run_input_asset_ids: run_input_asset_ids)
+      new(project: project, nodes: nodes, config: workflow.linked_config, run_input_asset_ids: run_input_asset_ids,
+          context_keys: context_keys, context_types: context_types)
     end
 
     # @param payload [Hash] the builder's Save body (WorkflowAggregateSave)
-    def self.for_payload(workflow, payload, project:)
+    def self.for_payload(workflow, payload, project:, context_keys: nil, context_types: nil)
       payload = payload.to_h.deep_stringify_keys
       nodes = Array(payload["steps"]).map do |step|
         Node.new(key: (step["key"].presence || step["id"]).to_s, name: step["name"].to_s,
@@ -78,9 +86,11 @@ module DataFlow
                  arguments: (arguments_of(step["kind_config"]) if step["kind"] == "action"),
                  budget_cents: (step["budget_cents"] if step["kind"].blank? || step["kind"] == "agent"),
                  runtime: (step["required_agent_runtime"].presence if step["kind"].blank? || step["kind"] == "agent"),
-                 target: (step["kind_config"].to_h.stringify_keys if step["kind"] == "action"))
+                 target: (step["kind_config"].to_h.stringify_keys if step["kind"] == "action"),
+                 port_bindings: step["port_bindings"], composite: step["composite"])
       end
-      new(project: project, nodes: nodes, config: workflow.linked_config.merge(payload["config"].to_h))
+      new(project: project, nodes: nodes, config: workflow.linked_config.merge(payload["config"].to_h),
+          context_keys: context_keys, context_types: context_types)
     end
 
     def self.block_of(kind_config)
@@ -107,8 +117,10 @@ module DataFlow
 
     # @param run_input_asset_ids [Array<Integer>, nil] the files picked for a run
     #   about to start; nil while editing, when nobody knows them yet
-    def initialize(project:, nodes:, config:, run_input_asset_ids: nil)
+    def initialize(project:, nodes:, config:, run_input_asset_ids: nil, context_keys: nil, context_types: nil)
       @project = project
+      @context_keys = context_keys&.map(&:to_s)
+      @context_types = context_types&.to_h { |key, type| [ key.to_s, type ] }
       @nodes = nodes
       @by_key = nodes.index_by(&:key)
       @graph = Graph.new(nodes.to_h { |node| [ node.key, node.depends_on ] })
@@ -123,13 +135,20 @@ module DataFlow
         upstream = @graph.upstream(node.key)
         reference_issues(node, upstream) + argument_reference_issues(node, upstream) + brace_issues(node) + spec_issues(node) +
           input_issues(node, upstream) + collision_issues(node, upstream) + type_issues(node) + budget_issues(node) + credential_issues(node) +
-          awaiting_review_issues(node) + revocation_issues(node)
+          awaiting_review_issues(node) + revocation_issues(node) + binding_issues(node, upstream) + binding_type_issues(node)
       end
     end
 
     # Only the `{{output:…}}` tokens of action arguments: what a save refuses (Actions::OutputReferences).
     def argument_issues
       @nodes.flat_map { |node| argument_reference_issues(node, @graph.upstream(node.key)) }
+    end
+
+    # What a save refuses about wired blocks: a binding to a step that is gone, not upstream, undeclared or its own, a cycle,
+    # and a type the port rule refuses.
+    def binding_reference_issues
+      @nodes.flat_map { |node| binding_issues(node, @graph.upstream(node.key)) + binding_type_issues(node) }
+            .select { |found| found.error? && found.code.in?(BINDING_SAVE_CODES) }
     end
 
     def errors = issues.select(&:error?)
@@ -259,11 +278,124 @@ module DataFlow
     end
 
     def brace_issues(node)
-      InstructionReferences.unknown_braces(node.instructions).map do |braces|
+      InstructionReferences.unknown_braces(node.instructions).reject { |braces| port_token?(node, braces) }.map do |braces|
         issue(node, "warning", "unknown_braces", "instructions",
               "#{quote(node)} contains #{braces}, which reaches the agent as written: nothing replaces it.",
               nil, token: braces)
       end
+    end
+
+    def port_token?(node, braces) = node.port_bindings.is_a?(Hash) && braces.match?(Modules::Composite::WHOLE_PORT)
+
+    # ---- block port bindings ----------------------------------------------------
+
+    def binding_issues(node, upstream)
+      consumed_bindings(node).flat_map do |port, source|
+        field = "bindings.#{port}"
+        if source["output"].is_a?(Hash)
+          [ output_binding_issue(node, upstream, field, source["output"]) ].compact
+        elsif source["context"].is_a?(String)
+          context_binding_issues(node, field, source["context"])
+        elsif source["literal"].is_a?(String) && Authoring::CredentialScan.provider_key?(source["literal"])
+          [ issue(node, "warning", "credential_in_binding", field,
+                  "#{field} looks like a secret key. Put it in a Config Item and reference it instead, so it is not stored in the workflow.") ]
+        else
+          []
+        end
+      end
+    end
+
+    def output_binding_issue(node, upstream, field, output)
+      producer = @by_key[output["step"].to_s]
+      file = output["file"].to_s
+      if producer.nil?
+        issue(node, "error", "ref_missing", field, "#{quote(node)} reads an output of a step that is no longer in this workflow.")
+      elsif producer.key == node.key
+        issue(node, "error", "output_not_upstream", field, "#{quote(node)} reads its own output #{file}, which a step can't do.")
+      elsif same_instance?(node, producer)
+        issue(node, "error", "output_not_upstream", field,
+              "#{quote(node)} reads #{file} from #{quote(producer)}, which is a step of the same block; a binding takes it from outside the block.")
+      elsif producer.outputs.none? { |spec| spec.plain? && spec.name == file }
+        issue(node, "error", "output_undeclared", field, "#{quote(node)} reads #{file}, which #{quote(producer)} does not declare as an output.")
+      elsif @graph.upstream(producer.key).include?(node.key)
+        issue(node, "error", "binding_cycle", field,
+              "#{quote(node)} reads #{file} from #{quote(producer)}, which runs after it, so this wiring would create a cycle.")
+      elsif !upstream.include?(producer.key)
+        issue(node, "error", "output_not_upstream", field,
+              "#{quote(node)} reads #{file} from #{quote(producer)}, which does not run before it.", fix: dependency_fix(node, producer))
+      end
+    end
+
+    def context_binding_issues(node, field, key)
+      return [] if @context_keys.nil? || @context_keys.include?(key)
+
+      [ issue(node, "warning", "context_unavailable", field,
+              "#{quote(node)} reads #{key}, which no trigger of this workflow provides; a run started another way fails this step.") ]
+    end
+
+    def same_instance?(node, producer)
+      instance = node.composite.is_a?(Hash) ? node.composite["instance"] : nil
+      instance.present? && producer.composite.is_a?(Hash) && producer.composite["instance"] == instance
+    end
+
+    def binding_type_issues(node)
+      manifest = composite_manifest(node)
+      return [] unless manifest
+
+      consumed_bindings(node).filter_map do |port, source|
+        consumer_type = port_type(manifest.ports.dig("in", port))
+        file = source.dig("output", "file") if source["output"].is_a?(Hash)
+        verdict = Modules::PortTypes.check(producer_type(source), consumer_type, file: file)
+        issue(node, "error", "type_mismatch", "bindings.#{port}", verdict.reason) unless verdict.ok
+      end
+    end
+
+    def producer_type(source)
+      if source["literal"].is_a?(String) then Modules::PortTypes::STRING
+      elsif source["context"].is_a?(String) then @context_types&.dig(source["context"])
+      elsif source["output"].is_a?(Hash) then output_type(@by_key[source["output"]["step"].to_s], source["output"]["file"].to_s)
+      end
+    end
+
+    def output_type(producer, file)
+      return nil unless producer
+
+      manifest = composite_manifest(producer)
+      if manifest
+        exposed = manifest.ports.fetch("out", {}).values.find { |port| port.is_a?(Hash) && port["step"] == producer.composite["node"] && port["output"] == file }
+        return port_type(exposed)
+      end
+      port_type(block_entry(producer.block["ref"])&.ports&.dig("out", file.delete_suffix(".json"))) if producer.block
+    end
+
+    def port_type(port) = port.is_a?(Hash) ? port["type"] : port
+
+    # The ports a node reads: the ones its text and arguments name, and the ones the block's manifest says its step waits on.
+    def consumed_bindings(node)
+      map = node.port_bindings
+      return {} unless map.is_a?(Hash)
+
+      names = node.instructions.scan(Modules::Composite::PORT_TOKEN).flatten
+      Modules::Composite.each_string(node.arguments) { |text| names.concat(text.scan(Modules::Composite::PORT_TOKEN).flatten) }
+      names.concat(waiting_ports(node))
+      names.uniq.filter_map { |name| [ name, map[name] ] if map[name].is_a?(Hash) }.to_h
+    end
+
+    def waiting_ports(node)
+      manifest = composite_manifest(node)
+      return [] unless manifest
+
+      manifest.ports.fetch("in", {}).keys.select { |port| Modules::Composite.port_consumers(manifest, port).include?(node.composite["node"]) }
+    end
+
+    def composite_manifest(node)
+      ref = node.composite["ref"] if node.composite.is_a?(Hash)
+      return nil unless ref.is_a?(String)
+
+      @composite_manifests ||= {}
+      return @composite_manifests[ref] if @composite_manifests.key?(ref)
+
+      @composite_manifests[ref] = Modules::Composite.manifest_for(@project, ref, registry: registry)
     end
 
     # ---- specs ---------------------------------------------------------------
@@ -343,7 +475,7 @@ module DataFlow
 
         produced = produced_type(ref)
         expected = block_entry(node.block["ref"])&.config&.dig("properties", argument, "x-type")
-        next if produced.nil? || expected.nil? || produced == expected
+        next if produced.nil? || expected.nil? || Modules::PortTypes.compatible?(produced, expected, file: ref.name)
 
         type_issue(node, argument, ref, produced, expected)
       end
@@ -442,15 +574,16 @@ module DataFlow
       issue(node, "error", "type_mismatch", "arguments.#{argument}", detail, ref)
     end
 
+    def registry = (@registry ||= Modules::Registry.new(@project))
+
     def block_entry(ref)
       return nil unless @project
 
       @block_entries ||= {}
       return @block_entries[ref] if @block_entries.key?(ref)
 
-      @registry ||= Modules::Registry.new(@project)
       @block_entries[ref] = begin
-        entry = @registry.block(ref)
+        entry = registry.block(ref)
         entry if entry.manifest
       rescue Modules::Registry::Unknown
         nil
