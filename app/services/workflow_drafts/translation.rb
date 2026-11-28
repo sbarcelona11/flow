@@ -28,6 +28,9 @@ module WorkflowDrafts
           "instructions" => rewrite(spec["instructions"], keys),
           "sub_steps" => Array(spec["sub_steps"]).map { |sub| sub_step(sub, target, keys, preview) }
         )
+        if spec.key?("port_bindings")
+          translated["port_bindings"] = Modules::PortBindings.remap(spec["port_bindings"]) { |ref| typed(keys.fetch(ref.to_s, ref.to_s)) }
+        end
         translated["kind_config"] = action_config(spec["kind_config"], keys) if spec["kind"] == "action"
         preview ? translated.except("key") : translated.merge("key" => key)
       end

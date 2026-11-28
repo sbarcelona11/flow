@@ -70,6 +70,7 @@ class Step < ApplicationRecord
   validate :action_target_valid, if: :action_target_changed?
   validate :canvas_position_valid
   validate :composite_valid
+  validate :port_bindings_valid
   validate :depends_on_step_ids_valid
   validate :config_item_ids_belong_to_project
   validate :resource_ids_belong_to_project
@@ -437,6 +438,10 @@ class Step < ApplicationRecord
     version = Modules::Manifest.split_ref(ref)&.last
     ref.length <= ACTION_BLOCK_MAX_LENGTH && !version.nil? && version <= Modules::Manifest::MAX_VERSION &&
       value["instance"].match?(COMPOSITE_INSTANCE) && value["node"].match?(COMPOSITE_NODE)
+  end
+
+  def port_bindings_valid
+    Modules::PortBindings.errors(port_bindings).each { |message| errors.add(:port_bindings, message) }
   end
 
   def depends_on_step_ids_valid

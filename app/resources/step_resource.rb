@@ -45,6 +45,11 @@ class StepResource < ApplicationResource
     step.composite
   end
 
+  typelize "Record<string, { literal?: string; output?: { step: number | string; file: string }; context?: string; creates_dependency?: boolean }> | null"
+  attribute :port_bindings do |step|
+    DeepKeyCamelizer.verbatim(step.port_bindings) unless step.port_bindings.nil?
+  end
+
   typelize "number[]"
   attribute :repository_ids do |step|
     step.repository_ids || []

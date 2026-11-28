@@ -94,6 +94,7 @@ class WorkflowStepSync
         Step.where(id: id).update_all(instructions: rewritten) if rewritten != text
       end
       rewrite_draft_arguments(id, key_map) if spec["kind"] == "action" && spec["kind_config"].to_json.include?(":new-")
+      rewrite_draft_port_bindings(id, spec["port_bindings"], key_map)
     end
   end
 
@@ -113,6 +114,14 @@ class WorkflowStepSync
 
     arguments = Actions::OutputInputs.map_strings(config["arguments"]) { |text| rewrite_draft_tokens(text, key_map, %w[output]) }
     Step.where(id: id).update_all(kind_config: config.merge("arguments" => arguments)) if arguments != config["arguments"]
+  end
+
+  def rewrite_draft_port_bindings(id, bindings, key_map)
+    refs = Modules::PortBindings.output_step_refs(bindings)
+    return unless refs.any? { |ref| ref.to_s.start_with?("new-") }
+
+    rewritten = Modules::PortBindings.remap(bindings) { |ref| key_map[ref.to_s] || ref }
+    Step.where(id: id).update_all(port_bindings: rewritten)
   end
 
   def retire_others(rows, key_map)

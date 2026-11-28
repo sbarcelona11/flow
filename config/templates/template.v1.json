@@ -1128,6 +1128,44 @@
                   "required": ["ref", "instance", "node"],
                   "additionalProperties": false
                 },
+                "port_bindings": {
+                  "type": "object",
+                  "maxProperties": 64,
+                  "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": { "literal": { "type": "string", "maxLength": 4096 } },
+                        "required": ["literal"],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "output": {
+                            "type": "object",
+                            "properties": {
+                              "step": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 64 },
+                              "file": { "type": "string", "maxLength": 255 }
+                            },
+                            "required": ["step", "file"],
+                            "additionalProperties": false
+                          },
+                          "creates_dependency": { "type": "boolean" }
+                        },
+                        "required": ["output"],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": { "context": { "type": "string", "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$" } },
+                        "required": ["context"],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
                 "canvas_position": {
                   "type": "object",
                   "properties": {

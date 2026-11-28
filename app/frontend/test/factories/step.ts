@@ -21,6 +21,7 @@ export const buildStep = (overrides: Partial<Step> = {}): Step => ({
   budgetCents: null,
   canvasPosition: null,
   composite: null,
+  portBindings: null,
   repositoryIds: [],
   dependsOnStepIds: [],
   inputAssetSpecs: [],

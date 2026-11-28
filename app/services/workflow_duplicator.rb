@@ -64,6 +64,9 @@ class WorkflowDuplicator
       if source_step.depends_on_step_ids.present?
         attrs[:depends_on_step_ids] = source_step.depends_on_step_ids.filter_map { |old_id| step_id_map[old_id] }
       end
+      unless source_step.port_bindings.nil?
+        attrs[:port_bindings] = Modules::PortBindings.remap(source_step.port_bindings) { |ref| step_id_map[ref.to_i] || ref }
+      end
       attrs[:instructions] = carried_instructions(source_step.instructions, step_id_map) if source_step.instructions
       carried = carried_arguments(new_step.kind_config, step_id_map) if new_step.action?
       attrs[:kind_config] = carried if carried && carried != new_step.kind_config
@@ -209,6 +212,7 @@ class WorkflowDuplicator
       kind_config: carried_kind_config(step),
       canvas_position: step.canvas_position,
       composite: (step.composite if duplicating_within_source_project?),
+      port_bindings: nil,
       budget_cents: step.budget_cents,
       skip_policy: step.skip_policy,
       on_failure: step.on_failure,

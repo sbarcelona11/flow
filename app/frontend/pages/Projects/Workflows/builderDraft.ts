@@ -163,6 +163,7 @@ export function draftStep(
     budgetCents: null,
     canvasPosition: canvasPosition && clamped({ x: Math.round(canvasPosition.x), y: Math.round(canvasPosition.y) }),
     composite: null,
+    portBindings: null,
   };
 }
 
@@ -364,6 +365,7 @@ export function aggregatePayload(workflow: Workflow, sortedSteps: Step[]) {
       kindConfig: step.kindConfig,
       canvasPosition: roundedPosition(step.canvasPosition),
       composite: step.composite ?? null,
+      portBindings: step.portBindings ?? null,
       budgetCents: step.kind === 'agent' || step.kind === 'action' ? sanitizeCapCents(step.budgetCents) : null,
       agentId: step.agentId,
       allowNonInteractive: step.allowNonInteractive,

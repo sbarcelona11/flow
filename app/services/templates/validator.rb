@@ -53,6 +53,7 @@ module Templates
       check_unique_keys
       check_step_references
       check_depends_on
+      check_port_bindings
       check_actions
       check_approvals
       check_reasoning_efforts
@@ -124,6 +125,18 @@ module Templates
           unknown_refs(Array(step["depends_on"]), steps.keys, "workflow #{workflow['key']} step #{step['key']} depends_on")
         end
         @errors << "workflow #{workflow['key']}: depends_on has a cycle" if cyclic?(steps)
+      end
+    end
+
+    def check_port_bindings
+      @package.section("workflows").each do |workflow|
+        keys = workflow["steps"].pluck("key")
+        workflow["steps"].each do |step|
+          next unless step.key?("port_bindings")
+
+          label = "workflow #{workflow['key']} step #{step['key']} port_bindings"
+          unknown_refs(Modules::PortBindings.output_step_refs(step["port_bindings"]), keys, label)
+        end
       end
     end
 

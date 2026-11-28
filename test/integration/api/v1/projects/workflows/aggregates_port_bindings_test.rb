@@ -1,0 +1,81 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class Api::V1::Projects::Workflows::AggregatesPortBindingsTest < ActionDispatch::IntegrationTest
+  INSTANCE = "3f0a9c1e-5b7d-4e21-9a64-0c8d2b1f7a55"
+  BINDINGS = { "notes" => { "output" => { "step" => "new-1", "file" => "summary.md" }, "creates_dependency" => true } }.freeze
+
+  setup do
+    company = create(:company)
+    owner = create(:user, :admin, :onboarding_completed, company: company, password: AuthHelper::TEST_PASSWORD)
+    @project = create(:project, company: company, owner: owner)
+    @workflow = create(:workflow, scope: @project, name: "Report")
+    sign_in_as(owner)
+  end
+
+  def save(steps)
+    put api_v1_project_workflow_aggregate_path(@project, @workflow),
+        params: { base_version: @workflow.reload.current_version_number, aggregate: { name: "Report", steps: steps } }, as: :json
+  end
+
+  def composite(node) = { ref: "acme/report@1", instance: INSTANCE, node: node }
+
+  def members(first_map, second_map)
+    [
+      { key: "new-1", name: "Produce", output_asset_specs: [ { name: "summary.md" } ] },
+      { key: "new-2", name: "Draft", composite: composite("draft"), port_bindings: first_map, depends_on_step_ids: [ "new-1" ] },
+      { key: "new-3", name: "Review", composite: composite("review"), port_bindings: second_map, depends_on_step_ids: [ "new-2" ] }
+    ]
+  end
+
+  test "a new instance's map saves on every member, with draft keys rewritten to ids" do
+    save(members(BINDINGS, BINDINGS))
+
+    assert_response :success
+    producer = @workflow.steps.not_deleted.find_by!(name: "Produce")
+    %w[Draft Review].each do |name|
+      assert_equal({ "notes" => { "output" => { "step" => producer.id, "file" => "summary.md" }, "creates_dependency" => true } },
+                   @workflow.steps.not_deleted.find_by!(name: name).port_bindings)
+    end
+    draft = response.parsed_body["steps"].find { |s| s["name"] == "Draft" }
+    assert draft["portBindings"]["notes"]["creates_dependency"]
+    assert_equal producer.id, draft["portBindings"]["notes"]["output"]["step"]
+    assert_nil response.parsed_body["steps"].find { |s| s["name"] == "Produce" }["portBindings"]
+  end
+
+  test "an empty map is kept as an empty map" do
+    save(members({}, {}))
+
+    assert_response :success
+    assert_equal({}, @workflow.steps.not_deleted.find_by!(name: "Draft").port_bindings)
+  end
+
+  test "instance steps with different maps are refused" do
+    save(members(BINDINGS, {}))
+
+    assert_response :unprocessable_entity
+    assert_match(/share the same port bindings/, response.body)
+    assert_empty @workflow.steps.not_deleted
+
+    save(members(BINDINGS, nil))
+
+    assert_response :unprocessable_entity
+    assert_match(/share the same port bindings/, response.body)
+  end
+
+  test "a binding to a step that is not in the payload is refused" do
+    bad = { "notes" => { "output" => { "step" => "new-9", "file" => "summary.md" } } }
+    save(members(bad, bad))
+
+    assert_response :unprocessable_entity
+    assert_match(/binds a port to a step that is not in the workflow/, response.body)
+  end
+
+  test "a malformed map is refused" do
+    bad = { "notes" => { "literal" => 5 } }
+    save(members(bad, bad))
+
+    assert_response :unprocessable_entity
+  end
+end

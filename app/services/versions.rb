@@ -105,6 +105,7 @@ module Versions
     Actions::Governance.verify!(record)
     Actions::OutputReferences.verify!(record)
     Approvals::RevisionRule.verify!(record)
+    Modules::PortBindings.verify!(record)
   end
 
   def transaction_for(record, &)
