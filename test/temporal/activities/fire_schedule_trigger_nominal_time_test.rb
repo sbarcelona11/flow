@@ -30,7 +30,7 @@ module Activities
 
           assert_equal "2026-11-29T23:59:00+01:00", ctx["fired_at"]
           assert_equal %w[2026-11-29 2026-11-23 2026-11-29 2026-11-16 2026-11-22 2026-11-01 2026-11-30 2026-10-01 2026-10-31],
-                       ctx["period"].values_at(*Schedules::RunContextTest::PERIOD_KEYS)
+                       ctx["period"].values_at(*%w[day week_start week_end last_week_start last_week_end month_start month_end last_month_start last_month_end])
         end
       end
 
