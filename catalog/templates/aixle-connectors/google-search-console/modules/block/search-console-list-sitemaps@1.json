@@ -1,0 +1,54 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "search-console-list-sitemaps",
+  "version": 1,
+  "label": "List Search Console sitemaps",
+  "description": "Returns the sitemaps submitted for the property (or listed in one sitemap index), with their last download, warnings and errors, under sitemap.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "sitemaps": "aixle/record@1"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "site_url": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "description": "The property as Search Console names it: a URL-prefix property such as https://www.example.com/ (with the trailing slash) or a domain property such as sc-domain:example.com. Flow escapes it in the path."
+          }
+        },
+        "required": [
+          "site_url"
+        ]
+      },
+      "query": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sitemapIndex": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Only the sitemaps listed in this sitemap index URL."
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Search Console",
+    "operation": "list_sitemaps"
+  }
+}

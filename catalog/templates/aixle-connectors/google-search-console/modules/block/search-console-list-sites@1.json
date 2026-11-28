@@ -1,0 +1,27 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "search-console-list-sites",
+  "version": 1,
+  "label": "List Search Console sites",
+  "description": "Returns every Search Console property the connected account has access to, with its permission level, under siteEntry.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "sites": "aixle/record@1"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Search Console",
+    "operation": "list_sites"
+  }
+}

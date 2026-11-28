@@ -1,0 +1,135 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "search-console-query-search-analytics",
+  "version": 1,
+  "label": "Query Search Console performance",
+  "description": "Returns search performance for one property between two dates, grouped by the dimensions you name. It only reads data, but the call is a POST, so Flow treats it as a write: it is never paginated and never re-sent after a 401. One call returns at most `rowLimit` rows (1,000 when left out, at most 25,000). For the next rows, run it again with `startRow` set to the number of rows already read; an answer with no rows means there are no more.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "performance": "aixle/record@1"
+    }
+  },
+  "effect": "write",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "site_url": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "description": "The property as Search Console names it: a URL-prefix property such as https://www.example.com/ (with the trailing slash) or a domain property such as sc-domain:example.com. Flow escapes it in the path."
+          }
+        },
+        "required": [
+          "site_url"
+        ]
+      },
+      "body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "startDate": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "description": "First day, YYYY-MM-DD (Pacific time)."
+          },
+          "endDate": {
+            "type": "string",
+            "maxLength": 10,
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "description": "Last day, YYYY-MM-DD (Pacific time)."
+          },
+          "dimensions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "date",
+                "hour",
+                "query",
+                "page",
+                "country",
+                "device",
+                "searchAppearance"
+              ]
+            },
+            "maxItems": 7,
+            "description": "Group the rows by these dimensions."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "web",
+              "image",
+              "video",
+              "news",
+              "discover",
+              "googleNews"
+            ],
+            "description": "Search type; web when left out."
+          },
+          "dimensionFilterGroups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "maxProperties": 20,
+              "description": "One filter group, as the API documents it."
+            },
+            "maxItems": 5,
+            "description": "Filters on the dimensions."
+          },
+          "aggregationType": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "byPage",
+              "byProperty",
+              "byNewsShowcasePanel"
+            ],
+            "description": "How to aggregate; auto when left out."
+          },
+          "rowLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25000,
+            "description": "Rows to return in this call: 1,000 when left out, at most 25,000."
+          },
+          "startRow": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000,
+            "description": "The first row to return, counting from 0. Use it to read the rows after the first rowLimit."
+          },
+          "dataState": {
+            "type": "string",
+            "enum": [
+              "final",
+              "all",
+              "hourly_all"
+            ],
+            "description": "final (the default) leaves out fresh data that may still change."
+          }
+        },
+        "required": [
+          "startDate",
+          "endDate"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Search Console",
+    "operation": "query_search_analytics"
+  }
+}

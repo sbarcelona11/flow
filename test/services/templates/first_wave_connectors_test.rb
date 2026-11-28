@@ -19,6 +19,11 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
       connectors: { "google_analytics" => { host: "analyticsdata.googleapis.com", **GOOGLE_AUTH } },
       effects: { "run_report" => "write", "get_metadata" => "read", "run_realtime_report" => "write" },
       paginated: []
+    },
+    "google-search-console" => {
+      connectors: { "search_console" => { host: "www.googleapis.com", **GOOGLE_AUTH } },
+      effects: { "list_sites" => "read", "query_search_analytics" => "write", "list_sitemaps" => "read" },
+      paginated: []
     }
   }.freeze
 

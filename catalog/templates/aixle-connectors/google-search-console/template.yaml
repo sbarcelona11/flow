@@ -1,0 +1,185 @@
+format_version: 1
+namespace: "aixle-connectors"
+slug: "google-search-console"
+version: 1
+name: "Google Search Console"
+summary: "Read Google Search Console data: the sites you can see, search performance (clicks, impressions, position) and sitemaps. Not verified against the live service yet."
+categories:
+  - "integrations"
+authors:
+  - github: "AixleHQ"
+    name: "Aixle"
+requires:
+  secrets:
+    - name: "GOOGLE_CLIENT_ID"
+      description: "OAuth client ID of a Google Cloud OAuth client (type Web application)."
+      prompt_at_install: true
+    - name: "GOOGLE_CLIENT_SECRET"
+      description: "OAuth client secret of the same Google Cloud OAuth client."
+      prompt_at_install: true
+api_connectors:
+  - key: "search_console"
+    name: "Google Search Console"
+    description: "The Google Search Console API (webmasters v3), read only. Not verified against the live service."
+    base_url: "https://www.googleapis.com/webmasters/v3"
+    auth_type: "oauth2"
+    auth_config:
+      flow: "authorization_code"
+      token_url: "https://oauth2.googleapis.com/token"
+      authorization_url: "https://accounts.google.com/o/oauth2/v2/auth"
+      scopes:
+        - "https://www.googleapis.com/auth/webmasters.readonly"
+      client_id_item: "GOOGLE_CLIENT_ID"
+      client_secret_item: "GOOGLE_CLIENT_SECRET"
+      token_auth: "body"
+      extra_authorize_params:
+        access_type: "offline"
+        prompt: "consent"
+    operations:
+      - name: "list_sites"
+        http_method: "GET"
+        path: "/sites"
+        summary: "List the Search Console properties the account can see."
+        description: "Returns every Search Console property the connected account has access to, with its permission level, under siteEntry."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties: {}
+      - name: "query_search_analytics"
+        http_method: "POST"
+        path: "/sites/{site_url}/searchAnalytics/query"
+        summary: "Query clicks, impressions, CTR and position."
+        description: "Returns search performance for one property between two dates, grouped by the dimensions you name. It only reads data, but the call is a POST, so Flow treats it as a write: it is never paginated and never re-sent after a 401. One call returns at most `rowLimit` rows (1,000 when left out, at most 25,000). For the next rows, run it again with `startRow` set to the number of rows already read; an answer with no rows means there are no more."
+        effect: "write"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            path:
+              type: "object"
+              additionalProperties: false
+              properties:
+                site_url:
+                  type: "string"
+                  maxLength: 2048
+                  minLength: 1
+                  description: "The property as Search Console names it: a URL-prefix property such as https://www.example.com/ (with the trailing slash) or a domain property such as sc-domain:example.com. Flow escapes it in the path."
+              required:
+                - "site_url"
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                startDate:
+                  type: "string"
+                  maxLength: 10
+                  pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                  description: "First day, YYYY-MM-DD (Pacific time)."
+                endDate:
+                  type: "string"
+                  maxLength: 10
+                  pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                  description: "Last day, YYYY-MM-DD (Pacific time)."
+                dimensions:
+                  type: "array"
+                  items:
+                    type: "string"
+                    enum:
+                      - "date"
+                      - "hour"
+                      - "query"
+                      - "page"
+                      - "country"
+                      - "device"
+                      - "searchAppearance"
+                  maxItems: 7
+                  description: "Group the rows by these dimensions."
+                type:
+                  type: "string"
+                  enum:
+                    - "web"
+                    - "image"
+                    - "video"
+                    - "news"
+                    - "discover"
+                    - "googleNews"
+                  description: "Search type; web when left out."
+                dimensionFilterGroups:
+                  type: "array"
+                  items:
+                    type: "object"
+                    maxProperties: 20
+                    description: "One filter group, as the API documents it."
+                  maxItems: 5
+                  description: "Filters on the dimensions."
+                aggregationType:
+                  type: "string"
+                  enum:
+                    - "auto"
+                    - "byPage"
+                    - "byProperty"
+                    - "byNewsShowcasePanel"
+                  description: "How to aggregate; auto when left out."
+                rowLimit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 25000
+                  description: "Rows to return in this call: 1,000 when left out, at most 25,000."
+                startRow:
+                  type: "integer"
+                  minimum: 0
+                  maximum: 10000000
+                  description: "The first row to return, counting from 0. Use it to read the rows after the first rowLimit."
+                dataState:
+                  type: "string"
+                  enum:
+                    - "final"
+                    - "all"
+                    - "hourly_all"
+                  description: "final (the default) leaves out fresh data that may still change."
+              required:
+                - "startDate"
+                - "endDate"
+      - name: "list_sitemaps"
+        http_method: "GET"
+        path: "/sites/{site_url}/sitemaps"
+        summary: "List the sitemaps submitted for a property."
+        description: "Returns the sitemaps submitted for the property (or listed in one sitemap index), with their last download, warnings and errors, under sitemap."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            path:
+              type: "object"
+              additionalProperties: false
+              properties:
+                site_url:
+                  type: "string"
+                  maxLength: 2048
+                  minLength: 1
+                  description: "The property as Search Console names it: a URL-prefix property such as https://www.example.com/ (with the trailing slash) or a domain property such as sc-domain:example.com. Flow escapes it in the path."
+              required:
+                - "site_url"
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                sitemapIndex:
+                  type: "string"
+                  maxLength: 2048
+                  description: "Only the sitemaps listed in this sitemap index URL."
+modules:
+  - kind: "block"
+    ref: "aixle-connectors/search-console-list-sites@1"
+    path: "modules/block/search-console-list-sites@1.json"
+    sha256: "8ea52e349389fe24e38d7aedb103b9965b951f7fae9468d4508bbc116f607c7f"
+  - kind: "block"
+    ref: "aixle-connectors/search-console-query-search-analytics@1"
+    path: "modules/block/search-console-query-search-analytics@1.json"
+    sha256: "ad0b90c2eec1d8e6937d8cb289e6ef0f8755d3ffbb5e6401079a63d852921350"
+  - kind: "block"
+    ref: "aixle-connectors/search-console-list-sitemaps@1"
+    path: "modules/block/search-console-list-sitemaps@1.json"
+    sha256: "8afa4f1c7789ecea40298b982ea6900c600f9c606160aa18bef9bb9607fc3991"
