@@ -14,6 +14,11 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- **Workflows**: A **Transform data** step shapes data without an agent: a JMESPath expression over named inputs (with sum, avg, min, max, round, diff, pct_change and format_date) writes a JSON or text file. Behind the `workflow_action_steps` flag.
+- **Workflows**: A **Read a URL** step fetches a public https page or API with GET and saves the answer as a file; private addresses and redirects are refused, and a secret is sent only to a host listed in Project settings under **Hosts that may receive secrets**. Behind the `workflow_action_steps` flag.
+- **Workflows**: An approval can name who decides (people or a team of the project); only they or a company admin can approve, and they get an email when it opens and a reminder halfway to its timeout. The run page shows who it is waiting for.
+- **Workflows**: A workflow can declare run inputs (text, number, whole number, yes/no, date, date and time); **Run** asks for them, steps read them as `input.<name>`, and the Start node lists them. A scheduled or webhook run uses the defaults, and fails naming the input when a required one has none.
+- **Workflows**: `GET /api/v1/projects/:project_id/nodes` describes every step kind, data target and block the builder can place, with its ports, settings and category.
 - **Workflows**: The builder's Blocks panel has three tabs, **This project**, **Your company** and **Aixle**, with search, so you can browse and add blocks from your project, your company and Aixle. Aixle ships four ready blocks (Draft with an agent; Draft, review and approve; Summarize text with an agent; Wait then continue) that need no setup.
 - **Workflows**: The **Aixle** tab of the Blocks panel has 20 more ready blocks for marketing, sales, support, operations, finance, data, HR and engineering, such as **Follow-up email**, **Support reply**, **Weekly status report**, **KPI narrative** and **Release notes**. Search for an area to find its blocks; a block whose result is sent or published asks a person to review it, edit it or ask for another version first.
 - **Workflows**: A block your company shared can be installed and added from the builder: press **Install and add**, check what will be installed and confirm. A block made in a project can be shared from its details with **Share with your company**, which also shows where it is shared and which projects use it. Behind the `workflow_action_steps` flag.
@@ -54,6 +59,7 @@ governance, community health — carry none.
 - **Workflows**: Drag a block from the library onto the canvas to insert it where you drop it.
 
 ### Changed
+- **Workflows**: Operators: this release adds two migrations (`step_runs.reviewer_user_ids` and `step_runs.approval_snapshot`); run `bin/rails db:migrate` when you deploy it.
 - **Workflows**: Operators: outbound requests opened through `SafeHttp` (OAuth token calls, MCP discovery, REST actions, tracker and YouTrack calls, Teams files, skill and OpenAPI fetches) no longer use `HTTP_PROXY`/`HTTPS_PROXY`; they connect directly to the address the platform vetted. An installation that relied on an egress proxy for these calls must allow them directly.
 - **Tasks**: the task drawer shows the ticket title in its top bar on every tab, truncated with the full title on hover.
 - **Tasks**: a task's Details are read-only until you press Edit, so text can be selected and copied without opening a field. Save applies all changes in one request and Cancel discards them. In Activity, an edit names the fields it changed, and **Show changes** opens their old and new values.
