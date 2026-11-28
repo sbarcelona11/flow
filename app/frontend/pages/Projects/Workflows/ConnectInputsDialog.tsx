@@ -44,7 +44,16 @@ interface DialogProps {
  * Asks where each input of the block comes from: an earlier output, a value the workflow's triggers provide, or a
  * value typed here. Every one may be left open, or all skipped; an open input stays unbound.
  */
-export function ConnectInputsDialog({ block, options, steps, startOutputs, busy, problem, onConnect, onClose }: DialogProps) {
+export function ConnectInputsDialog({
+  block,
+  options,
+  steps,
+  startOutputs,
+  busy,
+  problem,
+  onConnect,
+  onClose,
+}: DialogProps) {
   const ports = Object.entries(block.composite?.ports.in ?? {});
   const sources = [...options, ...agentFileOptions(steps)];
   const [chosen, setChosen] = useState<Record<string, string | null>>({});
