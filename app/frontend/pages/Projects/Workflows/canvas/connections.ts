@@ -165,6 +165,8 @@ interface PortEnd {
   step: Step | null;
   /** The block instance of a group's port; null for a step's own. */
   instance: string | null;
+  /** An in port that is the whole value of an inner action argument; the type check reads a `.json` output as data there. */
+  wholeArgument?: boolean;
   /** Where the end can be connected: false for a legacy instance, whose inputs were fixed when inserted. */
   open: boolean;
 }
@@ -198,7 +200,9 @@ function portEnd(
       return out && producer ? { name, type: out.type, file: out.output, step: producer, instance, open } : null;
     }
     const input = composite?.ports.in[name];
-    return input ? { name, type: input.type, file: '', step: null, instance, open } : null;
+    return input
+      ? { name, type: input.type, file: '', step: null, instance, open, wholeArgument: input.targets.length > 0 }
+      : null;
   }
   const step = steps.find((s) => String(s.id) === nodeId);
   const block =
@@ -301,7 +305,12 @@ export function planConnection(
   if (!from || !to || !fromPort || !link.targetHandle?.startsWith('in:'))
     return { kind: 'refused', message: NOT_PORTS };
   if (!to.open) return { kind: 'refused', message: 'Inputs fixed when inserted: this block cannot be re-wired' };
-  const pair: PortPair = { from: from.type, to: to.type, ...(from.file ? { file: from.file } : {}) };
+  const pair: PortPair = {
+    from: from.type,
+    to: to.type,
+    ...(from.file ? { file: from.file } : {}),
+    ...(to.wholeArgument ? { jsonArgument: true } : {}),
+  };
   const members = to.instance === null ? [] : membersOf(steps, to.instance);
   const label = blockLabel(members[0]?.composite?.ref ?? '', blocks);
   if (link.source === START_NODE_ID) {
@@ -359,14 +368,14 @@ export function pairsFrom(
   startOutputs: StartOutput[] = [],
 ): PortPair[] {
   const ends = (direction: 'in' | 'out') => {
-    const found: { type: string | null; file: string }[] = [];
+    const found: { type: string | null; file: string; whole?: boolean }[] = [];
     const groupNodes = new Set(steps.flatMap((s) => (s.composite ? [s.composite.instance] : [])));
-    const names = (type: string | null, file: string) => found.push({ type, file });
+    const names = (type: string | null, file: string, whole = false) => found.push({ type, file, whole });
     for (const instance of groupNodes) {
       const members = membersOf(steps, instance);
       const composite = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite;
       if (!composite || isLegacyInstance(members)) continue;
-      if (direction === 'in') Object.values(composite.ports.in).forEach((p) => names(p.type, ''));
+      if (direction === 'in') Object.values(composite.ports.in).forEach((p) => names(p.type, '', p.targets.length > 0));
       else Object.values(composite.ports.out).forEach((p) => names(p.type, p.output));
     }
     if (direction === 'out') startOutputs.forEach((o) => names(o.type, ''));
@@ -386,8 +395,18 @@ export function pairsFrom(
   const known = portEnd(steps, blocks, start.nodeId, start.handleId, startOutputs);
   if (!known) return [];
   if (start.type === 'source')
-    return ends('in').map((to) => ({ from: known.type, to: to.type, ...(known.file ? { file: known.file } : {}) }));
-  return ends('out').map((from) => ({ from: from.type, to: known.type, ...(from.file ? { file: from.file } : {}) }));
+    return ends('in').map((to) => ({
+      from: known.type,
+      to: to.type,
+      ...(known.file ? { file: known.file } : {}),
+      ...(to.whole ? { jsonArgument: true } : {}),
+    }));
+  return ends('out').map((from) => ({
+    from: from.type,
+    to: known.type,
+    ...(from.file ? { file: from.file } : {}),
+    ...(known.wholeArgument ? { jsonArgument: true } : {}),
+  }));
 }
 
 /**

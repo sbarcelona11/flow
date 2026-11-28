@@ -7,6 +7,8 @@ export interface PortPair {
   from: string | null;
   to: string | null;
   file?: string;
+  /** The input is the whole value of an inner action argument: the server reads a `.json` output as data there, as Save does. */
+  jsonArgument?: boolean;
 }
 
 export interface Verdict {
@@ -34,8 +36,10 @@ const normal = (pair: PortPair): PortPair => ({
   from: pair.from,
   to: pair.to,
   ...(pair.file ? { file: pair.file } : {}),
+  ...(pair.jsonArgument ? { jsonArgument: true } : {}),
 });
 const keyOf = (pair: PortPair) => JSON.stringify(normal(pair));
+const wire = ({ jsonArgument, ...pair }: PortPair) => ({ ...pair, ...(jsonArgument ? { json_argument: true } : {}) });
 
 /**
  * The server's answers on whether an output type fits an input type, cached per pair for the life of the component.
@@ -58,7 +62,7 @@ export function usePortCheck(projectId: number | null): PortCheck {
             : apiRequest<{ verdicts: Verdict[] }>(portCheckApiV1ProjectBlocksPath(projectId), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ pairs: batch }),
+                body: JSON.stringify({ pairs: batch.map(wire) }),
               });
         batch.forEach((pair, index) => {
           const key = keyOf(pair);

@@ -1785,7 +1785,12 @@ describe('Projects/Workflows/canvas/WorkflowCanvas connecting block ports', () =
 
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
     const pairs = fetchSpy.mock.calls.flatMap(([, init]) => JSON.parse(String(init?.body)).pairs);
-    expect(pairs).toContainEqual({ from: 'aixle/string@1', to: 'string', file: 'plan.md' });
+    expect(pairs).toContainEqual({
+      from: 'aixle/string@1',
+      to: 'string',
+      file: 'plan.md',
+      json_argument: true,
+    });
   });
 
   it('sends the agent to the Bind to… menu when it declares several output files', async () => {
@@ -2074,7 +2079,11 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
       string,
       RequestInit,
     ];
-    expect(JSON.parse(String(init.body)).pairs).toContainEqual({ from: 'aixle/date@1', to: 'string' });
+    expect(JSON.parse(String(init.body)).pairs).toContainEqual({
+      from: 'aixle/date@1',
+      to: 'string',
+      json_argument: true,
+    });
     expect(announce).toHaveBeenCalledWith(expect.stringContaining('Start of last week (Monday)'));
     expect(await screen.findByLabelText('Start feeds invoice of Invoice flow')).toBeInTheDocument();
   });

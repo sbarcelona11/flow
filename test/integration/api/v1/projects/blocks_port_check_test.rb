@@ -31,6 +31,33 @@ class Api::V1::Projects::BlocksPortCheckTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "json_argument answers as the save does: a whole JSON argument takes only what survives parsing" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      sign_in_as(@owner)
+      port_check([
+        { from: "aixle/record@1", to: "aixle/string@1", file: "rows.json", json_argument: true },
+        { from: "aixle/record@1", to: "aixle/string@1", file: "rows.json" },
+        { from: "aixle/file@1", to: "aixle/string@1", file: "rows.json", json_argument: true },
+        { from: "aixle/integer@1", to: "aixle/number@1", file: "n.json", json_argument: true },
+        { from: "aixle/record@1", to: "aixle/string@1", file: "rows.md", json_argument: true }
+      ])
+
+      assert_response :success
+      verdicts = response.parsed_body["verdicts"]
+      assert_equal [ false, true, false, true, true ], verdicts.pluck("ok")
+      assert_match(/read as data when the step runs/, verdicts[0]["reason"])
+    end
+  end
+
+  test "json_argument must be a boolean" do
+    with_feature(:workflow_action_steps, true, company: @company) do
+      sign_in_as(@owner)
+      port_check([ { from: "aixle/string@1", to: "aixle/string@1", json_argument: "yes" } ])
+
+      assert_response :unprocessable_content
+    end
+  end
+
   test "refuses more than 50 pairs" do
     with_feature(:workflow_action_steps, true, company: @company) do
       sign_in_as(@owner)

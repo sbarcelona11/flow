@@ -80,12 +80,13 @@ module Api
 
           malformed = pairs.index { |pair| !valid_port_pair?(pair) }
           if malformed
-            return render json: { error: "Pair #{malformed + 1} is not valid: it needs text values for from, to and file." },
+            return render json: { error: "Pair #{malformed + 1} is not valid: it needs text values for from, to and file, and json_argument must be true or false." },
                           status: :unprocessable_content
           end
 
           verdicts = pairs.map do |pair|
-            Modules::PortTypes.check(pair[:from].presence, pair[:to].presence, file: pair[:file].presence)
+            Modules::PortTypes.check_binding(pair[:from].presence, pair[:to].presence, file: pair[:file].presence,
+                                                                              whole_argument: pair[:json_argument] == true)
           end
           render json: { verdicts: verdicts.map(&:to_h) }
         end
@@ -95,7 +96,11 @@ module Api
         def valid_port_pair?(pair)
           return false unless pair.respond_to?(:permit)
 
-          pair.to_unsafe_h.slice("from", "to", "file").all? do |_key, value|
+          raw = pair.to_unsafe_h
+          flag = raw["json_argument"]
+          return false unless flag.nil? || [ true, false ].include?(flag)
+
+          raw.slice("from", "to", "file").all? do |_key, value|
             value.nil? || (value.is_a?(String) && value.length <= PORT_CHECK_MAX_LENGTH && !value.include?("\u0000"))
           end
         end

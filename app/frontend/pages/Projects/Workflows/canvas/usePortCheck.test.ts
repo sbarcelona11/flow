@@ -10,6 +10,32 @@ const STRING = 'aixle/string@1';
 const NUMBER = 'aixle/number@1';
 
 describe('usePortCheck', () => {
+  it('sends the json_argument mode with the pair and caches it apart from the same pair read as text', async () => {
+    const fetchSpy = answerFetch({
+      [ROUTE]: {
+        verdicts: [
+          { ok: false, reason: 'read as data', note: null },
+          { ok: true, reason: null, note: null },
+        ],
+      },
+    });
+    const { result } = renderHook(() => usePortCheck(1));
+    const asData = { from: 'aixle/record@1', to: STRING, file: 'rows.json', jsonArgument: true };
+    const asText = { from: 'aixle/record@1', to: STRING, file: 'rows.json' };
+
+    await act(async () => {
+      result.current.prefetch([asData, asText]);
+      await result.current.ensure(asText);
+    });
+
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)).pairs).toEqual([
+      { from: 'aixle/record@1', to: STRING, file: 'rows.json', json_argument: true },
+      asText,
+    ]);
+    expect(result.current.verdict(asData)?.ok).toBe(false);
+    expect(result.current.verdict(asText)?.ok).toBe(true);
+  });
+
   it('sends one batched request and serves repeated verdicts from the cache', async () => {
     const fetchSpy = answerFetch({
       [ROUTE]: {

@@ -359,12 +359,12 @@ module DataFlow
       return Modules::PortTypes.check_literal(source["literal"], consumer_type) if source["literal"].is_a?(String)
 
       file = source.dig("output", "file") if source["output"].is_a?(Hash)
-      Modules::PortTypes.check(producer_type(source), consumer_type, file: file, json_argument: json_argument?(node, port, file))
+      Modules::PortTypes.check_binding(producer_type(source), consumer_type, file: file, whole_argument: whole_argument?(node, port))
     end
 
     # An output bound to a port that is a whole action argument is parsed as JSON when the step runs.
-    def json_argument?(node, port, file)
-      return false unless node.arguments.is_a?(Hash) && file.to_s.downcase.end_with?(".json")
+    def whole_argument?(node, port)
+      return false unless node.arguments.is_a?(Hash)
 
       found = false
       Modules::Composite.each_string(node.arguments) { |text| found ||= text == "{{port:#{port}}}" }
@@ -514,7 +514,7 @@ module DataFlow
 
         produced = produced_type(ref)
         expected = block_entry(node.block["ref"])&.config&.dig("properties", argument, "x-type")
-        next if produced.nil? || expected.nil? || Modules::PortTypes.check(produced, expected, file: ref.name, json_argument: ref.name.downcase.end_with?(".json")).ok
+        next if produced.nil? || expected.nil? || Modules::PortTypes.check_binding(produced, expected, file: ref.name, whole_argument: true).ok
 
         type_issue(node, argument, ref, produced, expected)
       end

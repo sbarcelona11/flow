@@ -39,6 +39,13 @@ module Modules
       survives ? verdict : refuse(json_reason(from, to))
     end
 
+    # The verdict for a pair as a binding is written: `whole_argument` says the input is the whole value of an inner
+    # action argument, which makes a `.json` output read as data. The save and the canvas's port check both ask this, so
+    # they cannot disagree.
+    def check_binding(from, to, file: nil, whole_argument: false)
+      check(from, to, file: file, json_argument: whole_argument && file.to_s.downcase.end_with?(JSON_EXTENSION))
+    end
+
     LITERAL_REASONS = {
       INTEGER => "This input takes a whole number: type digits only.",
       NUMBER => "This input takes a number: type digits only, with a dot for decimals.",

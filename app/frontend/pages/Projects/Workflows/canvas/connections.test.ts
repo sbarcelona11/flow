@@ -14,6 +14,8 @@ import {
   eligibleDependencies,
   groupPortBindable,
   orientDrop,
+  pairsFrom,
+  planConnection,
   refusalMessage,
   withGroupPortBinding,
   withoutGroupPortBinding,
@@ -205,5 +207,45 @@ describe('composite blocks', () => {
     const cleared = result.find((s) => s.id === 3);
     expect(cleared?.kindConfig.arguments).toEqual({});
     expect(cleared?.dependsOnStepIds).toEqual([1]);
+  });
+});
+
+describe('the pair sent to the type check', () => {
+  const INSTANCE = '11111111-1111-4111-8111-111111111111';
+  const FILE_TYPE = 'aixle/file@1';
+  const producer = buildStep({
+    id: 1,
+    position: 1,
+    outputAssetSpecs: [{ name: 'rows.json', assetType: 'file', required: true }],
+  });
+  const member = (ref: string) =>
+    buildStep({ id: 3, position: 3, composite: { ref, instance: INSTANCE, node: 'send_invoice' }, portBindings: {} });
+  const link = { source: '1', target: `group:${INSTANCE}`, sourceHandle: 'out', targetHandle: 'in:invoice' };
+
+  it('marks an input that is the whole value of an inner action argument, as the save checks it', () => {
+    const block = buildCompositeBlock();
+    const plan = planConnection([producer, member(block.key)], [block], link);
+
+    expect(plan).toMatchObject({ kind: 'group', pair: { from: FILE_TYPE, file: 'rows.json', jsonArgument: true } });
+    expect(
+      pairsFrom([producer, member(block.key)], [block], { nodeId: '1', handleId: 'out', type: 'source' }).some(
+        (pair) => pair.jsonArgument === true,
+      ),
+    ).toBe(true);
+  });
+
+  it('leaves an input that is read as text unmarked', () => {
+    const block = buildCompositeBlock(
+      {},
+      {
+        ports: {
+          in: { invoice: { type: 'string', description: null, targets: [], consumers: ['send_invoice'] } },
+          out: {},
+        },
+      },
+    );
+    const plan = planConnection([producer, member(block.key)], [block], link);
+
+    expect(plan.kind === 'group' && plan.pair.jsonArgument).toBeFalsy();
   });
 });
