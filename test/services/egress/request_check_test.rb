@@ -53,6 +53,25 @@ class Egress::RequestCheckTest < ActiveSupport::TestCase
     end
   end
 
+  HOSTILE_NAMES = [ "X: 1\r\nHost: api.example.com\r\n\r\nDELETE /v1/items/42 HTTP/1.1\r\nX-Pad", "X\nY", "A:B", "Cookie ", " Cookie", "cookie\t",
+                    "Bad Name", "", "x" * 101, "Ünï" ].freeze
+
+  test "a header name must be a plain token" do
+    HOSTILE_NAMES.each do |name|
+      messages = shape(arguments: { "url" => "https://api.example.com/", "headers" => { name => "x" } })
+      assert messages.any?, name.inspect
+      assert messages.all? { |m| m.match?(/\Aheader .* (can't be set here; use the secret setting for credentials|is not a valid header name)\z/) }, name.inspect
+      assert messages.none? { |m| m.match?(/[\r\n]/) }, "a refusal never echoes a line break"
+    end
+  end
+
+  test "method overrides, upgrades and proxy headers can't be set either" do
+    %w[X-HTTP-Method-Override x-http-method X-Method-Override Upgrade TE Proxy-Connection Proxy-Foo Keep-Alive].each do |name|
+      assert_equal [ "header #{name} can't be set here; use the secret setting for credentials" ],
+                   shape(arguments: { "url" => "https://api.example.com/", "headers" => { name => "x" } }), name
+    end
+  end
+
   test "limits" do
     assert_equal [ "timeout_seconds must be an integer between 1 and 60" ], shape(timeout_seconds: 61)
     assert_equal [ "timeout_seconds must be an integer between 1 and 60" ], shape(timeout_seconds: "5")

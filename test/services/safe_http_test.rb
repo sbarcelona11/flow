@@ -19,6 +19,19 @@ class SafeHttpTest < ActiveSupport::TestCase
     assert_predicate http, :use_ssl?
   end
 
+  test "never goes through a proxy from the environment, so the pinned address is the real target" do
+    resolve_to("93.184.215.14")
+    saved = ENV.values_at("http_proxy", "HTTP_PROXY")
+    ENV["http_proxy"] = ENV["HTTP_PROXY"] = "http://proxy.invalid:3128"
+
+    http = SafeHttp.http_for(URL, open_timeout: 5, read_timeout: 5)
+
+    assert_not http.proxy?
+    assert_equal "93.184.215.14", http.ipaddr
+  ensure
+    ENV["http_proxy"], ENV["HTTP_PROXY"] = saved
+  end
+
   test "refuses a name any of whose addresses is internal" do
     resolve_to("93.184.215.14", "10.0.0.7")
 

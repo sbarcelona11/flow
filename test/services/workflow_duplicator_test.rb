@@ -392,6 +392,10 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
       assert_nil secret_of.call(WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!),
                  "the host is not allowed there"
 
+      duplicator = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer)
+      duplicator.duplicate!
+      assert(duplicator.summary[:needs_setup].any? { |m| m.include?("API_KEY") }, "the dropped secret is reported")
+
       @project.update!(settings: { "http_allowed_hosts" => [ "api.example.com" ] })
       assert_equal mine.id, secret_of.call(WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!)
     end

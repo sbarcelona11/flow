@@ -28,26 +28,35 @@ module Egress
     end
 
     def call
-      errors = UrlSafetyValidator.errors_for(@url, require_https: true)
-      return refuse("The URL #{errors.first}.") if errors.any?
-
-      @uri = URI.parse(@url)
-      @host = @uri.host.to_s.downcase
-      Timeout.timeout(@timeout, DeadlineExceeded) { fetch }
+      @host = UrlSafetyValidator.safe_parse(@url)&.host.to_s.downcase
+      Timeout.timeout(@timeout, DeadlineExceeded) do
+        vet
+        fetch
+      end
       answer
     rescue SafeHttp::UnsafeUrl => e
       refuse("The URL #{e.message}.")
     rescue TooLarge
-      refuse("The answer from #{@host} is over #{@max_bytes / 1024} KB.")
+      refuse("The answer from #{@host} is over #{size_limit}.")
     rescue DeadlineExceeded, Net::OpenTimeout, Net::ReadTimeout, Timeout::Error
       refuse("#{@host} took longer than #{@timeout} seconds to answer.")
     rescue BadRequest
-      refuse("Could not build the request to #{@host}: a header value contains a line break.")
+      refuse("Could not build the request to #{@host}: a header is not valid.")
     rescue StandardError => e
       refuse("#{@host} could not be reached (#{e.class.name}).")
     end
 
     private
+
+    # The name lookups in here can stall as long as any other step of the exchange, so they run inside the deadline.
+    def vet
+      errors = UrlSafetyValidator.errors_for(@url, require_https: true)
+      raise SafeHttp::UnsafeUrl, errors.first if errors.any?
+
+      @uri = URI.parse(@url)
+    end
+
+    def size_limit = @max_bytes >= 1024 ? "#{@max_bytes / 1024} KB" : "#{@max_bytes} bytes"
 
     # The connection dials the address SafeHttp vetted, and the request goes out only after the TLS peer is verified.
     def fetch
@@ -62,7 +71,10 @@ module Egress
       nil
     end
 
+    # net-http writes a header name to the socket as it is, so a name that is not a token is refused here whoever sent it.
     def build_request
+      raise BadRequest unless @headers.keys.all? { |name| RequestCheck.valid_header_name?(name) }
+
       Net::HTTP::Get.new(@uri, { "Accept-Encoding" => "identity" }.merge(@headers))
     rescue ArgumentError
       raise BadRequest

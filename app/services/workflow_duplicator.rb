@@ -217,7 +217,10 @@ class WorkflowDuplicator
     host = Egress::RequestCheck.declared_host(config.dig("arguments", "url"))
     usable = target_project && mapped && Egress::RequestCheck.secret_item(target_project, mapped) &&
              Egress::AllowedHosts.allowed?(target_project, host)
-    usable ? config.merge("secret_id" => mapped) : config.except("secret_id")
+    return config.merge("secret_id" => mapped) if usable
+
+    @dep_copier.report_config_item(ConfigItem.find_by(id: config["secret_id"])&.name) if mapped
+    config.except("secret_id")
   end
 
   def duplicating_within_source_project?

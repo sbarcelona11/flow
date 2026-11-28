@@ -37,11 +37,14 @@ class Egress::UrlReaderTest < ActiveSupport::TestCase
     assert_equal "The URL does not resolve.", read("https://nowhere.example.com/").error
   end
 
-  test "the connection is pinned to the address that was vetted" do
-    pinned = Net::HTTP.new("api.example.com", 443).tap { |http| http.use_ssl = true }
+  test "the request goes through SafeHttp's pinned connection, verifies the peer and never retries" do
+    pinned = SafeHttp.http_for(URI("https://api.example.com/"), open_timeout: 5, read_timeout: 5)
+    assert_equal PublicDnsHelper::PUBLIC_TEST_ADDRESS, pinned.ipaddr
     SafeHttp.expects(:http_for).with { |uri, **opts| uri.host == "api.example.com" && opts[:open_timeout] == 5 && opts[:read_timeout] == 5 }.returns(pinned)
     stub_request(:get, "https://api.example.com/").to_return(status: 200, body: "ok")
+
     read("https://api.example.com/")
+
     assert_equal OpenSSL::SSL::VERIFY_PEER, pinned.verify_mode
     assert_equal 0, pinned.max_retries
   end
@@ -95,10 +98,36 @@ class Egress::UrlReaderTest < ActiveSupport::TestCase
     assert_equal "api.example.com could not be reached (SocketError).", error
   end
 
-  test "a header with a line break is refused without sending" do
+  test "a hostile header name is refused before any socket is opened" do
+    names = [ "X: 1\r\nHost: api.example.com\r\n\r\nDELETE /v1/items/42 HTTP/1.1\r\nX-Pad", "X\nY", "A:B", "Cookie ", "Bad Name", "", "Ünï" ]
+    SafeHttp.expects(:http_for).never
+    names.each do |name|
+      reply = read("https://api.example.com/x", headers: { name => "a" })
+      assert_not reply.ok, name.inspect
+      assert_equal "Could not build the request to api.example.com: a header is not valid.", reply.error
+    end
+    assert_not_requested :get, /api\.example\.com/
+  end
+
+  test "a header value with a line break is refused without sending" do
     reply = read("https://api.example.com/x", headers: { "X-A" => "a\r\nX-B: c" })
     assert_not reply.ok
     assert_match(/\ACould not build the request to api\.example\.com/, reply.error)
+    assert_not_requested :get, /api\.example\.com/
+  end
+
+  test "an oversize limit under 1 KB is told in bytes" do
+    stub_request(:get, "https://api.example.com/big").to_return(status: 200, body: "x" * 600)
+    assert_equal "The answer from api.example.com is over 500 bytes.", read("https://api.example.com/big", max_bytes: 500).error
+  end
+
+  test "a resolver that never answers fails the step at the deadline" do
+    UrlSafetyValidator.stubs(:resolved_addresses).with { sleep 5 }.returns([])
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    assert_equal "slow.example.com took longer than 1 seconds to answer.", read("https://slow.example.com/", timeout: 1).error
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 4
+    assert_not_requested :get, /slow\.example\.com/
   end
 
   test "the total deadline stops an answer that never finishes" do

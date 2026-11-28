@@ -20,7 +20,7 @@ module SafeHttp
   # A Net::HTTP for `uri`, not yet started, bound to the vetted address.
   def http_for(uri, open_timeout:, read_timeout:, trusted_hosts: [])
     ip = vetted_address(uri, trusted_hosts: trusted_hosts)
-    http = Net::HTTP.new(uri.host, uri.port)
+    http = Net::HTTP.new(uri.host, uri.port, nil)
     http.ipaddr = ip if ip
     http.use_ssl = uri.scheme == "https"
     http.open_timeout = open_timeout

@@ -7,6 +7,7 @@ module Egress
     MAX_BYTES = (1..(10 * 1024 * 1024))
     SECRET_PREFIX_MAX = 20
     CREDENTIAL_HEADERS = %w[authorization proxy-authorization cookie host content-length transfer-encoding connection].freeze
+    BLOCKED_HEADERS = (CREDENTIAL_HEADERS + %w[upgrade te keep-alive x-http-method-override x-http-method x-method-override]).freeze
     FRAMING_HEADERS = %w[host content-length transfer-encoding connection].freeze
     HEADER_NAME = /\A[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}\z/
     URL_PREFIX = %r{\Ahttps://([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)\.?(?::\d{1,5})?(?=[/?#]|\z)}
@@ -57,11 +58,26 @@ module Egress
       match && AllowedHosts.normalize(match[1])
     end
 
+    # A name goes to the wire as written, so it must be a bare token: whitespace or a line break in it would end the
+    # header, or the request. The block list is read on the trimmed, lowercased name.
     def header_errors(headers)
       return [] unless headers.is_a?(Hash)
 
-      headers.keys.map(&:to_s).select { |name| CREDENTIAL_HEADERS.include?(name.downcase) }
-             .map { |name| "header #{name} can't be set here; use the secret setting for credentials" }
+      headers.keys.map(&:to_s).filter_map do |name|
+        shown = name.strip.gsub(/[^[:graph:]]/, "?")[0, 40]
+        if blocked_header?(name)
+          "header #{shown} can't be set here; use the secret setting for credentials"
+        elsif !valid_header_name?(name)
+          "header #{shown} is not a valid header name"
+        end
+      end
+    end
+
+    def valid_header_name?(name) = name.is_a?(String) && HEADER_NAME.match?(name)
+
+    def blocked_header?(name)
+      normalized = name.to_s.strip.downcase
+      BLOCKED_HEADERS.include?(normalized) || normalized.start_with?("proxy-")
     end
 
     def limit_errors(config)

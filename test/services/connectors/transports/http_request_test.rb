@@ -133,6 +133,34 @@ class Connectors::Transports::HttpRequestTest < ActiveSupport::TestCase
     assert_empty @seen
   end
 
+  test "hostile header names from a substituted whole object are refused before the reader is called" do
+    stub_reader(ok_reply)
+    declared = config(secret_id: @item.id, "arguments" => { "url" => "https://api.example.com/v1", "headers" => "{{context:input.h}}" })
+    [ "X: 1\r\nHost: api.example.com\r\n\r\nDELETE /v1/items/42 HTTP/1.1\r\nX-Pad", "Cookie ", " Authorization", "X-HTTP-Method-Override", "A:B", "Bad Name" ].each do |name|
+      result = run_call(declared, { "url" => "https://api.example.com/v1", "headers" => { name => "a" } })
+
+      assert_not_predicate result, :ok?, name.inspect
+      assert_not_predicate result, :unknown?
+      assert_no_match(/[\r\n]/, result.error)
+    end
+    assert_empty @seen
+  end
+
+  test "a failure inside the transport is a known failure and never carries the secret" do
+    Egress::UrlReader.stubs(:call).raises(RuntimeError, "boom #{SECRET}")
+
+    result = run_call(config(secret_id: @item.id))
+
+    assert_equal [ false, false ], [ result.ok?, result.unknown? ]
+    assert_equal "Read a URL failed (RuntimeError).", result.error
+  end
+
+  test "the .json check ignores case" do
+    stub_reader(ok_reply(body: "<html>", content_type: "text/html"))
+
+    assert_equal "The answer is not JSON, but the output is a .json file; name the output .txt or .md.", run_call(config("output_name" => "A.JSON")).error
+  end
+
   test "a secret that is not a secret item of this project is refused" do
     stub_reader(ok_reply)
     other = create(:config_item, scope: create(:project, :standalone), name: "API_KEY", item_type: :secret, value: "sk-other-1234567890")

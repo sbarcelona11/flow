@@ -51,6 +51,14 @@ module Connectors
       def call(connection:, operation:, arguments:, context:)
         config = context.kind_config.to_h
         redactor = Actions::SecretRedactor.new
+        send_request(config, arguments, context, redactor)
+      rescue StandardError => e
+        failed("#{NAME} failed (#{e.class.name}).", redactor)
+      end
+
+      private
+
+      def send_request(config, arguments, context, redactor)
         uri, message = build_uri(arguments)
         message ||= request_refusal(config, arguments, uri)
         secret, message = load_secret(config, uri.host, context.project, redactor) unless message
@@ -63,8 +71,6 @@ module Connectors
 
         answer(reply, uri.host, config["output_name"].to_s, redactor)
       end
-
-      private
 
       def operation_named(name)
         Operation.new(key: "http_request", name: name, description: nil, input_schema: INPUT_SCHEMA, output_schema: nil,
@@ -126,7 +132,7 @@ module Connectors
         return failed("The answer from #{host} is not text.", redactor) unless body.valid_encoding? && !body.include?("\0")
 
         parsed = parse(body)
-        return failed(NOT_JSON, redactor) if parsed.equal?(INVALID) && output_name.end_with?(".json")
+        return failed(NOT_JSON, redactor) if parsed.equal?(INVALID) && output_name.downcase.end_with?(".json")
 
         if json?(reply.content_type) && (parsed.is_a?(Hash) || parsed.is_a?(Array))
           Result.new(ok: true, structured: redactor.redact(parsed), status: reply.status, redactor: redactor)

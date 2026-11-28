@@ -113,6 +113,11 @@ class WorkflowDuplicator
       { needs_setup: messages }
     end
 
+    # A config item the copy can't use, so the summary asks for it to be set up in the project.
+    def report_config_item(name)
+      collect_config_item_names([ name ])
+    end
+
     private
 
     # nil-safe, always-array id mapper. Uses filter_map so pass-through and
