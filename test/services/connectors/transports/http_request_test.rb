@@ -155,6 +155,23 @@ class Connectors::Transports::HttpRequestTest < ActiveSupport::TestCase
     assert_equal "Read a URL failed (RuntimeError).", result.error
   end
 
+  test "a failure before the request is built is a known failure too" do
+    context = Connectors::Context.new(project: @project, user: @user, step_run_id: 1, run_id: 2, kind_config: nil)
+
+    result = @transport.call(connection: @project, operation: @transport.operations(@project).first, arguments: nil, context: context)
+
+    assert_equal [ false, false ], [ result.ok?, result.unknown? ]
+  end
+
+  test "the secret header is refused at run time if it is a framing or override header" do
+    stub_reader(ok_reply)
+
+    result = run_call(config(secret_id: @item.id, secret_header: "X-HTTP-Method-Override"))
+
+    assert_equal "secret_header must be a header name", result.error
+    assert_empty @seen
+  end
+
   test "the .json check ignores case" do
     stub_reader(ok_reply(body: "<html>", content_type: "text/html"))
 

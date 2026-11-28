@@ -7,8 +7,8 @@ module Egress
     MAX_BYTES = (1..(10 * 1024 * 1024))
     SECRET_PREFIX_MAX = 20
     CREDENTIAL_HEADERS = %w[authorization proxy-authorization cookie host content-length transfer-encoding connection].freeze
+    CONTROL_CHARACTERS = /[\x00-\x08\x0a-\x1f\x7f]/
     BLOCKED_HEADERS = (CREDENTIAL_HEADERS + %w[upgrade te keep-alive x-http-method-override x-http-method x-method-override]).freeze
-    FRAMING_HEADERS = %w[host content-length transfer-encoding connection].freeze
     HEADER_NAME = /\A[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}\z/
     URL_PREFIX = %r{\Ahttps://([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)\.?(?::\d{1,5})?(?=[/?#]|\z)}
     PLACEHOLDER = /\A\{\{[^{}]*\}\}\z/
@@ -73,6 +73,8 @@ module Egress
       end
     end
 
+    def valid_header_value?(value) = value.is_a?(String) && value.valid_encoding? && !value.match?(CONTROL_CHARACTERS)
+
     def valid_header_name?(name) = name.is_a?(String) && HEADER_NAME.match?(name)
 
     def blocked_header?(name)
@@ -94,7 +96,7 @@ module Egress
     def secret_errors(config)
       messages = []
       header = config["secret_header"]
-      if config.key?("secret_header") && !(header.is_a?(String) && HEADER_NAME.match?(header) && !FRAMING_HEADERS.include?(header.downcase))
+      if config.key?("secret_header") && !(valid_header_name?(header) && (header.casecmp?("Authorization") || !blocked_header?(header)))
         messages << "secret_header must be a header name"
       end
       prefix = config["secret_prefix"]

@@ -54,6 +54,7 @@ governance, community health — carry none.
 - **Workflows**: Drag a block from the library onto the canvas to insert it where you drop it.
 
 ### Changed
+- **Workflows**: Operators: outbound requests opened through `SafeHttp` (OAuth token calls, MCP discovery, REST actions, tracker and YouTrack calls, Teams files, skill and OpenAPI fetches) no longer use `HTTP_PROXY`/`HTTPS_PROXY`; they connect directly to the address the platform vetted. An installation that relied on an egress proxy for these calls must allow them directly.
 - **Tasks**: the task drawer shows the ticket title in its top bar on every tab, truncated with the full title on hover.
 - **Tasks**: a task's Details are read-only until you press Edit, so text can be selected and copied without opening a field. Save applies all changes in one request and Cancel discards them. In Activity, an edit names the fields it changed, and **Show changes** opens their old and new values.
 - **Connectors**: Moving a project to another company switches its approved MCP servers, REST connectors, operations and blocks off until someone in the new company approves them again; the move page lists how many.

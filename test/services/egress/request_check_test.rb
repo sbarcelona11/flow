@@ -80,6 +80,18 @@ class Egress::RequestCheckTest < ActiveSupport::TestCase
     assert_empty shape(timeout_seconds: 60, max_bytes: 10_485_760)
   end
 
+  test "the secret header can't be a framing, override or hop-by-hop header" do
+    %w[X-HTTP-Method-Override X-Method-Override Upgrade TE Keep-Alive Proxy-Authorization Proxy-Foo Transfer-Encoding Content-Length
+       Connection Host Cookie].each do |name|
+      assert_equal [ "secret_header must be a header name" ], shape(secret_header: name), name
+    end
+    [ "Bad\r\nName", "Authorization ", "X: y", "" ].each do |name|
+      assert_equal [ "secret_header must be a header name" ], shape(secret_header: name), name.inspect
+    end
+    assert_empty shape(secret_header: "Authorization")
+    assert_empty shape(secret_header: "X-Api-Key")
+  end
+
   test "the secret header and prefix" do
     assert_equal [ "secret_header must be a header name" ], shape(secret_header: "Bad Name")
     assert_equal [ "secret_header must be a header name" ], shape(secret_header: "Content-Length")

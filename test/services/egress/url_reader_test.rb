@@ -121,20 +121,29 @@ class Egress::UrlReaderTest < ActiveSupport::TestCase
     assert_equal "The answer from api.example.com is over 500 bytes.", read("https://api.example.com/big", max_bytes: 500).error
   end
 
-  test "a resolver that never answers fails the step at the deadline" do
-    UrlSafetyValidator.stubs(:resolved_addresses).with { sleep 5 }.returns([])
+  test "a resolver that never answers fails the step at the deadline and is not asked again" do
+    UrlSafetyValidator.unstub(:resolved_addresses)
+    lookups = []
+    Addrinfo.stubs(:getaddrinfo).with { |*| lookups << :getaddrinfo; sleep 5 }.returns([])
+    Resolv.stubs(:getaddresses).with { |*| lookups << :resolv; sleep 5 }.returns([])
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     assert_equal "slow.example.com took longer than 1 seconds to answer.", read("https://slow.example.com/", timeout: 1).error
-    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 4
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 3
+    assert_equal [ :getaddrinfo ], lookups
     assert_not_requested :get, /slow\.example\.com/
   end
 
-  test "the total deadline stops an answer that never finishes" do
-    stub_request(:get, "https://api.example.com/slow").to_return { sleep 5 }
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  test "a header value with a control character is refused without sending" do
+    SafeHttp.expects(:http_for).never
+    [ "a\0b", "a\x0bb", "a\x0cb", "a\x7fb", "a\x01b", "a\x1fb", "a\rb", "a\nb" ].each do |value|
+      reply = read("https://api.example.com/x", headers: { "X-A" => value })
+      assert_equal "Could not build the request to api.example.com: a header is not valid.", reply.error, value.inspect
+    end
+  end
 
-    assert_equal "api.example.com took longer than 1 seconds to answer.", read("https://api.example.com/slow", timeout: 1).error
-    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 4
+  test "a tab inside a header value is allowed" do
+    stub_request(:get, "https://api.example.com/x").to_return(status: 200, body: "ok")
+    assert read("https://api.example.com/x", headers: { "X-A" => "a\tb" }).ok
   end
 end

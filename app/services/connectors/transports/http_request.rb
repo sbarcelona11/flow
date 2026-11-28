@@ -49,8 +49,8 @@ module Connectors
       def recorded_name(kind_config, _operation) = Egress::RequestCheck.declared_host(kind_config.to_h.dig("arguments", "url"))
 
       def call(connection:, operation:, arguments:, context:)
-        config = context.kind_config.to_h
         redactor = Actions::SecretRedactor.new
+        config = context.kind_config.to_h
         send_request(config, arguments, context, redactor)
       rescue StandardError => e
         failed("#{NAME} failed (#{e.class.name}).", redactor)

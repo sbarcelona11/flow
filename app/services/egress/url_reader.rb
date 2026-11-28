@@ -7,7 +7,9 @@ module Egress
     Reply = Data.define(:ok, :status, :content_type, :body, :error)
 
     class TooLarge < StandardError; end
-    class DeadlineExceeded < StandardError; end
+    # Not a StandardError on purpose: the resolvers rescue StandardError and would swallow the deadline, then run again
+    # with none left (as Actions::Pipeline::SubmitDeadline does).
+    class DeadlineExceeded < Exception; end # rubocop:disable Lint/InheritException
     class StopReading < StandardError; end
     class BadRequest < StandardError; end
 
@@ -73,7 +75,7 @@ module Egress
 
     # net-http writes a header name to the socket as it is, so a name that is not a token is refused here whoever sent it.
     def build_request
-      raise BadRequest unless @headers.keys.all? { |name| RequestCheck.valid_header_name?(name) }
+      raise BadRequest unless @headers.all? { |name, value| RequestCheck.valid_header_name?(name) && RequestCheck.valid_header_value?(value) }
 
       Net::HTTP::Get.new(@uri, { "Accept-Encoding" => "identity" }.merge(@headers))
     rescue ArgumentError
