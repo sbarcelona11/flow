@@ -78,9 +78,21 @@ class WorkflowStepSync
       attrs["agent_id"] = nil if attrs["agent_id"].present? && !Agent.exists?(attrs["agent_id"])
       step.assign_attributes(attrs.merge("depends_on_step_ids" => [], "deleted_at" => nil))
       step.save!
-      write_sub_steps(step, Array(spec["sub_steps"]))
+      write_sub_steps(step, carried_sub_steps(step, Array(spec["sub_steps"])))
       steps[spec["key"]] = step
     end
+  end
+
+  # A step that left its block instance had its own text rewritten by the model; the sub-steps' text arrives in the spec.
+  def carried_sub_steps(step, specs)
+    return specs if step.left_ports.blank?
+
+    specs.map do |spec|
+      spec.merge("instructions" => Modules::PortBindings.materialize_dropped(spec["instructions"], step.left_ports, whole: false, agent: true))
+    end
+  rescue Modules::PortBindings::Unmaterializable => e
+    step.errors.add(:port_bindings, e.message)
+    raise ActiveRecord::RecordInvalid, step
   end
 
   # A reference to a step created by this same request names it by its draft

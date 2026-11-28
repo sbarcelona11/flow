@@ -68,11 +68,34 @@ class WorkflowDuplicator
         kept = Modules::PortBindings.prune(source_step.port_bindings) { |ref| step_id_map.key?(ref.to_i) }
         attrs[:port_bindings] = Modules::PortBindings.remap(kept) { |ref| step_id_map.fetch(ref.to_i) }
       end
-      attrs[:instructions] = carried_instructions(source_step.instructions, step_id_map) if source_step.instructions
-      carried = carried_arguments(new_step.kind_config, step_id_map) if new_step.action?
+      dropped = dropped_ports(source_step)
+      text = ported(source_step, source_step.instructions, dropped, whole: false, agent: true)
+      attrs[:instructions] = carried_instructions(text, step_id_map) if text
+      carried = carried_arguments(ported_arguments(new_step.kind_config, source_step, dropped), step_id_map) if new_step.action?
       attrs[:kind_config] = carried if carried && carried != new_step.kind_config
       new_step.update!(attrs) if attrs.any?
     end
+  end
+
+  # A map is carried only with the block instance it belongs to. A step copied without it (into another project) gets
+  # its ports written into the text instead, so the copy runs as the source did.
+  def dropped_ports(step)
+    step.port_bindings if step.port_bindings.is_a?(Hash) && !(duplicating_within_source_project? && step.composite)
+  end
+
+  def ported(step, text, dropped, whole:, agent:)
+    Modules::PortBindings.materialize_dropped(text, dropped, whole: whole, agent: agent)
+  rescue Modules::PortBindings::Unmaterializable => e
+    step.errors.add(:port_bindings, "#{step.name}: #{e.message}")
+    raise ActiveRecord::RecordInvalid, step
+  end
+
+  def ported_arguments(config, step, dropped)
+    return config if dropped.blank? || !config["arguments"].is_a?(Hash)
+
+    config.merge("arguments" => Actions::OutputInputs.map_strings(config["arguments"]) do |text|
+      ported(step, text, dropped, whole: text.match?(Modules::Composite::WHOLE_PORT), agent: false)
+    end)
   end
 
   # References follow the copy the way the id columns do: steps through the new
@@ -236,10 +259,11 @@ class WorkflowDuplicator
       depends_on_step_ids: []
     )
 
+    dropped = dropped_ports(step)
     step.sub_steps.active.each do |ss|
       new_step.sub_steps.create!(
         name: ss.name,
-        instructions: ss.instructions,
+        instructions: ported(step, ss.instructions, dropped, whole: false, agent: true),
         position: ss.position,
         required: ss.required
       )

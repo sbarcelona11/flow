@@ -70,6 +70,26 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
     assert_nil duplicate(@other_project).steps.not_deleted.find_by!(name: "Draft").port_bindings
   end
 
+  test "a copy into another project writes the ports into the text, with the output step remapped" do
+    @consumer.update!(instructions: "Summarise {{port:notes}} for {{port:audience}}")
+    @consumer.sub_steps.create!(name: "Check", instructions: "Check {{port:audience}}", position: 1)
+
+    copy = duplicate(@other_project)
+    producer = copy.steps.not_deleted.find_by!(name: "Produce")
+    consumer = copy.steps.not_deleted.find_by!(name: "Draft")
+
+    assert_nil consumer.port_bindings
+    assert_equal "Summarise {{output:#{producer.id}:summary.md}} for the leadership team", consumer.instructions
+    assert_equal "Check the leadership team", consumer.sub_steps.sole.instructions
+  end
+
+  test "a copy into another project is refused while agent text reads a context binding" do
+    @consumer.update!(instructions: "Week {{port:week}}", port_bindings: @map.merge("week" => { "context" => "period.week_start" }))
+
+    assert_raises(ActiveRecord::RecordInvalid) { duplicate(@other_project) }
+    assert_equal 0, @other_project.workflows.count
+  end
+
   test "a copy into another project leaves no map on a step that has no composite" do
     copy = duplicate(@other_project)
     assert_nil copy.steps.not_deleted.find_by!(name: "Draft").port_bindings

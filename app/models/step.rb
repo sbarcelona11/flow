@@ -84,6 +84,7 @@ class Step < ApplicationRecord
   before_validation :assign_next_position, on: :create
   before_validation :normalize_kind_config
   before_validation :normalize_port_binding_steps
+  before_validation :materialize_left_ports
   before_validation :normalize_control_step, if: :control?
   before_validation :normalize_action_step, if: :action?
   before_validation :normalize_asset_specs
@@ -159,6 +160,9 @@ class Step < ApplicationRecord
   def self.ransackable_associations(_auth_object = nil)
     %w[workflow agent sub_steps]
   end
+
+  # The ports of the map the last validation found this step leaving (see #materialize_left_ports); nil when it kept its block.
+  attr_reader :left_ports
 
   private
 
@@ -462,6 +466,41 @@ class Step < ApplicationRecord
     ids = Modules::PortBindings.output_step_refs(port_bindings).grep(Integer).uniq
     foreign = ids - workflow.steps.not_deleted.where(id: ids).pluck(:id)
     errors.add(:port_bindings, "read steps that are not in this workflow: #{foreign.sort.join(', ')}") if foreign.any?
+  end
+
+  # The ports a saved map bound and this save no longer carries, because the step leaves the block instance the map
+  # belonged to (its composite is cleared or names another instance). A stored instance keeps `{{port:x}}` tokens in its
+  # text, so without this the next run would read the port's name. A port the same instance still lists is not
+  # touched, and one it has no entry for stays an unbound token.
+  def materialize_left_ports
+    @left_ports = nil
+    old = port_bindings_in_database
+    return unless persisted? && old.is_a?(Hash)
+
+    instance = composite.to_h.stringify_keys["instance"]
+    return if instance.present? && instance == composite_in_database.to_h["instance"]
+
+    self.port_bindings = nil if composite.nil?
+    @left_ports = old.except(*port_bindings.to_h.keys)
+    carry_left_ports
+  rescue Modules::PortBindings::Unmaterializable => e
+    errors.add(:port_bindings, e.message)
+  end
+
+  def carry_left_ports
+    return if @left_ports.empty?
+
+    self.instructions = Modules::PortBindings.materialize_dropped(instructions, @left_ports, whole: false, agent: true)
+    sub_steps.each do |sub|
+      next if sub.deleted_at || sub.marked_for_destruction?
+
+      sub.instructions = Modules::PortBindings.materialize_dropped(sub.instructions, @left_ports, whole: false, agent: true)
+    end
+    return unless kind_config.is_a?(Hash) && kind_config["arguments"].is_a?(Hash)
+
+    self.kind_config = kind_config.merge("arguments" => Actions::OutputInputs.map_strings(kind_config["arguments"]) do |text|
+      Modules::PortBindings.materialize_dropped(text, @left_ports, whole: text.match?(Modules::Composite::WHOLE_PORT), agent: false)
+    end)
   end
 
   def normalize_port_binding_steps

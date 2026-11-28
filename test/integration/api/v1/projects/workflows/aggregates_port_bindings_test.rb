@@ -98,4 +98,42 @@ class Api::V1::Projects::Workflows::AggregatesPortBindingsTest < ActionDispatch:
 
     assert_response :unprocessable_entity
   end
+
+  test "a save that ungroups an instance writes the ports into the step and sub-step text" do
+    map = { "audience" => { "literal" => "the leadership team" } }
+    step = create(:step, workflow: @workflow, name: "Draft", position: 1, instructions: "For {{port:audience}}",
+                         composite: composite("draft"), port_bindings: map)
+    sub = step.sub_steps.create!(name: "Check", instructions: "Check {{port:audience}}", position: 1)
+
+    save([ { id: step.id, name: "Draft", instructions: "For {{port:audience}}", composite: nil, port_bindings: nil,
+             sub_steps: [ { id: sub.id, name: "Check", instructions: "Check {{port:audience}}", position: 1 } ] } ])
+
+    assert_response :success
+    assert_equal "For the leadership team", step.reload.instructions
+    assert_nil step.port_bindings
+    assert_equal "Check the leadership team", sub.reload.instructions
+  end
+
+  test "a save that ungroups an instance is refused while agent text reads a context binding" do
+    step = create(:step, workflow: @workflow, name: "Draft", position: 1, instructions: "Week {{port:week}}",
+                         composite: composite("draft"), port_bindings: { "week" => { "context" => "period.week_start" } })
+
+    save([ { id: step.id, name: "Draft", instructions: "Week {{port:week}}", composite: nil, port_bindings: nil } ])
+
+    assert_response :unprocessable_entity
+    assert_match(/period\.week_start/, response.body)
+    assert_equal "Week {{port:week}}", step.reload.instructions
+  end
+
+  test "the step API clearing composite writes the ports into the text" do
+    step = create(:step, workflow: @workflow, name: "Draft", position: 1, instructions: "For {{port:audience}}",
+                         composite: composite("draft"), port_bindings: { "audience" => { "literal" => "ops" } })
+
+    put api_v1_project_workflow_step_path(@project, @workflow, step),
+        params: { base_version: @workflow.reload.current_version_number, step: { composite: nil } }, as: :json
+
+    assert_response :success
+    assert_equal "For ops", step.reload.instructions
+    assert_nil step.port_bindings
+  end
 end

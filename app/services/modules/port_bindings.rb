@@ -20,6 +20,8 @@ module Modules
     WHOLE_OUTPUT = /\A\{\{output:([^:{}\n]+):([^{}\n]+)\}\}\z/
     WHOLE_CONTEXT = /\A\{\{context:([^{}\n]+)\}\}\z/
 
+    Unmaterializable = Class.new(StandardError)
+
     module_function
 
     # `package: true` is the shape inside a template package, where an output names its step by package key.
@@ -65,6 +67,21 @@ module Modules
         elsif binding["context"] then "{{context:#{binding['context']}}}"
         else binding["literal"].to_s
         end
+      end
+    end
+
+    # The ports of `dropped` (a map a step no longer carries) written into `text`; a token it does not bind stays.
+    # Agent text never resolves `{{context:key}}`, so a context binding there raises Unmaterializable.
+    def materialize_dropped(text, dropped, whole:, agent:)
+      return text if text.nil? || dropped.blank?
+
+      text.gsub(Composite::PORT_TOKEN) do
+        token = Regexp.last_match(0)
+        binding = dropped[Regexp.last_match(1)]
+        next token unless binding.is_a?(Hash)
+        raise Unmaterializable, "port #{Regexp.last_match(1)} reads #{binding['context']} from the start of the run, which text cannot hold; connect it again or edit the text" if agent && binding["context"]
+
+        materialize(token, dropped, whole: whole)
       end
     end
 
