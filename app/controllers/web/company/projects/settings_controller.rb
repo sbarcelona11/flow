@@ -16,7 +16,8 @@ class Web::Company::Projects::SettingsController < Web::Company::Projects::Appli
     errors = {}
 
     ActiveRecord::Base.transaction do
-      errors.merge!(current_project.errors.to_hash) unless current_project.update(project_params)
+      errors.merge!(assign_http_allowed_hosts) if params.key?(:http_allowed_hosts)
+      errors.merge!(current_project.errors.to_hash) unless errors.any? || current_project.update(project_params)
       errors.merge!(apply_concurrency_limit) if params.key?(:concurrency)
       raise ActiveRecord::Rollback if errors.any?
     end
@@ -33,6 +34,15 @@ class Web::Company::Projects::SettingsController < Web::Company::Projects::Appli
 
   def project_params
     params.require(:project).permit(:name, :description, :preferred_artifacts_language, :state)
+  end
+
+  def assign_http_allowed_hosts
+    hosts = params[:http_allowed_hosts]
+    return { http_allowed_hosts: [ "http_allowed_hosts must be a list" ] } unless hosts.is_a?(Array) && hosts.all?(String)
+
+    cleaned = hosts.map { |host| host.strip.downcase }.reject(&:blank?).uniq
+    current_project.settings = current_project.settings.to_h.merge("http_allowed_hosts" => cleaned)
+    {}
   end
 
   def settings_policy
@@ -94,6 +104,7 @@ class Web::Company::Projects::SettingsController < Web::Company::Projects::Appli
       slug: project.slug,
       state: project.state,
       preferred_artifacts_language: project.preferred_artifacts_language,
+      http_allowed_hosts: project.http_allowed_hosts,
       created_at: project.created_at.iso8601,
       updated_at: project.updated_at.iso8601,
       owner_name: project.owner.name,

@@ -201,9 +201,23 @@ class WorkflowDuplicator
       config.merge("mcp_server_id" => @dep_copier.map_mcp_server_ids([ config["mcp_server_id"] ]).first || config["mcp_server_id"])
     when "wrapper"
       config.merge("tool_id" => @dep_copier.map_tool_ids([ config["tool_id"] ]).first || config["tool_id"])
+    when "http_request"
+      carried_http_request(config)
     else
       config
     end
+  end
+
+  # A secret goes only to an allow-listed host: the copy keeps it when the new project has a secret of that name and
+  # allows the host, and sends the request without one otherwise.
+  def carried_http_request(config)
+    return config if config["secret_id"].nil? || duplicating_within_source_project?
+
+    mapped = @dep_copier.map_config_item_ids([ config["secret_id"] ]).first
+    host = Egress::RequestCheck.declared_host(config.dig("arguments", "url"))
+    usable = target_project && mapped && Egress::RequestCheck.secret_item(target_project, mapped) &&
+             Egress::AllowedHosts.allowed?(target_project, host)
+    usable ? config.merge("secret_id" => mapped) : config.except("secret_id")
   end
 
   def duplicating_within_source_project?

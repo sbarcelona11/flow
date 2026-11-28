@@ -47,6 +47,7 @@ class Project < ApplicationRecord
                    format: { with: /\A[a-z0-9-]+\z/, message: "only allows lowercase letters, numbers, and hyphens" }
   validates :preferred_artifacts_language, inclusion: { in: ARTIFACTS_LANGUAGES }, allow_nil: false
   validate :owner_belongs_to_company
+  validate :http_allowed_hosts_valid
 
   # Callbacks
   before_validation :generate_slug, on: :create
@@ -200,6 +201,8 @@ class Project < ApplicationRecord
     INSIGHTS_DEFAULTS.merge(stored.slice(*INSIGHTS_DEFAULTS.keys))
   end
 
+  def http_allowed_hosts = Egress::AllowedHosts.for(self)
+
   def insights_connection
     Integration.active.find_by(company_id: company_id, project_id: nil, provider: "insights")
   end
@@ -209,6 +212,12 @@ class Project < ApplicationRecord
   end
 
   private
+
+  def http_allowed_hosts_valid
+    return unless settings.is_a?(Hash) && settings.key?("http_allowed_hosts")
+
+    Egress::AllowedHosts.errors(settings["http_allowed_hosts"]).each { |message| errors.add(:http_allowed_hosts, message) }
+  end
 
   def generate_slug
     return if slug.present?

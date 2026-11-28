@@ -28,6 +28,8 @@ class Step < ApplicationRecord
   ACTION_EFFECTS = %w[read write send irreversible].freeze
   ACTION_TARGETS = %w[mcp_tool wrapper rest_operation transform http_request].freeze
   HTTP_REQUEST_KEYS = %w[method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
+  HTTP_REQUEST_DEFAULT_TIMEOUT_SECONDS = 30
+  HTTP_REQUEST_DEFAULT_MAX_BYTES = 1_048_576
   TRANSFORM_FORMATS = %w[json text].freeze
   TRANSFORM_INPUTS_MAX = 20
   TRANSFORM_INPUT_NAME = /\A[a-z][a-z0-9_]{0,63}\z/
@@ -279,11 +281,20 @@ class Step < ApplicationRecord
     normalized["arguments"] = {} unless normalized.key?("arguments")
     normalized["effect"] = "read" if Nodes::Contract::DATA_TARGETS.include?(normalized["target"])
     normalized["output_format"] = "json" if normalized["target"] == "transform" && !normalized.key?("output_format")
+    apply_http_request_defaults(normalized) if normalized["target"] == "http_request"
     normalized["output_name"] = default_output_name(normalized) if normalized["output_name"].blank?
     normalized
   end
 
+  def apply_http_request_defaults(config)
+    config["method"] = "GET" unless config.key?("method")
+    config["timeout_seconds"] = HTTP_REQUEST_DEFAULT_TIMEOUT_SECONDS unless config.key?("timeout_seconds")
+    config["max_bytes"] = HTTP_REQUEST_DEFAULT_MAX_BYTES unless config.key?("max_bytes")
+    config["secret_header"] = "Authorization" if config["secret_id"] && !config.key?("secret_header")
+  end
+
   def default_output_name(config)
+    return "response.json" if config["target"] == "http_request"
     return ACTION_DEFAULT_OUTPUT_NAME unless config["target"] == "transform"
 
     config["output_format"] == "text" ? "result.txt" : ACTION_DEFAULT_OUTPUT_NAME
@@ -310,7 +321,7 @@ class Step < ApplicationRecord
     when "transform"
       validate_transform_config(config)
     when "http_request"
-      nil
+      Egress::RequestCheck.shape_errors(config).each { |message| errors.add(:kind_config, message) }
     else
       errors.add(:kind_config, "target must be one of: #{ACTION_TARGETS.join(', ')}")
     end
@@ -387,6 +398,7 @@ class Step < ApplicationRecord
     else
                  [ "The action's tool is not available in this project." ]
     end
+    messages += Egress::RequestCheck.errors(workflow.scope, checked) if messages.empty? && workflow.scope_type == "Project" && checked["target"] == "http_request"
     messages += Actions::BlockCheck.errors(workflow.scope, checked) if messages.empty? && kind_config["block"].present?
     messages.each { |message| errors.add(:base, message) }
   end

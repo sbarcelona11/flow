@@ -373,6 +373,30 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     end
   end
 
+  test "a Read a URL secret follows the copy by name when the new project allows the host, and is dropped otherwise" do
+    secret = create(:config_item, scope: @source_project, name: "API_KEY", item_type: :secret, value: "sk-live-1234567890")
+    @source_project.update!(settings: { "http_allowed_hosts" => [ "api.example.com" ] })
+    with_feature(:workflow_action_steps, true, company: @company) do
+      @source.steps.create!(name: "Read", position: 3, kind: "action",
+                            kind_config: { "target" => "http_request", "secret_id" => secret.id, "secret_prefix" => "Bearer ",
+                                           "arguments" => { "url" => "https://api.example.com/v1" } })
+      secret_of = ->(copy) { copy.steps.not_deleted.find_by!(name: "Read").kind_config["secret_id"] }
+
+      same = WorkflowDuplicator.new(@source, target_scope: @source_project, reviewer: web_reviewer).duplicate!
+      assert_equal secret.id, secret_of.call(same)
+
+      assert_nil secret_of.call(WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!),
+                 "no secret of that name there"
+
+      mine = create(:config_item, scope: @project, name: "API_KEY", item_type: :secret, value: "sk-live-0987654321")
+      assert_nil secret_of.call(WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!),
+                 "the host is not allowed there"
+
+      @project.update!(settings: { "http_allowed_hosts" => [ "api.example.com" ] })
+      assert_equal mine.id, secret_of.call(WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!)
+    end
+  end
+
   test "a workflow whose irreversible action lost its approval can't be duplicated" do
     server = create(:mcp_server, :with_tool_schemas, scope: @source_project, snapshot_tools: [ { "name" => "void" } ])
     with_feature(:workflow_action_steps, true, company: @company) do
