@@ -135,7 +135,8 @@ module DataFlow
         upstream = @graph.upstream(node.key)
         reference_issues(node, upstream) + argument_reference_issues(node, upstream) + brace_issues(node) + spec_issues(node) +
           input_issues(node, upstream) + collision_issues(node, upstream) + type_issues(node) + budget_issues(node) + credential_issues(node) +
-          awaiting_review_issues(node) + revocation_issues(node) + binding_issues(node, upstream) + binding_type_issues(node)
+          awaiting_review_issues(node) + revocation_issues(node) + binding_issues(node, upstream) + binding_type_issues(node) +
+          block_unavailable_issues(node)
       end
     end
 
@@ -344,10 +345,36 @@ module DataFlow
 
       consumed_bindings(node).filter_map do |port, source|
         consumer_type = port_type(manifest.ports.dig("in", port))
-        file = source.dig("output", "file") if source["output"].is_a?(Hash)
-        verdict = Modules::PortTypes.check(producer_type(source), consumer_type, file: file)
+        verdict = binding_verdict(node, port, source, consumer_type)
         issue(node, "error", "type_mismatch", "bindings.#{port}", verdict.reason) unless verdict.ok
       end
+    end
+
+    def binding_verdict(node, port, source, consumer_type)
+      return Modules::PortTypes.check_literal(source["literal"], consumer_type) if source["literal"].is_a?(String)
+
+      file = source.dig("output", "file") if source["output"].is_a?(Hash)
+      Modules::PortTypes.check(producer_type(source), consumer_type, file: file, json_argument: json_argument?(node, port, file))
+    end
+
+    # An output bound to a port that is a whole action argument is parsed as JSON when the step runs.
+    def json_argument?(node, port, file)
+      return false unless node.arguments.is_a?(Hash) && file.to_s.downcase.end_with?(".json")
+
+      found = false
+      Modules::Composite.each_string(node.arguments) { |text| found ||= text == "{{port:#{port}}}" }
+      found
+    end
+
+    # One warning per instance, on its first step in order, so the wiring is not silently unchecked.
+    def block_unavailable_issues(node)
+      return [] unless node.port_bindings.is_a?(Hash) && node.composite.is_a?(Hash) && node.composite["ref"].is_a?(String) && composite_manifest(node).nil?
+
+      @unavailable_reported ||= Set.new
+      return [] unless @unavailable_reported.add?(node.composite["instance"] || node.key)
+
+      [ issue(node, "warning", "block_unavailable", "composite",
+              "#{node.composite['ref']} is not an available block of this project, so the types of its ports are not checked.") ]
     end
 
     def producer_type(source)
@@ -361,11 +388,11 @@ module DataFlow
       return nil unless producer
 
       manifest = composite_manifest(producer)
-      if manifest
-        exposed = manifest.ports.fetch("out", {}).values.find { |port| port.is_a?(Hash) && port["step"] == producer.composite["node"] && port["output"] == file }
-        return port_type(exposed)
-      end
-      port_type(block_entry(producer.block["ref"])&.ports&.dig("out", file.delete_suffix(".json"))) if producer.block
+      exposed = manifest&.ports&.fetch("out", {})&.values&.find { |port| port.is_a?(Hash) && port["step"] == producer.composite["node"] && port["output"] == file }
+      type = port_type(exposed)
+      return type if type || producer.block.nil?
+
+      port_type(block_entry(producer.block["ref"])&.ports&.dig("out", file.delete_suffix(".json")))
     end
 
     def port_type(port) = port.is_a?(Hash) ? port["type"] : port
@@ -385,7 +412,14 @@ module DataFlow
       manifest = composite_manifest(node)
       return [] unless manifest
 
-      manifest.ports.fetch("in", {}).keys.select { |port| Modules::Composite.port_consumers(manifest, port).include?(node.composite["node"]) }
+      waiting_by_node(node.composite["ref"], manifest).fetch(node.composite["node"], [])
+    end
+
+    def waiting_by_node(ref, manifest)
+      @waiting ||= {}
+      @waiting[ref] ||= manifest.ports.fetch("in", {}).keys.each_with_object(Hash.new { |hash, key| hash[key] = [] }) do |port, map|
+        Modules::Composite.port_consumers(manifest, port).each { |key| map[key] << port }
+      end
     end
 
     def composite_manifest(node)
@@ -475,7 +509,7 @@ module DataFlow
 
         produced = produced_type(ref)
         expected = block_entry(node.block["ref"])&.config&.dig("properties", argument, "x-type")
-        next if produced.nil? || expected.nil? || Modules::PortTypes.compatible?(produced, expected, file: ref.name)
+        next if produced.nil? || expected.nil? || Modules::PortTypes.check(produced, expected, file: ref.name, json_argument: ref.name.downcase.end_with?(".json")).ok
 
         type_issue(node, argument, ref, produced, expected)
       end

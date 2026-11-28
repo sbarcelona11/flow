@@ -155,5 +155,20 @@ module Actions
 
       assert_nothing_raised { save }
     end
+
+    test "a port map on a step with no block is refused" do
+      create(:step, workflow: @target, name: "Orphan", position: 2).update_columns(port_bindings: { "doc" => { "literal" => "x" } })
+
+      assert_includes refusal { save }, "has no block"
+    end
+
+    test "instances whose steps carry different maps report that first" do
+      one = wired("Work", 2, depends_on: [ @producer.id ])
+      two = create(:step, workflow: @target, name: "Work 2", position: 3, instructions: "Use {{port:doc}}", depends_on_step_ids: [ @producer.id ],
+                          composite: one.composite, port_bindings: one.port_bindings)
+      two.update_columns(port_bindings: { "doc" => { "output" => { "step" => @producer.id, "file" => "other.md" } } })
+
+      assert_includes refusal { save }, "steps of one block must share the same port bindings"
+    end
   end
 end

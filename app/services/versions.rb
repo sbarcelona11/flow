@@ -103,9 +103,9 @@ module Versions
     return unless record.is_a?(Workflow)
 
     Actions::Governance.verify!(record)
+    Modules::PortBindings.verify!(record)
     Actions::OutputReferences.verify!(record)
     Approvals::RevisionRule.verify!(record)
-    Modules::PortBindings.verify!(record)
   end
 
   def transaction_for(record, &)

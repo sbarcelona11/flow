@@ -22,13 +22,55 @@ module Modules
       DATE => %w[date dates], DATETIME => [ "date and time", "dates and times" ],
       "aixle/boolean@1" => [ "yes/no value", "yes/no values" ], "aixle/period@1" => %w[period periods]
     }.freeze
+    JSON_SCALARS_AS_TEXT = [ DATE, DATETIME, "aixle/period@1" ].freeze
     MAX_ECHO = 80
 
     module_function
 
     def compatible?(from, to, file: nil) = check(from, to, file: file).ok
 
-    def check(from, to, file: nil)
+    # `json_argument` is a whole `{{output:…}}` action argument: the file is parsed as JSON and handed to the tool as that
+    # value, so only what survives parsing is accepted (text substitution into a prompt is more permissive).
+    def check(from, to, file: nil, json_argument: false)
+      verdict = generic_check(from, to, file: file)
+      return verdict unless json_argument && verdict.ok && from && to && from != to
+
+      survives = (JSON_SCALARS_AS_TEXT.include?(from) && to == STRING) || [ [ INTEGER, NUMBER ], [ STRING, FILE ], [ FILE, RECORD ] ].include?([ from, to ])
+      survives ? verdict : refuse(json_reason(from, to))
+    end
+
+    LITERAL_REASONS = {
+      INTEGER => "This input takes a whole number: type digits only.",
+      NUMBER => "This input takes a number: type digits only, with a dot for decimals.",
+      "aixle/boolean@1" => "This input takes a yes/no value: type true or false.",
+      DATE => "This input takes a date: type it as YYYY-MM-DD.",
+      DATETIME => "This input takes a date and time: type it like 2026-11-28T09:00:00Z."
+    }.freeze
+
+    # A typed literal is text the user wrote, so it fits a port when it parses as the port's type.
+    def check_literal(text, to)
+      return check(STRING, to) unless LITERAL_REASONS.key?(to)
+
+      literal_parses?(text.to_s, to) ? accept : refuse(LITERAL_REASONS.fetch(to))
+    end
+
+    def literal_parses?(text, type)
+      case type
+      when INTEGER then text.match?(/\A-?\d+\z/)
+      when NUMBER then text.match?(/\A-?\d+(\.\d+)?\z/)
+      when "aixle/boolean@1" then %w[true false].include?(text)
+      when DATE then text.match?(/\A\d{4}-\d{2}-\d{2}\z/) && Date.valid_date?(*text.split("-").map(&:to_i))
+      else text.match?(/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})\z/) && Time.iso8601(text) && true
+      end
+    rescue ArgumentError
+      false
+    end
+
+    def json_reason(from, to)
+      "This output is read as data when the step runs, so a #{friendly(from)} can't feed this #{friendly(to)} input as it is."
+    end
+
+    def generic_check(from, to, file: nil)
       unknown = [ from, to ].compact.find { |ref| !Manifest.type_ref?(ref) }
       return refuse("Unknown type #{echo(unknown)}.") if unknown
       return accept if from.nil? || to.nil? || from == to

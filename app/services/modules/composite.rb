@@ -33,12 +33,14 @@ module Modules
       end
     end
 
-    # The manifest a block reference names, or nil when it is unknown, unusable or not visible to the project.
+    # The composite manifest a block reference names, or nil when it is unknown, not composite, unusable or not visible to the project.
     def manifest_for(project, ref, registry: nil)
-      return BuiltinBlocks.find(ref) if Manifest.split_ref(ref)&.first == Registry::BUILTIN_NAMESPACE
-      return nil unless project
-
-      (registry || Registry.new(project)).block(ref).manifest
+      manifest = if Manifest.split_ref(ref)&.first == Registry::BUILTIN_NAMESPACE
+        BuiltinBlocks.find(ref)
+      elsif project
+        (registry || Registry.new(project)).block(ref).manifest
+      end
+      manifest if manifest&.executor == "composite"
     rescue Registry::Unknown
       nil
     end
@@ -46,7 +48,7 @@ module Modules
     # Graph keys of the steps that read the port: in their text, sub-step text or arguments, or by waiting on it.
     def port_consumers(manifest, port)
       token = "{{port:#{port}}}"
-      manifest.graph["steps"].filter_map do |step|
+      Array(manifest.graph&.dig("steps")).filter_map do |step|
         texts = [ step["instructions"], *Array(step["sub_steps"]).map { |sub| sub["instructions"] } ]
         each_string(step.dig("kind_config", "arguments")) { |text| texts << text }
         step["key"] if texts.any? { |text| text.to_s.include?(token) } || Array(step["depends_on"]).include?("port:#{port}")

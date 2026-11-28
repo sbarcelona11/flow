@@ -24,27 +24,31 @@ class DataFlow::CheckTypesPortTypesTest < ActiveSupport::TestCase
     create(:module_definition, scope: @project, kind: "block", namespace: "acme", slug: slug, manifest: manifest)
   end
 
-  def action(name, block, arguments, tool:, depends_on: [])
+  def action(name, block, arguments, tool:, output_name:, depends_on: [])
     with_feature(:workflow_action_steps, true, company: @company) do
       create(:step, workflow: @workflow, name: name, kind: "action", agent: nil, depends_on_step_ids: depends_on,
                     kind_config: { "target" => "mcp_tool", "mcp_server_id" => @server.id, "tool" => tool, "effect" => "read",
-                                   "arguments" => arguments, "block" => block })
+                                   "arguments" => arguments, "block" => block, "output_name" => output_name })
     end
   end
 
   def mismatches(type, argument)
     define_block("make", "make", { "in" => {}, "out" => { "doc" => type } })
-    producer = action("Make", "acme/make@1", {}, tool: "make")
-    action("Use", "acme/use@1", { argument => "{{output:#{producer.id}:doc.json}}" }, tool: "use", depends_on: [ producer.id ])
+    producer = action("Make", "acme/make@1", {}, tool: "make", output_name: "doc.json")
+    action("Use", "acme/use@1", { argument => "{{output:#{producer.id}:doc.json}}" }, tool: "use", output_name: "done.json", depends_on: [ producer.id ])
     DataFlow::Check.for_workflow(@workflow.reload, project: @project).issues.select { |issue| issue.code == "type_mismatch" }
   end
 
-  test "types the port rule lets through are not mismatches" do
+  test "text into a file argument passes" do
     assert_empty mismatches("aixle/string@1", "doc")
   end
 
-  test "an integer feeding text passes" do
-    assert_empty mismatches("aixle/integer@1", "text")
+  test "a date feeding text passes and an integer into a number would too" do
+    assert_empty mismatches("aixle/date@1", "text")
+  end
+
+  test "an integer feeding a text argument is a mismatch, as the step would fail on the parsed JSON" do
+    assert_equal 1, mismatches("aixle/integer@1", "text").size
   end
 
   test "a record feeding a file is still a mismatch" do

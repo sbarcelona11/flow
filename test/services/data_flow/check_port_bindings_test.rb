@@ -199,4 +199,114 @@ class DataFlow::CheckPortBindingsTest < ActiveSupport::TestCase
 
     assert_equal %w[output_not_upstream output_undeclared], codes.sort
   end
+
+  def define_action_block(slug, out_type)
+    @server ||= create(:mcp_server, :with_tool_schemas, scope: @project, name: "Billing", snapshot_tools: [
+      { "name" => "make", "input_schema" => { "type" => "object", "properties" => { "body" => { "type" => "string" } } },
+        "annotations" => { "readOnlyHint" => true } }
+    ])
+    manifest = { "kind" => "block", "namespace" => "acme", "slug" => slug, "version" => 1, "label" => slug, "executor" => "action",
+                 "uses" => { "transport" => "mcp", "connection" => "Billing", "operation" => "make" }, "ports" => { "in" => {}, "out" => { "doc" => out_type } },
+                 "config" => { "type" => "object", "properties" => { "body" => { "type" => "string" } } } }
+    create(:module_definition, scope: @project, kind: "block", namespace: "acme", slug: slug, manifest: manifest)
+  end
+
+  def action_step(name, position, block, arguments: {}, **attributes)
+    with_feature(:workflow_action_steps, true, company: @company) do
+      create(:step, workflow: @target, name: name, position: position, kind: "action", agent: nil, **attributes,
+                    kind_config: { "target" => "mcp_tool", "mcp_server_id" => @server.id, "tool" => "make", "effect" => "read",
+                                   "arguments" => arguments, "block" => block, "output_name" => "doc.json" })
+    end
+  end
+
+  test "a step whose composite names a non-composite block is not a crash" do
+    create(:module_definition, :control_block, scope: @project, namespace: "local", slug: "plain")
+    define_action_block("make", "aixle/string@1")
+    refs = [ "local/plain@1", "acme/make@1" ].map do |ref|
+      create(:step, workflow: @target, name: ref, position: @target.steps.count + 1, instructions: "Use {{port:doc}}",
+                    composite: { "ref" => ref, "instance" => SecureRandom.uuid, "node" => "n" }, port_bindings: { "doc" => { "literal" => "x" } })
+    end
+    payload = { "steps" => refs.map { |step| { "key" => step.id.to_s, "name" => step.name, "instructions" => step.instructions, "composite" => step.composite, "port_bindings" => step.port_bindings } } }
+
+    assert_empty DataFlow::Check.for_payload(@target, payload, project: @project).errors
+    assert_empty check.errors
+    assert_nil Actions::OutputReferences.verify!(@target.reload)
+  end
+
+  test "a port read only through a wait is checked" do
+    stamp_composite({ "kind" => "block", "namespace" => "local", "slug" => "wait-only", "version" => 1, "label" => "w", "executor" => "composite",
+                      "ports" => { "in" => { "doc" => { "type" => "aixle/string@1" } }, "out" => {} },
+                      "graph" => { "steps" => [ { "key" => "work", "kind" => "agent", "name" => "Work", "instructions" => "Do it.", "depends_on" => [ "port:doc" ] } ] } })
+    producer = insert("local/produce@1")
+    insert("local/wait-only@1", "doc" => output(producer, "nope.md"))
+
+    assert_equal [ "bindings.doc" ], found("output_undeclared").map(&:field)
+  end
+
+  test "an approval is not a producer of files" do
+    approval = create(:step, workflow: @target, name: "Approve", position: 1, kind: "approval", agent: nil)
+    insert("local/consume@1", "doc" => output(approval, "decision.md"))
+
+    assert_equal [ "Approve" ], found("output_undeclared").map { |issue| issue.message[/"Approve"/]&.delete('"') }
+  end
+
+  test "two instances binding each other report the cycle on the one that closes it" do
+    producer = insert("local/produce@1")
+    first = insert("local/consume@1", "doc" => output(producer, "status-report.md"))
+    second = insert("local/consume@1", "doc" => output(first, "x.md", creates_dependency: false))
+    first.update_columns(depends_on_step_ids: [ second.id ])
+    first.update!(output_asset_specs: [ { "name" => "x.md" } ])
+    @target.steps.where(composite: first.composite).update_all(port_bindings: { "doc" => output(second, "x.md", creates_dependency: false) })
+    second.update!(output_asset_specs: [ { "name" => "x.md" } ])
+
+    assert_equal [ "binding_cycle" ], found("binding_cycle").map(&:code)
+  end
+
+  test "a literal bound to a typed port must parse as that type" do
+    stamp_composite(consumer_manifest("consume-int", "aixle/integer@1", waits: false))
+    consumer = insert("local/consume-int@1", "doc" => "12")
+    assert_empty found("type_mismatch")
+
+    @target.steps.where(composite: consumer.composite).update_all(port_bindings: { "doc" => { "literal" => "twelve" } })
+    issue = found("type_mismatch").sole
+
+    assert_equal "This input takes a whole number: type digits only.", issue.message
+    assert_equal "bindings.doc", issue.field
+  end
+
+  test "an action step inside a block falls back to its action block's out port type" do
+    define_action_block("make", "aixle/integer@1")
+    stamp_composite(consumer_manifest("consume-file", "aixle/file@1", waits: false))
+    producer = action_step("Make", 1, "acme/make@1", composite: { "ref" => "local/produce@1", "instance" => SecureRandom.uuid, "node" => "write" })
+    insert("local/consume-file@1", "doc" => output(producer, "doc.json", creates_dependency: false))
+
+    assert_equal [ "bindings.doc" ], found("type_mismatch").map(&:field)
+  end
+
+  test "a whole JSON argument is checked as parsed JSON, prose is not" do
+    define_action_block("make", "aixle/integer@1")
+    producer = action_step("Make", 1, "acme/make@1")
+    insert("local/consume-free@1", "doc" => output(producer, "doc.json", creates_dependency: false))
+    assert_empty found("type_mismatch")
+
+    consumer = action_step("Use", 3, "acme/make@1", arguments: { "body" => "{{port:doc}}" }, depends_on_step_ids: [ producer.id ],
+                                                  composite: { "ref" => "local/consume@1", "instance" => SecureRandom.uuid, "node" => "work" },
+                                                  port_bindings: { "doc" => output(producer, "doc.json") })
+
+    assert_equal [ consumer.id.to_s ], found("type_mismatch").map(&:step_key)
+  end
+
+  test "a disabled block warns once per instance that its port types are not checked" do
+    stamp_composite(consumer_manifest("gone", "aixle/string@1"), enabled: false)
+    uuid = SecureRandom.uuid
+    2.times do |index|
+      create(:step, workflow: @target, name: "Part #{index}", position: index + 1, instructions: "Use {{port:doc}}",
+                    composite: { "ref" => "local/gone@1", "instance" => uuid, "node" => "work#{index}" }, port_bindings: { "doc" => { "literal" => "x" } })
+    end
+
+    issue = found("block_unavailable").sole
+
+    assert_equal "warning", issue.severity
+    assert_includes issue.message, "local/gone@1"
+  end
 end

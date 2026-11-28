@@ -10,6 +10,7 @@ module Modules
     MAX_PORTS = 64
     OPTIONS = %w[creates_dependency].freeze
     SHARED_MESSAGE = "steps of one block must share the same port bindings"
+    ORPHAN_MESSAGE = "port bindings belong to a block instance, but this step has no block"
     MAX_CONTEXT_LENGTH = 255
     MAX_FILE_LENGTH = 255
     MAX_STEP_LENGTH = 64
@@ -99,6 +100,11 @@ module Modules
     # Checked per workflow rather than per row: a save writes the instance's steps one at a time, so the rows only
     # agree once all of them are in.
     def verify!(workflow)
+      orphan = workflow.steps.not_deleted.where(composite: nil).where.not(port_bindings: nil).first
+      if orphan
+        orphan.errors.add(:port_bindings, ORPHAN_MESSAGE)
+        raise ActiveRecord::RecordInvalid, orphan
+      end
       workflow.steps.not_deleted.where.not(composite: nil).group_by { |step| step.composite["instance"] }.each_value do |members|
         reference = members.first.port_bindings
         odd = members.find { |step| step.port_bindings != reference }
