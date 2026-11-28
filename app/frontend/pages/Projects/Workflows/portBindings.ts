@@ -5,9 +5,12 @@ import { groupNodeId } from './composites';
 
 export type PortSource = NonNullable<Step['portBindings']>[string];
 
-/** An instance made before bindings were stored: its text is pasted in, so its ports cannot be re-bound. */
+/**
+ * An instance made before bindings were stored: its text is pasted in, so its ports cannot be re-bound. A step
+ * without the field counts the same as one with null, so `bindingsOf` and this agree.
+ */
 export const isLegacyInstance = (members: Step[]): boolean =>
-  members.length > 0 && members.every((s) => s.composite != null && s.portBindings === null);
+  members.length > 0 && members.every((s) => s.composite != null && s.portBindings == null);
 
 /** The binding map the instance stores, or null for a legacy one. Every step of an instance carries the same map. */
 export const bindingsOf = (members: Step[]): Record<string, PortSource> | null =>

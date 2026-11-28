@@ -20,6 +20,13 @@ describe('portBindings', () => {
     expect(isLegacyInstance([])).toBe(false);
   });
 
+  it('treats a step without the field like one with null, in both helpers', () => {
+    const draft = member(2, 'a', { portBindings: undefined });
+
+    expect(isLegacyInstance([draft])).toBe(true);
+    expect(bindingsOf([draft])).toBeNull();
+  });
+
   it('reads the map the instance stores, or null for a legacy one', () => {
     const stored = { invoice: { literal: 'x' } };
 

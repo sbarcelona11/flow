@@ -333,6 +333,8 @@
 .framePorts {
   display: flex;
   flex-wrap: wrap;
+  max-height: 44px;
+  overflow-y: auto;
   gap: 4px 12px;
   width: 100%;
 }

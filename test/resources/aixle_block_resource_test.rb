@@ -12,4 +12,14 @@ class AixleBlockResourceTest < ActiveSupport::TestCase
     assert_equal({ "type" => "aixle/file@1", "step" => "write", "output" => "status-report.md" },
                  composite["ports"]["out"]["report"])
   end
+
+  test "a manifest with only in ports still summarises" do
+    manifest = Modules::Manifest.new("ports" => { "in" => { "x" => { "type" => "aixle/string@1" } } },
+                                     "graph" => { "steps" => [ { "key" => "a", "name" => "A", "kind" => "agent", "instructions" => "{{port:x}}" } ] })
+
+    summary = Modules::Composite.port_summary(manifest)
+
+    assert_equal({}, summary[:ports][:out])
+    assert_equal [ "a" ], summary[:ports][:in]["x"][:consumers]
+  end
 end

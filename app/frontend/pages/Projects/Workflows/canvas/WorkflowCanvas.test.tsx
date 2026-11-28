@@ -972,29 +972,50 @@ describe('Projects/Workflows/canvas/WorkflowCanvas composite blocks', () => {
     expect(await screen.findByLabelText('Invoice flow runs after Fetch rows')).toBeInTheDocument();
   });
 
-  it('marks a legacy instance as fixed when inserted, and gives its ports handles', () => {
+  it('marks a legacy instance as fixed when inserted and names its ports', () => {
     renderPage(<Host initial={grouped()} blocks={blocks} />);
 
     const node = screen.getByRole('group', { name: collapsed });
     expect(node).toHaveTextContent('Inputs fixed when inserted');
-    expect(within(node).getByLabelText('Input port invoice')).toBeInTheDocument();
-    expect(within(node).getByLabelText('Output port sent')).toBeInTheDocument();
+    expect(within(node).getByRole('group', { name: 'Input invoice, type string, not connected' })).toBeVisible();
+    expect(within(node).getByRole('group', { name: 'Output sent, type string' })).toBeVisible();
   });
 
-  it('shows a stored instance with a handle per port, on the collapsed node and on the expanded frame', async () => {
+  it('names the ports of a stored instance on the collapsed node and on the expanded frame', async () => {
     const stored = { invoice: { literal: 'INV-1' } };
     const steps = grouped().map((s) => (s.composite ? { ...s, portBindings: stored } : s));
     renderPage(<Host initial={steps} blocks={blocks} />);
 
     const node = screen.getByRole('group', { name: collapsed });
     expect(node).not.toHaveTextContent('Inputs fixed when inserted');
-    expect(within(node).getByLabelText('Input port invoice')).toBeInTheDocument();
-    expect(within(node).getByLabelText('Output port sent')).toBeInTheDocument();
+    expect(within(node).getByRole('group', { name: 'Input invoice, type string' })).toBeVisible();
+    expect(within(node).getByRole('group', { name: 'Output sent, type string' })).toBeVisible();
 
     await userEvent.click(within(node).getByRole('button', { name: 'Expand Invoice flow' }));
     const frame = await screen.findByRole('group', { name: 'Group Invoice flow, 2 steps, 0 problems, expanded' });
-    expect(within(frame).getByLabelText('Input port invoice')).toBeInTheDocument();
-    expect(within(frame).getByLabelText('Output port sent')).toBeInTheDocument();
+    expect(within(frame).getByRole('group', { name: 'Input invoice, type string' })).toBeVisible();
+    expect(within(frame).getByRole('group', { name: 'Output sent, type string' })).toBeVisible();
+  });
+
+  it('draws a bound port as an edge into the group, and none for a context value while there is no start node', async () => {
+    const withBinding = (binding: NonNullable<Step['portBindings']>[string]) =>
+      grouped().map((s) => (s.composite ? { ...s, portBindings: { invoice: binding } } : s));
+    const failures = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const view = renderPage(
+      <Host
+        initial={withBinding({ output: { step: 1, file: 'rows.json' }, creates_dependency: true })}
+        blocks={blocks}
+      />,
+    );
+    expect(await screen.findByLabelText('Fetch rows feeds invoice of Invoice flow')).toBeInTheDocument();
+    view.unmount();
+
+    renderPage(<Host initial={withBinding({ context: 'fired_at' })} blocks={blocks} />);
+    expect(await screen.findByRole('group', { name: collapsed })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/feeds invoice of Invoice flow/)).not.toBeInTheDocument();
+    expect(failures).not.toHaveBeenCalled();
+    failures.mockRestore();
   });
 
   it('says when a newer version of the block is available', () => {

@@ -64,7 +64,7 @@ import {
 } from './connections';
 import { DataEdge } from './DataEdge';
 import { DependencyEdge } from './DependencyEdge';
-import { type CanvasNode, toCanvasGraph } from './graph';
+import { type CanvasNode, edgesSignature, toCanvasGraph } from './graph';
 import {
   autoLayout,
   freeSpot,
@@ -681,9 +681,7 @@ function Canvas({
     } satisfies Edge;
   });
   // The edges change only when their ids, labels, validity or selection do, not on every keystroke in a step.
-  const edgesKey = decorated
-    .map((e) => `${e.id}|${e.ariaLabel}|${e.selected}|${e.className ?? ''}|${e.deletable}`)
-    .join('\n');
+  const edgesKey = edgesSignature(decorated);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const edges = useMemo<Edge[]>(() => decorated, [edgesKey]);
 

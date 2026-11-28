@@ -6,7 +6,7 @@ import { buildCompositeBlock } from 'test/factories/moduleBlock';
 import { draftBlockStep, draftStep } from '../builderDraft';
 import type { WorkflowIssue } from '../dataFlow';
 
-import { toCanvasGraph } from './graph';
+import { edgesSignature, toCanvasGraph } from './graph';
 
 const block = (key: string, ports: ModuleBlock['ports']): ModuleBlock => ({
   key,
@@ -274,7 +274,10 @@ describe('toCanvasGraph with bound block ports', () => {
         },
         out: {},
       },
-      steps: [{ key: 'write', name: 'Write', kind: 'agent' }],
+      steps: [
+        { key: 'write', name: 'Write', kind: 'agent' },
+        { key: 'review', name: 'Review', kind: 'agent' },
+      ],
     },
   );
   const blocks = [producerBlock, consumerBlock];
@@ -340,13 +343,14 @@ describe('toCanvasGraph with bound block ports', () => {
     ]);
   });
 
-  it('draws no edge for a literal, and one from the start node for a context value', () => {
-    const { edges } = graph([
+  it('draws no edge for a literal, and one from the start node for a context value once that node exists', () => {
+    const steps = [
       upstream({ portBindings: {} }),
       downstream({ notes: { literal: 'hello' }, goal: { context: 'period.week_start' } }, { dependsOnStepIds: [] }),
-    ]);
+    ];
 
-    expect(edges).toEqual([
+    expect(graph(steps).edges).toEqual([]);
+    expect(graph(steps, { hasStart: true }).edges).toEqual([
       {
         id: `bind:${B}.goal`,
         source: 'start',
@@ -356,6 +360,50 @@ describe('toCanvasGraph with bound block ports', () => {
         data: { invalid: false },
       },
     ]);
+  });
+
+  it('keeps an approval that gates the instance for another reason, and a producer edge to another step', () => {
+    const approval = withId(draftStep([], 'Approve', 'approval'), 5, { dependsOnStepIds: [2] });
+    const review = instanceStep(4, B, consumerBlock.key, 'review', { portBindings: bound, dependsOnStepIds: [2] });
+    const { edges } = graph([
+      upstream({ portBindings: {} }),
+      approval,
+      downstream(bound, { dependsOnStepIds: [2, 5] }),
+      review,
+    ]);
+
+    expect(edges.map((e) => e.id)).toEqual([
+      `grp:group:${A}->5`,
+      `grp:5->group:${B}`,
+      `grp:group:${A}->group:${B}`,
+      `bind:${B}.notes`,
+      `bind:${B}.goal`,
+    ]);
+  });
+
+  it('keeps the dependency edge when the binding did not create the dependency', () => {
+    const loose = { notes: { output: { step: 2, file: 'summary.md' }, creates_dependency: false } };
+    const { edges } = graph([upstream({ portBindings: {} }), downstream(loose)]);
+
+    expect(edges.map((e) => e.id)).toEqual([`grp:group:${A}->group:${B}`, `bind:${B}.notes`]);
+  });
+
+  it('draws nothing for a producer that is not in the workflow, and reads a draft key', () => {
+    const missing = { notes: { output: { step: 99, file: 'x.md' }, creates_dependency: true } };
+    expect(graph([downstream(missing, { dependsOnStepIds: [] })]).edges).toEqual([]);
+
+    const draft = withId(draftStep([], 'Draft'), -2);
+    const viaDraft = { notes: { output: { step: 'new-2', file: 'x.md' }, creates_dependency: false } };
+    const { edges } = graph([draft, downstream(viaDraft, { dependsOnStepIds: [] })]);
+    expect(edges.map((e) => [e.id, e.source, e.sourceHandle])).toEqual([[`bind:${B}.notes`, '-2', 'out']]);
+  });
+
+  it('changes the edge signature when a binding moves to another out port of the same producer', () => {
+    const edge = { id: `bind:${B}.notes`, source: `group:${A}`, target: `group:${B}`, targetHandle: 'in:notes' };
+    const before = edgesSignature([{ ...edge, sourceHandle: 'out:summary' }]);
+
+    expect(edgesSignature([{ ...edge, sourceHandle: 'out:goal' }])).not.toBe(before);
+    expect(edgesSignature([{ ...edge, sourceHandle: 'out:summary' }])).toBe(before);
   });
 
   it('draws no per-port edge for a legacy instance and keeps the merged one', () => {

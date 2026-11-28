@@ -53,6 +53,8 @@ export interface CanvasGraphInput {
   readOnly: boolean;
   /** Instances shown with their steps. The rest of the composite blocks are collapsed to one node. */
   expanded?: ReadonlySet<string>;
+  /** Whether the Start node is on the canvas. Without it a `context` binding has nothing to be drawn from. */
+  hasStart?: boolean;
   /** Precomputed `resolvePositions(steps)`, so a caller can memoise the layout on `layoutKey`. */
   positions?: Map<number, { x: number; y: number }>;
 }
@@ -111,6 +113,7 @@ export function toCanvasGraph({
   selectedId,
   readOnly,
   expanded = new Set<string>(),
+  hasStart = false,
   positions: given,
 }: CanvasGraphInput): {
   /** The steps drawn as nodes: all of them, except the ones inside a collapsed instance. */
@@ -200,7 +203,7 @@ export function toCanvasGraph({
     };
   });
 
-  const { edges: bindingEdges, justified } = bindingEdgesOf({ steps, blocks, expanded, invalidBindings });
+  const { edges: bindingEdges, justified } = bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart });
   const ids = new Set(steps.map((s) => s.id));
   const dependencyEdges: Edge[] = steps.flatMap((to) =>
     to.dependsOnStepIds
@@ -232,31 +235,37 @@ interface BindingEdgesInput {
   blocks: ModuleBlock[];
   expanded: ReadonlySet<string>;
   invalidBindings: Map<string, Set<string>>;
+  hasStart: boolean;
 }
 
 /**
  * One edge per stored binding, from what it reads to the group's in port. A literal draws none. `justified` holds the
- * step pairs a binding already explains (the producer, or an approval right after it, to any step of the instance),
- * so no second, merged edge is drawn for them.
+ * producer -> consumer pairs of a binding that created its dependency, so the dependency edge is not drawn twice.
  */
-function bindingEdgesOf({ steps, blocks, expanded, invalidBindings }: BindingEdgesInput) {
+function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart }: BindingEdgesInput) {
   const edges: Edge[] = [];
   const justified = new Set<string>();
   for (const [instance, members] of instancesOf(steps)) {
     const bindings = bindingsOf(members);
     if (!bindings) continue;
     const target = expanded.has(instance) ? frameNodeId(instance) : groupNodeId(instance);
+    const blockConsumers = new Map(
+      Object.entries(blocks.find((b) => b.key === members[0].composite?.ref)?.composite?.ports.in ?? {}).map(
+        ([name, port]) => [name, port.consumers] as const,
+      ),
+    );
     for (const [port, source] of Object.entries(bindings)) {
       let from: { node: string; handle: string } | null = null;
       if (source.output) {
         from = producerHandle(steps, blocks, expanded, source.output);
         const producerId = steps.find((s) => stepKey(s.id) === String(source.output?.step))?.id;
-        if (producerId !== undefined) {
-          const anchors = steps.filter((s) => s.kind === 'approval' && s.dependsOnStepIds.includes(producerId));
+        if (producerId !== undefined && source.creates_dependency === true) {
+          const consumers = blockConsumers.get(port) ?? [];
           for (const member of members)
-            for (const origin of [producerId, ...anchors.map((a) => a.id)]) justified.add(`${origin}->${member.id}`);
+            if (member.composite && consumers.includes(member.composite.node))
+              justified.add(`${producerId}->${member.id}`);
         }
-      } else if (source.context) {
+      } else if (source.context && hasStart) {
         from = { node: START_NODE_ID, handle: `out:ctx:${source.context}` };
       }
       if (!from) continue;
@@ -335,3 +344,15 @@ function compositeNodes({ steps, blocks, positions, problemsByKey, expanded, rea
   }
   return { frames, collapsed };
 }
+
+/** What decides how a rendered edge looks and where it is drawn; the canvas re-renders its edges only when this changes. */
+export const edgesSignature = (
+  edges: (Pick<Edge, 'id' | 'source' | 'target'> &
+    Partial<Pick<Edge, 'sourceHandle' | 'targetHandle' | 'ariaLabel' | 'selected' | 'className' | 'deletable'>>)[],
+) =>
+  edges
+    .map(
+      (e) =>
+        `${e.id}|${e.source}|${e.target}|${e.sourceHandle ?? ''}|${e.targetHandle ?? ''}|${e.ariaLabel ?? ''}|${e.selected ?? ''}|${e.className ?? ''}|${e.deletable ?? ''}`,
+    )
+    .join('\n');

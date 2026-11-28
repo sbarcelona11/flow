@@ -66,11 +66,11 @@ module Modules
     def port_summary(manifest)
       steps = Array(manifest.graph&.dig("steps"))
       ports = manifest.ports
-      { ports: { in: ports["in"].to_h do |name, port|
+      { ports: { in: Hash(ports["in"]).to_h do |name, port|
                        [ name, { type: port["type"], description: port["description"], targets: port_targets(steps, name),
                                  consumers: port_consumers(manifest, name) } ]
                      end,
-                 out: ports["out"].transform_values { |port| { type: port["type"], step: port["step"], output: port["output"] } } },
+                 out: Hash(ports["out"]).transform_values { |port| { type: port["type"], step: port["step"], output: port["output"] } } },
         steps: steps.map { |step| { key: step["key"], name: step["name"], kind: step["kind"] } } }
     end
 

@@ -119,7 +119,7 @@ function PortRow({
         id={`${side}:${port.name}`}
         isConnectable={false}
         className={classes.portHandle}
-        aria-label={`${side === 'in' ? 'Input' : 'Output'} port ${port.name}`}
+        aria-hidden
       />
       <span
         role="group"
