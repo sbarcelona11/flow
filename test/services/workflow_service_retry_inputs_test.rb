@@ -47,7 +47,7 @@ class WorkflowServiceRetryInputsTest < ActiveSupport::TestCase
     @workflow.update!(config: { "inputs" => INPUTS + [ { "name" => "extra", "label" => "Extra", "type" => "aixle/string@1", "required" => true } ] })
 
     assert_no_difference "WorkflowRun.count" do
-      assert_equal "Extra: is required", retry_it[:error]
+      assert_equal "Extra: is required. Start a new run from the form instead.", retry_it[:error]
     end
   end
 
@@ -55,5 +55,30 @@ class WorkflowServiceRetryInputsTest < ActiveSupport::TestCase
     @workflow.update!(config: {})
 
     assert_not retry_it[:run].shared_context.key?("input")
+  end
+
+  test "a retry after one of two inputs was removed drops its stored value" do
+    @workflow.update!(config: { "inputs" => [ INPUTS.last ] })
+    result = retry_it
+
+    assert result[:ok], result[:error]
+    assert_equal({ "since" => "2026-11-01" }, result[:run].shared_context["input"])
+  end
+
+  test "a retry after a rename drops the old name and takes the new one's default" do
+    renamed = { "name" => "area", "label" => "Area", "type" => "aixle/string@1", "required" => true, "default" => "EU" }
+    @workflow.update!(config: { "inputs" => [ renamed, INPUTS.last ] })
+    result = retry_it
+
+    assert result[:ok], result[:error]
+    assert_equal({ "area" => "EU", "since" => "2026-11-01" }, result[:run].shared_context["input"])
+  end
+
+  test "a retry after a rename to a required name without a default says to start a new run" do
+    @workflow.update!(config: { "inputs" => [ { "name" => "area", "label" => "Area", "type" => "aixle/string@1", "required" => true }, INPUTS.last ] })
+
+    assert_no_difference "WorkflowRun.count" do
+      assert_equal "Area: is required. Start a new run from the form instead.", retry_it[:error]
+    end
   end
 end

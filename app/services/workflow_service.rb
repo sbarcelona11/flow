@@ -505,7 +505,7 @@ class WorkflowService
       )
 
       unless new_run.persisted?
-        return { ok: false, error: error_sentence(new_run) || "Could not start a new run." }
+        return { ok: false, error: retry_refusal(new_run) }
       end
 
       { ok: true, run: new_run }
@@ -515,7 +515,14 @@ class WorkflowService
     def retry_inputs(run)
       return {} if Workflows::RunInputs.declared(run.workflow).empty?
 
-      { inputs: run.shared_context["input"].to_h }
+      names = Workflows::RunInputs.declared(run.workflow).map(&:name)
+      { inputs: run.shared_context["input"].to_h.slice(*names) }
+    end
+
+    def retry_refusal(new_run)
+      message = error_sentence(new_run) || "Could not start a new run."
+      required = new_run.errors[:inputs].any? { |error| error.end_with?(": is required") }
+      required ? "#{message}. Start a new run from the form instead." : message
     end
 
 
