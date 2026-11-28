@@ -35,6 +35,11 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
       connectors: { "hubspot" => { host: "api.hubapi.com", token: "api.hubapi.com", authorize: "app.hubspot.com" } },
       effects: { "list_contacts" => "read", "list_deals" => "read", "list_companies" => "read", "search_contacts" => "write", "create_contact" => "write" },
       paginated: %w[list_contacts list_deals list_companies]
+    },
+    "linkedin" => {
+      connectors: { "linkedin" => { host: "api.linkedin.com", token: "www.linkedin.com", authorize: "www.linkedin.com" } },
+      effects: { "get_userinfo" => "read", "create_post" => "send" },
+      paginated: []
     }
   }.freeze
 

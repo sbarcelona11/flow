@@ -1,0 +1,108 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "linkedin-create-post",
+  "version": 1,
+  "label": "Publish a LinkedIn post",
+  "description": "Publishes a post on LinkedIn as the connected member. It is public as soon as LinkedIn accepts it, so it is a send: a workflow must ask for an approval before it. Set author to urn:li:person:<sub> (sub from get_userinfo), distribution to {\"feedDistribution\": \"MAIN_FEED\", \"targetEntities\": [], \"thirdPartyDistributionChannels\": []} and lifecycleState to PUBLISHED. LinkedIn answers 201 with the new post's id in the x-restli-id header and an empty body.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {}
+  },
+  "effect": "send",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^urn:li:person:[A-Za-z0-9_-]{1,100}$",
+            "description": "urn:li:person:<member id>."
+          },
+          "commentary": {
+            "type": "string",
+            "maxLength": 3000,
+            "minLength": 1,
+            "description": "The post's text (at most 3,000 characters)."
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "CONNECTIONS",
+              "LOGGED_IN"
+            ],
+            "description": "Who can see it."
+          },
+          "distribution": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "feedDistribution": {
+                "type": "string",
+                "enum": [
+                  "MAIN_FEED",
+                  "NONE"
+                ],
+                "description": "MAIN_FEED to show it in the feed."
+              },
+              "targetEntities": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "maxProperties": 5,
+                  "description": "A targeting facet."
+                },
+                "maxItems": 0,
+                "description": "Leave empty."
+              },
+              "thirdPartyDistributionChannels": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "maxItems": 0,
+                "description": "Leave empty."
+              }
+            },
+            "required": [
+              "feedDistribution"
+            ],
+            "description": "Where the post is distributed."
+          },
+          "lifecycleState": {
+            "type": "string",
+            "enum": [
+              "PUBLISHED"
+            ],
+            "description": "PUBLISHED."
+          },
+          "isReshareDisabledByAuthor": {
+            "type": "boolean",
+            "description": "Stop others from resharing it."
+          }
+        },
+        "required": [
+          "author",
+          "commentary",
+          "visibility",
+          "distribution",
+          "lifecycleState"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "LinkedIn",
+    "operation": "create_post"
+  }
+}

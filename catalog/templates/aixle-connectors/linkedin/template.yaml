@@ -1,0 +1,133 @@
+format_version: 1
+namespace: "aixle-connectors"
+slug: "linkedin"
+version: 1
+name: "LinkedIn"
+summary: "Read the signed-in LinkedIn member's profile and publish a post as that member. Not verified against the live service yet."
+categories:
+  - "integrations"
+authors:
+  - github: "AixleHQ"
+    name: "Aixle"
+requires:
+  secrets:
+    - name: "LINKEDIN_CLIENT_ID"
+      description: "Client ID of your LinkedIn app (Auth tab)."
+      prompt_at_install: true
+    - name: "LINKEDIN_CLIENT_SECRET"
+      description: "Primary client secret of the same LinkedIn app."
+      prompt_at_install: true
+api_connectors:
+  - key: "linkedin"
+    name: "LinkedIn"
+    description: "The LinkedIn API: OpenID userinfo and the versioned Posts API (LinkedIn-Version 202610). Not verified against the live service."
+    base_url: "https://api.linkedin.com"
+    auth_type: "oauth2"
+    auth_config:
+      flow: "authorization_code"
+      token_url: "https://www.linkedin.com/oauth/v2/accessToken"
+      authorization_url: "https://www.linkedin.com/oauth/v2/authorization"
+      scopes:
+        - "openid"
+        - "profile"
+        - "email"
+        - "w_member_social"
+      client_id_item: "LINKEDIN_CLIENT_ID"
+      client_secret_item: "LINKEDIN_CLIENT_SECRET"
+      token_auth: "body"
+    default_headers:
+      LinkedIn-Version: "202610"
+      X-Restli-Protocol-Version: "2.0.0"
+    operations:
+      - name: "get_userinfo"
+        http_method: "GET"
+        path: "/v2/userinfo"
+        summary: "Read the connected member's name, email and id."
+        description: "Returns the connected member's OpenID profile: sub (the member id), name, email and picture. Use sub to build the author of a post: urn:li:person:<sub>."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties: {}
+      - name: "create_post"
+        http_method: "POST"
+        path: "/rest/posts"
+        summary: "Publish a text post as the connected member."
+        description: "Publishes a post on LinkedIn as the connected member. It is public as soon as LinkedIn accepts it, so it is a send: a workflow must ask for an approval before it. Set author to urn:li:person:<sub> (sub from get_userinfo), distribution to {\"feedDistribution\": \"MAIN_FEED\", \"targetEntities\": [], \"thirdPartyDistributionChannels\": []} and lifecycleState to PUBLISHED. LinkedIn answers 201 with the new post's id in the x-restli-id header and an empty body."
+        effect: "send"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                author:
+                  type: "string"
+                  maxLength: 200
+                  pattern: "^urn:li:person:[A-Za-z0-9_-]{1,100}$"
+                  description: "urn:li:person:<member id>."
+                commentary:
+                  type: "string"
+                  maxLength: 3000
+                  minLength: 1
+                  description: "The post's text (at most 3,000 characters)."
+                visibility:
+                  type: "string"
+                  enum:
+                    - "PUBLIC"
+                    - "CONNECTIONS"
+                    - "LOGGED_IN"
+                  description: "Who can see it."
+                distribution:
+                  type: "object"
+                  additionalProperties: false
+                  properties:
+                    feedDistribution:
+                      type: "string"
+                      enum:
+                        - "MAIN_FEED"
+                        - "NONE"
+                      description: "MAIN_FEED to show it in the feed."
+                    targetEntities:
+                      type: "array"
+                      items:
+                        type: "object"
+                        maxProperties: 5
+                        description: "A targeting facet."
+                      maxItems: 0
+                      description: "Leave empty."
+                    thirdPartyDistributionChannels:
+                      type: "array"
+                      items:
+                        type: "string"
+                        maxLength: 100
+                      maxItems: 0
+                      description: "Leave empty."
+                  required:
+                    - "feedDistribution"
+                  description: "Where the post is distributed."
+                lifecycleState:
+                  type: "string"
+                  enum:
+                    - "PUBLISHED"
+                  description: "PUBLISHED."
+                isReshareDisabledByAuthor:
+                  type: "boolean"
+                  description: "Stop others from resharing it."
+              required:
+                - "author"
+                - "commentary"
+                - "visibility"
+                - "distribution"
+                - "lifecycleState"
+modules:
+  - kind: "block"
+    ref: "aixle-connectors/linkedin-get-userinfo@1"
+    path: "modules/block/linkedin-get-userinfo@1.json"
+    sha256: "49b921c07d599ff3b0ceb7a6fc78041410863b20f6136fc0538d23ba6f8a7fa8"
+  - kind: "block"
+    ref: "aixle-connectors/linkedin-create-post@1"
+    path: "modules/block/linkedin-create-post@1.json"
+    sha256: "68d1b58c22840645e17b86c1ec99a3b246cafa6cd110dfec07e80cbc76665a8d"

@@ -1,0 +1,27 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "linkedin-get-userinfo",
+  "version": 1,
+  "label": "Get the LinkedIn member",
+  "description": "Returns the connected member's OpenID profile: sub (the member id), name, email and picture. Use sub to build the author of a post: urn:li:person:<sub>.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "member": "aixle/record@1"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "LinkedIn",
+    "operation": "get_userinfo"
+  }
+}
