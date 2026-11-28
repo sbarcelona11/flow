@@ -75,7 +75,7 @@ module Activities
         map = step_run.step.port_bindings
         return [] unless map.is_a?(Hash)
 
-        texts = [ step_run.step.instructions, *step_run.step.sub_steps.pluck(:instructions) ].compact
+        texts = [ step_run.step.instructions, *step_run.step.sub_steps.active.pluck(:instructions) ].compact
         used = texts.flat_map { |text| text.scan(Modules::Composite::PORT_TOKEN).flatten }.uniq
         context = step_run.workflow_run.shared_context.to_h
         used.flat_map do |name|

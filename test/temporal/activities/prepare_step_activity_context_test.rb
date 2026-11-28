@@ -50,6 +50,15 @@ module Activities
         assert_equal [ "port when has an invalid binding" ], result["validation_errors"]
       end
 
+      test "a deleted sub-step that read a missing context key does not fail the step" do
+        @step.update_columns(instructions: "Report for {{port:who}}")
+        gone = create(:sub_step, step: @step, name: "Old", position: 1, instructions: "On {{port:when}}")
+        gone.soft_delete!
+        step_run = create(:step_run, workflow_run: @run, step: @step)
+
+        refute run_activity(PrepareStepActivity, { "step_run_id" => step_run.id })["failed"]
+      end
+
       test "a legacy step with the same text is not checked" do
         @step.update_columns(port_bindings: nil)
         step_run = create(:step_run, workflow_run: @run, step: @step)
