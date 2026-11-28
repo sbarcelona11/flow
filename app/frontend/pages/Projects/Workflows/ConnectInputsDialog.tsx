@@ -1,15 +1,29 @@
 import { Alert, Button, Group, Modal, Select, Stack, Text, TextInput } from '@mantine/core';
 import { useState } from 'react';
 
-import type { ModuleBlock } from '@/types/generated';
+import type { ModuleBlock, Step } from '@/types/generated';
 
 import { plainLine } from 'shared/resources/connectors/reviewText';
 
-import { type BindingOption } from './canvas/connections';
+import { agentFileOptions, type BindingOption } from './canvas/connections';
 import type { StartOutput } from './canvas/useStartOutputs';
 import { type PortSource, producerRef } from './portBindings';
 
-const LITERAL_MAX = 4096;
+/** The server caps a typed value at 4 KB of bytes, not characters. */
+const LITERAL_MAX_BYTES = 4096;
+const encoder = new TextEncoder();
+
+function clipToBytes(value: string): string {
+  if (encoder.encode(value).length <= LITERAL_MAX_BYTES) return value;
+  let clipped = '';
+  let used = 0;
+  for (const char of value) {
+    used += encoder.encode(char).length;
+    if (used > LITERAL_MAX_BYTES) break;
+    clipped += char;
+  }
+  return clipped;
+}
 
 const outputValue = (option: BindingOption) => `out:${option.stepId}:${option.port}`;
 const contextValue = (output: StartOutput) => `ctx:${output.key}`;
@@ -17,6 +31,8 @@ const contextValue = (output: StartOutput) => `ctx:${output.key}`;
 interface DialogProps {
   block: ModuleBlock;
   options: BindingOption[];
+  /** The workflow's steps: the files plain agent steps declare are offered next to the block outputs. */
+  steps: Step[];
   startOutputs: StartOutput[];
   busy: boolean;
   problem: string | null;
@@ -28,14 +44,15 @@ interface DialogProps {
  * Asks where each input of the block comes from: an earlier output, a value the workflow's triggers provide, or a
  * value typed here. Every one may be left open, or all skipped; an open input stays unbound.
  */
-export function ConnectInputsDialog({ block, options, startOutputs, busy, problem, onConnect, onClose }: DialogProps) {
+export function ConnectInputsDialog({ block, options, steps, startOutputs, busy, problem, onConnect, onClose }: DialogProps) {
   const ports = Object.entries(block.composite?.ports.in ?? {});
+  const sources = [...options, ...agentFileOptions(steps)];
   const [chosen, setChosen] = useState<Record<string, string | null>>({});
   const [typed, setTyped] = useState<Record<string, string>>({});
 
   const sourceOf = (name: string): PortSource | null => {
     const value = chosen[name];
-    const option = options.find((o) => outputValue(o) === value);
+    const option = sources.find((o) => outputValue(o) === value);
     if (option) return { output: { step: producerRef(option.stepId), file: option.file ?? `${option.port}.json` } };
     const start = startOutputs.find((o) => contextValue(o) === value);
     if (start) return { context: start.key };
@@ -50,11 +67,11 @@ export function ConnectInputsDialog({ block, options, startOutputs, busy, proble
       }),
     );
   const data = [
-    ...(options.length > 0
+    ...(sources.length > 0
       ? [
           {
             group: 'Earlier steps',
-            items: options.map((option) => ({
+            items: sources.map((option) => ({
               value: outputValue(option),
               label: `${plainLine(option.stepName, 80)}: ${plainLine(option.port, 60)} (${option.type ?? 'any'})`,
             })),
@@ -108,12 +125,11 @@ export function ConnectInputsDialog({ block, options, startOutputs, busy, proble
               aria-label={`${name} value`}
               placeholder="Or type a value"
               size="xs"
-              maxLength={LITERAL_MAX}
               disabled={chosen[name] != null}
               value={typed[name] ?? ''}
               onChange={(event) => {
                 const { value } = event.currentTarget;
-                setTyped((was) => ({ ...was, [name]: value }));
+                setTyped((was) => ({ ...was, [name]: clipToBytes(value) }));
               }}
             />
           </Stack>

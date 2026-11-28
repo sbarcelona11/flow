@@ -409,6 +409,18 @@ export function pairsFrom(
   }));
 }
 
+/** The files plain agent steps declare as outputs, offered as sources the way a block's out ports are. */
+export const agentFileOptions = (steps: Step[]): BindingOption[] =>
+  steps.flatMap((step) =>
+    declaredFiles(step).map((spec) => ({
+      stepId: step.id,
+      stepName: step.name,
+      port: spec.name,
+      type: agentFileType(spec.name),
+      file: spec.name,
+    })),
+  );
+
 /**
  * The out ports an in port of a stored instance could be fed from: those of steps outside it that none of the port's
  * consumers would loop back through.
@@ -423,16 +435,7 @@ export function storedBindingOptions(
   const nodes = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite?.ports.in[port]?.consumers ?? [];
   const consumers = members.filter((m) => m.composite && nodes.includes(m.composite.node));
   const own = new Set(members.map((m) => m.id));
-  const agentOptions: BindingOption[] = steps.flatMap((step) =>
-    declaredFiles(step).map((spec) => ({
-      stepId: step.id,
-      stepName: step.name,
-      port: spec.name,
-      type: agentFileType(spec.name),
-      file: spec.name,
-    })),
-  );
-  return [...bindingOptions(steps, blocks, null), ...agentOptions].filter(
+  return [...bindingOptions(steps, blocks, null), ...agentFileOptions(steps)].filter(
     (option) =>
       !own.has(option.stepId) &&
       consumers.every((c) => {

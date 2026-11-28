@@ -122,6 +122,7 @@ export function useCompositeInsertion({
       key={pending.block.key}
       block={pending.block}
       options={bindingOptions(steps, blocks, null)}
+      steps={steps}
       startOutputs={startOutputs}
       busy={busy}
       problem={problem}
