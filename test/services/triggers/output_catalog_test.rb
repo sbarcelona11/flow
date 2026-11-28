@@ -1,0 +1,50 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class Triggers::OutputCatalogTest < ActiveSupport::TestCase
+  setup do
+    @user = create(:user, :with_company)
+    @project = create(:project, owner: @user, company: @user.companies.first)
+    @workflow = create(:workflow, scope: @project)
+  end
+
+  def bind(event_type, **attributes)
+    create(:trigger_binding, project: @project, workflow: @workflow, created_by: @user, event_type: event_type, **attributes)
+  end
+
+  test "a workflow without triggers provides nothing" do
+    assert_empty Triggers::OutputCatalog.for_workflow(@workflow)
+    assert_empty Triggers::OutputCatalog.keys_for(@workflow)
+  end
+
+  test "a schedule trigger provides fired_at and the period keys, typed" do
+    bind("schedule.fired", schedule_config: { "cron" => "0 9 * * 1" })
+    outputs = Triggers::OutputCatalog.for_workflow(@workflow).index_by(&:key)
+
+    assert_equal %w[fired_at period.day period.week_start period.week_end period.last_week_start period.last_week_end
+                    period.month_start period.month_end period.last_month_start period.last_month_end].sort, outputs.keys.sort
+    assert_equal "aixle/datetime@1", outputs["fired_at"].type
+    assert_equal "When the schedule fired", outputs["fired_at"].label
+    assert_equal "aixle/date@1", outputs["period.week_start"].type
+    assert_equal [ "schedule" ], outputs["period.week_start"].triggers
+  end
+
+  test "the union of a schedule and a webhook trigger marks each output with its trigger kinds" do
+    bind("schedule.fired", schedule_config: { "cron" => "0 9 * * 1" })
+    bind("webhook.received")
+    outputs = Triggers::OutputCatalog.for_workflow(@workflow).index_by(&:key)
+
+    assert_equal [ "webhook" ], outputs["webhook.payload"].triggers
+    assert_equal "aixle/record@1", outputs["webhook.payload"].type
+    assert_equal [ "schedule" ], outputs["fired_at"].triggers
+    assert_equal "aixle/date@1", Triggers::OutputCatalog.type_of("period.week_start")
+    assert_includes Triggers::OutputCatalog.keys_for(@workflow), "webhook.payload"
+  end
+
+  test "a key under webhook.payload is untyped and an unknown key has no type" do
+    assert_nil Triggers::OutputCatalog.type_of("webhook.payload.customer.id")
+    assert_nil Triggers::OutputCatalog.type_of("nope")
+    assert_equal "aixle/record@1", Triggers::OutputCatalog.type_of("webhook.payload")
+  end
+end

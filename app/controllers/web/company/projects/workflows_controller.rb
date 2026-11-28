@@ -101,7 +101,7 @@ class Web::Company::Projects::WorkflowsController < Web::Company::Projects::Appl
       draft: workflow.draft? ? nil : open_draft_props(workflow),
       draft_of: workflow.draft? ? draft_of_props(workflow) : nil,
       active_trigger_count: workflow.draft? ? 0 : active_trigger_count(workflow),
-      issues: DataFlow::Check.for_workflow(workflow, project: current_project).issues.map(&:as_json),
+      issues: DataFlow::Check.for_workflow(workflow, project: current_project, **Triggers::OutputCatalog.check_options(workflow)).issues.map(&:as_json),
       board_columns: current_project.board&.board_columns&.includes(column_workflow_binding: :workflow)&.map { |c|
         { id: c.id, name: c.name, bound_workflow_name: c.column_workflow_binding&.workflow&.name }
       } || [],

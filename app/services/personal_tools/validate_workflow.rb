@@ -47,7 +47,7 @@ module PersonalTools
         missing_deps.each { |id| errors << "Step '#{step.name}' depends on step #{id}, which is not in this workflow" }
       end
       errors << "Step dependencies form a cycle" if cycle?(steps)
-      data_flow = DataFlow::Check.for_workflow(workflow, project: project)
+      data_flow = DataFlow::Check.for_workflow(workflow, project: project, **Triggers::OutputCatalog.check_options(workflow))
       errors.concat(data_flow.errors.map(&:message))
       warnings.concat(data_flow.warnings.map(&:message))
 

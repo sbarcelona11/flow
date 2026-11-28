@@ -531,7 +531,8 @@ class WorkflowService
     # session on it. A check that raises does not stand between a user and a
     # workflow that ran yesterday: it is reported, and the run goes ahead.
     def validate_data_flow!(run, workflow, project, input_asset_ids)
-      errors = DataFlow::Check.for_workflow(workflow, project: project, run_input_asset_ids: input_asset_ids).errors
+      errors = DataFlow::Check.for_workflow(workflow, project: project, run_input_asset_ids: input_asset_ids,
+                                                            **Triggers::OutputCatalog.check_options(workflow)).errors
       return if errors.empty?
 
       run.errors.add(:base, "This workflow would fail: #{errors.map(&:message).first(3).join(' ')}")

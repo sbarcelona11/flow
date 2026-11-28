@@ -309,4 +309,25 @@ class DataFlow::CheckPortBindingsTest < ActiveSupport::TestCase
     assert_equal "warning", issue.severity
     assert_includes issue.message, "local/gone@1"
   end
+
+  test "a schedule trigger provides period keys" do
+    consumer = insert("local/consume-free@1", "doc" => "x")
+    @target.steps.where(composite: consumer.composite).update_all(port_bindings: { "doc" => { "context" => "period.week_start" } })
+
+    assert_equal 1, found("context_unavailable", **Triggers::OutputCatalog.check_options(@target)).size
+
+    build(:trigger_binding, project: @project, workflow: @target, created_by: @project.owner,
+                            event_type: "schedule.fired", schedule_config: { "cron" => "0 9 * * 1" }).save!(validate: false)
+
+    assert_empty found("context_unavailable", **Triggers::OutputCatalog.check_options(@target))
+    assert_empty found("type_mismatch", **Triggers::OutputCatalog.check_options(@target))
+  end
+
+  test "a key under a provided record key is provided" do
+    consumer = insert("local/consume-free@1", "doc" => "x")
+    @target.steps.where(composite: consumer.composite).update_all(port_bindings: { "doc" => { "context" => "webhook.payload.customer.name" } })
+
+    assert_equal 1, found("context_unavailable", context_keys: [ "fired_at" ]).size
+    assert_empty found("context_unavailable", context_keys: [ "webhook.payload" ])
+  end
 end

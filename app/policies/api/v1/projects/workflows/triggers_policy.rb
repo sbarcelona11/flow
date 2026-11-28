@@ -6,6 +6,7 @@ module Api
       module Workflows
         class TriggersPolicy < Api::V1::ApplicationPolicy
           def index? = project_accessible?
+          def outputs? = project_accessible?
           def create? = project_writable?
           def update? = project_writable?
           def destroy? = project_writable?

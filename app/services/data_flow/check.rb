@@ -328,7 +328,7 @@ module DataFlow
     end
 
     def context_binding_issues(node, field, key)
-      return [] if @context_keys.nil? || @context_keys.include?(key)
+      return [] if @context_keys.nil? || @context_keys.any? { |provided| key == provided || key.start_with?("#{provided}.") }
 
       [ issue(node, "warning", "context_unavailable", field,
               "#{quote(node)} reads #{key}, which no trigger of this workflow provides; a run started another way fails this step.") ]

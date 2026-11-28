@@ -13,7 +13,7 @@ module Actions
       return nil unless steps.where(kind: "action").exists? || steps.where.not(port_bindings: nil).exists?
 
       project = workflow.scope if workflow.scope_type == "Project"
-      check = DataFlow::Check.for_workflow(workflow, project: project)
+      check = DataFlow::Check.for_workflow(workflow, project: project, **Triggers::OutputCatalog.check_options(workflow))
       issue = check.argument_issues.first || check.binding_reference_issues.first
       return nil unless issue
 

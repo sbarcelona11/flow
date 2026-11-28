@@ -297,7 +297,9 @@ namespace :api, defaults: { format: :json } do
                 patch :reorder
               end
             end
-            resources :triggers, only: %i[index create update destroy]
+            resources :triggers, only: %i[index create update destroy] do
+              get :outputs, on: :collection
+            end
             resource :aggregate, only: %i[update] do
               post :check
             end

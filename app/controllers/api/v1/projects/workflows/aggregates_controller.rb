@@ -77,14 +77,15 @@ module Api
               steps: workflow.steps.not_deleted.includes(:sub_steps, :resource_links).map { |s| StepResource.new(s).to_h },
               currentVersionNumber: workflow.current_version_number,
               versionCreated: version.present?,
-              issues: DataFlow::Check.for_workflow(workflow, project: current_project).issues.map(&:as_json)
+              issues: DataFlow::Check.for_workflow(workflow, project: current_project, **Triggers::OutputCatalog.check_options(workflow)).issues.map(&:as_json)
             }
           rescue WorkflowAggregateSave::Invalid => e
             render json: { errors: [ e.message ] }, status: :unprocessable_entity
           end
 
           def check
-            issues = DataFlow::Check.for_payload(current_workflow, aggregate_params, project: current_project).issues
+            issues = DataFlow::Check.for_payload(current_workflow, aggregate_params, project: current_project,
+                                                  **Triggers::OutputCatalog.check_options(current_workflow)).issues
             render json: { issues: issues.map(&:as_json) }
           end
 

@@ -18,6 +18,11 @@ module Api
                            run_as: WorkflowTriggers::RunAs.options(current_project, policy(policy_method_params)) }
           end
 
+          def outputs
+            catalog = Triggers::OutputCatalog.for_workflow(current_project.workflows.find(params[:workflow_id]))
+            render json: { outputs: catalog.map(&:to_h) }
+          end
+
           def create
             kind = params.dig(:trigger, :kind).to_s
             unless WorkflowTriggers::Creator::KINDS.include?(kind)

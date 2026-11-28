@@ -22,7 +22,7 @@ module Api
               workflow: WorkflowResource.new(workflow).to_h,
               steps: workflow.steps.not_deleted.includes(:sub_steps, :resource_links).map { |step| StepResource.new(step).to_h },
               currentVersionNumber: workflow.current_version_number,
-              issues: DataFlow::Check.for_workflow(workflow, project: current_project).issues.map(&:as_json)
+              issues: DataFlow::Check.for_workflow(workflow, project: current_project, **Triggers::OutputCatalog.check_options(workflow)).issues.map(&:as_json)
             }
           end
         end

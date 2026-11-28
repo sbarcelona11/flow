@@ -241,7 +241,7 @@ class TriggerEngine
             input_asset_ids: input_asset_ids_for(event, project),
             shared_context: Chat.run_context(event).merge(
               Trackers::TriggerSupport.run_context(event), PullRequests::TriggerSupport.run_context(event),
-              Webhooks::TriggerSupport.run_context(event)
+              Webhooks::TriggerSupport.run_context(event), Schedules::RunContext.call(event, trigger_binding)
             )
           )
           started = result.try(:persisted?)
