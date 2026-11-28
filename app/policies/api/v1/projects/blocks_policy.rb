@@ -8,6 +8,7 @@ module Api
         def company? = project_accessible?
         def aixle? = project_accessible?
         def diff? = project_accessible?
+        def port_check? = project_writable?
         def expand? = project_writable?
       end
     end

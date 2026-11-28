@@ -63,7 +63,29 @@ module Api
           raise ActiveRecord::RecordNotFound
         end
 
+        PORT_CHECK_MAX_PAIRS = 50
+
+        def port_check
+          pairs = params[:pairs]
+          unless pairs.is_a?(Array) && pairs.size.between?(1, PORT_CHECK_MAX_PAIRS)
+            return render json: { error: "Send between 1 and #{PORT_CHECK_MAX_PAIRS} pairs." }, status: :unprocessable_content
+          end
+
+          verdicts = pairs.map do |pair|
+            pair = pair.respond_to?(:permit) ? pair.permit(:from, :to, :file) : {}
+            port_verdict(pair[:from].presence, pair[:to].presence, pair[:file].presence)
+          end
+          render json: { verdicts: verdicts.map(&:to_h) }
+        end
+
         private
+
+        def port_verdict(from, to, file)
+          unknown = [ from, to ].compact.find { |ref| !Modules::Manifest.type_ref?(ref) }
+          return Modules::PortTypes::Verdict.new(ok: false, reason: "Unknown type #{unknown}.", note: nil) if unknown
+
+          Modules::PortTypes.check(from, to, file: file)
+        end
 
         def bindings
           raw = params[:bindings]

@@ -281,6 +281,7 @@ namespace :api, defaults: { format: :json } do
         resources :action_targets, only: %i[index]
         resources :blocks, only: %i[index] do
           post :expand, on: :collection
+          post :port_check, on: :collection
           get :diff, on: :collection
           get :company, on: :collection
           get :aixle, on: :collection
