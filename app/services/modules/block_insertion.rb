@@ -100,6 +100,9 @@ module Modules
     end
 
     def create_step(spec, position, ids)
+      own = PortBindings.output_step_refs(spec["port_bindings"]) & ids.values
+      raise Refused, "A binding names step #{own.first}, which is one of #{@ref}'s own steps." if own.any?
+
       attrs = spec.slice(*WorkflowStepSync::STEP_COLUMNS).merge("position" => position)
       attrs["instructions"] = rewrite(attrs["instructions"], ids, %w[output step]) if attrs["instructions"]
       attrs["kind_config"] = rewrite_arguments(attrs["kind_config"], ids)

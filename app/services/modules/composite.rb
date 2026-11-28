@@ -8,6 +8,7 @@ module Modules
     MAX_STEPS = 20
     KEY = /\A[a-z][a-z0-9_]{0,63}\z/
     PORT_TOKEN = /\{\{port:([^{}\n]*)\}\}/
+    WHOLE_PORT = /\A\{\{port:[^{}\n]*\}\}\z/
     OUTPUT_TOKEN = /\{\{output:([^:{}\n]+):([^{}\n]+)\}\}/
     STEP_TOKEN = /\{\{step:([^{}\n]+)\}\}/
     DRAFT_KEY = /\Anew-[1-9]\d*\z/

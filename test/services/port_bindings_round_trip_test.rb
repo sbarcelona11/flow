@@ -122,67 +122,66 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
 
   def export(project) = Templates::Exporter.new(project: project, namespace: "acme", slug: "exported", name: "Exported").call
 
-  test "the exporter writes the map by package key and the installer drops it, so no step is left with a map and no composite" do
-    bindings = { "notes" => { "output" => { "step" => "produce", "file" => "summary.md" }, "creates_dependency" => true },
-                 "audience" => { "literal" => "the leadership team" } }
-    install(definition(bindings: bindings), @other_project)
+  test "the exporter writes a stored instance's ports into the text and no map, and the package installs with no port token" do
+    consumer = @consumer
+    consumer.update!(instructions: "Summarise {{port:notes}} for {{port:audience}} on {{port:week}}",
+                     kind: "agent", port_bindings: @map.merge("week" => { "context" => "period.week_start" }))
+    consumer.sub_steps.create!(name: "Check", instructions: "Check {{port:notes}}", position: 1)
 
-    producer, consumer = @other_project.workflows.sole.steps.not_deleted.order(:position).to_a
-    assert_nil consumer.port_bindings
-    assert_nil consumer.composite
-
-    consumer.update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" },
-                     port_bindings: { "notes" => { "output" => { "step" => producer.id, "file" => "summary.md" }, "creates_dependency" => true } })
-    exported = export(@other_project).package.definition["workflows"].sole["steps"]
+    exported = export(@project).package.definition["workflows"].sole["steps"]
     producer_key = exported.find { |step| step["name"] == "Produce" }["key"]
-    assert_equal producer_key, exported.find { |step| step["name"] == "Draft" }.dig("port_bindings", "notes", "output", "step")
-    assert_not exported.find { |step| step["name"] == "Produce" }.key?("port_bindings")
+    draft = exported.find { |step| step["name"] == "Draft" }
+    assert_not draft.key?("port_bindings")
+    assert_equal "Summarise {{output:#{producer_key}:summary.md}} for the leadership team on {{context:period.week_start}}", draft["instructions"]
+    assert_equal "Check {{output:#{producer_key}:summary.md}}", draft["sub_steps"].first["instructions"]
 
     third = create(:project, company: @company, owner: @user)
-    install(export(@other_project).package.definition, third)
-    assert_nil third.workflows.sole.steps.not_deleted.find_by!(name: "Draft").port_bindings
-    assert_nil Step.where(workflow: third.workflows).where.not(port_bindings: nil).first
+    install(export(@project).package.definition, third)
+    steps = third.workflows.sole.steps.not_deleted.order(:position).to_a
+    assert(steps.none? { |step| step.instructions.to_s.include?("{{port:") || step.sub_steps.any? { |sub| sub.instructions.to_s.include?("{{port:") } })
+    assert(steps.all? { |step| step.port_bindings.nil? && step.composite.nil? })
+    assert_equal "Summarise {{output:#{steps.first.id}:summary.md}} for the leadership team on {{context:period.week_start}}", steps.last.instructions
   end
 
-  test "an empty map in a package is dropped on install and an absent key stays absent" do
-    install(definition(bindings: {}), @other_project)
-    consumer = @other_project.workflows.sole.steps.not_deleted.find_by!(name: "Draft")
-    assert_nil consumer.port_bindings
-    consumer.update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" }, port_bindings: {})
-    assert_equal({}, export(@other_project).package.definition["workflows"].sole["steps"].find { |s| s["name"] == "Draft" }["port_bindings"])
+  test "the exporter writes a stored action argument's literal and output into the arguments" do
+    operation = create(:api_operation, api_connector: create(:api_connector, scope: @project, name: "billing"), name: "send")
+    enable = FeatureFlag.find_or_create_by!(key: "workflow_action_steps")
+    enable.overrides.find_or_initialize_by(company: @company).update!(enabled: true, reason: "test")
+    Current.feature_snapshot = nil
+    action = create(:step, workflow: @workflow, name: "Send", position: 3, kind: "action", depends_on_step_ids: [ @producer.id ],
+                           kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "read", "output_name" => "sent.json",
+                                          "arguments" => { "body" => "{{port:notes}}", "to" => "{{port:audience}}" } },
+                           port_bindings: @map)
 
-    legacy = create(:project, company: @company, owner: @user)
-    install(definition(bindings: :absent, slug: "legacy"), legacy)
-    assert_nil legacy.workflows.sole.steps.not_deleted.find_by!(name: "Draft").port_bindings
-    legacy.workflows.sole.steps.not_deleted.find_by!(name: "Draft").update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" })
-    assert_not export(legacy).package.definition["workflows"].sole["steps"].find { |s| s["name"] == "Draft" }.key?("port_bindings")
+    exported = export(@project).package.definition["workflows"].sole["steps"].find { |step| step["name"] == action.name }
+    producer_key = export(@project).package.definition["workflows"].sole["steps"].find { |step| step["name"] == "Produce" }["key"]
+
+    assert_equal({ "body" => "{{output:#{producer_key}:summary.md}}", "to" => "the leadership team" }, exported["kind_config"]["arguments"])
   end
 
-  test "the validator refuses a binding to an unknown step key and a malformed map" do
-    unknown = { "notes" => { "output" => { "step" => "ghost", "file" => "summary.md" } } }
-    error = assert_raises(Templates::Validator::InvalidPackage) do
-      Templates::Validator.validate!(Templates::Package.new(definition: definition(bindings: unknown)))
-    end
-    assert_match(/workflow flow step draft port_bindings: unknown key ghost/, error.message)
+  test "a legacy step exports as before" do
+    legacy = create(:step, workflow: @workflow, name: "Legacy", position: 3, instructions: "Plain {{port:x}}")
 
-    assert_raises(Templates::Validator::InvalidPackage) do
-      Templates::Validator.validate!(Templates::Package.new(definition: definition(bindings: { "notes" => { "literal" => 3 } })))
-    end
+    exported = export(@project).package.definition["workflows"].sole["steps"].find { |step| step["name"] == legacy.name }
+
+    assert_equal "Plain {{port:x}}", exported["instructions"]
+    assert_not exported.key?("port_bindings")
   end
 
-  test "the validator refuses a hostile literal or an oversize value before install" do
-    [ { "notes" => { "literal" => "see {{config_item:3}}" } }, { "notes" => { "literal" => "a\u0000b" } },
-      { "notes" => { "literal" => "{{anything}}" } } ].each do |bindings|
+  test "the validator refuses a package that carries port_bindings, whatever the value" do
+    [ { "notes" => { "output" => { "step" => "produce", "file" => "summary.md" } } }, {}, { "notes" => { "literal" => 3 } },
+      { "notes" => { "literal" => "see {{config_item:3}}" } } ].each do |bindings|
       error = assert_raises(Templates::Validator::InvalidPackage) do
         Templates::Validator.validate!(Templates::Package.new(definition: definition(bindings: bindings)))
       end
-      assert_match(/workflow flow step draft port_bindings/, error.message)
+      assert_match(/workflow flow step draft port_bindings: a package can't carry port bindings/, error.message)
     end
 
-    long_file = { "notes" => { "output" => { "step" => "produce", "file" => "#{'a' * 300}.md" } } }
-    error = assert_raises(Templates::Validator::InvalidPackage) do
-      Templates::Validator.validate!(Templates::Package.new(definition: definition(bindings: long_file)))
-    end
-    assert_match(/port_bindings/, error.message)
+    assert Templates::Validator.validate!(Templates::Package.new(definition: definition(bindings: :absent)))
+  end
+
+  test "a package that carries port_bindings is not installable" do
+    assert_raises(StandardError) { install(definition(bindings: { "notes" => { "literal" => "x" } }), @other_project) }
+    assert_equal 0, @other_project.workflows.count
   end
 end

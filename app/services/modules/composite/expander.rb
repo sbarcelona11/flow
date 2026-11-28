@@ -109,14 +109,13 @@ module Modules
         raise Refused, "#{problem.upcase_first}." if problem
         return source unless source["output"]
 
-        source = PortBindings.remap({ name => source }) { |ref| digits?(ref) ? ref.to_i : ref }.fetch(name)
+        source = PortBindings.remap({ name => source }) { |ref| PortBindings.normalize_step(ref) }.fetch(name)
         ref = source.dig("output", "step")
         raise Refused, "Port #{name} names a step by #{ref.inspect}. Bind a saved step's output, like {{output:<step id>:file}}." if @keys.value?(ref.to_s)
 
-        source.merge("creates_dependency" => true)
+        source.key?("creates_dependency") ? source : source.merge("creates_dependency" => true)
       end
 
-      def digits?(ref) = ref.is_a?(String) && ref.length < 19 && ref.match?(PortBindings::NUMERIC_STEP)
 
       def check_references_in!(name, value)
         [ OUTPUT_TOKEN, STEP_TOKEN ].each do |pattern|
@@ -158,7 +157,7 @@ module Modules
         config = step["kind_config"]&.deep_dup
         if config&.key?("arguments")
           config["arguments"] = Composite.map_strings(config["arguments"]) do |text|
-            substitute.call(text, whole: text.match?(/\A\{\{port:[^{}\n]*\}\}\z/))
+            substitute.call(text, whole: text.match?(WHOLE_PORT))
           end
         end
         attrs["kind_config"] = config if config
@@ -180,8 +179,9 @@ module Modules
       end
 
       def stored_dependency(name)
-        ref = @bindings.dig(name, "output", "step")
-        ref.nil? ? [] : [ anchors.fetch(ref, ref) ]
+        binding = @bindings[name]
+        ref = binding.dig("output", "step") if binding
+        ref.nil? || binding["creates_dependency"] == false ? [] : [ anchors.fetch(ref, ref) ]
       end
 
       def substitute_ports(text, whole:, deps:)

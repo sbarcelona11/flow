@@ -43,6 +43,17 @@ module Modules
       end
     end
 
+    def normalize_step(ref)
+      ref.is_a?(String) && ref.length <= MAX_STEP_LENGTH && ref.match?(NUMERIC_STEP) && ref.to_i <= MAX_STEP_ID ? ref.to_i : ref
+    end
+
+    def materialize_literals(text, map)
+      text.gsub(Composite::PORT_TOKEN) do
+        literal = map.to_h.dig(Regexp.last_match(1), "literal")
+        literal.nil? ? Regexp.last_match(0) : literal
+      end
+    end
+
     def materialize(text, map, whole:)
       text.gsub(Composite::PORT_TOKEN) do
         name = Regexp.last_match(1)
@@ -101,8 +112,7 @@ module Modules
 
     def string_source(value)
       if (match = WHOLE_OUTPUT.match(value))
-        step = match[1]
-        { "output" => { "step" => step.match?(NUMERIC_STEP) && step.length < 19 ? step.to_i : step, "file" => match[2] } }
+        { "output" => { "step" => normalize_step(match[1]), "file" => match[2] } }
       elsif (match = WHOLE_CONTEXT.match(value))
         { "context" => match[1] }
       else

@@ -56,10 +56,13 @@ module Api
         # A composite block as ordinary draft steps; nothing is saved. With `workflow_id`, the steps are also checked as a
         # Save would check them.
         def expand
+          stored = ActiveModel::Type::Boolean.new.cast(params[:store_bindings])
+          return render json: { error: "store_bindings needs a workflow_id." }, status: :unprocessable_content if stored && params[:workflow_id].blank?
+
           workflow = current_project.workflows.active.find(params[:workflow_id]) if params[:workflow_id].present?
           result = Modules::Composite::Expander.new(
             project: current_project, ref: params.require(:ref), bindings: bindings, workflow: workflow,
-            first_index: first_index, at: position, stored: ActiveModel::Type::Boolean.new.cast(params[:store_bindings])
+            first_index: first_index, at: position, stored: stored
           ).call
           render json: { steps: result.steps, warnings: result.warnings, instance: result.instance, unbound: result.unbound }
         rescue Modules::Registry::Unknown

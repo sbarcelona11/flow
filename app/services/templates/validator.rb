@@ -45,6 +45,9 @@ module Templates
     end
 
     def errors
+      refused = port_bindings_refusals
+      return @errors = refused if refused.any?
+
       @errors = schema_errors
       # Semantic checks assume the shape the schema guarantees.
       return @errors if @errors.any?
@@ -53,7 +56,6 @@ module Templates
       check_unique_keys
       check_step_references
       check_depends_on
-      check_port_bindings
       check_actions
       check_approvals
       check_reasoning_efforts
@@ -128,15 +130,15 @@ module Templates
       end
     end
 
-    def check_port_bindings
-      @package.section("workflows").each do |workflow|
-        keys = workflow["steps"].pluck("key")
-        workflow["steps"].each do |step|
-          next unless step.key?("port_bindings")
+    # A stored instance is exported with its ports written into the text, so a package never carries the map.
+    def port_bindings_refusals
+      Array(@definition["workflows"]).flat_map do |workflow|
+        next [] unless workflow.is_a?(Hash)
 
-          label = "workflow #{workflow['key']} step #{step['key']} port_bindings"
-          Modules::PortBindings.errors(step["port_bindings"], package: true).each { |message| @errors << "#{label}: #{message}" }
-          unknown_refs(Modules::PortBindings.output_step_refs(step["port_bindings"]), keys, label)
+        Array(workflow["steps"]).filter_map do |step|
+          next unless step.is_a?(Hash) && step.key?("port_bindings")
+
+          "workflow #{workflow['key']} step #{step['key']} port_bindings: a package can't carry port bindings; write the value into the step's text instead"
         end
       end
     end

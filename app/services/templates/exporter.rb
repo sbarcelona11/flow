@@ -174,7 +174,7 @@ module Templates
       steps.map do |step|
         where = "workflow #{workflow.name} step #{step.name}"
         entry = { "key" => step_keys[step.id], "name" => step.name,
-                  "instructions" => export_instructions(step.instructions, step_keys, where) }
+                  "instructions" => export_instructions(with_ports(step, step.instructions, whole: false), step_keys, where) }
         entry["agent"] = agent_key(step.agent_id, where) if step.agent_id
         entry["tools"] = step.tool_ids.filter_map { |id| tool_key(id, where) }
         entry["skills"] = step.skill_ids.filter_map { |id| skill_key(id, where) }
@@ -190,16 +190,12 @@ module Templates
         entry["skip_policy"] = entry["skip_policy"].to_s
         entry["kind"] = entry["kind"].to_s
         entry.delete("kind") if entry["kind"] == "agent"
-        entry["kind_config"] = export_action_config(step.kind_config, step_keys, where) if step.action?
+        entry["kind_config"] = export_action_config(ported_config(step), step_keys, where) if step.action?
         collect_composite_ref(step, where)
-        unless step.port_bindings.nil? || step.composite.nil?
-          entry["port_bindings"] = Modules::PortBindings.remap(step.port_bindings) do |id|
-            step_keys[id.to_i] || unresolved("#{where} binds a port to a step outside this workflow")
-          end
-        end
         entry.delete("kind_config") if entry["kind_config"].blank?
         entry["sub_steps"] = step.sub_steps.active.order(:position).map do |sub|
-          { "name" => sub.name, "instructions" => sub.instructions, "required" => sub.required }.compact
+          text = step.port_bindings.nil? ? sub.instructions : export_instructions(with_ports(step, sub.instructions, whole: false), step_keys, where)
+          { "name" => sub.name, "instructions" => text, "required" => sub.required }.compact
         end
         entry.reject { |_, v| v.nil? || v == [] || v == "" }
       end
@@ -207,6 +203,21 @@ module Templates
 
     # An action names its server, Wrapper, REST connector or block by package key or ref, as a step's id lists do; the
     # target is exported with the package (or required from the package that installed it) or the export stops.
+    def with_ports(step, text, whole:)
+      return text if text.nil? || step.port_bindings.nil?
+
+      Modules::PortBindings.materialize(text, step.port_bindings, whole: whole)
+    end
+
+    def ported_config(step)
+      config = step.kind_config
+      return config if step.port_bindings.nil? || !config["arguments"].is_a?(Hash)
+
+      config.merge("arguments" => Actions::OutputInputs.map_strings(config["arguments"]) do |text|
+        with_ports(step, text, whole: text.match?(Modules::Composite::WHOLE_PORT))
+      end)
+    end
+
     def export_action_config(config, step_keys, where)
       exported = config.except("mcp_server_id", "tool_id", "api_operation_id")
       exported["arguments"] = export_arguments(config["arguments"], step_keys, where) if config["arguments"].present?

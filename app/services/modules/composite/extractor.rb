@@ -167,7 +167,7 @@ module Modules
       end
 
       def rewrite_argument(step, text)
-        text = materialized(step, text, whole: text.match?(/\A\{\{port:[^{}\n]*\}\}\z/))
+        text = materialized(step, text, whole: text.match?(WHOLE_PORT))
         whole = text.match?(/\A\{\{output:[^{}\n]+\}\}\z/)
         InstructionReferences.rewrite(text) { |ref| token_for(step, ref, whole: whole) }
       end

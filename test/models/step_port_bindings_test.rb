@@ -43,4 +43,14 @@ class StepPortBindingsTest < ActiveSupport::TestCase
 
     assert step.valid?, step.errors.full_messages.to_sentence
   end
+
+  test "an output may not name a soft-deleted step" do
+    workflow = create(:workflow)
+    gone = create(:step, workflow: workflow, position: 1)
+    gone.update_column(:deleted_at, Time.current)
+    step = build(:step, workflow: workflow, position: 2, port_bindings: { "n" => { "output" => { "step" => gone.id, "file" => "a.md" } } })
+
+    assert_not step.valid?
+    assert_match(/not in this workflow/, step.errors[:port_bindings].to_sentence)
+  end
 end

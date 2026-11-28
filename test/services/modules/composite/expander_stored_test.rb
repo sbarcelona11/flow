@@ -111,6 +111,20 @@ module Modules
         assert_equal write.id, result.steps.first.dig("port_bindings", "updates", "output", "step")
       end
 
+      test "an explicit creates_dependency false adds no dependency and is kept" do
+        bound = { "output" => { "step" => @upstream.id, "file" => "doc.json" }, "creates_dependency" => false }
+        result = expand(bindings: { "fetch_invoice_invoice" => bound })
+
+        assert_equal [], result.steps.first["depends_on_step_ids"]
+        assert_equal bound, result.steps.first.dig("port_bindings", "fetch_invoice_invoice")
+      end
+
+      test "a numeric string step is stored as an integer" do
+        result = expand(bindings: { "fetch_invoice_invoice" => { "output" => { "step" => @upstream.id.to_s, "file" => "doc.json" } } })
+
+        assert_equal @upstream.id, result.steps.first.dig("port_bindings", "fetch_invoice_invoice", "output", "step")
+      end
+
       test "the default mode still substitutes and stores nothing" do
         result = Expander.new(project: @project, ref: "local/invoice-flow@1", bindings: { "fetch_invoice_invoice" => "plain" }).call
 

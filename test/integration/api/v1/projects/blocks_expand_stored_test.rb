@@ -31,12 +31,19 @@ class Api::V1::Projects::BlocksExpandStoredTest < ActionDispatch::IntegrationTes
     assert_equal [ @upstream.id ], first["depends_on_step_ids"]
   end
 
+  test "store_bindings without a workflow_id is a 422" do
+    expand(bindings: { fetch_invoice_invoice: "plain" }, store_bindings: true)
+
+    assert_response :unprocessable_entity
+    assert_match(/workflow_id/, response.parsed_body["error"])
+  end
+
   test "a context source is accepted and an invalid one is a 422" do
-    expand(bindings: { fetch_invoice_invoice: { context: "period.week_start" } }, store_bindings: true)
+    expand(bindings: { fetch_invoice_invoice: { context: "period.week_start" } }, store_bindings: true, workflow_id: @target.id)
     assert_response :success
     assert_equal({ "context" => "period.week_start" }, response.parsed_body["steps"].first.dig("port_bindings", "fetch_invoice_invoice"))
 
-    expand(bindings: { fetch_invoice_invoice: { literal: "{{x}}" } }, store_bindings: true)
+    expand(bindings: { fetch_invoice_invoice: { literal: "{{x}}" } }, store_bindings: true, workflow_id: @target.id)
     assert_response :unprocessable_entity
   end
 

@@ -324,7 +324,7 @@ class Step < ApplicationRecord
   end
 
   def action_target_changed?
-    action? && (new_record? || will_save_change_to_kind? || will_save_change_to_kind_config?)
+    action? && (new_record? || will_save_change_to_kind? || will_save_change_to_kind_config? || will_save_change_to_port_bindings?)
   end
 
   # Structural errors already say what is wrong, and a company without the flag
@@ -333,13 +333,22 @@ class Step < ApplicationRecord
     return if errors[:kind_config].any? || workflow.nil?
     return unless Feature.enabled?(:workflow_action_steps, company: Company.find_by(id: workflow.company_id))
 
+    checked = kind_config_with_literals
     messages = if workflow.scope_type == "Project"
-                 Actions::TargetCheck.errors(workflow.scope, kind_config)
+                 Actions::TargetCheck.errors(workflow.scope, checked)
     else
                  [ "The action's tool is not available in this project." ]
     end
-    messages += Actions::BlockCheck.errors(workflow.scope, kind_config) if messages.empty? && kind_config["block"].present?
+    messages += Actions::BlockCheck.errors(workflow.scope, checked) if messages.empty? && kind_config["block"].present?
     messages.each { |message| errors.add(:base, message) }
+  end
+
+  def kind_config_with_literals
+    return kind_config unless port_bindings.is_a?(Hash) && kind_config["arguments"].is_a?(Hash)
+
+    kind_config.merge("arguments" => Actions::OutputInputs.map_strings(kind_config["arguments"]) do |text|
+      Modules::PortBindings.materialize_literals(text, port_bindings)
+    end)
   end
 
   def validate_approval_config
@@ -451,16 +460,14 @@ class Step < ApplicationRecord
     return unless workflow && port_bindings.is_a?(Hash) && will_save_change_to_port_bindings?
 
     ids = Modules::PortBindings.output_step_refs(port_bindings).grep(Integer).uniq
-    foreign = ids - workflow.steps.where(id: ids).pluck(:id)
+    foreign = ids - workflow.steps.not_deleted.where(id: ids).pluck(:id)
     errors.add(:port_bindings, "read steps that are not in this workflow: #{foreign.sort.join(', ')}") if foreign.any?
   end
 
   def normalize_port_binding_steps
     return unless port_bindings.is_a?(Hash)
 
-    self.port_bindings = Modules::PortBindings.remap(port_bindings) do |ref|
-      ref.is_a?(String) && ref.length < 19 && ref.match?(Modules::PortBindings::NUMERIC_STEP) ? ref.to_i : ref
-    end
+    self.port_bindings = Modules::PortBindings.remap(port_bindings) { |ref| Modules::PortBindings.normalize_step(ref) }
   end
 
   def depends_on_step_ids_valid
