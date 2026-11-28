@@ -32,8 +32,7 @@ module PersonalTools
     end
 
     test "the starter can't skip a named approval that has not opened" do
-      @step_run.step.update!(kind_config: @step_run.step.kind_config.merge("reviewers" => [ { "type" => "user", "id" => @ana.id } ]))
-      @step_run.update!(state: "pending", reviewer_user_ids: nil)
+      @step_run.update!(state: "pending", reviewer_user_ids: nil, approval_snapshot: { "reviewers" => [ { "type" => "user", "id" => @ana.id } ] })
       TemporalService.expects(:send_signal).never
 
       result = execute(@starter)

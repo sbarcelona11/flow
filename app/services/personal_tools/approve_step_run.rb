@@ -19,7 +19,7 @@ module PersonalTools
       step_run = run.current_step_run
       return error("No current step to approve") unless step_run
 
-      return error("Approval steps are decided by a person on the run page.") if step_run.step.kind_approval?
+      return error("Approval steps are decided by a person on the run page.") if step_run.approval?
       return error(WorkflowService::WAIT_STEP_APPROVAL_REFUSAL) if step_run.step.kind_wait?
       return error(WorkflowService::ACTION_STEP_APPROVAL_REFUSAL) if step_run.step.kind_action?
 

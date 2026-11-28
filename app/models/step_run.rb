@@ -41,10 +41,35 @@ class StepRun < ApplicationRecord
   # an on_failure retry or a team handoff of a revision still gets the feedback.
   def self.next_attempt!(workflow_run:, step:, revision_of: nil)
     earlier = workflow_run.step_runs.where(step: step).order(:id).to_a
+    snapshot = earlier.any? ? { approval_snapshot: earlier.last.approval_snapshot } : {}
     instruction = revision_of ? revision_of.revision_instruction : (earlier.last&.revision_instruction if step.runs_session?)
     workflow_run.step_runs.create!(step: step, state: :pending, retry_count: earlier.size,
                                    error_history: earlier.filter_map(&:history_entry),
-                                   revision_of_step_run_id: revision_of&.id, revision_instruction: instruction)
+                                   revision_of_step_run_id: revision_of&.id, revision_instruction: instruction, **snapshot)
+  end
+
+  # Whether a step run is an approval, and who it names, is read from the step when the step run
+  # is made and never again: the live step can be edited while the run is going, and the workflow
+  # opens the approval from the steps it took when the run started. A retry or a next version copies
+  # its predecessor's, so it follows the same run, not today's edit.
+  def self.approval_snapshot_for(step)
+    return unless step&.kind_approval?
+
+    step.kind_config.to_h.slice("reviewers", "notify")
+  end
+
+  before_create :snapshot_approval, unless: -> { @approval_snapshot_given }
+
+  def approval_snapshot=(value)
+    @approval_snapshot_given = true
+    super
+  end
+
+  # Step runs made before the snapshot existed have none and fall back to the step.
+  def approval? = !approval_snapshot.nil? || step&.kind_approval? || false
+
+  def snapshot_approval
+    self.approval_snapshot = self.class.approval_snapshot_for(step)
   end
 
   def history_entry

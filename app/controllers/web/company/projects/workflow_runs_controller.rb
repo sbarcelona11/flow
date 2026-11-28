@@ -71,13 +71,13 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     run = current_project.workflow_runs.find(params[:id])
     current_step = resolve_step_run(run)
     alert = nil
-    if current_step&.step&.kind_wait?
+    if current_step&.approval?
+      result = WorkflowService.resolve_approval(step_run: current_step, user: current_user, decision: :approve, note: params[:note])
+      alert = result[:error] unless result[:ok]
+    elsif current_step&.step&.kind_wait?
       alert = WorkflowService::WAIT_STEP_APPROVAL_REFUSAL
     elsif current_step&.step&.kind_action?
       alert = WorkflowService::ACTION_STEP_APPROVAL_REFUSAL
-    elsif current_step&.step&.kind_approval?
-      result = WorkflowService.resolve_approval(step_run: current_step, user: current_user, decision: :approve, note: params[:note])
-      alert = result[:error] unless result[:ok]
     elsif current_step
       if run.controllable_by?(current_user)
         WorkflowService.approve_step(step_run: current_step)
@@ -92,7 +92,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     run = current_project.workflow_runs.find(params[:id])
     current_step = resolve_step_run(run)
     alert = nil
-    if current_step&.step&.kind_approval?
+    if current_step&.approval?
       result = WorkflowService.resolve_approval(step_run: current_step, user: current_user, decision: :reject, note: params[:note])
       alert = result[:error] unless result[:ok]
     elsif current_step&.step&.kind_action?
@@ -146,7 +146,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   private
 
   def revise_refusal(step_run)
-    return "Only approval steps can ask for another version." unless step_run.step&.kind_approval?
+    return "Only approval steps can ask for another version." unless step_run.approval?
 
     WorkflowService.resolve_approval(step_run: step_run, user: current_user, decision: :revise,
                                      instruction: params[:instruction])[:error]
@@ -168,7 +168,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   # page refresh never reads an unbounded amount of storage.
   def editable_assets_props(run)
     budget = { files: MAX_EDITABLE_FILES_SENT, bytes: MAX_EDITABLE_BYTES_SENT }
-    run.step_runs.select { |sr| sr.waiting_input? && sr.step&.kind_approval? && sr.step.approval_allow_edit? && Approvals::Deciders.may_decide?(sr, current_user) }.flat_map do |step_run|
+    run.step_runs.select { |sr| sr.waiting_input? && sr.approval? && sr.step.approval_allow_edit? && Approvals::Deciders.may_decide?(sr, current_user) }.flat_map do |step_run|
       editable_outputs(run, step_run).filter_map { |asset| editable_asset_row(run, step_run, asset, budget) }
     end
   end

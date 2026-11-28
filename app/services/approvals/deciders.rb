@@ -22,10 +22,10 @@ module Approvals
 
     def named?(step_run) = step_run.reviewer_user_ids.is_a?(Array)
 
-    # An approval that has not opened yet carries no frozen list, but its step already names
-    # reviewers: until it opens, only admins may act on it.
+    # An approval that has not opened yet carries no frozen list, but the step run already records the
+    # reviewers its run started with: until it opens, only admins may act on it.
     def named_by_step?(step_run)
-      step_run.pending? && step_run.step&.kind_approval? && step_run.step.kind_config["reviewers"].present?
+      step_run.pending? && step_run.approval_snapshot.to_h["reviewers"].present?
     end
 
     def may_decide?(step_run, user)
@@ -38,7 +38,7 @@ module Approvals
     end
 
     def may_act?(step_run, user)
-      return may_decide?(step_run, user) if step_run.step&.kind_approval?
+      return may_decide?(step_run, user) if step_run.approval?
 
       step_run.workflow_run.controllable_by?(user)
     end
@@ -46,8 +46,7 @@ module Approvals
     def reviewer_on?(run, user)
       return false if user.nil?
 
-      lists = run.step_runs.where(state: "waiting_input").joins(:step).where(steps: { kind: "approval" })
-                 .where.not(reviewer_user_ids: nil).pluck(:reviewer_user_ids)
+      lists = run.step_runs.where(state: "waiting_input").where.not(reviewer_user_ids: nil).pluck(:reviewer_user_ids)
       lists.any? { |ids| ids.is_a?(Array) && ids.include?(user.id) }
     end
 

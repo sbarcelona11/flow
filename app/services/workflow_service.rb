@@ -110,7 +110,10 @@ class WorkflowService
 
       step_ids = workflow.steps.not_deleted.order(:position).pluck(:id)
       if step_ids.any?
-        StepRun.insert_all!(step_ids.map { |step_id| { workflow_run_id: run.id, step_id: step_id } })
+        steps_by_id = workflow.steps.not_deleted.index_by(&:id)
+        StepRun.insert_all!(step_ids.map do |step_id|
+          { workflow_run_id: run.id, step_id: step_id, approval_snapshot: StepRun.approval_snapshot_for(steps_by_id[step_id]) }
+        end)
         run.increment!(:step_runs_count, step_ids.size)
       end
 
@@ -321,11 +324,11 @@ class WorkflowService
 
     def skip_step(step_run:, user:, reason: nil)
       unless Approvals::Deciders.may_act?(step_run, user)
-        return { ok: false, error: step_run.step&.kind_approval? ? Approvals::Deciders.refusal(step_run) : step_run.workflow_run.not_yours_message }
+        return { ok: false, error: step_run.approval? ? Approvals::Deciders.refusal(step_run) : step_run.workflow_run.not_yours_message }
       end
 
       refused = step_run.with_lock do
-        error = step_run.step&.kind_approval? ? approval_skip_refusal(step_run) : (APPROVAL_RESOLVED if step_run.decision.present?)
+        error = step_run.approval? ? approval_skip_refusal(step_run) : (APPROVAL_RESOLVED if step_run.decision.present?)
         next error if error
 
         step_run.mark_skipped!(reason || "Skipped by user")

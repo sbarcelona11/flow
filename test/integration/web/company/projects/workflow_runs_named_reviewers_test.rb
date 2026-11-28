@@ -130,4 +130,16 @@ class Web::Company::Projects::WorkflowRunsNamedReviewersTest < ActionDispatch::I
     assert_equal "pending", pending.reload.state
     assert flash[:alert].present?
   end
+
+  test "changing the step's kind mid-run does not let the starter approve the open approval as an agent step" do
+    @approval_run.update!(approval_snapshot: { "reviewers" => [ { "type" => "user", "id" => @ana.id } ] })
+    @approval_run.step.update_columns(kind: "agent", kind_config: {})
+    sign_in_as(@starter)
+    WorkflowService.expects(:approve_step).never
+
+    post approve_step_company_project_workflow_run_path(@project, @run), params: { step_run_id: @approval_run.id }
+
+    assert_equal Approvals::Deciders.refusal(@approval_run.reload), flash[:alert]
+    assert_equal "waiting_input", @approval_run.state
+  end
 end

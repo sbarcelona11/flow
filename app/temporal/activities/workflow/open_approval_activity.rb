@@ -9,9 +9,9 @@ module Activities
         timeout = config["timeout_seconds"]
         return invalid_timeout(step_run) unless timeout.is_a?(Integer) && timeout.positive?
 
-        opened = step_run.with_lock { open_approval(step_run, config) }
-        reviewers = config["reviewers"].present?
-        if opened && reviewers && config["notify"] != false
+        opened = step_run.with_lock { open_approval(step_run, frozen_config(step_run, config)) }
+        named = frozen_config(step_run, config)
+        if opened && named["reviewers"].present? && named["notify"] != false
           Approvals::Notifier.opened(step_run, timeout_seconds: timeout, on_timeout: config["on_timeout"])
         end
 
@@ -19,6 +19,13 @@ module Activities
       end
 
       private
+
+      # The reviewers the step run recorded when it was made, which is what it was guarded by while
+      # pending; the config the workflow passes covers step runs made before that was recorded.
+      def frozen_config(step_run, config)
+        recorded = step_run.approval_snapshot.to_h
+        recorded["reviewers"].present? ? recorded : config
+      end
 
       def open_approval(step_run, config)
         return false unless step_run.pending?
