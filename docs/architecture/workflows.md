@@ -1351,6 +1351,12 @@ headers, env, transport, auth type, connector) goes through `resubmit!` and puts
   operation is required).
 - A manual browser and screen-reader pass for the wizard, the Blocks tab and Save as block has not been done.
 
+### Start outputs and the schedule run context
+
+A run started by a schedule trigger carries, in `shared_context` (`Schedules::RunContext`, merged by `TriggerEngine`): `fired_at` (ISO 8601 with the zone's offset) and `period.day`, `period.week_start`/`week_end`, `period.last_week_start`/`last_week_end`, `period.month_start`/`month_end`, `period.last_month_start`/`last_month_end`. Weeks are ISO (Monday first), ranges are inclusive `YYYY-MM-DD` dates, all in the trigger's `schedule_config["timezone"]` (UTC when blank or unknown). The time is the tick's nominal time (the schedule appends it to the tick's workflow id, `FireScheduleTriggerActivity`), so a late execution does not move the period; the wall clock is only the fallback. Runs from other triggers, or started by hand, have none of these keys: a `context` binding to one fails its step at prepare ("run's context has no value for ...").
+
+`Triggers::OutputCatalog` declares, per trigger kind, the typed outputs the canvas Start node offers (`GET /api/v1/projects/:project_id/workflows/:workflow_id/triggers/outputs`): schedule gives `fired_at` (`aixle/datetime@1`) and the `period.*` keys (`aixle/date@1`); webhook gives `webhook.payload` (`aixle/record@1`, fields inside it are untyped). Only enabled triggers count, and a draft reads its live workflow's triggers. `DataFlow::Check` gets the catalog through `OutputCatalog.check_options`: a `context` binding to a key no trigger provides is a warning (the workflow can still run by hand), and key types are static, so a mistyped binding is refused at save whichever triggers exist.
+
 ### 2.3 SubStep
 
 Unit of work within a step. Configured in UI. Belongs to Step, not Workflow.

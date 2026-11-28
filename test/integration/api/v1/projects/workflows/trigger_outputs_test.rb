@@ -39,4 +39,24 @@ class Api::V1::Projects::Workflows::TriggerOutputsTest < ActionDispatch::Integra
 
     assert_response :not_found
   end
+
+  test "a draft lists the outputs of its live workflow's triggers" do
+    create(:trigger_binding, project: @project, workflow: @workflow, created_by: @owner,
+                             event_type: "schedule.fired", schedule_config: { "cron" => "0 9 * * 1" })
+    draft = WorkflowDrafts.open!(@workflow, actor: Versions::Actor.ui(@owner))
+
+    get outputs_api_v1_project_workflow_triggers_path(@project, draft)
+
+    assert_response :success
+    assert_includes response.parsed_body["outputs"].pluck("key"), "period.week_start"
+  end
+
+  test "a disabled trigger provides nothing" do
+    create(:trigger_binding, project: @project, workflow: @workflow, created_by: @owner, enabled: false,
+                             event_type: "schedule.fired", schedule_config: { "cron" => "0 9 * * 1" })
+
+    get outputs_api_v1_project_workflow_triggers_path(@project, @workflow)
+
+    assert_empty response.parsed_body["outputs"]
+  end
 end

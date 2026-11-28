@@ -47,4 +47,27 @@ class Triggers::OutputCatalogTest < ActiveSupport::TestCase
     assert_nil Triggers::OutputCatalog.type_of("nope")
     assert_equal "aixle/record@1", Triggers::OutputCatalog.type_of("webhook.payload")
   end
+
+  test "only enabled triggers provide outputs" do
+    bind("schedule.fired", schedule_config: { "cron" => "0 9 * * 1" }, enabled: false)
+
+    assert_empty Triggers::OutputCatalog.for_workflow(@workflow)
+  end
+
+  test "a draft provides what its live workflow's triggers provide" do
+    bind("schedule.fired", schedule_config: { "cron" => "0 9 * * 1" })
+    draft = WorkflowDrafts.open!(@workflow, actor: Versions::Actor.ui(@user))
+
+    assert_includes Triggers::OutputCatalog.keys_for(draft), "period.week_start"
+    assert_equal Triggers::OutputCatalog.keys_for(@workflow), Triggers::OutputCatalog.keys_for(draft)
+  end
+
+  test "check options type every start key whatever triggers the workflow has" do
+    types = Triggers::OutputCatalog.check_options(@workflow)[:context_types]
+
+    assert_equal "aixle/date@1", types["period.week_start"]
+    assert_equal "aixle/datetime@1", types["fired_at"]
+    assert_equal "aixle/record@1", types["webhook.payload"]
+    assert_empty Triggers::OutputCatalog.check_options(@workflow)[:context_keys]
+  end
 end

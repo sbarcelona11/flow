@@ -108,4 +108,14 @@ class Schedules::RunContextTest < ActiveSupport::TestCase
     assert_equal "2026-07-02T00:30:00+02:00", ctx["fired_at"]
     assert_equal "2026-07-02", ctx["period"]["day"]
   end
+
+  test "New Year in Auckland is already the new year while UTC is still on the old one" do
+    assert_equal %w[2026-01-01 2025-12-29 2026-01-04 2025-12-22 2025-12-28 2026-01-01 2026-01-31 2025-12-01 2025-12-31],
+                 period("2025-12-31T11:30:00Z", "Pacific/Auckland")
+  end
+
+  test "a Monday morning in Sao Paulo" do
+    assert_equal %w[2026-12-07 2026-12-07 2026-12-13 2026-11-30 2026-12-06 2026-12-01 2026-12-31 2026-11-01 2026-11-30],
+                 period("2026-12-07T12:00:00Z", "America/Sao_Paulo")
+  end
 end

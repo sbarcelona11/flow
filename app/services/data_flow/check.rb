@@ -328,10 +328,15 @@ module DataFlow
     end
 
     def context_binding_issues(node, field, key)
-      return [] if @context_keys.nil? || @context_keys.any? { |provided| key == provided || key.start_with?("#{provided}.") }
+      return [] if @context_keys.nil? || context_provided?(key)
 
       [ issue(node, "warning", "context_unavailable", field,
               "#{quote(node)} reads #{key}, which no trigger of this workflow provides; a run started another way fails this step.") ]
+    end
+
+    # A field inside a record key is provided with it; a scalar key such as `period.day` has no fields.
+    def context_provided?(key)
+      @context_keys.include?(key) || Triggers::OutputCatalog::RECORD_KEYS.any? { |record| key.start_with?("#{record}.") && @context_keys.include?(record) }
     end
 
     def same_instance?(node, producer)

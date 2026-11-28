@@ -5,6 +5,8 @@ module Activities
     # Fires a schedule TriggerBinding: records a schedule.fired event and starts
     # the bound workflow through the trigger engine (honouring subject_policy).
     class FireScheduleTriggerActivity < Base
+      NOMINAL_SUFFIX = /(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\z/
+
       def run(input)
         binding = TriggerBinding.find_by(id: input.trigger_binding_id)
         # A schedule that outlived its binding, or fires one that is off or whose
@@ -35,13 +37,22 @@ module Activities
           event_type: TriggerBinding::SCHEDULE_EVENT_TYPE,
           source: "schedule_trigger:#{binding.id}",
           subject: binding.id,
-          data: { "trigger_binding_id" => binding.id, "fired_at" => Time.current.iso8601 },
+          data: { "trigger_binding_id" => binding.id, "fired_at" => nominal_time(tick) || Time.current.iso8601 },
           project: binding.project,
           dedup_key: dedup_key,
           relay_state: "dispatched"
         )
       rescue ActiveRecord::RecordNotUnique
         TriggerEvent.find_by!(dedup_key: dedup_key)
+      end
+
+      # The schedule appends the time it meant to fire to the tick's workflow id. The period of a report comes from
+      # that time, not from when this activity got to run (a late tick would land in the next week or month).
+      def nominal_time(tick)
+        stamp = tick.to_s[NOMINAL_SUFFIX, 1]
+        Time.iso8601(stamp).utc.iso8601 if stamp
+      rescue ArgumentError
+        nil
       end
     end
   end

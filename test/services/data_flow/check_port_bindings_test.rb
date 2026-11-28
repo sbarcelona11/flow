@@ -316,11 +316,27 @@ class DataFlow::CheckPortBindingsTest < ActiveSupport::TestCase
 
     assert_equal 1, found("context_unavailable", **Triggers::OutputCatalog.check_options(@target)).size
 
-    build(:trigger_binding, project: @project, workflow: @target, created_by: @project.owner,
-                            event_type: "schedule.fired", schedule_config: { "cron" => "0 9 * * 1" }).save!(validate: false)
+    @target.steps.not_deleted.update_all(allow_non_interactive: true)
+    create(:trigger_binding, project: @project, workflow: @target, created_by: @project.owner,
+                             event_type: "schedule.fired", schedule_config: { "cron" => "0 9 * * 1" })
 
     assert_empty found("context_unavailable", **Triggers::OutputCatalog.check_options(@target))
     assert_empty found("type_mismatch", **Triggers::OutputCatalog.check_options(@target))
+  end
+
+  test "a mistyped period binding is refused whatever triggers the workflow has" do
+    stamp_composite(consumer_manifest("consume-int", "aixle/integer@1", waits: false))
+    consumer = insert("local/consume-int@1", "doc" => "1")
+    @target.steps.where(composite: consumer.composite).update_all(port_bindings: { "doc" => { "context" => "period.week_start" } })
+
+    assert_equal 1, found("type_mismatch", **Triggers::OutputCatalog.check_options(@target)).size
+  end
+
+  test "a sub-key is provided only under a record key" do
+    consumer = insert("local/consume-free@1", "doc" => "x")
+    @target.steps.where(composite: consumer.composite).update_all(port_bindings: { "doc" => { "context" => "period.day.x" } })
+
+    assert_equal 1, found("context_unavailable", context_keys: [ "period.day" ]).size
   end
 
   test "a key under a provided record key is provided" do

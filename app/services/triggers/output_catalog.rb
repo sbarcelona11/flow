@@ -27,10 +27,15 @@ module Triggers
 
     UNTYPED_PREFIXES = [ "webhook.payload." ].freeze
 
+    # Keys that hold a whole record, so a binding may read a field inside them.
+    RECORD_KEYS = (SCHEDULE + WEBHOOK).filter_map { |key, type, _| key if type == RECORD }.freeze
+
     module_function
 
+    # A draft has no triggers of its own: the live workflow it was copied from keeps running them. Only enabled
+    # triggers provide anything, since a disabled one never starts a run.
     def for_workflow(workflow)
-      bindings = workflow.trigger_bindings.to_a
+      bindings = (workflow.draft_of || workflow).trigger_bindings.active.to_a
       kinds = { "schedule" => bindings.any?(&:schedule?), "webhook" => bindings.any?(&:webhook?) }
       declarations = { "schedule" => SCHEDULE, "webhook" => WEBHOOK }
       rows = declarations.select { |kind, _| kinds[kind] }.flat_map { |kind, list| list.map { |row| [ kind, *row ] } }
@@ -49,8 +54,7 @@ module Triggers
 
     # The keywords DataFlow::Check takes so a `context` binding is checked against what the workflow's triggers provide.
     def check_options(workflow)
-      outputs = for_workflow(workflow)
-      { context_keys: outputs.to_set(&:key), context_types: outputs.to_h { |output| [ output.key, output.type ] } }
+      { context_keys: keys_for(workflow), context_types: (SCHEDULE + WEBHOOK).to_h { |key, type, _| [ key, type ] } }
     end
   end
 end
