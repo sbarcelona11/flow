@@ -269,6 +269,7 @@ const BuilderPage = () => {
     workflowId: workflow.id,
     steps,
     blocks: known.blocks,
+    startOutputs: start.outputs,
     setSteps,
     announce,
     onInserted: (stepId) => {

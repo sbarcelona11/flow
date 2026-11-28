@@ -1,6 +1,13 @@
 import type { ModuleBlock, Step } from '@/types/generated';
 
-import { outputTokens, revisingApprovalOf, stepKey, withDependency, withoutDependency } from './builderDraft';
+import {
+  isDraftId,
+  outputTokens,
+  revisingApprovalOf,
+  stepKey,
+  withDependency,
+  withoutDependency,
+} from './builderDraft';
 import { groupNodeId, instancesOf, membersOf } from './composites';
 
 export type PortSource = NonNullable<Step['portBindings']>[string];
@@ -16,6 +23,11 @@ export const isLegacyInstance = (members: Step[]): boolean =>
 export const bindingsOf = (members: Step[]): Record<string, PortSource> | null =>
   members.find((s) => s.portBindings != null)?.portBindings ?? null;
 
+/** How a stored `output` source names a producer: a saved step by its id, a step still to be saved by its `new-<n>` key. */
+export const producerRef = (id: number): number | string => (isDraftId(id) ? stepKey(id) : id);
+
+export const namesStep = (id: number, ref: number | string) => id === ref || stepKey(id) === String(ref);
+
 /** The node and handle an `output` source is drawn from. */
 export function producerHandle(
   steps: Step[],
@@ -23,7 +35,7 @@ export function producerHandle(
   expanded: ReadonlySet<string>,
   source: { step: number | string; file: string },
 ): { node: string; handle: string } | null {
-  const producer = steps.find((s) => stepKey(s.id) === String(source.step));
+  const producer = steps.find((s) => namesStep(s.id, source.step));
   if (!producer) return null;
   const blockOf = (key: string | undefined) => blocks.find((b) => b.key === key);
 
@@ -49,7 +61,7 @@ const consumersOf = (blocks: ModuleBlock[], members: Step[], port: string): Step
 };
 
 const producerOf = (steps: Step[], source: PortSource) =>
-  source.output ? steps.find((s) => stepKey(s.id) === String(source.output?.step)) : undefined;
+  source.output ? steps.find((s) => namesStep(s.id, source.output?.step as number | string)) : undefined;
 
 /** What a consumer waits on to read `producer`: its revising approval when it has one, else the producer itself. */
 const anchorOf = (steps: Step[], producer: Step) => revisingApprovalOf(steps, producer.id) ?? producer.id;
@@ -84,6 +96,7 @@ export function withStoredBinding(
   if (source.output) {
     const producer = producerOf(result, source);
     if (!producer || producer.composite?.instance === instance) return null;
+    entry.output = { ...source.output, step: producerRef(producer.id) };
     const anchor = anchorOf(result, producer);
     for (const consumer of consumersOf(blocks, membersOf(result, instance), port)) {
       const current = result.find((s) => s.id === consumer.id) as Step;
@@ -159,12 +172,11 @@ export function withoutStoredBinding(steps: Step[], blocks: ModuleBlock[], insta
 
 /** The steps without any binding that reads `stepId`, and without the dependencies those bindings created. */
 export function withoutBindingsTo(steps: Step[], blocks: ModuleBlock[], stepId: number): Step[] {
-  const key = stepKey(stepId);
   let result = steps;
   for (const instance of instancesOf(steps).keys()) {
     const map = bindingsOf(membersOf(result, instance)) ?? {};
     for (const [port, source] of Object.entries(map)) {
-      if (source.output && String(source.output.step) === key)
+      if (source.output && namesStep(stepId, source.output.step))
         result = withoutStoredBinding(result, blocks, instance, port);
     }
   }

@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Menu, Popover, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Menu, Popover, TextInput, Tooltip } from '@mantine/core';
 import { IconAlertCircle, IconAlertTriangle, IconPlugConnected } from '@tabler/icons-react';
 import { Handle, type NodeProps, Position } from '@xyflow/react';
 import {
@@ -299,7 +299,22 @@ function Chips({ data }: { data: CompositeNodeData }) {
       )}
       {summary.newerVersion != null && <span className={classes.count}>{`v${summary.newerVersion} available`}</span>}
       {!summary.known && <span className={classes.count}>block not available</span>}
-      {summary.legacy && summary.known && <span className={classes.count}>Inputs fixed when inserted</span>}
+      {summary.legacy && summary.known && (
+        <Tooltip
+          multiline
+          w={240}
+          label="This block was inserted before inputs could be reconnected: the values were pasted in when the block was inserted, so they can't be changed here. Insert the block again to connect its inputs."
+        >
+          <span
+            role="group"
+            tabIndex={0}
+            aria-label={`Inputs of ${summary.label} were fixed when it was inserted and can't be reconnected`}
+            className={classes.count}
+          >
+            Inputs fixed when inserted
+          </span>
+        </Tooltip>
+      )}
       <GroupProblems problems={problems} />
     </>
   );

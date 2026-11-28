@@ -997,6 +997,25 @@ describe('Projects/Workflows/canvas/WorkflowCanvas composite blocks', () => {
     expect(within(node).getByRole('group', { name: 'Output sent, type string' })).toBeVisible();
   });
 
+  it('marks a legacy group', async () => {
+    renderPage(<Host initial={grouped()} blocks={blocks} />);
+
+    const chip = within(screen.getByRole('group', { name: collapsed })).getByRole('group', {
+      name: "Inputs of Invoice flow were fixed when it was inserted and can't be reconnected",
+    });
+    expect(chip).toHaveTextContent('Inputs fixed when inserted');
+
+    await userEvent.hover(chip);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/pasted in when the block was inserted/);
+  });
+
+  it('does not mark a group that stores its bindings', () => {
+    const steps = grouped().map((s) => (s.composite ? { ...s, portBindings: {} } : s));
+    renderPage(<Host initial={steps} blocks={blocks} />);
+
+    expect(screen.queryByRole('group', { name: /were fixed when it was inserted/ })).not.toBeInTheDocument();
+  });
+
   it('names the ports of a stored instance on the collapsed node and on the expanded frame', async () => {
     const stored = { invoice: { literal: 'INV-1' } };
     const steps = grouped().map((s) => (s.composite ? { ...s, portBindings: stored } : s));

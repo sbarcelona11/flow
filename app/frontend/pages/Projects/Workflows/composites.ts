@@ -17,6 +17,8 @@ export interface ExpandedStep {
   sub_steps?: { name: string; instructions?: string | null; required?: boolean }[];
   canvas_position?: { x: number; y: number } | null;
   composite?: Step['composite'];
+  /** The instance's stored bindings, the same map on every step; absent for an expansion that stores none (legacy). */
+  port_bindings?: NonNullable<Step['portBindings']>;
   budget_cents?: number | null;
   input_asset_specs?: { name: string; asset_type: string; required?: boolean }[];
   output_asset_specs?: { name: string; asset_type: string; required?: boolean; name_pattern?: string | null }[];

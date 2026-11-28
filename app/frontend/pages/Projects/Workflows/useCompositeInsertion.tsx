@@ -10,14 +10,18 @@ import { expandApiV1ProjectBlocksPath } from 'shared/routes';
 import { draftCompositeSteps, withDependency } from './builderDraft';
 import { bindingOptions } from './canvas/connections';
 import type { Point } from './canvas/layout';
+import type { StartOutput } from './canvas/useStartOutputs';
 import { type Expansion } from './composites';
 import { ConnectInputsDialog } from './ConnectInputsDialog';
+import type { PortSource } from './portBindings';
 
 interface Options {
   projectId: number | null;
   workflowId: number;
   steps: Step[];
   blocks: ModuleBlock[];
+  /** What the workflow's triggers provide, which an input can read. */
+  startOutputs?: StartOutput[];
   setSteps: (updater: (steps: Step[]) => Step[]) => void;
   announce: (message: string) => void;
   /** The first step inserted, for the list view to open. */
@@ -30,6 +34,8 @@ interface Pending {
   /** The step the block should run after: the first steps of the block wait for it. */
   after: number | null;
 }
+
+const NO_START: StartOutput[] = [];
 
 /** The draft's own `new-<n>` keys in use, so the block's steps are keyed above them and a binding can name any of them. */
 const firstFreeIndex = (steps: Step[]) =>
@@ -44,6 +50,7 @@ export function useCompositeInsertion({
   workflowId,
   steps,
   blocks,
+  startOutputs = NO_START,
   setSteps,
   announce,
   onInserted,
@@ -55,7 +62,7 @@ export function useCompositeInsertion({
   latest.current = { steps, blocks };
 
   const run = useCallback(
-    async ({ block, at, after }: Pending, bindings: Record<string, string>, quiet: boolean) => {
+    async ({ block, at, after }: Pending, bindings: Record<string, PortSource>, quiet: boolean) => {
       if (projectId == null) return;
       setBusy(true);
       setProblem(null);
@@ -66,6 +73,7 @@ export function useCompositeInsertion({
           body: JSON.stringify({
             ref: block.key,
             bindings,
+            storeBindings: true,
             workflowId,
             firstIndex: firstFreeIndex(latest.current.steps),
           }),
@@ -114,6 +122,7 @@ export function useCompositeInsertion({
       key={pending.block.key}
       block={pending.block}
       options={bindingOptions(steps, blocks, null)}
+      startOutputs={startOutputs}
       busy={busy}
       problem={problem}
       onConnect={(bindings) => void run(pending, bindings, true)}

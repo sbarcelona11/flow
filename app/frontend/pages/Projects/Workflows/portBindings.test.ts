@@ -128,6 +128,17 @@ describe('portBindings', () => {
       expect(next.find((s) => s.id === 2)?.dependsOnStepIds).toEqual([]);
     });
 
+    it('names a producer still to be saved by its draft key, so it is found again', () => {
+      const draft = buildStep({ id: -4, position: 4 });
+      const next = withStoredBinding([...stored(), draft], [flow], INSTANCE, 'invoice', {
+        output: { step: -4, file: 'rows.json' },
+      }) as Step[];
+
+      expect(bindingsOf(next.filter((s) => s.composite))?.invoice.output).toEqual({ step: 'new-4', file: 'rows.json' });
+      expect(next.find((s) => s.id === 3)?.dependsOnStepIds).toContain(-4);
+      expect(bound(withoutBindingsTo(next, [flow], -4))).toEqual([{}, {}]);
+    });
+
     it("a binding into a revising approval's producer depends on the approval", () => {
       const agent = buildStep({
         id: 10,

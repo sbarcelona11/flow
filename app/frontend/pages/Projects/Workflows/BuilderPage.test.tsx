@@ -3405,6 +3405,25 @@ describe('Projects/Workflows/BuilderPage composite blocks', () => {
     });
   });
 
+  it('asks the server to store the bindings and keeps the returned map on every inserted step, saving it', async () => {
+    const stored = { invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true } };
+    const base = expansion();
+    const { expands, bodies } = answerComposite({
+      ...base,
+      steps: base.steps.map((step) => ({ ...step, port_bindings: stored })),
+    });
+    renderAuthedPage(<BuilderPage />, { props: composeProps() });
+
+    await pickFlow();
+    await userEvent.click(await screen.findByRole('button', { name: 'Insert without connecting' }));
+
+    await screen.findByText('Part of Invoice flow');
+    expect(expands[0]).toMatchObject({ storeBindings: true, workflowId: 3 });
+    const aggregate = await save(bodies);
+    const sent = { invoice: { output: { step: '1', file: 'rows.json' }, creates_dependency: true } };
+    expect(aggregate.steps.slice(1).map((s) => s.portBindings)).toEqual([sent, sent]);
+  });
+
   it('sends the output chosen for an input as the binding', async () => {
     const withFetchBlock = [
       { ...buildBlock(), key: 'local/fetch@1', ports: { in: {}, out: { rows: 'list<row>' } } },
@@ -3441,7 +3460,10 @@ describe('Projects/Workflows/BuilderPage composite blocks', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Insert' }));
 
     await screen.findByText('Part of Invoice flow');
-    expect(expands[0]).toMatchObject({ bindings: { invoice: '{{output:1:rows.json}}' } });
+    expect(expands[0]).toMatchObject({
+      bindings: { invoice: { output: { step: 1, file: 'rows.json' } } },
+      storeBindings: true,
+    });
   });
 
   it('shows the server refusal in the dialog and adds nothing', async () => {

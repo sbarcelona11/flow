@@ -343,6 +343,43 @@ describe('composite blocks in the draft', () => {
     expect(summarise.subSteps[0].instructions).toBe('see {{step:new-4}}');
   });
 
+  it('draftCompositeSteps keeps the stored map with draft ids', () => {
+    const stored = expansion();
+    const map = {
+      invoice: { output: { step: 7, file: 'invoice.json' }, creates_dependency: true },
+      note: { literal: 'hello' },
+      when: { context: 'period.week_start' },
+      draft: { output: { step: 'new-2', file: 'rows.json' }, creates_dependency: false },
+    };
+    stored.steps = stored.steps.map((e) => ({ ...e, port_bindings: map }));
+
+    const added = draftCompositeSteps(existing, stored);
+
+    expect(added.map((s) => s.portBindings)).toEqual([map, map]);
+    expect(added[0].portBindings).not.toBe(added[1].portBindings);
+  });
+
+  it('an expansion without port_bindings gives a legacy step, and an empty map stays empty', () => {
+    const legacy = draftCompositeSteps(existing, expansion());
+    const none = expansion();
+    none.steps = none.steps.map((e) => ({ ...e, port_bindings: {} }));
+
+    expect(legacy.map((s) => s.portBindings)).toEqual([null, null]);
+    expect(draftCompositeSteps(existing, none).map((s) => s.portBindings)).toEqual([{}, {}]);
+  });
+
+  it('reads a saved producer of a stored binding as its number', () => {
+    const stored = expansion();
+    stored.steps = stored.steps.map((e) => ({
+      ...e,
+      port_bindings: { invoice: { output: { step: '7', file: 'invoice.json' } } },
+    }));
+
+    expect(draftCompositeSteps(existing, stored)[0].portBindings).toEqual({
+      invoice: { output: { step: 7, file: 'invoice.json' } },
+    });
+  });
+
   it('makes a step bound to an agent output that a revising approval of its group re-runs wait on the approval', () => {
     const group = { ref: 'aixle/draft-review-approve@1', instance: 'g1', node: 'draft' };
     const draft = [

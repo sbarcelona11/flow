@@ -214,6 +214,26 @@ export function draftCompositeSteps(steps: Step[], expansion: Expansion, origin:
     return /^[1-9]\d*$/.test(dep) ? Number(dep) : null;
   };
 
+  // A producer stays what the person's own draft calls it: a saved id as a number, a draft step by its `new-<n>` key.
+  const storedMap = (map: NonNullable<Step['portBindings']>): NonNullable<Step['portBindings']> =>
+    Object.fromEntries(
+      Object.entries(map).map(([port, source]) => [
+        port,
+        {
+          ...source,
+          ...(source.output && {
+            output: {
+              ...source.output,
+              step:
+                typeof source.output.step === 'string' && /^[1-9]\d*$/.test(source.output.step)
+                  ? Number(source.output.step)
+                  : source.output.step,
+            },
+          }),
+        },
+      ]),
+    );
+
   return expansion.steps.map((e, index) => {
     const id = ids.get(e.key) as number;
     const placed = e.canvas_position;
@@ -261,6 +281,7 @@ export function draftCompositeSteps(steps: Step[], expansion: Expansion, origin:
         updatedAt: now(),
       })),
       composite: e.composite ?? null,
+      portBindings: e.port_bindings ? storedMap(e.port_bindings) : null,
       canvasPosition:
         origin && placed
           ? clamped({ x: Math.round(origin.x + placed.x - left), y: Math.round(origin.y + placed.y - top) })

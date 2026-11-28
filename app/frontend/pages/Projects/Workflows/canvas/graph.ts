@@ -7,7 +7,7 @@ import { scanReferences } from 'shared/lib/references';
 import { KIND_LABELS, stepKey } from '../builderDraft';
 import { frameNodeId, groupNodeId, type GroupSummary, instancesOf, rerouteEdges, summarizeGroup } from '../composites';
 import type { WorkflowIssue } from '../dataFlow';
-import { bindingsOf, producerHandle } from '../portBindings';
+import { bindingsOf, namesStep, producerHandle } from '../portBindings';
 
 import { LAYER_GAP, NODE_HEIGHT, NODE_WIDTH, resolvePositions, type LayoutStep } from './layout';
 import type { StartOutput } from './useStartOutputs';
@@ -313,7 +313,7 @@ function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, startKeys }:
       let notProvided = false;
       if (source.output) {
         from = producerHandle(steps, blocks, expanded, source.output);
-        const producerId = steps.find((s) => stepKey(s.id) === String(source.output?.step))?.id;
+        const producerId = steps.find((s) => namesStep(s.id, source.output?.step as number | string))?.id;
         if (producerId !== undefined && source.creates_dependency === true) {
           const consumers = blockConsumers.get(port) ?? [];
           for (const member of members)
