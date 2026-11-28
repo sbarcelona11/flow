@@ -88,6 +88,38 @@ export function draftBlockStep(steps: Step[], block: ModuleBlock, canvasPosition
   };
 }
 
+const DATA_STEPS = {
+  transform: {
+    name: 'Transform data',
+    outputName: 'result.json',
+    config: { target: 'transform', expression: '', arguments: {}, outputFormat: 'json' },
+  },
+  http_request: {
+    name: 'Read a URL',
+    outputName: 'response.json',
+    config: {
+      target: 'http_request',
+      method: 'GET',
+      arguments: { url: 'https://' },
+      timeoutSeconds: 30,
+      maxBytes: 1048576,
+    },
+  },
+} as const;
+
+export type DataTarget = keyof typeof DATA_STEPS;
+
+/** An action step for a data node (Transform data, Read a URL): always a read, with its default output file. */
+export function draftDataStep(steps: Step[], target: DataTarget, canvasPosition: Point | null = null): Step {
+  const { name, outputName, config } = DATA_STEPS[target];
+  const step = draftStep(steps, name, 'action', canvasPosition);
+  return {
+    ...step,
+    kindConfig: { ...structuredClone(config), effect: 'read', outputName } as Step['kindConfig'],
+    outputAssetSpecs: actionOutputSpecs(outputName),
+  };
+}
+
 export const actionOutputSpecs = (name: string): Step['outputAssetSpecs'] => [
   { name, assetType: 'file', required: true, namePattern: null },
 ];

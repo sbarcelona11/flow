@@ -7,6 +7,7 @@ import { buildStep } from 'test/factories/step';
 import {
   aggregatePayload,
   draftCompositeSteps,
+  draftDataStep,
   draftStep,
   draftSubStep,
   pinAll,
@@ -535,5 +536,38 @@ describe('composite blocks in the draft', () => {
       null,
       null,
     ]);
+  });
+
+  it('drafts a read step for each data target', () => {
+    const transform = draftDataStep([], 'transform', { x: 1, y: 2 });
+    const request = draftDataStep([transform], 'http_request');
+
+    expect(transform).toMatchObject({
+      name: 'Transform data',
+      kind: 'action',
+      canvasPosition: { x: 1, y: 2 },
+      kindConfig: {
+        target: 'transform',
+        expression: '',
+        arguments: {},
+        effect: 'read',
+        outputFormat: 'json',
+        outputName: 'result.json',
+      },
+      outputAssetSpecs: [{ name: 'result.json', assetType: 'file', required: true, namePattern: null }],
+    });
+    expect(request).toMatchObject({
+      name: 'Read a URL',
+      kindConfig: {
+        target: 'http_request',
+        method: 'GET',
+        arguments: { url: 'https://' },
+        effect: 'read',
+        timeoutSeconds: 30,
+        maxBytes: 1048576,
+        outputName: 'response.json',
+      },
+      outputAssetSpecs: [{ name: 'response.json', assetType: 'file', required: true, namePattern: null }],
+    });
   });
 });

@@ -105,6 +105,7 @@ class Web::Company::Projects::SettingsController < Web::Company::Projects::Appli
       state: project.state,
       preferred_artifacts_language: project.preferred_artifacts_language,
       http_allowed_hosts: project.http_allowed_hosts,
+      can_edit_hosts: settings_policy.update?,
       created_at: project.created_at.iso8601,
       updated_at: project.updated_at.iso8601,
       owner_name: project.owner.name,

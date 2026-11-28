@@ -87,6 +87,9 @@ interface ProjectSettings {
   ownerName: string;
   ownerEmail: string;
   canDelete: boolean;
+  httpAllowedHosts?: string[];
+  /** Whether this person may change the project's settings, the allowed hosts included. */
+  canEditHosts?: boolean;
 }
 
 interface ConcurrencyAllocation {
@@ -114,6 +117,12 @@ interface Props {
   ownership?: Ownership;
 }
 
+const hostsFrom = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+
 function avatarInitials(name: string): string {
   return name
     .split(' ')
@@ -137,6 +146,7 @@ const SettingsPage = () => {
       description: project.description || '',
       preferredArtifactsLanguage: project.preferredArtifactsLanguage || 'en',
       concurrency: concurrency.maxSessions != null ? String(concurrency.maxSessions) : '',
+      httpAllowedHosts: (project.httpAllowedHosts ?? []).join('\n'),
     },
     validate: zodResolver(schema),
   });
@@ -158,6 +168,7 @@ const SettingsPage = () => {
           // Sent only when this person may set it: the key's presence is what tells
           // the server a limit was submitted at all, and an empty one clears it.
           ...(concurrency.canManage ? { concurrency: values.concurrency.trim() } : {}),
+          ...(project.canEditHosts ? { http_allowed_hosts: hostsFrom(values.httpAllowedHosts) } : {}),
         } as Record<string, FormDataConvertible>,
         {
           preserveScroll: true,
@@ -294,6 +305,24 @@ const SettingsPage = () => {
                   }}
                 />
               </Box>
+
+              {project.canEditHosts && (
+                <Textarea
+                  label="Hosts that may receive secrets"
+                  description="Read a URL steps send a secret only to these hosts."
+                  placeholder="api.example.com"
+                  minRows={3}
+                  autosize
+                  {...form.getInputProps('httpAllowedHosts')}
+                  error={
+                    form.errors.httpAllowedHosts || (pageErrors?.http_allowed_hosts ?? pageErrors?.httpAllowedHosts)
+                  }
+                  onChange={(e) => {
+                    form.getInputProps('httpAllowedHosts').onChange(e);
+                    setSaved(false);
+                  }}
+                />
+              )}
 
               <Box>
                 {concurrency.canManage ? (

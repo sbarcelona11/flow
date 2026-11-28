@@ -34,7 +34,7 @@ import {
   useState,
 } from 'react';
 
-import type { CompanyBlock, ModuleBlock, Step } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock, Node, Step } from '@/types/generated';
 
 import { withoutPortBinding, withPortBinding } from '../actionArguments';
 import type { ReviewerOptions } from '../ApprovalReviewersField';
@@ -45,6 +45,7 @@ import {
   ungroup as ungroupSteps,
   withProvenance,
   draftBlockStep,
+  draftDataStep,
   draftStep,
   pinAll,
   type StepKind,
@@ -133,6 +134,8 @@ interface Props {
   blocksStatus?: Blocks['status'];
   /** The company and Aixle lists for the palette; without it the palette offers the project's blocks alone. */
   library?: Blocks;
+  /** The nodes of the contract; the palette's Data section lists the Data ones. */
+  dataNodes?: Node[];
   /** Starts installing a company block; `insert` adds it where the person picked it, once the install is ready. */
   onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
   actionsEnabled?: boolean;
@@ -213,6 +216,7 @@ function Canvas({
   blocks,
   blocksStatus = 'idle',
   library,
+  dataNodes = [],
   onInstallBlock,
   actionsEnabled = false,
   onWantBlocks = noop,
@@ -1137,6 +1141,8 @@ function Canvas({
                 onWantBlocks={onWantBlocks}
                 onAdd={(kind: StepKind) => addFromPalette((current, at) => draftStep(current, '', kind, at))}
                 onAddBlock={(block) => addFromPalette((current, at) => draftBlockStep(current, block, at))}
+                dataNodes={dataNodes}
+                onAddData={(target) => addFromPalette((current, at) => draftDataStep(current, target, at))}
                 onAddComposite={
                   onInsertComposite
                     ? (block) => {

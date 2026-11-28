@@ -2461,6 +2461,30 @@ describe('Projects/Workflows/BuilderPage action steps', () => {
     expect(screen.getByText("Below the tool's own effect (write). Raise it to write or higher.")).toBeInTheDocument();
   });
 
+  it('edits a saved Transform data step with its own panel, not the tool picker', async () => {
+    answerTargets();
+    renderAuthedPage(<BuilderPage />, {
+      props: savedAction({ target: 'transform', expression: 'sum(rows)', mcpServerId: undefined, effect: 'read' }),
+    });
+
+    expect(await screen.findByRole('textbox', { name: 'Expression' })).toHaveValue('sum(rows)');
+    expect(screen.queryByRole('combobox', { name: 'Effect' })).not.toBeInTheDocument();
+  });
+
+  it('edits a saved Read a URL step with its own panel', async () => {
+    answerTargets();
+    renderAuthedPage(<BuilderPage />, {
+      props: savedAction({
+        target: 'http_request',
+        arguments: { url: 'https://api.example.com/items' },
+        mcpServerId: undefined,
+        effect: 'read',
+      }),
+    });
+
+    expect(await screen.findByRole('textbox', { name: 'URL' })).toHaveValue('https://api.example.com/items');
+  });
+
   it('says so when the action targets cannot be loaded', async () => {
     answerFetch({ [TARGETS_ROUTE]: new Response('{}', { status: 500 }), [CHECK_ROUTE]: { issues: [] } });
     renderAuthedPage(<BuilderPage />, { props: actionProps() });
@@ -3234,6 +3258,7 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
     answerFetch({
       [BLOCKS]: [linear],
       'GET /api/v1/projects/7/workflows/3/triggers/outputs': { outputs: [] },
+      'GET /api/v1/projects/7/nodes': [],
       'GET /api/v1/projects/7/action_targets': [
         {
           type: 'mcp_tool',
@@ -3300,6 +3325,7 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
         [OUTPUTS]: () => answers.shift(),
         'GET /api/v1/projects/7/workflows/3/triggers': { triggers: [] },
         [BLOCKS]: [],
+        'GET /api/v1/projects/7/nodes': [],
         [CHECK_ROUTE]: { issues: [] },
       });
       renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: true }) });
@@ -3314,7 +3340,12 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
 
     it('says the outputs could not be loaded, and reads them again on request', async () => {
       const answers = [() => jsonResponse({ error: 'down' }, 500), () => jsonResponse({ outputs: [fired] })];
-      answerFetch({ [OUTPUTS]: () => answers.shift()?.(), [BLOCKS]: [], [CHECK_ROUTE]: { issues: [] } });
+      answerFetch({
+        [OUTPUTS]: () => answers.shift()?.(),
+        [BLOCKS]: [],
+        'GET /api/v1/projects/7/nodes': [],
+        [CHECK_ROUTE]: { issues: [] },
+      });
       renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: true }) });
 
       const node = await screen.findByRole('group', { name: 'Start, the trigger outputs could not be loaded' });

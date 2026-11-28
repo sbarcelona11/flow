@@ -71,6 +71,7 @@ import type { StepUpgradeResult } from './UpgradeStepsDialog';
 import { useActionTargets } from './useActionTargets';
 import { isCompositeBlock, useBlocks } from './useBlocks';
 import { useCompositeInsertion } from './useCompositeInsertion';
+import { useNodes } from './useNodes';
 import { dataFlowKey, useWorkflowIssues } from './useWorkflowIssues';
 import { type DraftOf, type OpenDraft, useLeaveTo } from './workflowDraft';
 import { DraftOfBanner, OpenDraftBanner } from './WorkflowDraftBanners';
@@ -227,6 +228,8 @@ const BuilderPage = () => {
     projectId,
     actionsEnabled && (blocksWanted || steps.some((s) => s.kindConfig.block || s.composite)),
   );
+
+  const nodes = useNodes(projectId, canvasView && actionsEnabled && blocksWanted);
 
   // Read again each time the canvas comes back into view, so triggers edited on their tab are reflected.
   const start = useStartOutputs(projectId, workflow.id, canvasView && actionsEnabled && activeTab === 'sessions');
@@ -843,6 +846,7 @@ const BuilderPage = () => {
                         blocks={known.blocks}
                         blocksStatus={blocks.status}
                         library={blocks}
+                        dataNodes={nodes}
                         onInstallBlock={installBlockAt}
                         actionsEnabled={actionsEnabled}
                         onWantBlocks={wantBlocks}

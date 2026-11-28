@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+
+import type { Node } from '@/types/generated';
+import { answerFetch, jsonResponse } from 'test/fetchStub';
+import { renderHook, waitFor } from 'test/renderPage';
+
+import { useNodes } from './useNodes';
+
+const node: Node = {
+  id: 'action:transform',
+  name: 'Transform data',
+  category: 'Data',
+  origin: 'core',
+  inPorts: {},
+  outPorts: {},
+  settings: {},
+  effect: 'read',
+};
+
+describe('Projects/Workflows/useNodes', () => {
+  it('fetches the nodes once', async () => {
+    const spy = answerFetch({ 'GET /api/v1/projects/7/nodes': [node] });
+    const { result, rerender } = renderHook(() => useNodes(7, true));
+
+    await waitFor(() => expect(result.current).toEqual([node]));
+    rerender();
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives an empty list on failure and fetches nothing while disabled', async () => {
+    const spy = answerFetch({ '/api/v1/projects/7/nodes': jsonResponse({ error: 'down' }, 500) });
+    const view = renderHook(() => useNodes(7, false));
+    expect(spy).not.toHaveBeenCalled();
+    expect(view.result.current).toEqual([]);
+
+    const { result } = renderHook(() => useNodes(7, true));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    expect(result.current).toEqual([]);
+  });
+});

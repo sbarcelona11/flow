@@ -2,10 +2,10 @@ import { ActionIcon } from '@mantine/core';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useEffect, useId, useState } from 'react';
 
-import type { CompanyBlock, ModuleBlock } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock, Node } from '@/types/generated';
 
 import { BlockLibrary } from '../BlockLibrary';
-import { KIND_LABELS, type StepKind } from '../builderDraft';
+import { type DataTarget, KIND_LABELS, type StepKind } from '../builderDraft';
 import { type Blocks, isCompositeBlock } from '../useBlocks';
 
 import classes from './WorkflowCanvas.module.css';
@@ -16,6 +16,9 @@ interface Props {
   onWantBlocks: () => void;
   onAdd: (kind: StepKind) => void;
   onAddBlock: (block: ModuleBlock) => void;
+  /** The nodes of the contract; the Data ones get their own section. */
+  dataNodes: Node[];
+  onAddData: (target: DataTarget) => void;
   onInstallBlock: (entry: CompanyBlock) => void;
   projectId: number | null;
   /** Inserts a composite block as a group of steps. */
@@ -29,6 +32,8 @@ export function CanvasPalette({
   onWantBlocks,
   onAdd,
   onAddBlock,
+  dataNodes,
+  onAddData,
   onInstallBlock,
   projectId,
   onAddComposite,
@@ -36,6 +41,7 @@ export function CanvasPalette({
 }: Props) {
   const [open, setOpen] = useState(true);
   const stepsId = useId();
+  const dataId = useId();
   const wantsBlocks = actionsEnabled && !readOnly;
 
   useEffect(() => {
@@ -43,6 +49,8 @@ export function CanvasPalette({
   }, [wantsBlocks, onWantBlocks]);
 
   if (readOnly) return null;
+
+  const data = actionsEnabled ? dataNodes.filter((node) => node.category === 'Data') : [];
 
   const kinds: StepKind[] = actionsEnabled ? ['agent', 'approval', 'wait', 'action'] : ['agent', 'approval', 'wait'];
 
@@ -71,6 +79,26 @@ export function CanvasPalette({
               </li>
             ))}
           </ul>
+          {data.length > 0 && (
+            <>
+              <h3 id={dataId} className={classes.paletteHeading}>
+                Data
+              </h3>
+              <ul aria-labelledby={dataId} className={classes.paletteList}>
+                {data.map((node) => (
+                  <li key={node.id}>
+                    <button
+                      type="button"
+                      className={classes.paletteEntry}
+                      onClick={() => onAddData(node.id.replace(/^action:/, '') as DataTarget)}
+                    >
+                      {node.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {actionsEnabled && (
             <>
               <h3 className={classes.paletteHeading}>Blocks</h3>

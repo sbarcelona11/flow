@@ -31,8 +31,10 @@ import { BudgetCapField } from './BudgetCapField';
 import { CONTROL_STEP_MAX_SECONDS, isControlKind, runsSession, type StepKind } from './builderDraft';
 import classes from './BuilderPage.module.css';
 import { type IssueFix, normalizeSpecName, type WorkflowIssue } from './dataFlow';
+import { HttpRequestStepFields } from './HttpRequestStepFields';
 import { IssueList } from './IssueList';
 import { type AvailableInput, REFERENCE_GROUPS } from './referenceCatalog';
+import { TransformStepFields } from './TransformStepFields';
 import type { ActionTargets } from './useActionTargets';
 import type { Blocks } from './useBlocks';
 
@@ -999,18 +1001,30 @@ export function SessionEditorPanel({
       {isAction && (
         <div className={classes.edSection}>
           <SectionLabel label="Action" icon={<IconBolt size={14} />} />
-          <ActionStepFields
-            step={step}
-            targets={actionTargets}
-            blocks={blocks}
-            projectId={projectId}
-            readOnly={readOnly}
-            hasApproval={hasApproval}
-            onFieldChange={onFieldChange}
-            onAddApproval={onAddApprovalBefore}
-            fileSources={fileSources(allSteps, step, assets)}
-            stepUpgrade={stepUpgrade}
-          />
+          {step.kindConfig.target === 'transform' ? (
+            <TransformStepFields step={step} readOnly={readOnly} onFieldChange={onFieldChange} />
+          ) : step.kindConfig.target === 'http_request' ? (
+            <HttpRequestStepFields
+              step={step}
+              readOnly={readOnly}
+              configItems={configItems}
+              projectId={projectId}
+              onFieldChange={onFieldChange}
+            />
+          ) : (
+            <ActionStepFields
+              step={step}
+              targets={actionTargets}
+              blocks={blocks}
+              projectId={projectId}
+              readOnly={readOnly}
+              hasApproval={hasApproval}
+              onFieldChange={onFieldChange}
+              onAddApproval={onAddApprovalBefore}
+              fileSources={fileSources(allSteps, step, assets)}
+              stepUpgrade={stepUpgrade}
+            />
+          )}
           {budgetField}
         </div>
       )}

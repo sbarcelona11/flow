@@ -75,4 +75,14 @@ class Web::Company::Projects::SettingsAllowedHostsTest < ActionDispatch::Integra
 
     assert_inertia_props { |props| props[:project][:httpAllowedHosts] == [ "a.example.com" ] }
   end
+
+  test "the settings page says who may edit the list" do
+    sign_in_as(@viewer)
+    get company_project_settings_path(@project)
+    assert_inertia_props { |props| props[:project][:canEditHosts] == false }
+
+    sign_in_as(@collaborator)
+    get company_project_settings_path(@project)
+    assert_inertia_props { |props| props[:project][:canEditHosts] == true }
+  end
 end

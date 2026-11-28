@@ -514,4 +514,36 @@ describe('Projects/Settings/SettingsPage', () => {
       expect(screen.queryByRole('button', { name: 'Transfer' })).not.toBeInTheDocument();
     });
   });
+
+  it('saves the allowed hosts one per line', async () => {
+    renderAuthedPage(<SettingsPage />, {
+      props: {
+        project: { ...project, httpAllowedHosts: ['api.example.com'], canEditHosts: true },
+        concurrency,
+        errors: { http_allowed_hosts: 'Host 10.0.0.1 is not a public host' },
+      },
+    });
+
+    const hosts = screen.getByLabelText('Hosts that may receive secrets');
+    expect(hosts).toHaveValue('api.example.com');
+    expect(screen.getByText('Read a URL steps send a secret only to these hosts.')).toBeInTheDocument();
+    expect(screen.getByText('Host 10.0.0.1 is not a public host')).toBeInTheDocument();
+
+    await userEvent.type(hosts, '{Enter}data.example.org{Enter}');
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(router.patch).toHaveBeenCalledWith(
+      '/company/projects/7/settings',
+      expect.objectContaining({ http_allowed_hosts: ['api.example.com', 'data.example.org'] }),
+      expect.anything(),
+    );
+  });
+
+  it('hides the allowed hosts from someone who cannot edit the project', () => {
+    renderAuthedPage(<SettingsPage />, {
+      props: { project: { ...project, httpAllowedHosts: ['api.example.com'], canEditHosts: false }, concurrency },
+    });
+
+    expect(screen.queryByLabelText('Hosts that may receive secrets')).not.toBeInTheDocument();
+  });
 });

@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ModuleBlock } from '@/types/generated';
+import type { ModuleBlock, Node } from '@/types/generated';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
 import { renderPage, screen, userEvent, within } from 'test/renderPage';
 
@@ -50,6 +50,8 @@ function show(overrides: Partial<Parameters<typeof CanvasPalette>[0]> = {}) {
     onWantBlocks: vi.fn(),
     onAdd: vi.fn(),
     onAddBlock: vi.fn(),
+    dataNodes: [] as Node[],
+    onAddData: vi.fn(),
     onInstallBlock: vi.fn(),
     projectId: 7,
     readOnly: false,
@@ -209,5 +211,42 @@ describe('Projects/Workflows/canvas/CanvasPalette dragging', () => {
     show({ blocks: ready([block('fetch@1', { label: 'Fetch' })]) });
 
     expect(screen.getByRole('button', { name: /Fetch/ }).closest('li')).toHaveAttribute('draggable', 'true');
+  });
+
+  it('lists the Data nodes and adds a transform', async () => {
+    const node = (id: string, name: string, category: Node['category']): Node => ({
+      id,
+      name,
+      category,
+      origin: 'core',
+      inPorts: {},
+      outPorts: {},
+      settings: {},
+      effect: 'read',
+    });
+    const props = show({
+      dataNodes: [
+        node('action:transform', 'Transform data', 'Data'),
+        node('action:http_request', 'Read a URL', 'Data'),
+        node('step:approval', 'Approval', 'Review'),
+      ],
+    });
+
+    const data = screen.getByRole('list', { name: 'Data' });
+    expect(
+      within(data)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Transform data', 'Read a URL']);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Transform data' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Read a URL' }));
+
+    expect(vi.mocked(props.onAddData).mock.calls).toEqual([['transform'], ['http_request']]);
+  });
+
+  it('has no Data section without the flag or without Data nodes', () => {
+    show({ actionsEnabled: false, dataNodes: [] });
+    expect(screen.queryByRole('heading', { name: 'Data' })).not.toBeInTheDocument();
   });
 });
