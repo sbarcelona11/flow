@@ -56,7 +56,7 @@ module Api
           workflow = current_project.workflows.active.find(params[:workflow_id]) if params[:workflow_id].present?
           result = Modules::Composite::Expander.new(
             project: current_project, ref: params.require(:ref), bindings: bindings, workflow: workflow,
-            first_index: first_index, at: position
+            first_index: first_index, at: position, stored: ActiveModel::Type::Boolean.new.cast(params[:store_bindings])
           ).call
           render json: { steps: result.steps, warnings: result.warnings, instance: result.instance, unbound: result.unbound }
         rescue Modules::Registry::Unknown

@@ -14,11 +14,12 @@ module Modules
 
     def self.call(...) = new(...).call
 
-    def initialize(project:, workflow:, ref:, bindings:)
+    def initialize(project:, workflow:, ref:, bindings:, stored: false)
       @project = project
       @workflow = workflow
       @ref = ref.to_s
       @bindings = bindings.to_h.stringify_keys
+      @stored = stored
     end
 
     def call
@@ -78,7 +79,8 @@ module Modules
 
     def insert_composite
       expanded = Composite::Expander.new(project: @project, ref: @ref, bindings: @bindings, workflow: @workflow,
-                                         first_index: 1, at: { x: 0, y: below_existing }).call
+                                         first_index: 1, at: { x: 0, y: below_existing }, stored: @stored).call
+      check_saved_producers!(expanded.steps)
       base = next_position
       specs = expanded.steps
       ids = {}
@@ -90,6 +92,11 @@ module Modules
       Result.new(steps: created.sort_by(&:position), warnings: expanded.warnings, unbound: expanded.unbound)
     rescue Composite::Expander::Refused => e
       raise Refused, e.message
+    end
+
+    def check_saved_producers!(specs)
+      draft = PortBindings.output_step_refs(specs.first&.dig("port_bindings")).find { |ref| !ref.is_a?(Integer) }
+      raise Refused, "A binding names #{draft.inspect}, which is not a saved step of this workflow." if draft
     end
 
     def create_step(spec, position, ids)

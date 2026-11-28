@@ -16,6 +16,8 @@ module Modules
     MAX_STEP_ID = (2**63) - 1
     PACKAGE_STEP_KEY = /\A[a-z][a-z0-9_]*\z/
     NUMERIC_STEP = /\A[1-9]\d*\z/
+    WHOLE_OUTPUT = /\A\{\{output:([^:{}\n]+):([^{}\n]+)\}\}\z/
+    WHOLE_CONTEXT = /\A\{\{context:([^{}\n]+)\}\}\z/
 
     module_function
 
@@ -31,6 +33,27 @@ module Modules
         found << "port bindings can read at most #{Step::ACTION_OUTPUT_REFERENCES_MAX} step outputs"
       end
       found
+    end
+
+    def source_from(value)
+      case value
+      when Hash then value.deep_stringify_keys
+      when String then string_source(value)
+      else value
+      end
+    end
+
+    def materialize(text, map, whole:)
+      text.gsub(Composite::PORT_TOKEN) do
+        name = Regexp.last_match(1)
+        binding = map.to_h[name]
+        next(whole ? "" : name) if binding.nil?
+
+        if binding["output"] then "{{output:#{binding['output']['step']}:#{binding['output']['file']}}}"
+        elsif binding["context"] then "{{context:#{binding['context']}}}"
+        else binding["literal"].to_s
+        end
+      end
     end
 
     def output_step_refs(map)
@@ -74,6 +97,17 @@ module Modules
         raise ActiveRecord::RecordInvalid, odd
       end
       nil
+    end
+
+    def string_source(value)
+      if (match = WHOLE_OUTPUT.match(value))
+        step = match[1]
+        { "output" => { "step" => step.match?(NUMERIC_STEP) && step.length < 19 ? step.to_i : step, "file" => match[2] } }
+      elsif (match = WHOLE_CONTEXT.match(value))
+        { "context" => match[1] }
+      else
+        { "literal" => value }
+      end
     end
 
     def port_errors(port, binding, package)
@@ -139,6 +173,6 @@ module Modules
           (!step.match?(NUMERIC_STEP) || step.to_i <= MAX_STEP_ID))
     end
 
-    private_class_method :step_ref_valid?, :port_errors, :source_errors, :literal_errors, :output_errors, :context_errors
+    private_class_method :string_source, :step_ref_valid?, :port_errors, :source_errors, :literal_errors, :output_errors, :context_errors
   end
 end

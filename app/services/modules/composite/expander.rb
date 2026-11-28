@@ -21,7 +21,7 @@ module Modules
       # @param at [Hash] canvas position of the first column, `{x:, y:}`
       # @param workflow [Workflow, nil] when given, every expanded step is also validated as Step would on Save, so the
       #   caller learns now what the Save would refuse
-      def initialize(project:, ref:, bindings: {}, instance: SecureRandom.uuid, first_index: 1, at: { x: 0, y: 0 }, workflow: nil)
+      def initialize(project:, ref:, bindings: {}, instance: SecureRandom.uuid, first_index: 1, at: { x: 0, y: 0 }, workflow: nil, stored: false)
         @project = project
         @ref = ref.to_s
         @bindings = bindings.to_h.stringify_keys
@@ -29,6 +29,7 @@ module Modules
         @first_index = first_index.to_i
         @at = at.to_h.symbolize_keys
         @workflow = workflow
+        @stored = stored
         @warnings = []
       end
 
@@ -78,6 +79,8 @@ module Modules
         unknown = @bindings.keys - @in_ports.keys
         raise Refused, "This block has no port #{unknown.first.inspect}." if unknown.any?
 
+        return check_stored_bindings! if @stored
+
         @bindings.each do |name, value|
           raise Refused, "Port #{name} must be text." unless value.is_a?(String)
           raise Refused, "Port #{name} is longer than #{MAX_BINDING_BYTES / 1024} KB." if value.bytesize > MAX_BINDING_BYTES
@@ -92,6 +95,29 @@ module Modules
 
       # A binding is data. What it may name is a saved step (`{{output:<id>:file}}`, `{{step:<id>}}`) or a draft key the
       # caller owns, never a key of this block's graph, which would read as a step of the block.
+      def check_stored_bindings!
+        @bindings = @bindings.to_h { |name, value| [ name, stored_source(name, value) ] }
+        waiting_on = @waiting_ports.find { |name| !@bindings.dig(name, "output") }
+        raise Refused, "Bind #{waiting_on} to a step's output: it decides which step this block waits on, and without it the order would be lost." if waiting_on
+      end
+
+      def stored_source(name, value)
+        raise Refused, "Port #{name} must be text or a binding." unless value.is_a?(String) || value.is_a?(Hash)
+
+        source = PortBindings.source_from(value)
+        problem = PortBindings.errors({ name => source }).first
+        raise Refused, "#{problem.upcase_first}." if problem
+        return source unless source["output"]
+
+        source = PortBindings.remap({ name => source }) { |ref| digits?(ref) ? ref.to_i : ref }.fetch(name)
+        ref = source.dig("output", "step")
+        raise Refused, "Port #{name} names a step by #{ref.inspect}. Bind a saved step's output, like {{output:<step id>:file}}." if @keys.value?(ref.to_s)
+
+        source.merge("creates_dependency" => true)
+      end
+
+      def digits?(ref) = ref.is_a?(String) && ref.length < 19 && ref.match?(PortBindings::NUMERIC_STEP)
+
       def check_references_in!(name, value)
         [ OUTPUT_TOKEN, STEP_TOKEN ].each do |pattern|
           value.scan(pattern).each do |match|
@@ -121,7 +147,11 @@ module Modules
 
       def expand(step, manifest, position)
         extra_deps = Set.new
-        substitute = ->(text, whole:) { substitute_ports(tokens(text), whole: whole, deps: extra_deps) }
+        substitute = if @stored
+          ->(text, whole:) { keep_ports(text, deps: extra_deps) }
+        else
+          ->(text, whole:) { substitute_ports(tokens(text), whole: whole, deps: extra_deps) }
+        end
         attrs = { "key" => @keys.fetch(step["key"]), "name" => step["name"], "kind" => step["kind"], "canvas_position" => position,
                   "composite" => { "ref" => manifest.key, "instance" => @instance, "node" => step["key"] } }
         attrs["instructions"] = substitute.call(step["instructions"], whole: false) if step["instructions"]
@@ -137,10 +167,21 @@ module Modules
             "required" => sub.fetch("required", true) }.compact
         end
         step.except(*%w[key kind name instructions kind_config depends_on sub_steps]).each { |field, value| attrs[field] = value.deep_dup }
+        attrs["port_bindings"] = @bindings.deep_dup if @stored
         attrs["budget_cents"] = nil if %w[approval wait].include?(step["kind"])
         carry_resources(attrs, step)
         attrs["depends_on_step_ids"] = dependencies(step, extra_deps)
         attrs.compact
+      end
+
+      def keep_ports(text, deps:)
+        text.scan(PORT_TOKEN) { |(name)| deps.merge(stored_dependency(name)) }
+        tokens(text)
+      end
+
+      def stored_dependency(name)
+        ref = @bindings.dig(name, "output", "step")
+        ref.nil? ? [] : [ anchors.fetch(ref, ref) ]
       end
 
       def substitute_ports(text, whole:, deps:)
@@ -171,6 +212,7 @@ module Modules
       def dependencies(step, extra)
         deps = Array(step["depends_on"]).flat_map do |entry|
           next @keys.fetch(entry) unless entry.start_with?("port:")
+          next stored_dependency(entry.delete_prefix("port:")) if @stored
 
           dependency_ids(@bindings[entry.delete_prefix("port:")].to_s)
         end

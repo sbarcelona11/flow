@@ -162,12 +162,24 @@ module Modules
       end
 
       def rewrite_text(step, text)
+        text = materialized(step, text, whole: false)
         InstructionReferences.rewrite(text) { |ref| token_for(step, ref, whole: false) }
       end
 
       def rewrite_argument(step, text)
+        text = materialized(step, text, whole: text.match?(/\A\{\{port:[^{}\n]*\}\}\z/))
         whole = text.match?(/\A\{\{output:[^{}\n]+\}\}\z/)
         InstructionReferences.rewrite(text) { |ref| token_for(step, ref, whole: whole) }
+      end
+
+      def materialized(step, text, whole:)
+        return text unless step.port_bindings.is_a?(Hash)
+
+        text.scan(PORT_TOKEN) do |(name)|
+          context = step.port_bindings.dig(name, "context")
+          raise Invalid, "#{step.name} reads #{context} from the start of the run; disconnect it before saving as a block." if context
+        end
+        PortBindings.materialize(text, step.port_bindings, whole: whole)
       end
 
       def token_for(step, ref, whole:)

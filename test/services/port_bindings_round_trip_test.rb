@@ -122,17 +122,17 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
 
   def export(project) = Templates::Exporter.new(project: project, namespace: "acme", slug: "exported", name: "Exported").call
 
-  test "export and install carry the map by package key" do
+  test "the exporter writes the map by package key and the installer drops it, so no step is left with a map and no composite" do
     bindings = { "notes" => { "output" => { "step" => "produce", "file" => "summary.md" }, "creates_dependency" => true },
                  "audience" => { "literal" => "the leadership team" } }
     install(definition(bindings: bindings), @other_project)
 
     producer, consumer = @other_project.workflows.sole.steps.not_deleted.order(:position).to_a
-    consumer.update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" })
-    assert_equal({ "notes" => { "output" => { "step" => producer.id, "file" => "summary.md" }, "creates_dependency" => true },
-                   "audience" => { "literal" => "the leadership team" } }, consumer.port_bindings)
-    assert_nil producer.port_bindings
+    assert_nil consumer.port_bindings
+    assert_nil consumer.composite
 
+    consumer.update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" },
+                     port_bindings: { "notes" => { "output" => { "step" => producer.id, "file" => "summary.md" }, "creates_dependency" => true } })
     exported = export(@other_project).package.definition["workflows"].sole["steps"]
     producer_key = exported.find { |step| step["name"] == "Produce" }["key"]
     assert_equal producer_key, exported.find { |step| step["name"] == "Draft" }.dig("port_bindings", "notes", "output", "step")
@@ -140,15 +140,15 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
 
     third = create(:project, company: @company, owner: @user)
     install(export(@other_project).package.definition, third)
-    first, second = third.workflows.sole.steps.not_deleted.order(:position).to_a
-    assert_equal first.id, second.port_bindings.dig("notes", "output", "step")
+    assert_nil third.workflows.sole.steps.not_deleted.find_by!(name: "Draft").port_bindings
+    assert_nil Step.where(workflow: third.workflows).where.not(port_bindings: nil).first
   end
 
-  test "an empty map stays empty and an absent key stays absent" do
+  test "an empty map in a package is dropped on install and an absent key stays absent" do
     install(definition(bindings: {}), @other_project)
     consumer = @other_project.workflows.sole.steps.not_deleted.find_by!(name: "Draft")
-    assert_equal({}, consumer.port_bindings)
-    consumer.update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" })
+    assert_nil consumer.port_bindings
+    consumer.update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" }, port_bindings: {})
     assert_equal({}, export(@other_project).package.definition["workflows"].sole["steps"].find { |s| s["name"] == "Draft" }["port_bindings"])
 
     legacy = create(:project, company: @company, owner: @user)

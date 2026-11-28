@@ -9,7 +9,7 @@ module Actions
   # reads the step's own target and never the block, except that a capped step looks up the block's declared
   # cost_cents (which can only raise the estimate; a disabled or missing block adds none).
   class BlockCheck
-    PLACEHOLDER = /\{\{(?:context|output):[^}]*\}\}/
+    PLACEHOLDER = /\{\{(?:context|output|port):[^}]*\}\}/
     IDENTITY = %i[type mcp_server_id tool tool_id api_operation_id].freeze
 
     def self.errors(project, kind_config) = new(project, kind_config).errors

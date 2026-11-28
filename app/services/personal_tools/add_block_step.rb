@@ -34,7 +34,7 @@ module PersonalTools
       checked_text(bindings, "a binding")
       result = nil
       Versions.save!(workflow, actor: version_actor, base_version: base_version) do
-        result = Modules::BlockInsertion.call(project: project, workflow: workflow, ref: params[:ref], bindings: bindings)
+        result = Modules::BlockInsertion.call(project: project, workflow: workflow, ref: params[:ref], bindings: bindings, stored: true)
       end
       success(payload(workflow.reload, result))
     rescue RestAuthoring::InvalidInput => e

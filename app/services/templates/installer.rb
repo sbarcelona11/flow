@@ -523,7 +523,7 @@ module Templates
       entries.each do |entry|
         attrs = {}
         attrs[:depends_on_step_ids] = entry["depends_on"].map { |key| step_ids.fetch(key) } if entry["depends_on"].present?
-        attrs[:port_bindings] = Modules::PortBindings.remap(entry["port_bindings"]) { |key| step_ids.fetch(key) } if entry.key?("port_bindings")
+        # A package's port_bindings are not installed: an installed step has no composite, and a map without one would be unchecked.
         step = steps[entry["key"]]
         instructions = install_references(step.instructions, step_ids)
         attrs[:instructions] = instructions if instructions != step.instructions
