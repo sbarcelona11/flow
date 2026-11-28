@@ -24,6 +24,8 @@ class Step < ApplicationRecord
   APPROVAL_DEFAULT_TIMEOUT_SECONDS = 86_400
   APPROVAL_ON_TIMEOUT = %w[fail skip].freeze
   APPROVAL_MAX_REVISIONS = 0..5
+  APPROVAL_REVIEWERS_MAX = 20
+  APPROVAL_REVIEWER_TYPES = %w[user team].freeze
   WAIT_DELAY_SECONDS = 1..CONTROL_STEP_MAX_SECONDS
   ACTION_EFFECTS = %w[read write send irreversible].freeze
   ACTION_TARGETS = %w[mcp_tool wrapper rest_operation transform http_request].freeze
@@ -237,10 +239,7 @@ class Step < ApplicationRecord
     self.kind_config =
       case kind.to_s
       when "approval"
-        { "timeout_seconds" => config.fetch("timeout_seconds", APPROVAL_DEFAULT_TIMEOUT_SECONDS),
-          "on_timeout" => config.fetch("on_timeout", "fail"),
-          "allow_edit" => config.fetch("allow_edit", false),
-          "max_revisions" => config.fetch("max_revisions", 0) }
+        normalized_approval_config(config)
       when "wait"
         config.slice("delay_seconds", "until_context_key").compact
       when "action"
@@ -248,6 +247,17 @@ class Step < ApplicationRecord
       else
         {}
       end
+  end
+
+  def normalized_approval_config(config)
+    normalized = { "timeout_seconds" => config.fetch("timeout_seconds", APPROVAL_DEFAULT_TIMEOUT_SECONDS),
+                   "on_timeout" => config.fetch("on_timeout", "fail"),
+                   "allow_edit" => config.fetch("allow_edit", false),
+                   "max_revisions" => config.fetch("max_revisions", 0) }
+    reviewers = config["reviewers"]
+    normalized["reviewers"] = reviewers unless reviewers.nil? || reviewers == []
+    normalized["notify"] = config["notify"] unless config["notify"].nil? || config["notify"] == true
+    normalized
   end
 
   def normalize_control_step
@@ -421,6 +431,40 @@ class Step < ApplicationRecord
     end
     errors.add(:kind_config, "allow_edit must be true or false") unless [ true, false ].include?(kind_config["allow_edit"])
     validate_approval_max_revisions
+    validate_approval_reviewers
+    errors.add(:kind_config, "notify must be true or false") if kind_config.key?("notify") && kind_config["notify"] != false
+  end
+
+  def validate_approval_reviewers
+    return unless kind_config.key?("reviewers")
+
+    reviewers = kind_config["reviewers"]
+    unless reviewers.is_a?(Array) && reviewers.all? { |entry| approval_reviewer_entry?(entry) }
+      return errors.add(:kind_config, "reviewers must be a list of {type: user|team, id}")
+    end
+    return errors.add(:kind_config, "reviewers can name at most #{APPROVAL_REVIEWERS_MAX} people or teams") if reviewers.size > APPROVAL_REVIEWERS_MAX
+
+    validate_added_reviewers(reviewers)
+  end
+
+  def approval_reviewer_entry?(entry)
+    entry.is_a?(Hash) && entry.keys.sort == %w[id type] && APPROVAL_REVIEWER_TYPES.include?(entry["type"]) && entry["id"].is_a?(Integer)
+  end
+
+  # Only what this save adds is checked, so restoring an old version that names someone
+  # who has since left still saves.
+  def validate_added_reviewers(reviewers)
+    project = workflow&.scope
+    return unless project.is_a?(Project)
+
+    before = kind_config_in_database.is_a?(Hash) ? Array(kind_config_in_database["reviewers"]) : []
+    added = reviewers - before
+    allowed_users = WorkflowTriggers::RunAs.eligible_users(project).where(id: added.select { |e| e["type"] == "user" }.map { |e| e["id"] }).pluck(:id)
+    allowed_teams = project.project_teams.where(id: added.select { |e| e["type"] == "team" }.map { |e| e["id"] }).pluck(:id)
+    refused = added.reject { |e| (e["type"] == "user" ? allowed_users : allowed_teams).include?(e["id"]) }
+    return if refused.empty?
+
+    errors.add(:kind_config, "reviewers include people or teams who can't decide in this project: #{refused.map { |e| e['id'] }.join(', ')}")
   end
 
   def validate_approval_max_revisions

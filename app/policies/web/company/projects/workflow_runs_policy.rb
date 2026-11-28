@@ -8,12 +8,12 @@ module Web
         def show? = project_accessible?
         def create? = project_writable?
         def cancel? = controllable?
-        def approve_step? = controllable?
-        def reject_step? = controllable?
-        def revise_step? = controllable?
-        def edit_output? = controllable?
+        def approve_step? = controllable? || deciding_reviewer?
+        def reject_step? = controllable? || deciding_reviewer?
+        def revise_step? = controllable? || deciding_reviewer?
+        def edit_output? = controllable? || deciding_reviewer?
         def retry_step? = controllable?
-        def skip_step? = controllable?
+        def skip_step? = controllable? || deciding_reviewer?
 
         private
 
@@ -26,6 +26,13 @@ module Web
 
           run = current_run
           run.nil? || run.controllable_by?(current_user)
+        end
+
+        # A reviewer named on a waiting approval of this run may reach the decision
+        # actions; the service then checks the step run itself, so an agent step
+        # still needs controllable_by?.
+        def deciding_reviewer?
+          project_writable? && current_run.present? && Approvals::Deciders.reviewer_on?(current_run, current_user)
         end
 
         def current_run

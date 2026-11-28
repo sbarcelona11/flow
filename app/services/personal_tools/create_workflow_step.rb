@@ -68,7 +68,8 @@ module PersonalTools
       param :kind_config, type: :object,
             description: "Settings of an approval step (timeout_seconds, on_timeout fail|skip, allow_edit true|false " \
                          "to let the approver edit the output, max_revisions 0 to 5 for how many times the approver can send " \
-                         "the one agent step it follows back for another version) or a wait step " \
+                         "the one agent step it follows back for another version, reviewers a list of {type: user|team, id} " \
+                         "naming who decides it, notify false to not email them) or a wait step " \
                          "(exactly one of delay_seconds or until_context_key). " \
                          "An action step takes target transform (Transform data) or http_request (Read a URL); both are reads, " \
                          "so their effect is read. Replaces the whole object."

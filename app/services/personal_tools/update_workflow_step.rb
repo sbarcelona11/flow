@@ -74,11 +74,12 @@ module PersonalTools
       param :kind_config, type: :object,
             description: "Settings of an approval step (timeout_seconds, on_timeout fail|skip, allow_edit true|false " \
                          "to let the approver edit the output, max_revisions 0 to 5 for how many times the approver can send " \
-                         "the one agent step it follows back for another version) or a wait step " \
+                         "the one agent step it follows back for another version, reviewers a list of {type: user|team, id} " \
+                         "naming who decides it, notify false to not email them) or a wait step " \
                          "(exactly one of delay_seconds or until_context_key). " \
                          "An action step takes target transform (Transform data) or http_request (Read a URL); both are reads, " \
                          "so their effect is read. Replaces the whole object, " \
-                         "except that an approval keeps its current allow_edit and max_revisions when you omit them."
+                         "except that an approval keeps its current allow_edit, max_revisions, reviewers and notify when you omit them."
       param :skip_policy, type: :string, description: "When to skip this step.", enum: Step.skip_policy.values
       param :config_item_ids, type: :array,
             description: "Config item ids (secrets / environment variables) this step's agent may read with " \
@@ -137,14 +138,14 @@ module PersonalTools
 
     private
 
-    # kind_config replaces the whole object; allow_edit and max_revisions are
+    # kind_config replaces the whole object; allow_edit, max_revisions and the reviewers are
     # not what a caller editing the timeout means to reset.
     def keep_approval_edit_settings(step, attrs)
       new_config = attrs[:kind_config]
       return unless new_config.respond_to?(:to_h) && step.kind_approval? && (attrs[:kind] || step.kind).to_s == "approval"
 
       config = new_config.to_h.stringify_keys
-      %w[allow_edit max_revisions].each { |key| config[key] = step.kind_config[key] unless config.key?(key) }
+      %w[allow_edit max_revisions reviewers notify].each { |key| config[key] = step.kind_config[key] unless config.key?(key) }
       attrs[:kind_config] = config
     end
   end

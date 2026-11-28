@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_28_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -2132,6 +2132,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_120000) do
     t.string "decision"
     t.text "revision_instruction"
     t.bigint "revision_of_step_run_id"
+    t.jsonb "reviewer_user_ids"
     t.index ["revision_of_step_run_id"], name: "index_step_runs_on_revision_of_step_run_id"
     t.index ["step_id"], name: "index_step_runs_on_step_id"
     t.index ["terminal_session_id"], name: "index_step_runs_on_terminal_session_id"

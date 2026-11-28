@@ -252,6 +252,7 @@ class WorkflowService
     # waiting instead of reading a completed approval as approved.
     def resolve_approval(step_run:, user:, decision:, note: nil, instruction: nil)
       return request_revision(step_run, user, instruction) if decision == :revise
+      return { ok: false, error: Approvals::Deciders.refusal(step_run) } unless Approvals::Deciders.may_decide?(step_run, user)
 
       result = step_run.with_lock do
         next { ok: false, error: APPROVAL_RESOLVED } unless open_for_decision?(step_run)
@@ -274,7 +275,7 @@ class WorkflowService
     # producing step run: injection reads the newest row of a name from one producer.
     def edit_approval_output(step_run:, asset:, user:, content:)
       run = step_run.workflow_run
-      return { error: "You are not allowed to edit this run's outputs." } unless run.controllable_by?(user)
+      return { error: "You are not allowed to edit this run's outputs." } unless Approvals::Deciders.may_decide?(step_run, user)
 
       error = edit_content_error(asset, content)
       step_run.with_lock do
@@ -317,7 +318,11 @@ class WorkflowService
       end
     end
 
-    def skip_step(step_run:, reason: nil)
+    def skip_step(step_run:, user:, reason: nil)
+      unless Approvals::Deciders.may_act?(step_run, user)
+        return { ok: false, error: step_run.step&.kind_approval? ? Approvals::Deciders.refusal(step_run) : step_run.workflow_run.not_yours_message }
+      end
+
       decided = step_run.with_lock do
         next true if step_run.decision.present?
 
@@ -357,7 +362,10 @@ class WorkflowService
     def open_for_decision?(step_run) = step_run.waiting_input? && step_run.decision.nil?
 
     def request_revision(step_run, user, instruction)
-      return { ok: false, error: "You are not allowed to decide this approval." } unless step_run.workflow_run.controllable_by?(user)
+      unless Approvals::Deciders.may_decide?(step_run, user)
+        named = Approvals::Deciders.named?(step_run)
+        return { ok: false, error: named ? Approvals::Deciders.refusal(step_run) : "You are not allowed to decide this approval." }
+      end
 
       instruction = instruction.to_s.strip
       error = revision_instruction_error(instruction)

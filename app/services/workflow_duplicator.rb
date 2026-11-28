@@ -191,6 +191,7 @@ class WorkflowDuplicator
   # cannot follow keeps its id, which the step then refuses as unavailable.
   def carried_kind_config(step)
     config = step.kind_config
+    return (duplicating_within_source_project? ? config : Approvals::Deciders.portable(config)) if step.kind_approval?
     return config unless step.action?
 
     # A block names a module of the source project; another project may not have it.

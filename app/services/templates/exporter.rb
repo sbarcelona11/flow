@@ -191,6 +191,7 @@ module Templates
         entry["kind"] = entry["kind"].to_s
         entry.delete("kind") if entry["kind"] == "agent"
         entry["kind_config"] = export_action_config(ported_config(step, where), step_keys, where) if step.action?
+        entry["kind_config"] = Approvals::Deciders.portable(step.kind_config) if step.kind_approval?
         refuse_data_target(step, where)
         collect_composite_ref(step, where)
         entry.delete("kind_config") if entry["kind_config"].blank?

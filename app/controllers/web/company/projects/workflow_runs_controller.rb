@@ -79,7 +79,11 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       result = WorkflowService.resolve_approval(step_run: current_step, user: current_user, decision: :approve, note: params[:note])
       alert = result[:error] unless result[:ok]
     elsif current_step
-      WorkflowService.approve_step(step_run: current_step)
+      if run.controllable_by?(current_user)
+        WorkflowService.approve_step(step_run: current_step)
+      else
+        alert = run.not_yours_message
+      end
     end
     redirect_to company_project_workflow_run_path(current_project, run), alert: alert
   end
@@ -135,7 +139,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   def skip_step
     run = current_project.workflow_runs.find(params[:id])
     current_step = resolve_step_run(run)
-    alert = WorkflowService.skip_step(step_run: current_step, reason: params[:reason]).to_h[:error] if current_step
+    alert = WorkflowService.skip_step(step_run: current_step, user: current_user, reason: params[:reason]).to_h[:error] if current_step
     redirect_to company_project_workflow_run_path(current_project, run), alert: alert
   end
 
@@ -163,10 +167,8 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   # open for editing, only as valid UTF-8, and within a per-render budget so a
   # page refresh never reads an unbounded amount of storage.
   def editable_assets_props(run)
-    return [] unless run.controllable_by?(current_user)
-
     budget = { files: MAX_EDITABLE_FILES_SENT, bytes: MAX_EDITABLE_BYTES_SENT }
-    run.step_runs.select { |sr| sr.waiting_input? && sr.step&.kind_approval? && sr.step.approval_allow_edit? }.flat_map do |step_run|
+    run.step_runs.select { |sr| sr.waiting_input? && sr.step&.kind_approval? && sr.step.approval_allow_edit? && Approvals::Deciders.may_decide?(sr, current_user) }.flat_map do |step_run|
       editable_outputs(run, step_run).filter_map { |asset| editable_asset_row(run, step_run, asset, budget) }
     end
   end
@@ -215,7 +217,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     return super if read_only_in?(run.project)
 
     redirect_to company_project_workflow_run_path(run.project, run),
-      alert: "This run was started by #{run.user&.name.presence || 'someone else'} — only they or a company admin can control it."
+      alert: run.not_yours_message
   end
 
   # Deliberately re-looked-up (not #current_project): this runs from a rescue

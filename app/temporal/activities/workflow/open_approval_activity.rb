@@ -9,12 +9,26 @@ module Activities
         timeout = config["timeout_seconds"]
         return invalid_timeout(step_run) unless timeout.is_a?(Integer) && timeout.positive?
 
-        step_run.with_lock { step_run.mark_awaiting_approval! if step_run.pending? }
+        opened = step_run.with_lock { open_approval(step_run, config) }
+        reviewers = config["reviewers"].present?
+        if opened && reviewers && config["notify"] != false
+          Approvals::Notifier.opened(step_run, timeout_seconds: timeout, on_timeout: config["on_timeout"])
+        end
 
         { "timeout_seconds" => timeout, "on_timeout" => config["on_timeout"] }
       end
 
       private
+
+      def open_approval(step_run, config)
+        return false unless step_run.pending?
+
+        step_run.mark_awaiting_approval!
+        if config["reviewers"].present?
+          step_run.update!(reviewer_user_ids: Approvals::Deciders.resolve(step_run.workflow_run.project, config["reviewers"]))
+        end
+        true
+      end
 
       def invalid_timeout(step_run)
         message = "Approval step has no valid timeout"

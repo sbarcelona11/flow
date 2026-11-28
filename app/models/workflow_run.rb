@@ -262,6 +262,10 @@ class WorkflowRun < ApplicationRecord
     viewer.company_memberships.active.find_by(company_id: project&.company_id)&.admin? || false
   end
 
+  def not_yours_message
+    "This run was started by #{user&.name.presence || 'someone else'} — only they or a company admin can control it."
+  end
+
   # The team the owner was picked from. A run its team had nobody for belongs to
   # whoever caused it, and naming the team next to that person would say they
   # were picked.

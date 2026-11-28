@@ -628,7 +628,7 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     revise(approval_run, "Shorter")
     TemporalService.expects(:send_signal).with(anything, "step_skipped", anything).never
 
-    result = WorkflowService.skip_step(step_run: approval_run, reason: "late")
+    result = WorkflowService.skip_step(step_run: approval_run, user: @user, reason: "late")
 
     assert_equal({ ok: false, error: "This approval was already resolved." }, result)
     assert_equal [ "waiting_input", "revised" ], [ approval_run.reload.state, approval_run.decision ]
@@ -862,7 +862,7 @@ class WorkflowServiceTest < ActiveSupport::TestCase
 
     TemporalService.expects(:send_signal).with("workflow-execution-#{run.id}", "step_skipped", step_run.id).once
 
-    WorkflowService.skip_step(step_run: step_run, reason: "Not needed")
+    WorkflowService.skip_step(step_run: step_run, user: @user, reason: "Not needed")
 
     step_run.reload
     assert_equal "skipped", step_run.state

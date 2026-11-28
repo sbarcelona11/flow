@@ -845,7 +845,7 @@ class PersonalMCPWorkflowsTest < ActionDispatch::IntegrationTest
     WorkflowService.expects(:approve_step).with(step_run: sr)
     assert_not error?(call_tool("approve_step_run", { project_id: @project.id, run_id: run.id }))
 
-    WorkflowService.expects(:skip_step).with(step_run: sr, reason: "n/a")
+    WorkflowService.expects(:skip_step).with(step_run: sr, user: @user, reason: "n/a")
     assert_not error?(call_tool("skip_step_run", { project_id: @project.id, run_id: run.id, reason: "n/a" }))
   end
 

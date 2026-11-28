@@ -132,10 +132,16 @@ module Modules
 
       def config_for(step)
         config = step.kind_config.deep_dup
+        return portable_approval_config(step, config) if step.kind_approval?
         return config unless step.action? && config["arguments"].is_a?(Hash)
 
         config["arguments"] = Composite.map_strings(config["arguments"]) { |text| rewrite_argument(step, text) }
         config
+      end
+
+      def portable_approval_config(step, config)
+        @warnings << "#{step.name}: its reviewers can't be kept in a block; choose them again after inserting." if config.key?("reviewers")
+        Approvals::Deciders.portable(config)
       end
 
       def settings_for(step)

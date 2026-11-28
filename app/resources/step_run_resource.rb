@@ -26,6 +26,16 @@ class StepRunResource < ApplicationResource
     sr.workflow_version&.number
   end
 
+  typelize :boolean
+  attribute :can_decide do |sr|
+    params.key?(:viewer) ? Approvals::Deciders.may_act?(sr, params[:viewer]) : true
+  end
+
+  typelize "string[] | null"
+  attribute :awaited_reviewers do |sr|
+    Approvals::Deciders.awaited_names(sr)
+  end
+
   typelize :string?
   attribute :step_name do |sr|
     sr.step&.name
