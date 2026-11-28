@@ -103,8 +103,8 @@ describe('portBindings', () => {
       {
         ports: {
           in: {
-            a: { type: 'string', description: null, targets: [], consumers: ['send_invoice'] },
-            b: { type: 'string', description: null, targets: [], consumers: ['send_invoice'] },
+            a: { type: 'string', description: null, targets: [], consumers: ['send_invoice'], wholeArgument: false },
+            b: { type: 'string', description: null, targets: [], consumers: ['send_invoice'], wholeArgument: false },
           },
           out: {},
         },
@@ -201,6 +201,7 @@ describe('portBindings', () => {
                 description: null,
                 targets: [],
                 consumers: ['summarise', 'send_invoice'],
+                wholeArgument: false,
               },
             },
             out: {},

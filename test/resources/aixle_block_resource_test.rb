@@ -22,4 +22,20 @@ class AixleBlockResourceTest < ActiveSupport::TestCase
     assert_equal({}, summary[:ports][:out])
     assert_equal [ "a" ], summary[:ports][:in]["x"][:consumers]
   end
+
+  test "an in port says whether it is the whole value of an action argument, nested ones included" do
+    manifest = Modules::Manifest.new(
+      "ports" => { "in" => { "top" => { "type" => "aixle/string@1" }, "nested" => { "type" => "aixle/string@1" },
+                             "mixed" => { "type" => "aixle/string@1" }, "text" => { "type" => "aixle/string@1" } } },
+      "graph" => { "steps" => [ { "key" => "a", "name" => "A", "kind" => "action",
+                                  "kind_config" => { "arguments" => { "body" => "{{port:top}}", "filters" => { "ids" => [ "{{port:nested}}" ] },
+                                                                      "note" => "see {{port:mixed}}" } } },
+                                { "key" => "b", "name" => "B", "kind" => "agent", "instructions" => "{{port:text}}" } ] }
+    )
+
+    ports = Modules::Composite.port_summary(manifest)[:ports][:in]
+
+    assert_equal({ "top" => true, "nested" => true, "mixed" => false, "text" => false }, ports.transform_values { |port| port[:whole_argument] })
+    assert_equal [], ports["nested"][:targets], "targets keep naming only top-level arguments, the ones a binding writes to"
+  end
 end

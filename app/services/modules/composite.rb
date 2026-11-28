@@ -20,7 +20,7 @@ module Modules
 
     # The TypeScript shape of `port_summary`, for the resources that expose it.
     SUMMARY_TYPE = "{ ports: { in: Record<string, { type: string | null; description: string | null; " \
-                   "targets: Array<{ node: string; argument: string }>; consumers: string[] }>; " \
+                   "targets: Array<{ node: string; argument: string }>; consumers: string[]; wholeArgument: boolean }>; " \
                    "out: Record<string, { type: string | null; step: string; output: string }> }; " \
                    "steps: Array<{ key: string; name: string; kind: 'agent' | 'approval' | 'wait' | 'action' }> }"
 
@@ -68,10 +68,22 @@ module Modules
       ports = manifest.ports
       { ports: { in: Hash(ports["in"]).to_h do |name, port|
                        [ name, { type: port["type"], description: port["description"], targets: port_targets(steps, name),
-                                 consumers: port_consumers(manifest, name) } ]
+                                 consumers: port_consumers(manifest, name), whole_argument: whole_argument?(steps, name) } ]
                      end,
                  out: Hash(ports["out"]).transform_values { |port| { type: port["type"], step: port["step"], output: port["output"] } } },
         steps: steps.map { |step| { key: step["key"], name: step["name"], kind: step["kind"] } } }
+    end
+
+    # Whether some action argument, at any depth, is exactly `{{port:name}}`: what the type check reads as data.
+    def whole_argument?(steps, name)
+      token = "{{port:#{name}}}"
+      Array(steps).any? { |step| whole_token?(step.dig("kind_config", "arguments"), token) }
+    end
+
+    def whole_token?(arguments, token)
+      found = false
+      each_string(arguments) { |text| found ||= text == token }
+      found
     end
 
     # The action arguments a port is the whole value of: the places binding it after insertion can write to.

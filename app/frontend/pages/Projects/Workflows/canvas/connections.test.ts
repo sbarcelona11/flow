@@ -239,7 +239,15 @@ describe('the pair sent to the type check', () => {
       {},
       {
         ports: {
-          in: { invoice: { type: 'string', description: null, targets: [], consumers: ['send_invoice'] } },
+          in: {
+            invoice: {
+              type: 'string',
+              description: null,
+              targets: [],
+              consumers: ['send_invoice'],
+              wholeArgument: false,
+            },
+          },
           out: {},
         },
       },
@@ -247,5 +255,28 @@ describe('the pair sent to the type check', () => {
     const plan = planConnection([producer, member(block.key)], [block], link);
 
     expect(plan.kind === 'group' && plan.pair.jsonArgument).toBeFalsy();
+  });
+
+  it('marks an input the server says is a whole argument even when it is nested, so no top-level target names it', () => {
+    const block = buildCompositeBlock(
+      {},
+      {
+        ports: {
+          in: {
+            invoice: {
+              type: 'string',
+              description: null,
+              targets: [],
+              consumers: ['send_invoice'],
+              wholeArgument: true,
+            },
+          },
+          out: {},
+        },
+      },
+    );
+    const plan = planConnection([producer, member(block.key)], [block], link);
+
+    expect(plan).toMatchObject({ kind: 'group', pair: { jsonArgument: true } });
   });
 });

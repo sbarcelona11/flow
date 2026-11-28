@@ -201,7 +201,7 @@ function portEnd(
     }
     const input = composite?.ports.in[name];
     return input
-      ? { name, type: input.type, file: '', step: null, instance, open, wholeArgument: input.targets.length > 0 }
+      ? { name, type: input.type, file: '', step: null, instance, open, wholeArgument: input.wholeArgument }
       : null;
   }
   const step = steps.find((s) => String(s.id) === nodeId);
@@ -375,7 +375,7 @@ export function pairsFrom(
       const members = membersOf(steps, instance);
       const composite = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite;
       if (!composite || isLegacyInstance(members)) continue;
-      if (direction === 'in') Object.values(composite.ports.in).forEach((p) => names(p.type, '', p.targets.length > 0));
+      if (direction === 'in') Object.values(composite.ports.in).forEach((p) => names(p.type, '', p.wholeArgument));
       else Object.values(composite.ports.out).forEach((p) => names(p.type, p.output));
     }
     if (direction === 'out') startOutputs.forEach((o) => names(o.type, ''));

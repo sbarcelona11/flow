@@ -364,11 +364,7 @@ module DataFlow
 
     # An output bound to a port that is a whole action argument is parsed as JSON when the step runs.
     def whole_argument?(node, port)
-      return false unless node.arguments.is_a?(Hash)
-
-      found = false
-      Modules::Composite.each_string(node.arguments) { |text| found ||= text == "{{port:#{port}}}" }
-      found
+      node.arguments.is_a?(Hash) && Modules::Composite.whole_token?(node.arguments, "{{port:#{port}}}")
     end
 
     # One warning per instance, on its first step in order, so the wiring is not silently unchecked.

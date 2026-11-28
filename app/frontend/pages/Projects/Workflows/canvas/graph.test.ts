@@ -285,9 +285,9 @@ describe('toCanvasGraph with bound block ports', () => {
     {
       ports: {
         in: {
-          notes: { type: 'string', description: null, targets: [], consumers: ['write'] },
-          goal: { type: 'string', description: null, targets: [], consumers: ['write'] },
-          fixed: { type: 'string', description: null, targets: [], consumers: ['write'] },
+          notes: { type: 'string', description: null, targets: [], consumers: ['write'], wholeArgument: false },
+          goal: { type: 'string', description: null, targets: [], consumers: ['write'], wholeArgument: false },
+          fixed: { type: 'string', description: null, targets: [], consumers: ['write'], wholeArgument: false },
         },
         out: {},
       },

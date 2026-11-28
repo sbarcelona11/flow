@@ -55,6 +55,7 @@ export const buildCompositeBlock = (
             description: null,
             targets: [{ node: 'send_invoice', argument: 'body' }],
             consumers: ['send_invoice'],
+            wholeArgument: true,
           },
         },
         out: { sent: { type: 'string', step: 'send_invoice', output: 'sent.json' } },
