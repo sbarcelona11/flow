@@ -27,6 +27,7 @@ class Step < ApplicationRecord
   WAIT_DELAY_SECONDS = 1..CONTROL_STEP_MAX_SECONDS
   ACTION_EFFECTS = %w[read write send irreversible].freeze
   ACTION_TARGETS = %w[mcp_tool wrapper rest_operation transform http_request].freeze
+  HTTP_REQUEST_KEYS = %w[method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
   TRANSFORM_FORMATS = %w[json text].freeze
   TRANSFORM_INPUTS_MAX = 20
   TRANSFORM_INPUT_NAME = /\A[a-z][a-z0-9_]{0,63}\z/
@@ -316,6 +317,9 @@ class Step < ApplicationRecord
     errors.add(:kind_config, "effect must be one of: #{ACTION_EFFECTS.join(', ')}") unless ACTION_EFFECTS.include?(config["effect"])
     errors.add(:kind_config, "expression is only for a transform") if config["target"] != "transform" && config.key?("expression")
     errors.add(:kind_config, "output_format is only for a transform") if config["target"] != "transform" && config.key?("output_format")
+    if config["target"] != "http_request"
+      HTTP_REQUEST_KEYS.each { |key| errors.add(:kind_config, "#{key} is only for a Read a URL step") if config.key?(key) }
+    end
     errors.add(:kind_config, "output_name must be a plain relative file name") unless SafeRelativePath.valid?(config["output_name"])
     validate_action_block_reference(config["block"]) if config.key?("block")
     arguments = config["arguments"]
@@ -331,7 +335,11 @@ class Step < ApplicationRecord
   end
 
   def validate_transform_config(config)
-    Transforms::Expression.errors(config["expression"]).each { |message| errors.add(:kind_config, message) }
+    if config["expression"].to_s.strip.empty?
+      errors.add(:kind_config, "expression is required")
+    else
+      Transforms::Expression.errors(config["expression"]).each { |message| errors.add(:kind_config, message) }
+    end
     format = config["output_format"]
     if !TRANSFORM_FORMATS.include?(format)
       errors.add(:kind_config, "output_format must be one of: #{TRANSFORM_FORMATS.join(', ')}")

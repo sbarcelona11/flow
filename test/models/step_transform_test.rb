@@ -54,6 +54,20 @@ class StepTransformTest < ActiveSupport::TestCase
     assert_includes messages(step), "expression is only for a transform"
   end
 
+  test "a missing expression is asked for" do
+    assert_includes messages(transform(expression: "")), "expression is required"
+    assert_includes messages(transform(expression: nil)), "expression is required"
+  end
+
+  test "keys of another target are refused" do
+    %w[method secret_id secret_header secret_prefix timeout_seconds max_bytes].each do |key|
+      assert_includes messages(transform(key => 1)), "#{key} is only for a Read a URL step"
+    end
+    step = Step.new(workflow: @workflow, name: "Ping", kind: "action", agent: nil,
+                    kind_config: { "target" => "mcp_tool", "mcp_server_id" => @server.id, "tool" => "ping", "effect" => "read", "timeout_seconds" => 3 })
+    assert_includes messages(step), "timeout_seconds is only for a Read a URL step"
+  end
+
   test "existing targets keep their config" do
     built = { "target" => "mcp_tool", "mcp_server_id" => @server.id, "tool" => "ping", "effect" => "read",
               "arguments" => { "a" => 1 }, "output_name" => "result.json" }

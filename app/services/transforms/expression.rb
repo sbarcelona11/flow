@@ -24,6 +24,7 @@ module Transforms
 
     def parse!(text)
       text = text.to_s
+      raise Invalid, "The expression is required." if text.strip.empty?
       raise Invalid, "The expression must be at most 4 KB." if text.bytesize > MAX_BYTES
       raise Invalid, "The expression must have at most #{MAX_TOKENS} parts." if parts(text) > MAX_TOKENS
 
@@ -31,7 +32,7 @@ module Transforms
       begin
         parser.parse(text)
       rescue StandardError => e
-        raise Invalid, "The expression can't be read at character #{position(parser)}: #{e.message}."
+        raise Invalid, "The expression can't be read at character #{position(parser)}: #{e.message.chomp('.')}."
       end
     end
 
@@ -45,7 +46,7 @@ module Transforms
     def parts(text)
       JMESPath::Lexer.new.tokenize(text).size - 1
     rescue StandardError => e
-      raise Invalid, "The expression can't be read at character 1: #{e.message}."
+      raise Invalid, "The expression can't be read at character 1: #{e.message.chomp('.')}."
     end
 
     def position(parser) = parser.stream ? parser.stream.token.position.to_i + 1 : 1

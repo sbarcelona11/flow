@@ -66,7 +66,7 @@ module Transforms
 
       def parse(text)
         DateTime.iso8601(text)
-      rescue Date::Error
+      rescue ArgumentError
         raise JMESPath::Errors::InvalidValueError, "format_date expects an ISO 8601 date or time"
       end
     end
@@ -107,6 +107,7 @@ module Transforms
 
     def self.register!
       JMESPath::Nodes::Function::FUNCTIONS.merge!(REGISTRY)
+      Metering.install!
     end
   end
 end

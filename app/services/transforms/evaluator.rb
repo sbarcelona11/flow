@@ -11,8 +11,9 @@ module Transforms
 
     module_function
 
-    def call(expression:, inputs:, format:, timeout_seconds: 5)
+    def call(expression:, inputs:, format:, timeout_seconds: 5, meter: Meter.new)
       Thread.current[BUDGET] = Step::ACTION_OUTPUT_MAX_BYTES
+      Thread.current[Meter::KEY] = meter
       Timeout.timeout(timeout_seconds, Deadline) { evaluate(expression, inputs, format) }
     rescue Expression::Invalid => e
       failure(e.message)
@@ -21,9 +22,10 @@ module Transforms
     rescue Deadline
       failure("The expression took longer than #{timeout_seconds} seconds.")
     rescue StandardError => e
-      failure("The expression failed: #{e.message}.")
+      failure("The expression failed: #{e.message.chomp('.')}.")
     ensure
       Thread.current[BUDGET] = nil
+      Thread.current[Meter::KEY] = nil
     end
 
     def evaluate(expression, inputs, format)
@@ -32,11 +34,21 @@ module Transforms
       value = Expression.parse!(expression).optimize.visit(inputs)
       raise TooLarge if Size.over?(value, Step::ACTION_OUTPUT_MAX_BYTES)
 
-      Outcome.new(value: format == "text" && !value.is_a?(String) ? JSON.generate(value) : value, error: nil)
+      value = JSON.generate(value) if format == "text" && !value.is_a?(String)
+      raise TooLarge if encoded(value, format).bytesize > Step::ACTION_OUTPUT_MAX_BYTES
+
+      Outcome.new(value: value, error: nil)
+    end
+
+    # The bytes the output writer will store: it pretty-prints collections, which is larger than the estimate.
+    def encoded(value, format)
+      return value if format == "text"
+
+      value.is_a?(Hash) || value.is_a?(Array) ? JSON.pretty_generate(value) : JSON.generate(value)
     end
 
     def failure(message) = Outcome.new(value: nil, error: message)
 
-    private_class_method :evaluate, :failure
+    private_class_method :evaluate, :encoded, :failure
   end
 end

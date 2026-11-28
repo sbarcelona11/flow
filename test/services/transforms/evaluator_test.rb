@@ -54,11 +54,61 @@ class Transforms::EvaluatorTest < ActiveSupport::TestCase
     assert_equal 12_000_007, JMESPath.search("to_string([a, a])", { "a" => big }).bytesize
   end
 
+  def bomb(levels) = "a[]#{'.[@,@,@,@,@,@,@,@,@,@][]' * levels}"
+
+  test "an exponential flatten is refused before it is built" do
+    meter = Transforms::Meter.new
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    assert_equal "The result is over 10 MB.", run_expr(bomb(9), { "a" => [ 0 ] }, meter: meter).error
+    assert_operator meter.elements, :<=, Transforms::Meter::MAX_ELEMENTS
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+  end
+
+  test "copies that each pass the per-call check are refused cumulatively" do
+    meter = Transforms::Meter.new
+    expression = "[@,@,@,@,@,@,@,@,@,@][].[@,@,@,@,@,@,@,@,@,@][][].to_string(@)"
+
+    assert_equal "The result is over 10 MB.", run_expr(expression, { "s" => "x" * 900_000 }, meter: meter).error
+    assert_operator meter.bytes, :<=, Transforms::Meter::MAX_BYTES
+  end
+
+  test "a large but legal expression still passes" do
+    rows = Array.new(20_000) { |i| { "n" => i } }
+    meter = Transforms::Meter.new
+
+    assert_equal 19_994, run_expr("rows[?n > `5`].n | length(@)", { "rows" => rows }, meter: meter).value
+    assert_equal 20_000, run_expr("length(sort_by(rows, &n))", { "rows" => rows }).value
+    assert_operator meter.elements, :<, Transforms::Meter::MAX_ELEMENTS
+  end
+
+  test "the same expression outside an evaluation is not metered" do
+    assert_equal 10_000_000, JMESPath.search(bomb(7), { "a" => [ 0 ] }).size
+  end
+
+  test "a result the JSON writer cannot encode fails the step" do
+    assert_match(/\AThe expression failed: /, run_expr("x", { "x" => Float::INFINITY }).error)
+    assert_match(/\AThe expression failed: /, run_expr("diff(x, x)", { "x" => Float::INFINITY }).error)
+    assert_match(/\AThe expression failed: /, run_expr("[x]", { "x" => Float::INFINITY }).error)
+    assert_match(/\AThe expression failed: /, run_expr("[x]", { "x" => Float::NAN }, format: "text").error)
+  end
+
+  test "a result over 10 MB once pretty-printed is refused" do
+    expression = "[#{Array.new(100, 'a').join(',')}][]"
+
+    assert_equal "The result is over 10 MB.", run_expr(expression, { "a" => Array.new(24_000, 0) }).error
+  end
+
   test "a slow expression stops at the deadline" do
     rows = Array.new(30_000) { |i| { "n" => (i * 7919) % 30_000 } }
     sorts = Array.new(25) { "sort_by(rows, &n)" }.join(", ")
 
     assert_equal "The expression took longer than 0.01 seconds.", run_expr("[#{sorts}]", { "rows" => rows }, timeout_seconds: 0.01).error
     assert_nil Thread.current[Transforms::Evaluator::BUDGET]
+    assert_nil Thread.current[Transforms::Meter::KEY]
+  end
+
+  test "format_date refuses an over-long string as a date problem" do
+    assert_equal "The expression failed: format_date expects an ISO 8601 date or time.", run_expr("format_date(s, '%Y')", { "s" => "1" * 200 }).error
   end
 end

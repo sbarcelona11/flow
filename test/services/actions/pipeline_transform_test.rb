@@ -45,6 +45,13 @@ class Actions::PipelineTransformTest < ActiveSupport::TestCase
     assert_nil @run.workflow_run_assets.find_by(name: "eu.json")
   end
 
+  test "a result that JSON cannot encode fails the step instead of leaving the outcome unknown" do
+    run = start(config("diff(`1e400`, `1e400`)", output_name: "n.json"))
+
+    assert_equal [ "failed", "action_failed" ], [ run.state, run.error_category ]
+    assert_equal "failed", ActionCall.last.outcome
+  end
+
   test "a text transform writes a text file" do
     run = start(config("join(', ', rows[].region)", output_name: "regions.txt", output_format: "text"))
 
