@@ -162,17 +162,17 @@ even in a non-interactive run. Once someone has decided, a second decision is
 refused. Agents cannot approve it through the `approve_step_run` tool.
 
 **Naming who decides.** In **Who can decide** (shown in the builder when the
-`workflow_action_steps` flag is on) pick people and teams of the project. When
-the approval opens, the people it names are fixed on that step of the run, a
-team by the members it has at that moment. Then:
+`workflow_action_steps` flag is on) pick people and teams of the project. The rule
+is fixed on the step of the run when the run creates it, and the people it names are
+worked out when the approval opens (a team by the members it has at that moment). Then:
 
 - Only a listed person or a company admin can approve, reject, request another
   version, edit the text or skip it. The person who started the run loses that
   right, unless they are listed. The first decision wins; a later one is refused.
 - A listed person who no longer has access to the project is not counted. If none
-  of them can still decide, only a company admin can.
-- The rule is read when the approval opens, so editing the step while the run is
-  under way changes nothing for that run. A company admin cannot skip a named
+  of them can still decide, only a company admin can. If every named person has left
+  by the time the approval opens, nobody is emailed and it waits for an admin or the timeout.
+- Editing the step while the run is under way changes nothing for that run. A company admin cannot skip a named
   approval before it has opened, because nobody has been asked yet.
 - Approvals with no one named keep the old rule (the person who started the run or
   a company admin).
@@ -355,14 +355,15 @@ file, with the effect **read**. It is behind the `workflow_action_steps` flag an
   filled in, so a value can't point the request at another host.
 - **Timeout** is 1 to 60 seconds (default 30). **Largest answer** is up to 10 MB (default 1 MB); a
   larger answer fails the step. An answer that is not text (not valid UTF-8, or with null bytes) fails the step; otherwise it is saved in the output file
-  (default `response.json`). A non-2xx status fails the step, with the start of the answer
+  (default `response.json`). A `.json` output must receive JSON: for an HTML or plain-text page name the output
+  file `.txt` or `.md`. A non-2xx status fails the step, with the start of the answer
   (secrets removed) in the message.
 
 **Hosts that may receive secrets.** The allow-list is in **Project settings**, one host per line,
 exact match, at most 50. Anyone who can change the project can edit it. A step with a secret for a host that
 is not on the list is refused when you save it and again when it runs. Copying a workflow to another project
 keeps the secret only if that project has an item with the same name and allows the host. Packages and
-saved blocks don't carry Transform data or Read a URL steps yet; saving them is refused.
+saved blocks don't carry Transform data or Read a URL steps, or any step that reads a run input, yet; exporting them is refused.
 
 ## Adding REST services and blocks
 

@@ -398,6 +398,8 @@ there. The board card Retry starts a new run and is not covered.
 
 Error categories: `action_failed`, `action_outcome_unknown`, `action_auth_required`,
 `action_tool_drifted`, `action_invalid_arguments`, `action_output_too_large`,
+`action_target_missing`, `action_not_approved`.
+
 #### Named reviewers
 
 An approval's `kind_config` may name `reviewers` (users and project teams) and `notify`. They are
@@ -414,7 +416,11 @@ are unchanged, so replay is unaffected (`history_replay_test`). Two migrations b
 (possibly `{}`) says the step run is an approval and holds what it named. The decision gates read it
 through `StepRun#approval?` rather than the live step, so a person who can edit the workflow and start
 a run cannot, mid-run, remove the reviewers, change the step's kind or restore it to get the right to
-decide. A NULL snapshot (a step run created before the release) falls back to the live step.
+decide. A NULL snapshot falls back to the live step. Only approvals get a snapshot, so the NULL rows are the
+step runs from before the release and every wait, action and agent step run created since; for those the live kind is
+still read (the pre-existing `approve_step` issue below is therefore not closed by the snapshot, though it cannot
+bypass named reviewers: a NULL snapshot never named any). Follow up: write a sentinel for non-approvals and fall
+back only on truly legacy rows. `reviewer_user_ids` is written later, when the approval opens.
 
 `Approvals::Deciders` is the one rule:
 
@@ -446,6 +452,14 @@ false, which silences the reminder too): it mails each reviewer (`ApprovalMailer
 `skip`. The reminder mails only listed people who can still decide, and only while the step run is
 `waiting_input` with no decision. No workflow or Temporal change. Email is the only channel.
 
+If every named reviewer has left the project by the time the approval opens, `reviewer_user_ids` is `[]`: nobody is
+emailed, and the approval waits for a company admin or the timeout.
+
+Copies, drafts and reverts: `Step#validate_added_reviewers` and the Read a URL allow-list check refuse only
+reviewers and hosts a save adds. `Step#inherited_kind_config` (set by `WorkflowStepSync` with `inherit: true` for a
+draft and a revert, and by `WorkflowDuplicator` for a same-project copy) carries what the new row inherits, so a
+reviewer or host that has since left does not block them.
+
 Known limits: emails are at-most-once if the notifier raises after the approval opened; a few seconds
 between enqueue and `PrepareStepListActivity` in which reviewers added to a step are not in the
 snapshot (they are still frozen at open); `approval_allow_edit?` and `max_revisions` still read the live
@@ -454,7 +468,6 @@ step (fail closed); imported templates keep `reviewers` until open; the run page
 and action steps read the live kind, so a workflow editor can switch a waiting wait or action step to
 `approval` and complete it as the starter. Follow up.
 
-`action_target_missing`, `action_not_approved`.
 
 ##### The action pipeline and the transport port
 
@@ -506,9 +519,11 @@ or asynchronous path. Their settings live in the action's `kind_config` (`expres
 `secret_id`, `secret_header`, `secret_prefix`, `timeout_seconds`, `max_bytes`, `output_name`), and the
 transport reads them through `Connectors::Context#kind_config`, a member added to the context. A transform's
 named inputs and a request's `url`/`query`/`headers` are stored in the existing `arguments`, so
-`{{output:…}}`, `{{context:…}}`, port bindings, `DataFlow` and export remapping work as they do for any
+`{{output:…}}`, `{{context:…}}` and `DataFlow` work as they do for any
 action. A key of another target's settings (`expression`, `secret_id`, ...) on the wrong target is refused at save.
-Packages, `Modules::Composite::Extractor` (save as block) and the exporter refuse them through
+Packages, `Modules::Composite::Extractor` (save as block) and the exporter also refuse any step that reads a run input
+(`{{context:input.*}}`, `Actions::PortableTargets.input_refusal`: "steps that read run inputs can't be put in a
+package yet"), because a package does not carry `workflows.config["inputs"]`. They refuse the data targets through
 `Actions::PortableTargets.refusal` ("... steps can't be put in a package or a block yet.").
 
 *Transform* (`Transforms::{Expression,Evaluator,Functions,Size,Meter}`): a JMESPath expression over the
@@ -1507,7 +1522,7 @@ P12 makes the inputs of an inserted block *connections* rather than pasted text,
 A run started by a schedule trigger carries, in `shared_context` (`Schedules::RunContext`, merged by `TriggerEngine`): `fired_at` (ISO 8601 with the zone's offset) and `period.day`, `period.week_start`/`week_end`, `period.last_week_start`/`last_week_end`, `period.month_start`/`month_end`, `period.last_month_start`/`last_month_end`. Weeks are ISO (Monday first), ranges are inclusive `YYYY-MM-DD` dates, all in the trigger's `schedule_config["timezone"]` (UTC when blank or unknown). The time is the tick's nominal time (the schedule appends it to the tick's workflow id, `FireScheduleTriggerActivity`), so a late execution does not move the period; the wall clock is only the fallback. Runs from other triggers have none of these keys, and a run started by hand has none unless its person types them into a run input: a `context` binding to a missing key fails its step at prepare ("run's context has no value for ...").
 
 `Triggers::OutputCatalog` declares, per trigger kind, the typed outputs the canvas Start node offers (`GET /api/v1/projects/:project_id/workflows/:workflow_id/triggers/outputs`): schedule gives `fired_at` (`aixle/datetime@1`) and the `period.*` keys (`aixle/date@1`); webhook gives `webhook.payload` (`aixle/record@1`, fields inside it are untyped). Only enabled triggers count, and a draft reads its live workflow's triggers. The declared run inputs add one row each, `input.<name>` with the input's type and label (`aixle/string@1` ... `aixle/datetime@1`; `triggers: ["manual"]`), read from the workflow's config (`OutputCatalog` takes `config:` so a draft's unsaved inputs count). `DataFlow::Check` gets the catalog through `OutputCatalog.check_options`: a `context` binding to a key no trigger provides is a warning (the workflow can still run by hand), and key types are static, so a mistyped binding is refused at save whichever triggers exist.
-\n
+
 ### Run inputs
 
 A workflow declares typed values a run is started with in `workflows.config["inputs"]`:
@@ -1574,7 +1589,6 @@ UI limits: browser behaviour of the data panels, the reviewers field, the run dr
 tested with jsdom only, not in a real browser; the transform panel's function list is static text (keep it in step with
 `Transforms::Functions::REGISTRY`); step validation errors reach the author as the save-failure notice, with no inline channel;
 and the palette's Data section exists on the canvas only.
-
 
 ### 2.3 SubStep
 
