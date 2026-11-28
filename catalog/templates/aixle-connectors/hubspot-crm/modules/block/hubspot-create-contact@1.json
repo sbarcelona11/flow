@@ -1,0 +1,56 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "hubspot-create-contact",
+  "version": 1,
+  "label": "Create a HubSpot contact",
+  "description": "Creates one contact with the properties you give (email, firstname, lastname, company, phone, ...). HubSpot refuses a second contact with an email it already has (409).",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "contact": "aixle/record@1"
+    }
+  },
+  "effect": "write",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "properties": {
+            "type": "object",
+            "maxProperties": 100,
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 65536
+            },
+            "description": "Property name to value, for example {\"email\": \"ada@example.com\", \"firstname\": \"Ada\"}."
+          },
+          "associations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "maxProperties": 3,
+              "description": "One association, as the API documents it."
+            },
+            "maxItems": 20,
+            "description": "Records to associate the new contact with."
+          }
+        },
+        "required": [
+          "properties"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "HubSpot CRM",
+    "operation": "create_contact"
+  }
+}

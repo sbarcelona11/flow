@@ -1,0 +1,54 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "hubspot-list-companies",
+  "version": 1,
+  "label": "List HubSpot companies",
+  "description": "Lists companies with the properties you name. Flow follows paging.next.after for up to 10 pages and returns the combined results list.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "companies": "list<aixle/record@1>"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Records per page (10 when left out, at most 100)."
+          },
+          "properties": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Comma-separated company properties to return, for example name,domain."
+          },
+          "associations": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Comma-separated object types whose associated ids to return, for example companies."
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Return archived records instead."
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "HubSpot CRM",
+    "operation": "list_companies"
+  }
+}

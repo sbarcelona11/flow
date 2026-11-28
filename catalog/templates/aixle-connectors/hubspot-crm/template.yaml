@@ -1,0 +1,249 @@
+format_version: 1
+namespace: "aixle-connectors"
+slug: "hubspot-crm"
+version: 1
+name: "HubSpot CRM"
+summary: "List HubSpot contacts, companies and deals, search contacts and create a contact. Not verified against the live service yet."
+categories:
+  - "integrations"
+authors:
+  - github: "AixleHQ"
+    name: "Aixle"
+requires:
+  secrets:
+    - name: "HUBSPOT_CLIENT_ID"
+      description: "Client ID of your HubSpot app (Auth tab)."
+      prompt_at_install: true
+    - name: "HUBSPOT_CLIENT_SECRET"
+      description: "Client secret of the same HubSpot app."
+      prompt_at_install: true
+api_connectors:
+  - key: "hubspot"
+    name: "HubSpot CRM"
+    description: "The HubSpot CRM API (v3 objects). Not verified against the live service."
+    base_url: "https://api.hubapi.com"
+    auth_type: "oauth2"
+    auth_config:
+      flow: "authorization_code"
+      token_url: "https://api.hubapi.com/oauth/v1/token"
+      authorization_url: "https://app.hubspot.com/oauth/authorize"
+      scopes:
+        - "oauth"
+        - "crm.objects.contacts.read"
+        - "crm.objects.contacts.write"
+        - "crm.objects.companies.read"
+        - "crm.objects.deals.read"
+      client_id_item: "HUBSPOT_CLIENT_ID"
+      client_secret_item: "HUBSPOT_CLIENT_SECRET"
+      token_auth: "body"
+    operations:
+      - name: "list_contacts"
+        http_method: "GET"
+        path: "/crm/v3/objects/contacts"
+        summary: "List HubSpot contacts."
+        description: "Lists contacts with the properties you name. Flow follows paging.next.after for up to 10 pages and returns the combined results list."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                limit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 100
+                  description: "Records per page (10 when left out, at most 100)."
+                properties:
+                  type: "string"
+                  maxLength: 2000
+                  description: "Comma-separated contact properties to return, for example email,firstname,lastname."
+                associations:
+                  type: "string"
+                  maxLength: 500
+                  description: "Comma-separated object types whose associated ids to return, for example companies."
+                archived:
+                  type: "boolean"
+                  description: "Return archived records instead."
+        pagination:
+          kind: "cursor"
+          cursor_param: "after"
+          next_cursor_path: "paging.next.after"
+          items_path: "results"
+          max_pages: 10
+      - name: "list_deals"
+        http_method: "GET"
+        path: "/crm/v3/objects/deals"
+        summary: "List HubSpot deals."
+        description: "Lists deals with the properties you name. Flow follows paging.next.after for up to 10 pages and returns the combined results list."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                limit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 100
+                  description: "Records per page (10 when left out, at most 100)."
+                properties:
+                  type: "string"
+                  maxLength: 2000
+                  description: "Comma-separated deal properties to return, for example dealname,amount,dealstage."
+                associations:
+                  type: "string"
+                  maxLength: 500
+                  description: "Comma-separated object types whose associated ids to return, for example companies."
+                archived:
+                  type: "boolean"
+                  description: "Return archived records instead."
+        pagination:
+          kind: "cursor"
+          cursor_param: "after"
+          next_cursor_path: "paging.next.after"
+          items_path: "results"
+          max_pages: 10
+      - name: "list_companies"
+        http_method: "GET"
+        path: "/crm/v3/objects/companies"
+        summary: "List HubSpot companies."
+        description: "Lists companies with the properties you name. Flow follows paging.next.after for up to 10 pages and returns the combined results list."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                limit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 100
+                  description: "Records per page (10 when left out, at most 100)."
+                properties:
+                  type: "string"
+                  maxLength: 2000
+                  description: "Comma-separated company properties to return, for example name,domain."
+                associations:
+                  type: "string"
+                  maxLength: 500
+                  description: "Comma-separated object types whose associated ids to return, for example companies."
+                archived:
+                  type: "boolean"
+                  description: "Return archived records instead."
+        pagination:
+          kind: "cursor"
+          cursor_param: "after"
+          next_cursor_path: "paging.next.after"
+          items_path: "results"
+          max_pages: 10
+      - name: "search_contacts"
+        http_method: "POST"
+        path: "/crm/v3/objects/contacts/search"
+        summary: "Search HubSpot contacts."
+        description: "Finds contacts by a text query or by filters on their properties. It only reads data, but the call is a POST, so Flow treats it as a write: it is never paginated and never re-sent after a 401. One call returns at most `limit` contacts (10 when left out, at most 200). For the next page, run it again with `after` set to paging.next.after from the previous answer. A search reaches at most 10,000 results in all."
+        effect: "write"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                query:
+                  type: "string"
+                  maxLength: 3000
+                  description: "Text to look for in the default searchable properties (name, email, phone, company)."
+                filterGroups:
+                  type: "array"
+                  items:
+                    type: "object"
+                    maxProperties: 20
+                    description: "One filter group: {\"filters\": [{\"propertyName\": \"email\", \"operator\": \"EQ\", \"value\": \"...\"}]}."
+                  maxItems: 5
+                  description: "Up to 5 groups (OR) of up to 6 filters each (AND)."
+                sorts:
+                  type: "array"
+                  items:
+                    type: "object"
+                    maxProperties: 2
+                    description: "One sort: {\"propertyName\": \"createdate\", \"direction\": \"DESCENDING\"}."
+                  maxItems: 1
+                  description: "One sort rule."
+                properties:
+                  type: "array"
+                  items:
+                    type: "string"
+                    maxLength: 200
+                  maxItems: 100
+                  description: "The properties to return."
+                limit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 200
+                  description: "Contacts per call: 10 when left out, at most 200."
+                after:
+                  type: "string"
+                  maxLength: 100
+                  description: "The paging.next.after value of the previous answer, for the next page."
+      - name: "create_contact"
+        http_method: "POST"
+        path: "/crm/v3/objects/contacts"
+        summary: "Create a HubSpot contact."
+        description: "Creates one contact with the properties you give (email, firstname, lastname, company, phone, ...). HubSpot refuses a second contact with an email it already has (409)."
+        effect: "write"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                properties:
+                  type: "object"
+                  maxProperties: 100
+                  additionalProperties:
+                    type: "string"
+                    maxLength: 65536
+                  description: "Property name to value, for example {\"email\": \"ada@example.com\", \"firstname\": \"Ada\"}."
+                associations:
+                  type: "array"
+                  items:
+                    type: "object"
+                    maxProperties: 3
+                    description: "One association, as the API documents it."
+                  maxItems: 20
+                  description: "Records to associate the new contact with."
+              required:
+                - "properties"
+modules:
+  - kind: "block"
+    ref: "aixle-connectors/hubspot-list-contacts@1"
+    path: "modules/block/hubspot-list-contacts@1.json"
+    sha256: "974891250b359020a8b680fb7df3e46cec47ca4d2d05b1534eb03851e8b4fbde"
+  - kind: "block"
+    ref: "aixle-connectors/hubspot-list-deals@1"
+    path: "modules/block/hubspot-list-deals@1.json"
+    sha256: "98a371e812d030907eccdda224ab60418b629b8522e2632258e863534ccba4ef"
+  - kind: "block"
+    ref: "aixle-connectors/hubspot-list-companies@1"
+    path: "modules/block/hubspot-list-companies@1.json"
+    sha256: "ec55ded580e1ebbf6f8b6cfae5234ca2be0bb09f30a79cf9f6bd1e89f5de29bb"
+  - kind: "block"
+    ref: "aixle-connectors/hubspot-search-contacts@1"
+    path: "modules/block/hubspot-search-contacts@1.json"
+    sha256: "248cd5fe64d6157c888ab57cc943d744b246e359ca146be9bc2cfc9c22282ad4"
+  - kind: "block"
+    ref: "aixle-connectors/hubspot-create-contact@1"
+    path: "modules/block/hubspot-create-contact@1.json"
+    sha256: "9f6abbad316f87d46c2c9b4b226edd421f7b0e742fa6e1a15a60300c89246d36"

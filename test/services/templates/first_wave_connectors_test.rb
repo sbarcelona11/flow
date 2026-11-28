@@ -30,6 +30,11 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
       effects: { "list_files" => "read", "get_file" => "read", "create_file" => "write", "create_document" => "write", "get_document" => "read",
                  "append_to_document" => "write" },
       paginated: %w[list_files]
+    },
+    "hubspot-crm" => {
+      connectors: { "hubspot" => { host: "api.hubapi.com", token: "api.hubapi.com", authorize: "app.hubspot.com" } },
+      effects: { "list_contacts" => "read", "list_deals" => "read", "list_companies" => "read", "search_contacts" => "write", "create_contact" => "write" },
+      paginated: %w[list_contacts list_deals list_companies]
     }
   }.freeze
 
