@@ -256,9 +256,9 @@ describe('Projects/Workflows/canvas/CanvasPalette dragging', () => {
     expect(screen.queryByRole('heading', { name: 'Data' })).not.toBeInTheDocument();
   });
 
-  it('adds nothing for a Data node that is not a known target', async () => {
-    const props = show({ dataNodes: [node('block:x', 'Mystery', 'Data')] });
-    await userEvent.click(screen.getByRole('button', { name: 'Mystery' }));
-    expect(props.onAddData).not.toHaveBeenCalled();
+  it('offers no button for a Data node that is not a known target', () => {
+    show({ dataNodes: [node('block:x', 'Mystery', 'Data')] });
+    expect(screen.queryByRole('button', { name: 'Mystery' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Data' })).not.toBeInTheDocument();
   });
 });

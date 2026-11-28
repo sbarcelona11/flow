@@ -52,7 +52,9 @@ export function CanvasPalette({
 
   if (readOnly) return null;
 
-  const data = actionsEnabled ? dataNodes.filter((node) => node.category === 'Data') : [];
+  const data = actionsEnabled
+    ? dataNodes.filter((node) => node.category === 'Data' && isDataTarget(node.id.replace(/^action:/, '')))
+    : [];
 
   const kinds: StepKind[] = actionsEnabled ? ['agent', 'approval', 'wait', 'action'] : ['agent', 'approval', 'wait'];
 
@@ -92,10 +94,7 @@ export function CanvasPalette({
                     <button
                       type="button"
                       className={classes.paletteEntry}
-                      onClick={() => {
-                        const target = node.id.replace(/^action:/, '');
-                        if (isDataTarget(target)) onAddData(target);
-                      }}
+                      onClick={() => onAddData(node.id.replace(/^action:/, '') as DataTarget)}
                     >
                       {node.name}
                     </button>

@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 import { NumberInput, Select, Text, TextInput } from '@mantine/core';
+import { useState } from 'react';
 
 import type { ConfigItemPicker, Step } from '@/types/generated';
 
@@ -34,6 +35,7 @@ const withoutKeys = (source: KindConfig, keys: (keyof KindConfig)[]): KindConfig
 
 export function HttpRequestStepFields({ step, readOnly, configItems, projectId = null, onFieldChange }: Props) {
   const config = step.kindConfig;
+  const [headerDraft, setHeaderDraft] = useState<string | null>(null);
   const args = (config.arguments ?? {}) as Record<string, unknown>;
   const secrets = configItems.filter((item) => item.itemType === 'secret');
 
@@ -123,11 +125,14 @@ export function HttpRequestStepFields({ step, readOnly, configItems, projectId =
             <TextInput
               mt={8}
               label="Secret header"
-              value={config.secretHeader ?? DEFAULT_SECRET_HEADER}
+              placeholder={DEFAULT_SECRET_HEADER}
+              value={headerDraft ?? config.secretHeader ?? ''}
+              onBlur={() => setHeaderDraft(null)}
               disabled={readOnly}
               styles={INPUT_STYLES}
               onChange={(e) => {
                 const header = e.currentTarget.value;
+                setHeaderDraft(header);
                 if (header === '') onFieldChange('kindConfig', withoutKeys(config, ['secretHeader']));
                 else update({ secretHeader: header });
               }}

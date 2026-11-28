@@ -82,4 +82,27 @@ describe('Projects/Workflows/KeyValueRows', () => {
 
     expect(screen.getByText('Each input needs its own name.')).toBeInTheDocument();
   });
+
+  it('keeps re-parsing a saved non-string value while it is edited', async () => {
+    const onChange = vi.fn();
+    renderPage(<Harness initial={{ n: 5 }} onChange={onChange} />);
+
+    const value = screen.getByRole('textbox', { name: 'Input value 1' });
+    await userEvent.type(value, '0a');
+    await userEvent.type(value, '{Backspace}');
+    expect(onChange.mock.calls.at(-1)?.[0]).toEqual({ n: 50 });
+
+    await userEvent.clear(value);
+    await userEvent.type(value, '7');
+    expect(onChange.mock.calls.at(-1)?.[0]).toEqual({ n: 7 });
+  });
+
+  it('never turns a saved string into a number', async () => {
+    const onChange = vi.fn();
+    renderPage(<Harness initial={{ n: '5' }} onChange={onChange} />);
+
+    await userEvent.type(screen.getByRole('textbox', { name: 'Input value 1' }), '0');
+
+    expect(onChange.mock.calls.at(-1)?.[0]).toEqual({ n: '50' });
+  });
 });

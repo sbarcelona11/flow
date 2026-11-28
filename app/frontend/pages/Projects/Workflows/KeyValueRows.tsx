@@ -9,8 +9,10 @@ interface Row {
   name: string;
   /** What the field shows. */
   value: string;
-  /** The saved value when it is not a string; kept until the row's value is edited. */
+  /** The saved value was not a string: it is passed on as saved until edited, then as JSON when the text parses. */
+  wasNonString?: boolean;
   original?: unknown;
+  edited?: boolean;
 }
 
 interface Props {
@@ -28,11 +30,6 @@ const text = (value: unknown) =>
 
 const cap = (noun: string) => noun.charAt(0).toUpperCase() + noun.slice(1);
 
-const emitted = (rows: Row[]): Record<string, unknown> =>
-  Object.fromEntries(
-    rows.filter((row) => row.name !== '').map((row) => [row.name, 'original' in row ? row.original : row.value]),
-  );
-
 /** An edited non-string value goes back as JSON when it parses, as the typed text otherwise. */
 const reparsed = (typed: string): unknown => {
   try {
@@ -41,6 +38,15 @@ const reparsed = (typed: string): unknown => {
     return typed;
   }
 };
+
+const valueOf = (row: Row): unknown => {
+  if (!row.wasNonString) return row.value;
+  if (!row.edited) return row.original;
+  return row.value === '' ? '' : reparsed(row.value);
+};
+
+const emitted = (rows: Row[]): Record<string, unknown> =>
+  Object.fromEntries(rows.filter((row) => row.name !== '').map((row) => [row.name, valueOf(row)]));
 
 /**
  * Name and value rows. A row without a name stays on screen but is not passed on; a saved value that is not
@@ -53,7 +59,7 @@ export function KeyValueRows({ noun, value, readOnly, max, valuePlaceholder, onC
       id: nextId.current++,
       name,
       value: text(v),
-      ...(typeof v === 'string' ? {} : { original: v }),
+      ...(typeof v === 'string' ? {} : { wasNonString: true, original: v }),
     }));
 
   const [rows, setRows] = useState<Row[]>(() => seed(value));
@@ -75,15 +81,7 @@ export function KeyValueRows({ noun, value, readOnly, max, valuePlaceholder, onC
   };
   const editName = (id: number, name: string) => commit(rows.map((row) => (row.id === id ? { ...row, name } : row)));
   const editValue = (id: number, typed: string) =>
-    commit(
-      rows.map((row) => {
-        if (row.id !== id) return row;
-        const { original, ...rest } = row;
-        return original === undefined || typeof original === 'string' || typed === ''
-          ? { ...rest, value: typed }
-          : { ...rest, value: typed, original: reparsed(typed) };
-      }),
-    );
+    commit(rows.map((row) => (row.id === id ? { ...row, value: typed, edited: true } : row)));
 
   const names = rows.map((row) => row.name).filter((name) => name !== '');
   const duplicated = new Set(names).size !== names.length;

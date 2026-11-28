@@ -112,4 +112,23 @@ describe('Projects/Workflows/HttpRequestStepFields', () => {
     renderPage(<Harness onChange={vi.fn()} readOnly />);
     expect(screen.queryByRole('link', { name: 'Edit allowed hosts' })).not.toBeInTheDocument();
   });
+
+  it('lets the secret header be retyped from empty without snapping back to the default', async () => {
+    const onChange = vi.fn();
+    renderPage(<Harness onChange={onChange} />);
+    await userEvent.click(screen.getByRole('combobox', { name: 'Secret' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'API_KEY' }));
+
+    const header = screen.getByRole('textbox', { name: 'Secret header' });
+    await userEvent.clear(header);
+    await userEvent.type(header, 'X-Api-Key');
+    expect(header).toHaveValue('X-Api-Key');
+    expect(last(onChange)).toMatchObject({ secretHeader: 'X-Api-Key' });
+
+    await userEvent.clear(header);
+    await userEvent.tab();
+    expect(last(onChange)).not.toHaveProperty('secretHeader');
+    expect(header).toHaveValue('');
+    expect(header).toHaveAttribute('placeholder', 'Authorization');
+  });
 });

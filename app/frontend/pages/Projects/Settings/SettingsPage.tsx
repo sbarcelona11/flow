@@ -125,7 +125,9 @@ const hostsError = (formError: ReactNode, pageErrors: unknown) => {
   return (
     <>
       {messages.map((message) => (
-        <div key={message}>{message}</div>
+        <span key={message} style={{ display: 'block' }}>
+          {message}
+        </span>
       ))}
     </>
   );
