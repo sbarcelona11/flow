@@ -27,4 +27,18 @@ class Actions::PortableTargetsTest < ActiveSupport::TestCase
     invalid = assert_raises(extractor::Invalid) { extractor.new(workflow: @workflow, step_ids: [ @transform.id ], label: "Shapes").manifest }
     assert_equal "Shape: Transform data steps can't be put in a package or a block yet.", invalid.message
   end
+
+  test "a step that reads a run input is refused by the exporter and the extractor" do
+    reader = create(:step, workflow: @workflow, name: "Report", position: 5, instructions: "Region: {{context:input.region}}")
+    @transform.destroy
+
+    error = assert_raises(Templates::Exporter::ExportError) do
+      Templates::Exporter.new(project: @project, namespace: "acme", slug: "exported", name: "Exported", include_board: false).call
+    end
+    assert_includes error.errors, "workflow Invoices step Report: steps that read run inputs can't be put in a package yet"
+
+    extractor = Modules::Composite::Extractor
+    invalid = assert_raises(extractor::Invalid) { extractor.new(workflow: @workflow, step_ids: [ reader.id ], label: "Reports").manifest }
+    assert_equal "Report: steps that read run inputs can't be put in a block yet", invalid.message
+  end
 end

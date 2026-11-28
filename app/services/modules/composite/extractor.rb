@@ -70,6 +70,9 @@ module Modules
         @steps.each do |step|
           refusal = step.action? && Actions::PortableTargets.refusal(step.kind_config)
           raise Invalid, "#{step.name}: #{refusal}" if refusal
+
+          input_refusal = Actions::PortableTargets.input_refusal(step, into: "block")
+          raise Invalid, "#{step.name}: #{input_refusal}" if input_refusal
         end
 
         flattened = @steps.count { |step| step.composite.present? }

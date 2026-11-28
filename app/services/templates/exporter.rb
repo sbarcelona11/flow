@@ -193,6 +193,7 @@ module Templates
         entry["kind_config"] = export_action_config(ported_config(step, where), step_keys, where) if step.action?
         entry["kind_config"] = Approvals::Deciders.portable(step.kind_config) if step.kind_approval?
         refuse_data_target(step, where)
+        refuse_run_inputs(step, where)
         collect_composite_ref(step, where)
         entry.delete("kind_config") if entry["kind_config"].blank?
         entry["sub_steps"] = step.sub_steps.active.order(:position).map do |sub|
@@ -220,6 +221,11 @@ module Templates
       end
 
       Modules::PortBindings.materialize(text, step.port_bindings, whole: whole)
+    end
+
+    def refuse_run_inputs(step, where)
+      refusal = Actions::PortableTargets.input_refusal(step)
+      unresolved("#{where}: #{refusal}") if refusal
     end
 
     def refuse_data_target(step, where)
