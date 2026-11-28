@@ -165,4 +165,25 @@ class Api::V1::Projects::Workflows::AggregatesPortBindingsTest < ActionDispatch:
     assert_response :success
     assert_equal "Again ops", two.reload.instructions
   end
+
+  test "ungrouping is accepted when the same save removes the sub-step that read a context port" do
+    step = create(:step, workflow: @workflow, name: "Draft", position: 1, instructions: "For {{port:audience}}",
+                         composite: composite("draft"), port_bindings: { "audience" => { "literal" => "ops" }, "week" => { "context" => "period.week_start" } })
+    sub = step.sub_steps.create!(name: "Check", instructions: "Week {{port:week}}", position: 1)
+
+    save([ { id: step.id, name: "Draft", instructions: "For {{port:audience}}", composite: nil, port_bindings: nil, sub_steps: [] } ])
+
+    assert_response :success
+    assert_equal "For ops", step.reload.instructions
+    assert sub.reload.deleted?
+  end
+
+  test "ungrouping is still refused when the save keeps the sub-step that reads a context port" do
+    again = create(:step, workflow: @workflow, name: "Again", position: 1, instructions: "x", composite: composite("again"),
+                          port_bindings: { "week" => { "context" => "period.week_start" } })
+    kept = again.sub_steps.create!(name: "Check", instructions: "Week {{port:week}}", position: 1)
+    save([ { id: again.id, name: "Again", instructions: "x", composite: nil, port_bindings: nil,
+             sub_steps: [ { id: kept.id, name: "Check", instructions: "Week {{port:week}}", position: 1 } ] } ])
+    assert_response :unprocessable_entity
+  end
 end

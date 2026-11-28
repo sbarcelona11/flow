@@ -164,6 +164,9 @@ class Step < ApplicationRecord
   # The ports of the map the last validation found this step leaving (see #materialize_left_ports); nil when it kept its block.
   attr_reader :left_ports
 
+  # Set by a caller that writes the sub-steps itself from its own specs (`WorkflowStepSync`), which then carry the ports.
+  attr_writer :sub_steps_from_caller
+
   private
 
   # Appending is the server's job. A soft-deleted step keeps its position and
@@ -493,7 +496,7 @@ class Step < ApplicationRecord
 
     self.instructions = Modules::PortBindings.materialize_dropped(instructions, @left_ports, whole: false, agent: true)
     sub_steps.each do |sub|
-      next if sub.deleted_at || sub.marked_for_destruction?
+      next if @sub_steps_from_caller || sub.deleted_at || sub.marked_for_destruction?
 
       sub.instructions = Modules::PortBindings.materialize_dropped(sub.instructions, @left_ports, whole: false, agent: true)
     end

@@ -76,6 +76,7 @@ class WorkflowStepSync
         attrs[column] = self.class.existing_ids(model, attrs[column]) if attrs.key?(column)
       end
       attrs["agent_id"] = nil if attrs["agent_id"].present? && !Agent.exists?(attrs["agent_id"])
+      step.sub_steps_from_caller = true
       step.assign_attributes(attrs.merge("depends_on_step_ids" => [], "deleted_at" => nil))
       step.save!
       write_sub_steps(step, carried_sub_steps(step, Array(spec["sub_steps"])))
