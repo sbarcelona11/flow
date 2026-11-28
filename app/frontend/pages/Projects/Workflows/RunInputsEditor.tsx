@@ -1,13 +1,26 @@
-import { ActionIcon, Button, Checkbox, NumberInput, Select, Switch, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Checkbox, NumberInput, Select, TextInput } from '@mantine/core';
 import { IconPlus, IconTrash } from '@tabler/icons-react';
+import { useState } from 'react';
 
-import { RUN_INPUT_TYPE_LABELS, type RunInput, toLocalInput, withBrowserOffset } from 'shared/lib/runInputs';
+import {
+  MAX_RUN_INPUTS,
+  RUN_INPUT_TYPE_LABELS,
+  type RunInput,
+  toLocalInput,
+  withBrowserOffset,
+} from 'shared/lib/runInputs';
 
 interface Props {
   inputs: RunInput[];
   readOnly: boolean;
   onChange: (next: RunInput[]) => void;
 }
+
+const BOOLEAN_DEFAULTS = [
+  { value: 'none', label: 'No default' },
+  { value: 'true', label: 'Yes' },
+  { value: 'false', label: 'No' },
+];
 
 const TYPE_OPTIONS = (Object.keys(RUN_INPUT_TYPE_LABELS) as RunInput['type'][]).map((value) => ({
   value,
@@ -17,6 +30,13 @@ const TYPE_OPTIONS = (Object.keys(RUN_INPUT_TYPE_LABELS) as RunInput['type'][]).
 export function RunInputsEditor({ inputs, readOnly, onChange }: Props) {
   const update = (index: number, patch: Partial<RunInput>) =>
     onChange(inputs.map((input, i) => (i === index ? { ...input, ...patch } : input)));
+
+  const changeType = (index: number, type: RunInput['type']) => {
+    if (type === inputs[index].type) return;
+    const rest = { ...inputs[index], type };
+    delete rest.default;
+    onChange(inputs.map((input, i) => (i === index ? rest : input)));
+  };
 
   const setDefault = (index: number, value: string | number | boolean | null) => {
     const rest = { ...inputs[index] };
@@ -43,6 +63,7 @@ export function RunInputsEditor({ inputs, readOnly, onChange }: Props) {
         >
           <TextInput
             label="Name"
+            aria-label={`Name of input ${index + 1}`}
             size="xs"
             value={input.name}
             disabled={readOnly}
@@ -50,6 +71,7 @@ export function RunInputsEditor({ inputs, readOnly, onChange }: Props) {
           />
           <TextInput
             label="Label"
+            aria-label={`Label of input ${index + 1}`}
             size="xs"
             value={input.label}
             disabled={readOnly}
@@ -57,14 +79,21 @@ export function RunInputsEditor({ inputs, readOnly, onChange }: Props) {
           />
           <Select
             label="Type"
+            aria-label={`Type of input ${index + 1}`}
             size="xs"
             data={TYPE_OPTIONS}
             value={input.type}
             allowDeselect={false}
             disabled={readOnly}
-            onChange={(value) => value && update(index, { type: value as RunInput['type'] })}
+            onChange={(value) => value && changeType(index, value as RunInput['type'])}
           />
-          <DefaultField input={input} readOnly={readOnly} onChange={(value) => setDefault(index, value)} />
+          <DefaultField
+            key={input.type}
+            index={index}
+            input={input}
+            readOnly={readOnly}
+            onChange={(value) => setDefault(index, value)}
+          />
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', paddingBottom: 4 }}>
             <Checkbox
               label="Required"
@@ -91,6 +120,7 @@ export function RunInputsEditor({ inputs, readOnly, onChange }: Props) {
           size="xs"
           variant="light"
           leftSection={<IconPlus size={14} />}
+          disabled={inputs.length >= MAX_RUN_INPUTS}
           onClick={() => onChange([...inputs, { name: '', label: '', type: 'aixle/string@1', required: false }])}
         >
           Add input
@@ -101,34 +131,48 @@ export function RunInputsEditor({ inputs, readOnly, onChange }: Props) {
 }
 
 function DefaultField({
+  index,
   input,
   readOnly,
   onChange,
 }: {
+  index: number;
   input: RunInput;
   readOnly: boolean;
   onChange: (value: string | number | boolean | null) => void;
 }) {
+  const label = `Default of input ${index + 1}`;
+  const [typed, setTyped] = useState(typeof input.default === 'number' ? String(input.default) : '');
+
   if (input.type === 'aixle/number@1' || input.type === 'aixle/integer@1') {
     return (
       <NumberInput
         label="Default"
+        aria-label={label}
         size="xs"
         allowDecimal={input.type === 'aixle/number@1'}
-        value={typeof input.default === 'number' ? input.default : ''}
+        value={typed}
         disabled={readOnly}
-        onChange={(value) => onChange(value === '' ? null : Number(value))}
+        onChange={(value) => {
+          const raw = value === '' ? '' : String(value);
+          setTyped(raw);
+          const parsed = raw.trim() === '' ? NaN : Number(raw);
+          onChange(Number.isFinite(parsed) ? parsed : null);
+        }}
       />
     );
   }
   if (input.type === 'aixle/boolean@1') {
     return (
-      <Switch
+      <Select
         label="Default"
+        aria-label={label}
         size="xs"
-        checked={input.default === true}
+        data={BOOLEAN_DEFAULTS}
+        value={input.default === true ? 'true' : input.default === false ? 'false' : 'none'}
+        allowDeselect={false}
         disabled={readOnly}
-        onChange={(e) => onChange(e.currentTarget.checked ? true : null)}
+        onChange={(value) => onChange(value === 'true' ? true : value === 'false' ? false : null)}
       />
     );
   }
@@ -137,6 +181,7 @@ function DefaultField({
   return (
     <TextInput
       label="Default"
+      aria-label={label}
       size="xs"
       type={input.type === 'aixle/date@1' ? 'date' : datetime ? 'datetime-local' : 'text'}
       value={datetime ? toLocalInput(text) : text}

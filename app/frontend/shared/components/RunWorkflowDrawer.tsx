@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { Box, Button, MultiSelect, NumberInput, Select, Stack, Switch, Text, TextInput } from '@mantine/core';
+import { Alert, Box, Button, MultiSelect, NumberInput, Select, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconAdjustments, IconForms, IconPlayerPlay, IconRobot, IconSitemap } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -11,6 +11,7 @@ import { useFeatureFlag } from 'shared/lib/hooks/useFeatureFlag';
 import {
   fieldErrors,
   initialValues,
+  invalidNumbers,
   missingRequired,
   payloadValues,
   type RunInput,
@@ -148,6 +149,7 @@ export function RunWorkflowDrawer({
   const [starting, setStarting] = useState(false);
   const [inputValues, setInputValues] = useState<Record<string, RunInputValue>>({});
   const [inputErrors, setInputErrors] = useState<Record<string, string>>({});
+  const [formErrors, setFormErrors] = useState<string[]>([]);
 
   // The drawer stays mounted between opens (only `opened` toggles visibility),
   // so its form state has to be reset explicitly — otherwise reopening shows
@@ -171,6 +173,7 @@ export function RunWorkflowDrawer({
   useEffect(() => {
     setInputValues(initialValues(JSON.parse(inputsKey) as RunInput[]));
     setInputErrors({});
+    setFormErrors([]);
   }, [opened, workflowId, inputsKey]);
   const workflowRunnerId = workflow?.runnerId ?? null;
   const runnerId = runnerPick === undefined ? workflowRunnerId : runnerPick;
@@ -202,7 +205,12 @@ export function RunWorkflowDrawer({
   }, [agentRuntime, agentModels]);
 
   const canSubmit =
-    !!workflow && !!agentRuntime && steps.length > 0 && !starting && missingRequired(inputs, inputValues).length === 0;
+    !!workflow &&
+    !!agentRuntime &&
+    steps.length > 0 &&
+    !starting &&
+    missingRequired(inputs, inputValues).length === 0 &&
+    invalidNumbers(inputs, inputValues).length === 0;
 
   // Mirrors what the open-effect resets. The runtime pick survives a close, and the per-step
   // switches only exist in Custom mode, which is never the default and so already counts.
@@ -242,7 +250,9 @@ export function RunWorkflowDrawer({
         onSuccess: () => onClose(),
         onError: (errors) => {
           const messages = [errors.inputs].flat().filter((m): m is string => typeof m === 'string');
-          setInputErrors(fieldErrors(inputs, messages));
+          const sorted = fieldErrors(inputs, messages);
+          setInputErrors(sorted.byName);
+          setFormErrors(sorted.rest);
           const message = Object.values(errors).flat().join(', ') || 'Failed to start workflow';
           notifications.show({ title: 'Failed to start workflow', message, color: 'red' });
         },
@@ -324,6 +334,13 @@ export function RunWorkflowDrawer({
                 />
               ))}
             </Stack>
+            {formErrors.length > 0 && (
+              <Alert color="red" variant="light" mt="sm" p="xs">
+                {formErrors.map((message) => (
+                  <div key={message}>{message}</div>
+                ))}
+              </Alert>
+            )}
             <Text size="xs" c="dimmed" mt={8}>
               Values are not secret: don&apos;t enter passwords or keys.
             </Text>
@@ -448,14 +465,28 @@ function InputField({
         <NumberInput
           {...common}
           allowDecimal={input.type === 'aixle/number@1'}
-          value={typeof value === 'number' ? value : ''}
-          onChange={(v) => onChange(v === '' ? null : Number(v))}
+          value={typeof value === 'number' || typeof value === 'string' ? value : ''}
+          error={error || (invalidNumbers([input], { [input.name]: value }).length > 0 ? 'Enter a number' : undefined)}
+          onChange={(v) => onChange(v === '' ? null : v)}
         />
       );
     case 'aixle/boolean@1':
       return (
         <Box>
-          <Switch label={input.label} checked={value === true} onChange={(e) => onChange(e.currentTarget.checked)} />
+          <Switch
+            label={
+              input.required ? (
+                <>
+                  {input.label} <span aria-hidden>*</span>
+                </>
+              ) : (
+                input.label
+              )
+            }
+            required={input.required}
+            checked={value === true}
+            onChange={(e) => onChange(e.currentTarget.checked)}
+          />
           {error && (
             <Text size="xs" c="red" mt={2}>
               {error}

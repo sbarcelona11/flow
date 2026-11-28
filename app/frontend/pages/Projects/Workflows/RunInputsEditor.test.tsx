@@ -36,9 +36,9 @@ describe('Projects/Workflows/RunInputsEditor', () => {
     renderPage(<Harness onChange={onChange} />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Add input' }));
-    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'since');
-    await userEvent.type(screen.getByRole('textbox', { name: 'Label' }), 'Since');
-    await userEvent.click(screen.getByRole('combobox', { name: 'Type' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name of input 1' }), 'since');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Label of input 1' }), 'Since');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Type of input 1' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Date' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Required' }));
 
@@ -56,7 +56,7 @@ describe('Projects/Workflows/RunInputsEditor', () => {
       />,
     );
 
-    await userEvent.type(screen.getByRole('textbox', { name: 'Default' }), 'EU');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Default of input 1' }), 'EU');
     expect(onChange).toHaveBeenLastCalledWith([
       { name: 'region', label: 'Region', type: 'aixle/string@1', required: false, default: 'EU' },
     ]);
@@ -75,6 +75,61 @@ describe('Projects/Workflows/RunInputsEditor', () => {
     );
 
     expect(screen.queryByRole('button', { name: 'Add input' })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Name of input 1' })).toBeDisabled();
+  });
+
+  const text = (over: Partial<RunInput> = {}): RunInput => ({
+    name: 'region',
+    label: 'Region',
+    type: 'aixle/string@1',
+    required: false,
+    ...over,
+  });
+
+  it('drops the default when the type changes', async () => {
+    const onChange = vi.fn();
+    renderPage(<Harness initial={[text({ default: 'abc' })]} onChange={onChange} />);
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Type of input 1' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Number' }));
+
+    expect(onChange).toHaveBeenLastCalledWith([text({ type: 'aixle/number@1' })]);
+  });
+
+  it('keeps what is typed in a number default, a decimal point included', async () => {
+    const onChange = vi.fn();
+    renderPage(<Harness initial={[text({ type: 'aixle/number@1' })]} onChange={onChange} />);
+    const field = screen.getByRole('textbox', { name: 'Default of input 1' });
+
+    await userEvent.type(field, '1.');
+    expect(field).toHaveValue('1.');
+    await userEvent.type(field, '5');
+    expect(onChange).toHaveBeenLastCalledWith([text({ type: 'aixle/number@1', default: 1.5 })]);
+
+    await userEvent.clear(field);
+    await userEvent.type(field, '-');
+    const last = onChange.mock.calls.at(-1)?.[0] as RunInput[];
+    expect(last[0]).not.toHaveProperty('default');
+  });
+
+  it('declares a yes-or-no default of no, and no default at all', async () => {
+    const onChange = vi.fn();
+    renderPage(<Harness initial={[text({ type: 'aixle/boolean@1' })]} onChange={onChange} />);
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Default of input 1' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'No' }));
+    expect(onChange).toHaveBeenLastCalledWith([text({ type: 'aixle/boolean@1', default: false })]);
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Default of input 1' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'No default' }));
+    expect(onChange).toHaveBeenLastCalledWith([text({ type: 'aixle/boolean@1' })]);
+  });
+
+  it('stops adding at the 20 inputs the server accepts', () => {
+    const rows = Array.from({ length: 20 }, (_, i) => text({ name: `n${i}`, label: `L${i}` }));
+    renderPage(<Harness initial={rows} onChange={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: 'Add input' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Name of input 20' })).toBeInTheDocument();
   });
 });

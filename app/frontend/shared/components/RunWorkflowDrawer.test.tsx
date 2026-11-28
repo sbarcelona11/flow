@@ -569,4 +569,113 @@ describe('RunWorkflowDrawer — run inputs', () => {
 
     expect(screen.getByText('is not a valid date')).toBeInTheDocument();
   });
+
+  const sinceOnly: RunWorkflowOption[] = [
+    {
+      ...withInputs[0],
+      inputs: [
+        { name: 'since', label: 'Since', type: 'aixle/date@1', required: true },
+        { name: 'until', label: 'Until', type: 'aixle/date@1', required: false },
+        { name: 'dry', label: 'Dry run', type: 'aixle/boolean@1', required: true },
+        { name: 'n', label: 'Count', type: 'aixle/number@1', required: false },
+      ],
+    },
+  ];
+
+  it('sends a yes-or-no input left on No as false', async () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: sinceOnly });
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-01');
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+
+    expect(postedRun().workflowRun.inputs).toEqual({ since: '2026-11-01', dry: false });
+  });
+
+  it('keeps a decimal typed into a number, and holds Run on a lone minus', async () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: sinceOnly });
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-01');
+    const count = screen.getByLabelText('Count');
+
+    await userEvent.type(count, '1.');
+    expect(count).toHaveValue('1.');
+    await userEvent.type(count, '5');
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+    expect(postedRun().workflowRun.inputs).toEqual({ since: '2026-11-01', dry: false, n: 1.5 });
+
+    await userEvent.clear(count);
+    await userEvent.type(count, '-');
+    expect(screen.getByRole('button', { name: /run workflow/i })).toBeDisabled();
+    expect(screen.getByText('Enter a number')).toBeInTheDocument();
+  });
+
+  it('marks a required yes-or-no input', () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: sinceOnly });
+
+    expect(screen.getByRole('switch', { name: /Dry run/ })).toBeRequired();
+  });
+
+  it('shows several errors, each by its field, and clears one when the value changes', async () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: sinceOnly });
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-01');
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+    const options = vi.mocked(router.post).mock.calls.at(-1)?.[2] as { onError: (e: unknown) => void };
+    await act(async () => options.onError({ inputs: ['Since: is not a valid date', 'Until: must be after Since'] }));
+
+    expect(screen.getByText('is not a valid date')).toBeInTheDocument();
+    expect(screen.getByText('must be after Since')).toBeInTheDocument();
+
+    await userEvent.clear(screen.getByLabelText(/Since/));
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-02');
+    expect(screen.queryByText('is not a valid date')).not.toBeInTheDocument();
+    expect(screen.getByText('must be after Since')).toBeInTheDocument();
+  });
+
+  it('lists in the form an error that belongs to no field', async () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: sinceOnly });
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-01');
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+    const options = vi.mocked(router.post).mock.calls.at(-1)?.[2] as { onError: (e: unknown) => void };
+    await act(async () => options.onError({ inputs: ['zzz: is not an input of this workflow'] }));
+
+    expect(screen.getAllByRole('alert').some((el) => el.textContent === 'zzz: is not an input of this workflow')).toBe(
+      true,
+    );
+  });
+
+  it('starts empty again when the drawer is reopened', async () => {
+    const { rerender } = renderDrawer({ initialWorkflowId: 12, workflows: sinceOnly });
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-01');
+
+    rerender(
+      <RunWorkflowDrawer
+        opened={false}
+        onClose={vi.fn()}
+        projectId={7}
+        workflows={sinceOnly}
+        initialWorkflowId={12}
+        configuredAgents={['claude_code']}
+        repositories={[]}
+        assets={[]}
+      />,
+    );
+    rerender(
+      <RunWorkflowDrawer
+        opened
+        onClose={vi.fn()}
+        projectId={7}
+        workflows={sinceOnly}
+        initialWorkflowId={12}
+        configuredAgents={['claude_code']}
+        repositories={[]}
+        assets={[]}
+      />,
+    );
+
+    expect(screen.getByLabelText(/Since/)).toHaveValue('');
+  });
+
+  it('asks for the inputs without any feature flag', () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: sinceOnly }, { features: {} });
+
+    expect(screen.getByLabelText(/Since/)).toBeInTheDocument();
+  });
 });
