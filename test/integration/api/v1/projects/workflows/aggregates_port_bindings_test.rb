@@ -136,4 +136,17 @@ class Api::V1::Projects::Workflows::AggregatesPortBindingsTest < ActionDispatch:
     assert_equal "For ops", step.reload.instructions
     assert_nil step.port_bindings
   end
+
+  test "ungrouping while the text names a step created in the same save keeps the written ports" do
+    step = create(:step, workflow: @workflow, name: "Draft", position: 1, instructions: "For {{port:audience}}",
+                         composite: composite("draft"), port_bindings: { "audience" => { "literal" => "ops" } })
+    text = "For {{port:audience}} with {{output:new-2:x.md}}"
+
+    save([ { id: step.id, name: "Draft", instructions: text, composite: nil, port_bindings: nil, depends_on_step_ids: [ "new-2" ] },
+           { key: "new-2", name: "Make", output_asset_specs: [ { name: "x.md" } ] } ])
+
+    assert_response :success
+    made = @workflow.steps.not_deleted.find_by!(name: "Make")
+    assert_equal "For ops with {{output:#{made.id}:x.md}}", step.reload.instructions
+  end
 end

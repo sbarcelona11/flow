@@ -47,7 +47,7 @@ class WorkflowStepSync
     park_positions(rows.values)
     steps = write_steps(rows)
     key_map = steps.transform_values(&:id)
-    rewrite_draft_references(key_map)
+    rewrite_draft_references(steps, key_map)
     retire_others(rows, key_map)
     write_dependencies(steps, key_map)
     key_map
@@ -96,11 +96,12 @@ class WorkflowStepSync
   end
 
   # A reference to a step created by this same request names it by its draft
-  # key (`{{step:new-2}}`); now that it has an id, the reference carries that.
-  def rewrite_draft_references(key_map)
+  # key (`{{step:new-2}}`); now that it has an id, the reference carries that. Read from the saved step, not the spec: the
+  # save may have written a block's ports into the text.
+  def rewrite_draft_references(steps, key_map)
     @specs.each do |spec|
       id = key_map.fetch(spec["key"])
-      text = spec["instructions"].to_s
+      text = steps.fetch(spec["key"]).instructions.to_s
       if text.include?(":new-")
         rewritten = rewrite_draft_tokens(text, key_map, %w[output step])
         Step.where(id: id).update_all(instructions: rewritten) if rewritten != text
