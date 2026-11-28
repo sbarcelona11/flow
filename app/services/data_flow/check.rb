@@ -391,7 +391,8 @@ module DataFlow
       manifest = composite_manifest(producer)
       exposed = manifest&.ports&.fetch("out", {})&.values&.find { |port| port.is_a?(Hash) && port["step"] == producer.composite["node"] && port["output"] == file }
       type = port_type(exposed)
-      return type if type || producer.block.nil?
+      return type if type
+      return (Nodes::Contract.output_type(producer.target, file) if producer.target) if producer.block.nil?
 
       port_type(block_entry(producer.block["ref"])&.ports&.dig("out", file.delete_suffix(".json")))
     end

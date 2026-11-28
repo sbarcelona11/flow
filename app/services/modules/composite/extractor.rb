@@ -67,6 +67,11 @@ module Modules
         wrapper = @steps.find { |step| step.action? && step.kind_config["target"] == "wrapper" }
         raise Invalid, "#{wrapper.name} is a Wrapper action, which a block can't hold. Leave it out." if wrapper
 
+        @steps.each do |step|
+          refusal = step.action? && Actions::PortableTargets.refusal(step.kind_config)
+          raise Invalid, "#{step.name}: #{refusal}" if refusal
+        end
+
         flattened = @steps.count { |step| step.composite.present? }
         @warnings << "#{flattened} step(s) were part of another block; they are saved as plain steps." if flattened.positive?
       end

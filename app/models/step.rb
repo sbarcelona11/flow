@@ -26,7 +26,10 @@ class Step < ApplicationRecord
   APPROVAL_MAX_REVISIONS = 0..5
   WAIT_DELAY_SECONDS = 1..CONTROL_STEP_MAX_SECONDS
   ACTION_EFFECTS = %w[read write send irreversible].freeze
-  ACTION_TARGETS = %w[mcp_tool wrapper rest_operation].freeze
+  ACTION_TARGETS = %w[mcp_tool wrapper rest_operation transform http_request].freeze
+  TRANSFORM_FORMATS = %w[json text].freeze
+  TRANSFORM_INPUTS_MAX = 20
+  TRANSFORM_INPUT_NAME = /\A[a-z][a-z0-9_]{0,63}\z/
   ACTION_DEFAULT_OUTPUT_NAME = "result.json"
   ACTION_ARGUMENTS_MAX_BYTES = 64.kilobytes
   ACTION_BLOCK_MAX_LENGTH = 128
@@ -270,10 +273,19 @@ class Step < ApplicationRecord
 
   def normalized_action_config(config)
     normalized = config.slice("target", "mcp_server_id", "tool", "tool_id", "api_operation_id", "arguments", "effect",
-                              "output_name", "block").compact
+                              "output_name", "block", "expression", "output_format", "method", "secret_id", "secret_header",
+                              "secret_prefix", "timeout_seconds", "max_bytes").compact
     normalized["arguments"] = {} unless normalized.key?("arguments")
-    normalized["output_name"] = ACTION_DEFAULT_OUTPUT_NAME if normalized["output_name"].blank?
+    normalized["effect"] = "read" if Nodes::Contract::DATA_TARGETS.include?(normalized["target"])
+    normalized["output_format"] = "json" if normalized["target"] == "transform" && !normalized.key?("output_format")
+    normalized["output_name"] = default_output_name(normalized) if normalized["output_name"].blank?
     normalized
+  end
+
+  def default_output_name(config)
+    return ACTION_DEFAULT_OUTPUT_NAME unless config["target"] == "transform"
+
+    config["output_format"] == "text" ? "result.txt" : ACTION_DEFAULT_OUTPUT_NAME
   end
 
   def kind_config_valid
@@ -294,10 +306,16 @@ class Step < ApplicationRecord
       errors.add(:kind_config, "tool_id must be an integer") unless config["tool_id"].is_a?(Integer)
     when "rest_operation"
       errors.add(:kind_config, "api_operation_id must be an integer") unless config["api_operation_id"].is_a?(Integer)
+    when "transform"
+      validate_transform_config(config)
+    when "http_request"
+      nil
     else
       errors.add(:kind_config, "target must be one of: #{ACTION_TARGETS.join(', ')}")
     end
     errors.add(:kind_config, "effect must be one of: #{ACTION_EFFECTS.join(', ')}") unless ACTION_EFFECTS.include?(config["effect"])
+    errors.add(:kind_config, "expression is only for a transform") if config["target"] != "transform" && config.key?("expression")
+    errors.add(:kind_config, "output_format is only for a transform") if config["target"] != "transform" && config.key?("output_format")
     errors.add(:kind_config, "output_name must be a plain relative file name") unless SafeRelativePath.valid?(config["output_name"])
     validate_action_block_reference(config["block"]) if config.key?("block")
     arguments = config["arguments"]
@@ -310,6 +328,21 @@ class Step < ApplicationRecord
     else
       validate_action_file_links(config["target"], arguments)
     end
+  end
+
+  def validate_transform_config(config)
+    Transforms::Expression.errors(config["expression"]).each { |message| errors.add(:kind_config, message) }
+    format = config["output_format"]
+    if !TRANSFORM_FORMATS.include?(format)
+      errors.add(:kind_config, "output_format must be one of: #{TRANSFORM_FORMATS.join(', ')}")
+    elsif format == "json" && !config["output_name"].to_s.end_with?(".json")
+      errors.add(:kind_config, "output_name must end in .json for a json result")
+    elsif format == "text" && !config["output_name"].to_s.end_with?(".txt", ".md")
+      errors.add(:kind_config, "output_name must end in .txt or .md for a text result")
+    end
+    names = config["arguments"].is_a?(Hash) ? config["arguments"].keys.map(&:to_s) : []
+    errors.add(:kind_config, "a transform takes at most #{TRANSFORM_INPUTS_MAX} inputs") if names.size > TRANSFORM_INPUTS_MAX
+    errors.add(:kind_config, "input names must be lowercase words like rows or region") unless names.all? { |name| TRANSFORM_INPUT_NAME.match?(name) }
   end
 
   def validate_action_file_links(target, arguments)

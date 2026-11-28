@@ -119,6 +119,7 @@ gem "typelizer"
 # JSON Schema 2020-12 meta-validation of tenant-authored tool schemas
 # (Tool#custom_definition_hygiene). Also an mcp-gem dependency.
 gem "json_schemer"
+gem "jmespath", "~> 1.6"
 
 # MCP (Model Context Protocol) server — official Ruby SDK. A stateless
 # MCP::Server is built per request from the authenticated TerminalSession

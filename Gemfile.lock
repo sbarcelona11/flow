@@ -880,6 +880,7 @@ DEPENDENCIES
   image_processing (~> 2.2)
   inertia_cable
   inertia_rails
+  jmespath (~> 1.6)
   json (< 3)
   json_schemer
   jwt

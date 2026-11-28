@@ -191,6 +191,7 @@ module Templates
         entry["kind"] = entry["kind"].to_s
         entry.delete("kind") if entry["kind"] == "agent"
         entry["kind_config"] = export_action_config(ported_config(step, where), step_keys, where) if step.action?
+        refuse_data_target(step, where)
         collect_composite_ref(step, where)
         entry.delete("kind_config") if entry["kind_config"].blank?
         entry["sub_steps"] = step.sub_steps.active.order(:position).map do |sub|
@@ -218,6 +219,11 @@ module Templates
       end
 
       Modules::PortBindings.materialize(text, step.port_bindings, whole: whole)
+    end
+
+    def refuse_data_target(step, where)
+      refusal = step.action? && Actions::PortableTargets.refusal(step.kind_config)
+      unresolved("#{where}: #{refusal}") if refusal
     end
 
     def ported_config(step, where)

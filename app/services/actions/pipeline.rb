@@ -383,7 +383,8 @@ module Actions
     def context(attempt)
       Connectors::Context.new(project: project, user: workflow_run.user, step_run_id: @step_run.id,
                               run_id: workflow_run.id, tool_result_id: attempt.tool_result&.id,
-                              idempotency_key: attempt.job && "aixle-step-run-#{@step_run.id}")
+                              idempotency_key: attempt.job && "aixle-step-run-#{@step_run.id}",
+                              kind_config: @config)
     end
 
     # The links are minted here, after the attempt is marked and the checks passed, so a refused or queued step never
