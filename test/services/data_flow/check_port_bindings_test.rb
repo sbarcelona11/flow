@@ -360,19 +360,42 @@ class DataFlow::CheckPortBindingsTest < ActiveSupport::TestCase
     assert_match(/doc/, issue.message)
   end
 
-  test "an unbound port the block waits on is an error when the step then waits on nothing" do
+  test "a waiting port that is not bound to an output is an error unless the step still waits on a step outside its block" do
     producer = insert("local/produce@1")
     consumer = insert("local/consume@1", "doc" => output(producer, "status-report.md"))
-    consumer.update!(port_bindings: {})
+    assert_empty found("port_wait_unbound")
 
-    assert_equal [ "port_unbound" ], found("port_unbound").map(&:code)
-    assert_empty found("port_wait_unbound"), "the step still depends on the producer"
+    [ {}, { "doc" => { "literal" => "typed" } }, { "doc" => { "context" => "period.day" } } ].each do |map|
+      consumer.update!(port_bindings: map)
+      assert_empty found("port_wait_unbound"), "the step still depends on the producer: #{map}"
 
-    consumer.update_columns(depends_on_step_ids: [])
-    issue = found("port_wait_unbound").sole
-    assert_equal "error", issue.severity
-    assert_equal "bindings.doc", issue.field
-    assert_match(/order would be lost/, issue.message)
+      consumer.update_columns(depends_on_step_ids: [])
+      issue = found("port_wait_unbound").sole
+      assert_equal "error", issue.severity
+      assert_equal "bindings.doc", issue.field
+      assert_match(/order would be lost/, issue.message)
+      consumer.update_columns(depends_on_step_ids: [ producer.id ])
+    end
+  end
+
+  test "a dependency on a sibling step of the same block does not keep a waiting port's order" do
+    stamp_composite({ "kind" => "block", "namespace" => "local", "slug" => "two", "version" => 1, "label" => "two", "executor" => "composite",
+                      "ports" => { "in" => { "doc" => { "type" => "aixle/string@1" } }, "out" => {} },
+                      "graph" => { "steps" => [
+                        { "key" => "prep", "kind" => "agent", "name" => "Prep", "instructions" => "Prep." },
+                        { "key" => "work", "kind" => "agent", "name" => "Work", "instructions" => "Use {{port:doc}}", "depends_on" => [ "prep", "port:doc" ] }
+                      ] } })
+    producer = insert("local/produce@1")
+    first = Modules::BlockInsertion.call(project: @project, workflow: @target, ref: "local/two@1", stored: true,
+                                         bindings: { "doc" => output(producer, "status-report.md") }).steps
+    work = first.find { |step| step.composite["node"] == "work" }
+    assert_empty found("port_wait_unbound")
+
+    work.update_columns(port_bindings: {})
+    first.each { |step| step.update_columns(port_bindings: {}) }
+    work.update_columns(depends_on_step_ids: work.depends_on_step_ids - [ producer.id ])
+
+    assert_equal [ work.id.to_s ], found("port_wait_unbound").map(&:step_key)
   end
 
   test "a step with no map reports no unbound port" do

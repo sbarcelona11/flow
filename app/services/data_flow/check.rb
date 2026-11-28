@@ -426,11 +426,30 @@ module DataFlow
         issue(node, "warning", "port_unbound", "bindings.#{name}",
               "#{quote(node)} reads the input #{name}, which is not connected, so it runs with #{name} left out.")
       end
-      waits = node.depends_on.empty? ? waiting_ports(node).reject { |name| map[name].is_a?(Hash) } : []
+      waits = waits_without_order(node, map)
       reads + waits.map do |name|
         issue(node, "error", "port_wait_unbound", "bindings.#{name}",
               "#{quote(node)} waits on the input #{name}, which is not connected: without it the order would be lost.")
       end
+    end
+
+    # A waiting port must be bound to a step's output, which is what orders the step after it. When it is not, the step
+    # keeps its order only through a dependency on a step outside its own block instance.
+    def waits_without_order(node, map)
+      lost = ordering_ports(node).reject { |name| map[name].is_a?(Hash) && map[name]["output"].is_a?(Hash) }
+      return [] if lost.empty?
+
+      outside = node.depends_on.any? { |key| (other = @by_key[key]) && !same_instance?(node, other) }
+      outside ? [] : lost
+    end
+
+    # The ports the block's step for this node declares in `depends_on` (`port:x`), as opposed to ports it only reads.
+    def ordering_ports(node)
+      manifest = composite_manifest(node)
+      return [] unless manifest
+
+      step = Array(manifest.graph&.dig("steps")).find { |candidate| candidate["key"] == node.composite["node"] }
+      Array(step&.dig("depends_on")).filter_map { |dep| dep.delete_prefix("port:") if dep.to_s.start_with?("port:") }
     end
 
     def waiting_ports(node)
