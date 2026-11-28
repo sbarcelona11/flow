@@ -10,6 +10,8 @@ import { type Blocks, isCompositeBlock } from '../useBlocks';
 
 import classes from './WorkflowCanvas.module.css';
 
+const isDataTarget = (target: string): target is DataTarget => target === 'transform' || target === 'http_request';
+
 interface Props {
   actionsEnabled: boolean;
   blocks: Blocks;
@@ -90,7 +92,10 @@ export function CanvasPalette({
                     <button
                       type="button"
                       className={classes.paletteEntry}
-                      onClick={() => onAddData(node.id.replace(/^action:/, '') as DataTarget)}
+                      onClick={() => {
+                        const target = node.id.replace(/^action:/, '');
+                        if (isDataTarget(target)) onAddData(target);
+                      }}
                     >
                       {node.name}
                     </button>

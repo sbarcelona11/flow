@@ -126,7 +126,11 @@ export function HttpRequestStepFields({ step, readOnly, configItems, projectId =
               value={config.secretHeader ?? DEFAULT_SECRET_HEADER}
               disabled={readOnly}
               styles={INPUT_STYLES}
-              onChange={(e) => update({ secretHeader: e.currentTarget.value })}
+              onChange={(e) => {
+                const header = e.currentTarget.value;
+                if (header === '') onFieldChange('kindConfig', withoutKeys(config, ['secretHeader']));
+                else update({ secretHeader: header });
+              }}
             />
             <TextInput
               mt={8}
@@ -145,7 +149,7 @@ export function HttpRequestStepFields({ step, readOnly, configItems, projectId =
         )}
         <div className={classes.consequence}>
           A secret is sent only to a host on this project&apos;s allowed list (Project settings).
-          {projectId != null && (
+          {projectId != null && !readOnly && (
             <>
               {' '}
               <Link href={companyProjectSettingsPath(projectId)}>Edit allowed hosts</Link>

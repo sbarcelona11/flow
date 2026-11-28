@@ -1,12 +1,16 @@
-import { ActionIcon, Button, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Text, TextInput } from '@mantine/core';
 import { IconPlus, IconTrash } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { INPUT_STYLES } from './inputStyles';
 
 interface Row {
+  id: number;
   name: string;
+  /** What the field shows. */
   value: string;
+  /** The saved value when it is not a string; kept until the row's value is edited. */
+  original?: unknown;
 }
 
 interface Props {
@@ -16,7 +20,7 @@ interface Props {
   readOnly: boolean;
   max?: number;
   valuePlaceholder?: string;
-  onChange: (next: Record<string, string>) => void;
+  onChange: (next: Record<string, unknown>) => void;
 }
 
 const text = (value: unknown) =>
@@ -24,22 +28,71 @@ const text = (value: unknown) =>
 
 const cap = (noun: string) => noun.charAt(0).toUpperCase() + noun.slice(1);
 
-/** Name and value rows. A row without a name stays on screen but is not passed on. */
+const emitted = (rows: Row[]): Record<string, unknown> =>
+  Object.fromEntries(
+    rows.filter((row) => row.name !== '').map((row) => [row.name, 'original' in row ? row.original : row.value]),
+  );
+
+/** An edited non-string value goes back as JSON when it parses, as the typed text otherwise. */
+const reparsed = (typed: string): unknown => {
+  try {
+    return JSON.parse(typed);
+  } catch {
+    return typed;
+  }
+};
+
+/**
+ * Name and value rows. A row without a name stays on screen but is not passed on; a saved value that is not
+ * a string is passed on as it was until that row's value is edited.
+ */
 export function KeyValueRows({ noun, value, readOnly, max, valuePlaceholder, onChange }: Props) {
-  const [rows, setRows] = useState<Row[]>(() => Object.entries(value).map(([name, v]) => ({ name, value: text(v) })));
+  const nextId = useRef(0);
+  const seed = (source: Record<string, unknown>): Row[] =>
+    Object.entries(source).map(([name, v]) => ({
+      id: nextId.current++,
+      name,
+      value: text(v),
+      ...(typeof v === 'string' ? {} : { original: v }),
+    }));
+
+  const [rows, setRows] = useState<Row[]>(() => seed(value));
+  const seen = useRef(JSON.stringify(value));
+
+  useEffect(() => {
+    const json = JSON.stringify(value);
+    if (json === seen.current) return;
+    seen.current = json;
+    if (json !== JSON.stringify(emitted(rows))) setRows(seed(value));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
 
   const commit = (next: Row[]) => {
     setRows(next);
-    onChange(Object.fromEntries(next.filter((row) => row.name !== '').map((row) => [row.name, row.value])));
+    const out = emitted(next);
+    seen.current = JSON.stringify(out);
+    onChange(out);
   };
-  const edit = (index: number, patch: Partial<Row>) =>
-    commit(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  const editName = (id: number, name: string) => commit(rows.map((row) => (row.id === id ? { ...row, name } : row)));
+  const editValue = (id: number, typed: string) =>
+    commit(
+      rows.map((row) => {
+        if (row.id !== id) return row;
+        const { original, ...rest } = row;
+        return original === undefined || typeof original === 'string' || typed === ''
+          ? { ...rest, value: typed }
+          : { ...rest, value: typed, original: reparsed(typed) };
+      }),
+    );
+
+  const names = rows.map((row) => row.name).filter((name) => name !== '');
+  const duplicated = new Set(names).size !== names.length;
 
   return (
     <div>
       {rows.map((row, index) => (
         <div
-          key={index}
+          key={row.id}
           style={{
             display: 'grid',
             gridTemplateColumns: '1fr 1.6fr auto',
@@ -54,7 +107,7 @@ export function KeyValueRows({ noun, value, readOnly, max, valuePlaceholder, onC
             value={row.name}
             disabled={readOnly}
             styles={INPUT_STYLES}
-            onChange={(e) => edit(index, { name: e.currentTarget.value })}
+            onChange={(e) => editName(row.id, e.currentTarget.value)}
           />
           <TextInput
             aria-label={`${cap(noun)} value ${index + 1}`}
@@ -62,27 +115,32 @@ export function KeyValueRows({ noun, value, readOnly, max, valuePlaceholder, onC
             value={row.value}
             disabled={readOnly}
             styles={INPUT_STYLES}
-            onChange={(e) => edit(index, { value: e.currentTarget.value })}
+            onChange={(e) => editValue(row.id, e.currentTarget.value)}
           />
           {!readOnly && (
             <ActionIcon
               variant="subtle"
               color="gray"
               aria-label={`Remove ${noun} ${index + 1}`}
-              onClick={() => commit(rows.filter((_, i) => i !== index))}
+              onClick={() => commit(rows.filter((r) => r.id !== row.id))}
             >
               <IconTrash size={14} aria-hidden />
             </ActionIcon>
           )}
         </div>
       ))}
+      {duplicated && (
+        <Text size="xs" c="red" role="alert">
+          {`Each ${noun} needs its own name.`}
+        </Text>
+      )}
       {!readOnly && (
         <Button
           size="compact-xs"
           variant="subtle"
           leftSection={<IconPlus size={12} aria-hidden />}
           disabled={max !== undefined && rows.length >= max}
-          onClick={() => setRows([...rows, { name: '', value: '' }])}
+          onClick={() => setRows([...rows, { id: nextId.current++, name: '', value: '' }])}
         >
           {`Add ${noun}`}
         </Button>

@@ -98,4 +98,18 @@ describe('Projects/Workflows/HttpRequestStepFields', () => {
     );
     expect(screen.getByText('Read')).toBeInTheDocument();
   });
+
+  it('drops an emptied secret header and hides the settings link from a viewer', async () => {
+    const onChange = vi.fn();
+    const { unmount } = renderPage(<Harness onChange={onChange} />);
+    await userEvent.click(screen.getByRole('combobox', { name: 'Secret' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'API_KEY' }));
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Secret header' }));
+
+    expect(last(onChange)).not.toHaveProperty('secretHeader');
+    unmount();
+
+    renderPage(<Harness onChange={vi.fn()} readOnly />);
+    expect(screen.queryByRole('link', { name: 'Edit allowed hosts' })).not.toBeInTheDocument();
+  });
 });

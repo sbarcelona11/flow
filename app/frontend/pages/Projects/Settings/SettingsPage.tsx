@@ -31,7 +31,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import { zod4Resolver as zodResolver } from 'mantine-form-zod-resolver';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { z } from 'zod';
 
 import { useUnsavedChanges } from 'shared/lib/unsaved-changes/useUnsavedChanges';
@@ -116,6 +116,20 @@ interface Props {
   concurrency: Concurrency;
   ownership?: Ownership;
 }
+
+const hostsError = (formError: ReactNode, pageErrors: unknown) => {
+  if (formError) return formError;
+  const errors = pageErrors as Record<string, string | string[]> | undefined;
+  const messages = [errors?.http_allowed_hosts ?? errors?.httpAllowedHosts].flat().filter(Boolean) as string[];
+  if (messages.length === 0) return undefined;
+  return (
+    <>
+      {messages.map((message) => (
+        <div key={message}>{message}</div>
+      ))}
+    </>
+  );
+};
 
 const hostsFrom = (text: string) =>
   text
@@ -314,9 +328,7 @@ const SettingsPage = () => {
                   minRows={3}
                   autosize
                   {...form.getInputProps('httpAllowedHosts')}
-                  error={
-                    form.errors.httpAllowedHosts || (pageErrors?.http_allowed_hosts ?? pageErrors?.httpAllowedHosts)
-                  }
+                  error={hostsError(form.errors.httpAllowedHosts, pageErrors)}
                   onChange={(e) => {
                     form.getInputProps('httpAllowedHosts').onChange(e);
                     setSaved(false);

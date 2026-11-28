@@ -43,6 +43,17 @@ const block = (key: string, patch: Partial<ModuleBlock> = {}): ModuleBlock => ({
 
 const ready = (blocks: ModuleBlock[]) => projectBlocks('ready', blocks);
 
+const node = (id: string, name: string, category: Node['category']): Node => ({
+  id,
+  name,
+  category,
+  origin: 'core',
+  inPorts: {},
+  outPorts: {},
+  settings: {},
+  effect: 'read',
+});
+
 function show(overrides: Partial<Parameters<typeof CanvasPalette>[0]> = {}) {
   const props = {
     actionsEnabled: true,
@@ -214,16 +225,6 @@ describe('Projects/Workflows/canvas/CanvasPalette dragging', () => {
   });
 
   it('lists the Data nodes and adds a transform', async () => {
-    const node = (id: string, name: string, category: Node['category']): Node => ({
-      id,
-      name,
-      category,
-      origin: 'core',
-      inPorts: {},
-      outPorts: {},
-      settings: {},
-      effect: 'read',
-    });
     const props = show({
       dataNodes: [
         node('action:transform', 'Transform data', 'Data'),
@@ -245,8 +246,19 @@ describe('Projects/Workflows/canvas/CanvasPalette dragging', () => {
     expect(vi.mocked(props.onAddData).mock.calls).toEqual([['transform'], ['http_request']]);
   });
 
-  it('has no Data section without the flag or without Data nodes', () => {
-    show({ actionsEnabled: false, dataNodes: [] });
+  it('has no Data section without the flag, or with only non-Data nodes', () => {
+    show({ actionsEnabled: false, dataNodes: [node('action:transform', 'Transform data', 'Data')] });
     expect(screen.queryByRole('heading', { name: 'Data' })).not.toBeInTheDocument();
+  });
+
+  it('has no Data section when the nodes hold none in the Data category', () => {
+    show({ dataNodes: [node('step:approval', 'Approval', 'Review')] });
+    expect(screen.queryByRole('heading', { name: 'Data' })).not.toBeInTheDocument();
+  });
+
+  it('adds nothing for a Data node that is not a known target', async () => {
+    const props = show({ dataNodes: [node('block:x', 'Mystery', 'Data')] });
+    await userEvent.click(screen.getByRole('button', { name: 'Mystery' }));
+    expect(props.onAddData).not.toHaveBeenCalled();
   });
 });

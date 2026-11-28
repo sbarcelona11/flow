@@ -546,4 +546,17 @@ describe('Projects/Settings/SettingsPage', () => {
 
     expect(screen.queryByLabelText('Hosts that may receive secrets')).not.toBeInTheDocument();
   });
+
+  it('shows each allowed-hosts error from the server as its own line', () => {
+    renderAuthedPage(<SettingsPage />, {
+      props: {
+        project: { ...project, httpAllowedHosts: [], canEditHosts: true },
+        concurrency,
+        errors: { http_allowed_hosts: ['10.0.0.1 is not public', 'too many hosts'] },
+      },
+    });
+
+    expect(screen.getByText('10.0.0.1 is not public')).toBeInTheDocument();
+    expect(screen.getByText('too many hosts')).toBeInTheDocument();
+  });
 });
