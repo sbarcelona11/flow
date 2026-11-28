@@ -4,7 +4,15 @@ import type { Step } from '@/types/generated';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
 import { buildStep } from 'test/factories/step';
 
-import { bindingsOf, isLegacyInstance, producerHandle } from './portBindings';
+import {
+  bindingsOf,
+  isLegacyInstance,
+  portBindingsPayload,
+  producerHandle,
+  withoutBindingsTo,
+  withoutStoredBinding,
+  withStoredBinding,
+} from './portBindings';
 
 const INSTANCE = '11111111-1111-4111-8111-111111111111';
 const member = (id: number, node: string, patch: Partial<Step> = {}) =>
@@ -84,6 +92,146 @@ describe('portBindings', () => {
         handle: 'out',
       });
       expect(producerHandle(steps, blocks, new Set(), { step: 99, file: 'x.md' })).toBeNull();
+    });
+  });
+
+  describe('stored bindings', () => {
+    const OTHER = '22222222-2222-4222-8222-222222222222';
+    const flow = buildCompositeBlock();
+    const twoPorts = buildCompositeBlock(
+      { key: 'local/two@1', ports: { in: { a: 'string', b: 'string' }, out: {} } },
+      {
+        ports: {
+          in: {
+            a: { type: 'string', description: null, targets: [], consumers: ['send_invoice'] },
+            b: { type: 'string', description: null, targets: [], consumers: ['send_invoice'] },
+          },
+          out: {},
+        },
+      },
+    );
+    const out = { step: 1, file: 'rows.json' };
+    const stored = (patch: Partial<Step> = {}) => [
+      buildStep({ id: 1, position: 1 }),
+      member(2, 'summarise', { dependsOnStepIds: [1].slice(0, 0), portBindings: {} }),
+      member(3, 'send_invoice', { dependsOnStepIds: [2], portBindings: {}, ...patch }),
+      buildStep({ id: 4, position: 4, dependsOnStepIds: [3] }),
+    ];
+    const bound = (steps: Step[]) => steps.filter((s) => s.composite).map((s) => s.portBindings);
+
+    it('binding writes the same map on every member and the anchored dependency', () => {
+      const next = withStoredBinding(stored(), [flow], INSTANCE, 'invoice', { output: out }) as Step[];
+
+      const entry = { invoice: { output: out, creates_dependency: true } };
+      expect(bound(next)).toEqual([entry, entry]);
+      expect(next.find((s) => s.id === 3)?.dependsOnStepIds).toEqual([2, 1]);
+      expect(next.find((s) => s.id === 2)?.dependsOnStepIds).toEqual([]);
+    });
+
+    it("a binding into a revising approval's producer depends on the approval", () => {
+      const agent = buildStep({
+        id: 10,
+        position: 10,
+        composite: { ref: 'local/other@1', instance: OTHER, node: 'draft' },
+        portBindings: {},
+      });
+      const approval = buildStep({
+        id: 11,
+        position: 11,
+        kind: 'approval',
+        kindConfig: { maxRevisions: 2 },
+        dependsOnStepIds: [10],
+        composite: { ref: 'local/other@1', instance: OTHER, node: 'review' },
+        portBindings: {},
+      });
+
+      const next = withStoredBinding([...stored(), agent, approval], [flow], INSTANCE, 'invoice', {
+        output: { step: 10, file: 'draft.md' },
+      }) as Step[];
+
+      expect(next.find((s) => s.id === 3)?.dependsOnStepIds).toEqual([2, 11]);
+    });
+
+    it('removing a binding drops only the dependency it created', () => {
+      const withBinding = withStoredBinding(stored(), [flow], INSTANCE, 'invoice', { output: out }) as Step[];
+      const next = withoutStoredBinding(withBinding, [flow], INSTANCE, 'invoice');
+
+      expect(bound(next)).toEqual([{}, {}]);
+      expect(next.find((s) => s.id === 3)?.dependsOnStepIds).toEqual([2]);
+
+      const manual = stored({ dependsOnStepIds: [2, 1] });
+      const kept = withStoredBinding(manual, [flow], INSTANCE, 'invoice', { output: out }) as Step[];
+      expect(kept[2].portBindings?.invoice.creates_dependency).toBe(false);
+      expect(withoutStoredBinding(kept, [flow], INSTANCE, 'invoice')[2].dependsOnStepIds).toEqual([2, 1]);
+    });
+
+    it('removing keeps a dependency another binding still needs', () => {
+      const steps = stored().map((s) =>
+        s.composite ? { ...s, composite: { ...s.composite, ref: 'local/two@1' } } : s,
+      );
+      const a = withStoredBinding(steps, [twoPorts], INSTANCE, 'a', { output: out }) as Step[];
+      const both = withStoredBinding(a, [twoPorts], INSTANCE, 'b', { output: out }) as Step[];
+
+      const next = withoutStoredBinding(both, [twoPorts], INSTANCE, 'a');
+
+      expect(next[2].dependsOnStepIds).toEqual([2, 1]);
+      expect(next[2].portBindings).toEqual({ b: { output: out, creates_dependency: true } });
+      expect(withoutStoredBinding(next, [twoPorts], INSTANCE, 'b')[2].dependsOnStepIds).toEqual([2]);
+    });
+
+    it("keeps a dependency the consumer's text still names", () => {
+      const withBinding = withStoredBinding(stored(), [flow], INSTANCE, 'invoice', { output: out }) as Step[];
+      const named = withBinding.map((s) => (s.id === 3 ? { ...s, instructions: 'Use {{output:1:rows.json}}' } : s));
+
+      expect(withoutStoredBinding(named, [flow], INSTANCE, 'invoice')[2].dependsOnStepIds).toEqual([2, 1]);
+    });
+
+    it('re-pointing a port replaces the previous source and its dependency', () => {
+      const first = withStoredBinding(stored(), [flow], INSTANCE, 'invoice', { output: out }) as Step[];
+      const next = withStoredBinding([...first, buildStep({ id: 5, position: 5 })], [flow], INSTANCE, 'invoice', {
+        output: { step: 5, file: 'x.json' },
+      }) as Step[];
+
+      expect(next.find((s) => s.id === 3)?.dependsOnStepIds).toEqual([2, 5]);
+      expect(bound(next)[0]).toEqual({ invoice: { output: { step: 5, file: 'x.json' }, creates_dependency: true } });
+    });
+
+    it('writes a literal on every member without touching dependencies', () => {
+      const next = withStoredBinding(stored(), [flow], INSTANCE, 'invoice', { literal: 'INV-1' }) as Step[];
+
+      expect(bound(next)).toEqual([{ invoice: { literal: 'INV-1' } }, { invoice: { literal: 'INV-1' } }]);
+      expect(next[2].dependsOnStepIds).toEqual([2]);
+    });
+
+    it('refuses a binding that would loop, and a legacy instance', () => {
+      expect(
+        withStoredBinding(stored(), [flow], INSTANCE, 'invoice', { output: { step: 4, file: 'x.json' } }),
+      ).toBeNull();
+      const legacy = stored().map((s) => ({ ...s, portBindings: s.composite ? null : s.portBindings }));
+      expect(withStoredBinding(legacy, [flow], INSTANCE, 'invoice', { output: out })).toBeNull();
+    });
+
+    it('withoutStep drops bindings that read the removed step', () => {
+      const withBinding = withStoredBinding(stored(), [flow], INSTANCE, 'invoice', { output: out }) as Step[];
+
+      const next = withoutBindingsTo(withBinding, [flow], 1);
+
+      expect(bound(next)).toEqual([{}, {}]);
+      expect(next[2].dependsOnStepIds).toEqual([2]);
+    });
+
+    it('sends the draft key of a step not saved yet', () => {
+      expect(
+        portBindingsPayload({
+          a: { output: { step: -2, file: 'x.md' }, creates_dependency: true },
+          b: { output: { step: 7, file: 'y.md' } },
+          c: { literal: 'z' },
+        }),
+      ).toEqual({
+        a: { output: { step: 'new-2', file: 'x.md' }, creates_dependency: true },
+        b: { output: { step: '7', file: 'y.md' } },
+        c: { literal: 'z' },
+      });
     });
   });
 });

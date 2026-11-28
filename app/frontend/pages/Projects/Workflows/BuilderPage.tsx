@@ -306,11 +306,11 @@ const BuilderPage = () => {
     (stepId: number) => {
       announce(`${sessionLabel(sortedSteps, stepId)} removed`);
       setCanvasFocus((n) => n + 1);
-      setSteps((prev) => withoutStep(prev, stepId));
+      setSteps((prev) => withoutStep(prev, stepId, known.blocks));
       if (selection?.sessionId === stepId) setSelection(null);
       setDeleteStepConfirm(null);
     },
-    [selection, sortedSteps, announce],
+    [selection, sortedSteps, announce, known.blocks],
   );
 
   const selectSession = useCallback((stepId: number | null) => {

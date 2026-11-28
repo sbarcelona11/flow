@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Workflow } from '@/types/generated';
+import type { Step, Workflow } from '@/types/generated';
+import { buildCompositeBlock } from 'test/factories/moduleBlock';
 import { buildStep } from 'test/factories/step';
 
 import {
@@ -159,6 +160,58 @@ describe('withoutStep', () => {
       kindConfig: { arguments: { a: '{{output:new-1:rows.json}}' } },
     });
     expect(withoutStep([buildStep({ id: -1 }), consumer], -1)[0].kindConfig.arguments).toEqual({});
+  });
+});
+
+describe('port bindings in the draft', () => {
+  const INSTANCE = '11111111-1111-4111-8111-111111111111';
+
+  it('sends port bindings with draft keys', () => {
+    const map = { invoice: { output: { step: -2, file: 'rows.json' }, creates_dependency: true } };
+    const steps = [
+      buildStep({ id: -2, position: 1 }),
+      buildStep({
+        id: 5,
+        position: 2,
+        composite: { ref: 'local/x@1', instance: INSTANCE, node: 'a' },
+        portBindings: map,
+      }),
+      buildStep({ id: 6, position: 3 }),
+    ];
+
+    const payload = aggregatePayload(workflow, steps);
+
+    expect(payload.steps[1].portBindings).toEqual({
+      invoice: { output: { step: 'new-2', file: 'rows.json' }, creates_dependency: true },
+    });
+    expect(payload.steps[2].portBindings).toBeNull();
+    expect(steps[1].portBindings).toBe(map);
+  });
+
+  it('changes the data-flow key when a binding changes', () => {
+    const base = [
+      buildStep({ id: 1, composite: { ref: 'local/x@1', instance: INSTANCE, node: 'a' }, portBindings: {} }),
+    ];
+    const literal = [{ ...base[0], portBindings: { invoice: { literal: 'x' } } }];
+
+    expect(dataFlowKey(workflow, literal)).not.toBe(dataFlowKey(workflow, base));
+  });
+
+  it('withoutStep drops the bindings that read the removed step and the dependency they created', () => {
+    const flow = buildCompositeBlock();
+    const member = (id: number, node: string, patch: Partial<Step>) =>
+      buildStep({ id, position: id, composite: { ref: flow.key, instance: INSTANCE, node }, ...patch });
+    const entry = { invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true } };
+    const steps = [
+      buildStep({ id: 1 }),
+      member(2, 'summarise', { portBindings: entry }),
+      member(3, 'send_invoice', { dependsOnStepIds: [2, 1], portBindings: entry }),
+    ];
+
+    const next = withoutStep(steps, 1, [flow]);
+
+    expect(next.map((s) => s.portBindings)).toEqual([{}, {}]);
+    expect(next[1].dependsOnStepIds).toEqual([2]);
   });
 });
 
@@ -368,7 +421,7 @@ describe('composite blocks in the draft', () => {
 
     expect(ungroup(steps, INSTANCE).map((s) => s.portBindings)).toEqual([null, null]);
     expect(withProvenance(steps, 'local/y@1', 'other', new Map([[1, 'z']])).map((s) => s.portBindings)).toEqual([
-      bound,
+      {},
       null,
     ]);
   });
@@ -402,6 +455,27 @@ describe('composite blocks in the draft', () => {
     const result = withProvenance(grouped, 'local/new@1', 'u-new', new Map([[2, 'x']]));
 
     expect(result.map((s) => s.composite)).toEqual([null, { ref: 'local/new@1', instance: 'u-new', node: 'x' }, null]);
+  });
+
+  it('starts a new instance with an empty map on every member and lets a leaving step keep none', () => {
+    const old = { audience: { literal: 'the team' } };
+    const members = [
+      buildStep({ id: 1, composite: { ref: 'local/x@1', instance: INSTANCE, node: 'a' }, portBindings: old }),
+      buildStep({ id: 2, composite: { ref: 'local/x@1', instance: INSTANCE, node: 'b' }, portBindings: old }),
+      buildStep({ id: 3 }),
+    ];
+
+    const result = withProvenance(
+      members,
+      'local/y@1',
+      'other',
+      new Map([
+        [1, 'z'],
+        [3, 'w'],
+      ]),
+    );
+
+    expect(result.map((s) => s.portBindings)).toEqual([{}, null, {}]);
   });
 
   it('sends the provenance with a save, and an explicit null once it is cleared', () => {

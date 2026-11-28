@@ -42,6 +42,7 @@ import {
 } from '../builderDraft';
 import { frameNodeId, groupNodeId, instanceOfNode, instancesOf, membersOf } from '../composites';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
+import { withoutStoredBinding, withStoredBinding } from '../portBindings';
 import type { Selection } from '../SessionTreeNav';
 import { type Blocks, isCompositeBlock, projectBlocks } from '../useBlocks';
 
@@ -57,8 +58,15 @@ import {
   eligibleDependencies,
   groupPortBindable,
   groupPortTargetStepId,
+  type GroupPlan,
   type HandleType,
+  isPortHandle,
+  NOT_PORTS,
+  pairsFrom,
+  planConnection,
+  planStoredBinding,
   refusalMessage,
+  storedBindingOptions,
   withGroupPortBinding,
   withoutGroupPortBinding,
 } from './connections';
@@ -77,6 +85,7 @@ import {
 } from './layout';
 import { SaveAsBlockDialog } from './SaveAsBlockDialog';
 import { StepNodeComponent } from './StepNode';
+import { usePortCheck } from './usePortCheck';
 import classes from './WorkflowCanvas.module.css';
 
 const nodeTypes: NodeTypes = { step: StepNodeComponent, composite: CompositeNodeComponent };
@@ -199,6 +208,7 @@ function Canvas({
   const helpId = useId();
   const selectedId = selection?.sessionId ?? null;
   const editable = !readOnly && onStepsChange != null;
+  const wiring = editable && actionsEnabled;
   const say = useCallback((message: string) => announce?.(message), [announce]);
 
   const structure = layoutKey(steps);
@@ -350,69 +360,6 @@ function Canvas({
     [onStepsChange, say, nameOf],
   );
 
-  const handleConnect = useCallback(
-    (connection: Connection) => runAfter(Number(connection.target), Number(connection.source)),
-    [runAfter],
-  );
-
-  // A drop React Flow judged invalid never reaches onConnect. Only the reason is shown here; nothing is edited.
-  const handleConnectEnd = useCallback(
-    (
-      _event: unknown,
-      state: {
-        isValid: boolean | null;
-        fromNode: { id: string } | null;
-        toNode: { id: string } | null;
-        fromHandle: { type: HandleType } | null;
-        toHandle: { type: HandleType } | null;
-      },
-    ) => {
-      if (state.isValid === true || !state.fromNode || !state.toNode || !state.fromHandle || !state.toHandle) return;
-      const message = dropMessage(latest.current.steps, {
-        fromType: state.fromHandle.type,
-        toType: state.toHandle.type,
-        fromId: Number(state.fromNode.id),
-        toId: Number(state.toNode.id),
-      });
-      if (!message) return;
-      notifications.show({ color: 'red', message });
-      say(message);
-    },
-    [say],
-  );
-
-  const isValidConnection = useCallback(
-    (connection: { source: string; target: string }) =>
-      dependencyRefusal(latest.current.steps, Number(connection.target), Number(connection.source)) === null,
-    [],
-  );
-
-  const refocus = useRef(false);
-  const removeEdges = useCallback(
-    (edgeIds: string[]) => {
-      const pairs = edgeIds
-        .map((id) => /^dep:(-?\d+)->(-?\d+)$/.exec(id))
-        .filter((m): m is RegExpExecArray => m !== null)
-        .map((m) => ({ from: Number(m[1]), to: Number(m[2]) }));
-      const bindings = edgeIds
-        .map((id) => /^data:(-?\d+)\.[^.>]+->(-?\d+)\.(.+)$/.exec(id))
-        .filter((m): m is RegExpExecArray => m !== null)
-        .map((m) => ({ from: Number(m[1]), to: Number(m[2]), argument: m[3] }));
-      if (pairs.length === 0 && bindings.length === 0) return;
-      onStepsChange?.((prev) =>
-        bindings.reduce(
-          (acc, { to, argument }) => withoutPortBinding(acc, to, argument),
-          pairs.reduce((acc, { from, to }) => withoutDependency(acc, to, from), prev),
-        ),
-      );
-      refocus.current = true;
-      for (const { from, to } of pairs) say(`${nameOf(to)} no longer runs after ${nameOf(from)}`);
-      for (const { from, to, argument } of bindings)
-        say(`${nameOf(to)} no longer reads ${argument} from ${nameOf(from)}`);
-    },
-    [onStepsChange, say, nameOf],
-  );
-
   const bind = useCallback(
     (stepId: number, argument: string, option: { stepId: number; port: string; file?: string }) => {
       const binding = { from: option.stepId, port: option.port, file: option.file, to: stepId, argument };
@@ -434,6 +381,170 @@ function Canvas({
       say(`${nameOf(stepId)} no longer reads ${argument} from another step`);
     },
     [onStepsChange, say, nameOf],
+  );
+
+  const portCheck = usePortCheck(projectId);
+
+  const refuse = useCallback(
+    (message: string) => {
+      notifications.show({ color: 'red', message });
+      say(message);
+    },
+    [say],
+  );
+
+  /** Writes a stored binding, after the server has said the types fit. The drag and the "Bind to…" menu both end here. */
+  const connectGroup = useCallback(
+    async (plan: GroupPlan) => {
+      const verdict = await portCheck.ensure(plan.pair);
+      if (!verdict.ok) {
+        refuse(verdict.reason ?? 'These ports cannot be connected');
+        return;
+      }
+      const { steps: current, blocks: known } = latest.current;
+      const source = { output: plan.source };
+      if (!withStoredBinding(current, known, plan.instance, plan.port, source)) {
+        refuse(refusalMessage('cycle', plan.label, plan.sourceName));
+        return;
+      }
+      onStepsChange?.(
+        (prev) => withStoredBinding(prev, latest.current.blocks, plan.instance, plan.port, source) ?? prev,
+      );
+      const note = verdict.note ? ` ${verdict.note}` : '';
+      say(`${plan.label} now reads ${plan.port} from ${plan.sourceName}: ${plan.sourcePort}.${note}`);
+    },
+    [portCheck, refuse, onStepsChange, say],
+  );
+
+  const handleConnect = useCallback(
+    async (connection: Connection) => {
+      const plan = planConnection(latest.current.steps, latest.current.blocks, connection);
+      if (plan.kind === 'dependency') runAfter(plan.stepId, plan.dependencyId);
+      else if (plan.kind === 'refused') refuse(plan.message);
+      else if (plan.kind === 'group') await connectGroup(plan);
+      else {
+        const verdict = await portCheck.ensure(plan.pair);
+        if (!verdict.ok) {
+          refuse(verdict.reason ?? 'These ports cannot be connected');
+          return;
+        }
+        const { binding } = plan;
+        bind(binding.to, binding.argument, {
+          stepId: binding.from,
+          port: binding.port,
+          file: binding.file,
+        });
+      }
+    },
+    [runAfter, refuse, connectGroup, portCheck, bind],
+  );
+
+  const handleConnectStart = useCallback(
+    (
+      _event: unknown,
+      {
+        nodeId,
+        handleId,
+        handleType,
+      }: { nodeId: string | null; handleId: string | null; handleType: HandleType | null },
+    ) => {
+      if (!nodeId || !handleType || !isPortHandle(handleId)) return;
+      portCheck.prefetch(
+        pairsFrom(latest.current.steps, latest.current.blocks, { nodeId, handleId, type: handleType }),
+      );
+    },
+    [portCheck],
+  );
+
+  // A drop React Flow judged invalid never reaches onConnect. Only the reason is shown here; nothing is edited.
+  const handleConnectEnd = useCallback(
+    (
+      _event: unknown,
+      state: {
+        isValid: boolean | null;
+        fromNode: { id: string } | null;
+        toNode: { id: string } | null;
+        fromHandle: { type: HandleType; id?: string | null } | null;
+        toHandle: { type: HandleType; id?: string | null } | null;
+      },
+    ) => {
+      if (state.isValid === true || !state.fromNode || !state.toNode || !state.fromHandle || !state.toHandle) return;
+      const { fromHandle, toHandle } = state;
+      if (isPortHandle(fromHandle.id) || isPortHandle(toHandle.id)) {
+        if (fromHandle.type === toHandle.type) return refuse(NOT_PORTS);
+        const fromIsSource = fromHandle.type === 'source';
+        const plan = planConnection(latest.current.steps, latest.current.blocks, {
+          source: (fromIsSource ? state.fromNode : state.toNode).id,
+          target: (fromIsSource ? state.toNode : state.fromNode).id,
+          sourceHandle: (fromIsSource ? fromHandle : toHandle).id,
+          targetHandle: (fromIsSource ? toHandle : fromHandle).id,
+        });
+        if (plan.kind === 'refused') return refuse(plan.message);
+        if (plan.kind === 'dependency') return;
+        const reason = portCheck.verdict(plan.pair)?.reason;
+        if (reason) refuse(reason);
+        return;
+      }
+      const message = dropMessage(latest.current.steps, {
+        fromType: fromHandle.type,
+        toType: toHandle.type,
+        fromId: Number(state.fromNode.id),
+        toId: Number(state.toNode.id),
+      });
+      if (message) refuse(message);
+    },
+    [refuse, portCheck],
+  );
+
+  const isValidConnection = useCallback(
+    (connection: { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }) => {
+      const plan = planConnection(latest.current.steps, latest.current.blocks, connection);
+      if (plan.kind === 'dependency')
+        return dependencyRefusal(latest.current.steps, plan.stepId, plan.dependencyId) === null;
+      if (plan.kind === 'refused') return false;
+      return portCheck.verdict(plan.pair)?.ok !== false;
+    },
+    [portCheck],
+  );
+
+  const groupLabel = useCallback(
+    (instance: string) =>
+      latest.current.groups.find((g) => instanceOfNode(g.id) === instance)?.data.summary.label ?? 'The group',
+    [],
+  );
+
+  const refocus = useRef(false);
+  const removeEdges = useCallback(
+    (edgeIds: string[]) => {
+      const pairs = edgeIds
+        .map((id) => /^dep:(-?\d+)->(-?\d+)$/.exec(id))
+        .filter((m): m is RegExpExecArray => m !== null)
+        .map((m) => ({ from: Number(m[1]), to: Number(m[2]) }));
+      const bindings = edgeIds
+        .map((id) => /^data:(-?\d+)\.[^.>]+->(-?\d+)\.(.+)$/.exec(id))
+        .filter((m): m is RegExpExecArray => m !== null)
+        .map((m) => ({ from: Number(m[1]), to: Number(m[2]), argument: m[3] }));
+      const stored = edgeIds
+        .map((id) => /^bind:([0-9a-f-]{36})\.(.+)$/.exec(id))
+        .filter((m): m is RegExpExecArray => m !== null)
+        .map((m) => ({ instance: m[1], port: m[2] }));
+      if (pairs.length === 0 && bindings.length === 0 && stored.length === 0) return;
+      onStepsChange?.((prev) =>
+        stored.reduce(
+          (acc, { instance, port }) => withoutStoredBinding(acc, latest.current.blocks, instance, port),
+          bindings.reduce(
+            (acc, { to, argument }) => withoutPortBinding(acc, to, argument),
+            pairs.reduce((acc, { from, to }) => withoutDependency(acc, to, from), prev),
+          ),
+        ),
+      );
+      refocus.current = true;
+      for (const { instance, port } of stored) say(`${groupLabel(instance)} no longer reads ${port}`);
+      for (const { from, to } of pairs) say(`${nameOf(to)} no longer runs after ${nameOf(from)}`);
+      for (const { from, to, argument } of bindings)
+        say(`${nameOf(to)} no longer reads ${argument} from ${nameOf(from)}`);
+    },
+    [onStepsChange, say, nameOf, groupLabel],
   );
 
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -557,12 +668,6 @@ function Canvas({
     [onStepsChange, placeNew, onSelect, say, nameOf],
   );
 
-  const groupLabel = useCallback(
-    (instance: string) =>
-      latest.current.groups.find((g) => instanceOfNode(g.id) === instance)?.data.summary.label ?? 'The group',
-    [],
-  );
-
   const toggleGroup = useCallback(
     (instance: string) => {
       const opening = !latest.current.expanded.has(instance);
@@ -618,6 +723,32 @@ function Canvas({
     [onStepsChange, say, groupLabel],
   );
 
+  const bindStoredPort = useCallback(
+    (instance: string, port: string, option: BindingOption) => {
+      const plan = planStoredBinding(latest.current.steps, latest.current.blocks, instance, port, option);
+      if (plan) void connectGroup(plan);
+    },
+    [connectGroup],
+  );
+
+  const setStoredLiteral = useCallback(
+    (instance: string, port: string, text: string) => {
+      const source = { literal: text };
+      if (!withStoredBinding(latest.current.steps, latest.current.blocks, instance, port, source)) return;
+      onStepsChange?.((prev) => withStoredBinding(prev, latest.current.blocks, instance, port, source) ?? prev);
+      say(`${groupLabel(instance)} now reads ${port} as the value you typed`);
+    },
+    [onStepsChange, say, groupLabel],
+  );
+
+  const unbindStoredPort = useCallback(
+    (instance: string, port: string) => {
+      onStepsChange?.((prev) => withoutStoredBinding(prev, latest.current.blocks, instance, port));
+      say(`${groupLabel(instance)} no longer reads ${port}`);
+    },
+    [onStepsChange, say, groupLabel],
+  );
+
   const actions = useMemo<CanvasActions>(
     () => ({
       editable,
@@ -643,8 +774,18 @@ function Canvas({
       },
       bindGroupPort,
       unbindGroupPort,
+      wiring,
+      storedBindingOptions: (instance, port) =>
+        storedBindingOptions(latest.current.steps, latest.current.blocks, instance, port),
+      bindStoredPort,
+      setStoredLiteral,
+      unbindStoredPort,
     }),
     [
+      wiring,
+      bindStoredPort,
+      setStoredLiteral,
+      unbindStoredPort,
       editable,
       runAfter,
       removeEdges,
@@ -672,10 +813,10 @@ function Canvas({
       type: isDependencyEdge(edge) ? 'dependency' : 'data',
       ariaLabel: label,
       animated: false,
-      deletable: editable && !isGroupEdge(edge) && !isBindEdge(edge),
+      deletable: editable && !isGroupEdge(edge),
       selected: edge.id === selectedEdgeId,
       // An edge to a group stands for several steps; it is changed by expanding the group.
-      selectable: !isGroupEdge(edge) && !isBindEdge(edge),
+      selectable: !isGroupEdge(edge),
       className: invalid ? classes.edgeInvalid : undefined,
       data: { ...edge.data, label },
     } satisfies Edge;
@@ -831,6 +972,7 @@ function Canvas({
           }}
           onNodeDragStop={handleDragStop}
           onConnect={handleConnect}
+          onConnectStart={handleConnectStart}
           onConnectEnd={handleConnectEnd}
           isValidConnection={isValidConnection}
           proOptions={{ hideAttribution: true }}

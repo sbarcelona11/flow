@@ -233,6 +233,23 @@ describe('toCanvasGraph with composite blocks', () => {
     expect(groups[0].ariaLabel).toBe('Group Invoice flow, 2 steps, 2 problems, collapsed');
   });
 
+  it('lists a problem about a shared binding once, whichever step of the instance reports it', () => {
+    const { groups } = composites({
+      issues: [
+        issue({ stepKey: '2', field: 'bindings.invoice', code: 'type_mismatch' }),
+        issue({ stepKey: '3', field: 'bindings.invoice', code: 'type_mismatch' }),
+        issue({ stepKey: '3', field: 'bindings.other', code: 'type_mismatch' }),
+        issue({ stepKey: '3', field: 'instructions' }),
+      ],
+    });
+
+    expect(groups[0].data.problems.map((p) => [p.step.id, p.issues.map((i) => i.field)])).toEqual([
+      [2, ['bindings.invoice']],
+      [3, ['bindings.other', 'instructions']],
+    ]);
+    expect(groups[0].ariaLabel).toBe('Group Invoice flow, 2 steps, 3 problems, collapsed');
+  });
+
   it('summarises the block: ports, the sum of the caps and a newer version', () => {
     const { groups } = composites({
       blocks: [buildCompositeBlock(), buildCompositeBlock({ key: 'local/invoice-flow@2' })],

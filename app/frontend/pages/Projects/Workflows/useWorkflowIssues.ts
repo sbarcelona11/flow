@@ -24,6 +24,7 @@ export function dataFlowKey(workflow: Workflow, sortedSteps: Step[]): string {
       s.instructions,
       s.dependsOnStepIds,
       s.kindConfig.arguments,
+      s.portBindings,
       s.assetIds,
       s.mcpServerIds,
       s.inputAssetSpecs,

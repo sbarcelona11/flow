@@ -105,11 +105,13 @@ interface PortRowProps {
   bound: boolean;
   step: Step;
   bindable: boolean;
+  /** Whether a drag may start or end on the port's handle. */
+  connectable: boolean;
   selected: boolean | undefined;
 }
 
 /** One port: a visible name and type, its handle (so edges meet it), and for an in port the "Bind to…" menu. */
-function PortRow({ side, port, bound, step, bindable, selected }: PortRowProps) {
+function PortRow({ side, port, bound, step, bindable, connectable, selected }: PortRowProps) {
   const { editable } = useCanvasActions();
   return (
     <div className={classes.portRow} data-side={side}>
@@ -117,8 +119,9 @@ function PortRow({ side, port, bound, step, bindable, selected }: PortRowProps) 
         type={side === 'in' ? 'target' : 'source'}
         position={side === 'in' ? Position.Left : Position.Right}
         id={`${side}:${port.name}`}
-        isConnectable={false}
+        isConnectable={connectable}
         className={classes.portHandle}
+        data-testid={`handle:${step.id}:${side}:${port.name}`}
       />
       <span
         role="group"
@@ -213,6 +216,7 @@ function StepNodeView({ data, selected }: NodeProps<StepNodeType>) {
               bound={(binding?.bound ?? []).includes(port.name)}
               step={step}
               bindable={binding?.bindable ?? false}
+              connectable={editable && (binding?.bindable ?? false)}
               selected={selected}
             />
           ))}
@@ -224,6 +228,7 @@ function StepNodeView({ data, selected }: NodeProps<StepNodeType>) {
               bound={false}
               step={step}
               bindable={false}
+              connectable={editable}
               selected={selected}
             />
           ))}

@@ -1,10 +1,12 @@
 import '@testing-library/jest-dom/vitest';
+import { notifications } from '@mantine/notifications';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CompanyBlock, ModuleBlock, Step } from '@/types/generated';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
+import { answerFetch } from 'test/fetchStub';
 import { reportResizes } from 'test/reactFlowEnvironment';
 import { act, fireEvent, renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
@@ -189,6 +191,7 @@ interface HostProps {
   onInsertComposite?: (block: ModuleBlock, at: { x: number; y: number }, after?: number | null) => void;
   library?: Blocks;
   onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
+  projectId?: number | null;
 }
 
 /** The builder's side of the contract: the draft and the selection live here, the canvas edits them. */
@@ -219,6 +222,7 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
           onInsertComposite={spies.onInsertComposite}
           library={spies.library}
           onInstallBlock={spies.onInstallBlock}
+          projectId={spies.projectId}
           onFix={(stepId, fix) => {
             if (fix.kind !== 'add_dependency') return;
             const dependency = draft.find((s) => String(s.id) === fix.stepKey);
@@ -1409,5 +1413,315 @@ describe('Projects/Workflows/canvas/WorkflowCanvas installing a company block fr
 
     expect(onInsertComposite).not.toHaveBeenCalled();
     expect(announce).toHaveBeenCalledWith(expect.stringMatching(/no longer there/));
+  });
+});
+
+describe('Projects/Workflows/canvas/WorkflowCanvas connecting block ports', () => {
+  let restoreResizeObserver: () => void;
+  beforeEach(() => {
+    restoreResizeObserver = reportResizes();
+    // The toast queue outlives a test and shows five at a time, so refusals of earlier tests would hide this one's.
+    notifications.clean();
+  });
+  afterEach(() => {
+    restoreResizeObserver();
+    vi.restoreAllMocks();
+  });
+
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+  const flow = buildCompositeBlock();
+  const blocks = [fetchBlock, flow];
+  const ROUTE = 'POST /api/v1/projects/1/blocks/port_check';
+  const fits = { ok: true, reason: null, note: null };
+  const REASON = 'This input takes a text, but the output is a list of rows.';
+  const answers = (verdict: { ok: boolean; reason: string | null; note: string | null }) =>
+    answerFetch({
+      [ROUTE]: (init?: RequestInit) => ({
+        verdicts: (JSON.parse(String(init?.body)).pairs as unknown[]).map(() => verdict),
+      }),
+    });
+
+  const member = (instance: string, id: number, node: string, patch: Partial<Step> = {}) =>
+    step(id, node === 'summarise' ? `Summarise ${instance[0]}` : `Send ${instance[0]}`, {
+      composite: { ref: flow.key, instance, node },
+      portBindings: {},
+      ...patch,
+    });
+  const fetchRows = () =>
+    step(1, 'Fetch rows', {
+      kind: 'action',
+      kindConfig: { target: 'mcp_tool', block: 'fetch', arguments: {}, effect: 'read' },
+      outputAssetSpecs: [{ name: 'rows.json', assetType: 'file' as const, required: true }],
+    });
+  const twoGroups = () => [
+    fetchRows(),
+    member(A, 2, 'summarise'),
+    member(A, 3, 'send_invoice', { dependsOnStepIds: [2] }),
+    member(B, 4, 'summarise'),
+    member(B, 5, 'send_invoice', { dependsOnStepIds: [4] }),
+  ];
+  const mapsOf = (steps: Step[], instance: string) =>
+    steps.filter((s) => s.composite?.instance === instance).map((s) => s.portBindings);
+
+  async function drag(from: string, to: string) {
+    const target = await screen.findByTestId(to);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] });
+    fireEvent.mouseDown(await screen.findByTestId(from), { button: 0, clientX: 1, clientY: 1 });
+    fireEvent.mouseMove(document, { clientX: 50, clientY: 50 });
+    fireEvent.mouseUp(document, { clientX: 50, clientY: 50 });
+  }
+  const updated = (spy: ReturnType<typeof vi.fn>, from: Step[]) => spy.mock.calls[0][0](from) as Step[];
+
+  it('connects a group out port to another group in port when the server allows it', async () => {
+    answers(fits);
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(
+      <Host
+        initial={twoGroups()}
+        blocks={blocks}
+        projectId={1}
+        actionsEnabled
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    await drag(`handle:${A}:out:sent`, `handle:${B}:in:invoice`);
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    const next = updated(onStepsChange, twoGroups());
+    const entry = { invoice: { output: { step: 3, file: 'sent.json' }, creates_dependency: true } };
+    expect(mapsOf(next, B)).toEqual([entry, entry]);
+    expect(next.find((s) => s.id === 5)?.dependsOnStepIds).toEqual([4, 3]);
+    expect(announce).toHaveBeenCalledWith('Invoice flow now reads invoice from Send 1: sent.');
+    expect(await screen.findByLabelText('Invoice flow feeds invoice of Invoice flow')).toBeInTheDocument();
+  });
+
+  it('connects an action step out port to a group in port through the same server check', async () => {
+    const fetchSpy = answers(fits);
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host initial={twoGroups()} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />,
+    );
+
+    await drag('handle:1:out:rows', `handle:${B}:in:invoice`);
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    const next = updated(onStepsChange, twoGroups());
+    expect(mapsOf(next, B)[0]).toEqual({
+      invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true },
+    });
+    expect(fetchSpy).toHaveBeenCalled();
+  });
+
+  it('writes an action step argument for an action step in port, by the same drag', async () => {
+    answers(fits);
+    const onStepsChange = vi.fn();
+    const send = step(5, 'Send row', {
+      kind: 'action',
+      kindConfig: { target: 'mcp_tool', block: 'send', arguments: {}, effect: 'send' },
+    });
+    renderPage(
+      <Host
+        initial={[fetchRows(), send]}
+        blocks={[fetchBlock, sendBlock]}
+        projectId={1}
+        actionsEnabled
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    await drag('handle:1:out:rows', 'handle:5:in:row');
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    const next = updated(onStepsChange, [fetchRows(), send]);
+    expect(next[1].kindConfig.arguments).toEqual({ row: '{{output:1:rows.json}}' });
+    expect(next[1].dependsOnStepIds).toEqual([1]);
+  });
+
+  it('shows the server reason and changes nothing when the types do not fit', async () => {
+    answers({ ok: false, reason: REASON, note: null });
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(
+      <Host
+        initial={twoGroups()}
+        blocks={blocks}
+        projectId={1}
+        actionsEnabled
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    await drag('handle:1:out:rows', `handle:${B}:in:invoice`);
+
+    expect(await screen.findByText(REASON)).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith(REASON);
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('says a loop is a loop and changes nothing', async () => {
+    answers(fits);
+    const onStepsChange = vi.fn();
+    const looping = [
+      fetchRows(),
+      member(A, 2, 'summarise'),
+      member(A, 3, 'send_invoice', { dependsOnStepIds: [2] }),
+      member(B, 4, 'summarise', { dependsOnStepIds: [3] }),
+      member(B, 5, 'send_invoice', { dependsOnStepIds: [4] }),
+    ];
+    renderPage(<Host initial={looping} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />);
+
+    await drag(`handle:${B}:out:sent`, `handle:${A}:in:invoice`);
+
+    expect(await screen.findByText(/that would make the workflow loop back on itself/)).toBeInTheDocument();
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('re-points a bound port: the new source replaces the old one and the dependency it created', async () => {
+    answers(fits);
+    const onStepsChange = vi.fn();
+    const entry = { invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true } };
+    const bound = twoGroups().map((s) =>
+      s.composite?.instance === B
+        ? { ...s, portBindings: entry, dependsOnStepIds: s.id === 5 ? [4, 1] : s.dependsOnStepIds }
+        : s,
+    );
+    renderPage(<Host initial={bound} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />);
+
+    await drag(`handle:${A}:out:sent`, `handle:${B}:in:invoice`);
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    const next = updated(onStepsChange, bound);
+    expect(mapsOf(next, B)[1]).toEqual({
+      invoice: { output: { step: 3, file: 'sent.json' }, creates_dependency: true },
+    });
+    expect(next.find((s) => s.id === 5)?.dependsOnStepIds).toEqual([4, 3]);
+  });
+
+  it('deleting a bind edge removes the binding and the dependency it created', async () => {
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    const entry = { invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true } };
+    const bound = twoGroups().map((s) =>
+      s.composite?.instance === B
+        ? { ...s, portBindings: entry, dependsOnStepIds: s.id === 5 ? [4, 1] : s.dependsOnStepIds }
+        : s,
+    );
+    renderPage(
+      <Host
+        initial={bound}
+        blocks={blocks}
+        projectId={1}
+        actionsEnabled
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    fireEvent.click(await screen.findByLabelText('Fetch rows feeds invoice of Invoice flow'));
+    await userEvent.click(await screen.findByRole('button', { name: /Remove binding/ }));
+
+    const next = updated(onStepsChange, bound);
+    expect(mapsOf(next, B)).toEqual([{}, {}]);
+    expect(next.find((s) => s.id === 5)?.dependsOnStepIds).toEqual([4]);
+    expect(announce).toHaveBeenCalledWith('Invoice flow no longer reads invoice');
+  });
+
+  it('keeps a legacy group, a read-only canvas and a canvas without the action flag from connecting', async () => {
+    const legacy = twoGroups().map((s) => (s.composite ? { ...s, portBindings: null } : s));
+    const view = renderPage(<Host initial={legacy} blocks={blocks} projectId={1} actionsEnabled />);
+    expect(await screen.findByTestId(`handle:${A}:in:invoice`)).not.toHaveClass('connectable');
+    view.unmount();
+
+    const { unmount: unmountReadOnly } = renderPage(
+      <Host initial={twoGroups()} blocks={blocks} projectId={1} actionsEnabled readOnly />,
+    );
+    expect(await screen.findByTestId(`handle:${A}:in:invoice`)).not.toHaveClass('connectable');
+    unmountReadOnly();
+
+    const { unmount: unmountUnflagged } = renderPage(<Host initial={twoGroups()} blocks={blocks} projectId={1} />);
+    expect(await screen.findByTestId(`handle:${A}:in:invoice`)).not.toHaveClass('connectable');
+    unmountUnflagged();
+
+    renderPage(<Host initial={twoGroups()} blocks={blocks} projectId={1} actionsEnabled />);
+    expect(await screen.findByTestId(`handle:${A}:in:invoice`)).toHaveClass('connectable');
+  });
+
+  it("puts an expanded frame's handles on its edge, outside the scrolling row of port chips", async () => {
+    renderPage(<Host initial={twoGroups()} blocks={blocks} projectId={1} actionsEnabled />);
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Expand Invoice flow' })[0]);
+
+    const input = await screen.findByTestId(`handle:${A}:in:invoice`);
+    const output = screen.getByTestId(`handle:${A}:out:sent`);
+    expect(input).toHaveClass('connectable');
+    expect(output).toHaveClass('connectable');
+    expect(input).toHaveStyle({ top: '14px' });
+    const frame = screen.getByRole('group', { name: /Group Invoice flow, 2 steps, 0 problems, expanded/ });
+    const chip = within(frame).getByRole('group', { name: 'Input invoice, type string, not connected' });
+    expect(chip).not.toContainElement(input);
+    expect(within(frame).getAllByTestId(/^handle:/)).toHaveLength(2);
+  });
+
+  it('binds and unbinds a port from its menu, without a mouse, announcing each', async () => {
+    answers(fits);
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(
+      <Host
+        initial={twoGroups()}
+        blocks={blocks}
+        projectId={1}
+        actionsEnabled
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Bind invoice of Invoice flow to…' })[0]);
+    const menu = await screen.findByRole('menu');
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Fetch rows: rows (list<row>)' }));
+
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Invoice flow now reads invoice from Fetch rows: rows.'));
+    expect(mapsOf(updated(onStepsChange, twoGroups()), A)[0]).toEqual({
+      invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true },
+    });
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Bind invoice of Invoice flow to…' })[0]);
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove binding' }));
+
+    expect(announce).toHaveBeenCalledWith('Invoice flow no longer reads invoice');
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(2));
+  });
+
+  it('sets a typed value on a port from its menu', async () => {
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(
+      <Host
+        initial={twoGroups()}
+        blocks={blocks}
+        projectId={1}
+        actionsEnabled
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Bind invoice of Invoice flow to…' })[0]);
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Set a value…' }));
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Value for invoice of Invoice flow' }), 'INV-7');
+    await userEvent.click(screen.getByRole('button', { name: 'Use value' }));
+
+    expect(mapsOf(updated(onStepsChange, twoGroups()), A)).toEqual([
+      { invoice: { literal: 'INV-7' } },
+      { invoice: { literal: 'INV-7' } },
+    ]);
+    expect(announce).toHaveBeenCalledWith('Invoice flow now reads invoice as the value you typed');
   });
 });

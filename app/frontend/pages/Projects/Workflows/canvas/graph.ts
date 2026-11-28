@@ -291,14 +291,30 @@ interface CompositeNodeInput {
   readOnly: boolean;
 }
 
+/**
+ * Every step of an instance reports the same problem about a binding the instance shares, so it is listed once. A
+ * problem about anything else belongs to its step and stays.
+ */
+function firstOfKind(seen: Set<string>, issue: WorkflowIssue): boolean {
+  if (!issue.field.startsWith('bindings.')) return true;
+  const key = `${issue.field}|${issue.code}`;
+  if (seen.has(key)) return false;
+  seen.add(key);
+  return true;
+}
+
 /** One node per collapsed instance, at the top-left of its steps; one frame behind the steps of each expanded one. */
 function compositeNodes({ steps, blocks, positions, problemsByKey, expanded, readOnly }: CompositeNodeInput) {
   const frames: CompositeNode[] = [];
   const collapsed: CompositeNode[] = [];
   for (const [instance, members] of instancesOf(steps)) {
     const summary = summarizeGroup(members, blocks);
+    const seen = new Set<string>();
     const problems = members
-      .map((step) => ({ step, issues: problemsByKey.get(stepKey(step.id)) ?? [] }))
+      .map((step) => ({
+        step,
+        issues: (problemsByKey.get(stepKey(step.id)) ?? []).filter((issue) => firstOfKind(seen, issue)),
+      }))
       .filter(({ issues }) => issues.length > 0);
     const count = problems.reduce((sum, p) => sum + p.issues.length, 0);
     const spots = members.map((s) => positions.get(s.id) as { x: number; y: number });
@@ -309,7 +325,7 @@ function compositeNodes({ steps, blocks, positions, problemsByKey, expanded, rea
       type: 'composite' as const,
       selectable: false,
       draggable: false,
-      connectable: false,
+      connectable: !readOnly,
       deletable: false,
     };
     const label = `Group ${summary.label}, ${members.length} ${members.length === 1 ? 'step' : 'steps'}, ${count} ${count === 1 ? 'problem' : 'problems'}`;

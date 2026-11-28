@@ -1,7 +1,16 @@
-import { ActionIcon, Menu, Popover } from '@mantine/core';
+import { ActionIcon, Button, Menu, Popover, TextInput } from '@mantine/core';
 import { IconAlertCircle, IconAlertTriangle, IconPlugConnected } from '@tabler/icons-react';
 import { Handle, type NodeProps, Position } from '@xyflow/react';
-import { type KeyboardEvent, type MouseEvent, memo } from 'react';
+import {
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  memo,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { formatCapCents } from 'shared/lib/budgetCap';
 
@@ -98,29 +107,140 @@ function PortBindMenu({ instance, port, label }: { instance: string; port: Group
   );
 }
 
+/** An instance that stores its bindings: the options are the same ones a drag onto the port offers, plus a typed value. */
+function StoredBindMenu({ instance, port, label }: { instance: string; port: GroupPort; label: string }) {
+  const { storedBindingOptions, bindStoredPort, setStoredLiteral, unbindStoredPort } = useCanvasActions();
+  const [typing, setTyping] = useState(false);
+  const [value, setValue] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (typing) field.current?.focus();
+  }, [typing]);
+
+  const finish = (event: FormEvent) => {
+    event.preventDefault();
+    if (value.trim() === '') return;
+    setStoredLiteral(instance, port.name, value);
+    setTyping(false);
+  };
+
+  if (typing) {
+    return (
+      <form
+        className={`${classes.literalForm} nodrag nopan`}
+        onSubmit={finish}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === 'Escape') setTyping(false);
+        }}
+        onClick={keepClicks}
+      >
+        <TextInput
+          ref={field}
+          size="xs"
+          maxLength={4096}
+          value={value}
+          onChange={(event) => setValue(event.currentTarget.value)}
+          aria-label={`Value for ${port.name} of ${label}`}
+        />
+        <Button size="compact-xs" type="submit" disabled={value.trim() === ''}>
+          Use value
+        </Button>
+        <Button size="compact-xs" variant="default" onClick={() => setTyping(false)}>
+          Cancel
+        </Button>
+      </form>
+    );
+  }
+
+  const options = storedBindingOptions(instance, port.name);
+  return (
+    <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
+      <Menu position="bottom-start" withinPortal>
+        <Menu.Target>
+          <ActionIcon size="xs" variant="subtle" aria-label={`Bind ${port.name} of ${label} to…`}>
+            <IconPlugConnected size={12} aria-hidden />
+          </ActionIcon>
+        </Menu.Target>
+        <Menu.Dropdown>
+          <Menu.Label>{`Bind ${port.name} to…`}</Menu.Label>
+          {options.length === 0 && <Menu.Label>No other step has an output port</Menu.Label>}
+          {options.map((option) => (
+            <Menu.Item
+              key={`${option.stepId}:${option.port}`}
+              onClick={() => bindStoredPort(instance, port.name, option)}
+            >
+              {`${option.stepName}: ${option.port} (${option.type ?? 'any'})`}
+            </Menu.Item>
+          ))}
+          <Menu.Divider />
+          <Menu.Item
+            onClick={() => {
+              setValue('');
+              setTyping(true);
+            }}
+          >
+            Set a value…
+          </Menu.Item>
+          {port.connected && (
+            <Menu.Item onClick={() => unbindStoredPort(instance, port.name)}>Remove binding</Menu.Item>
+          )}
+        </Menu.Dropdown>
+      </Menu>
+    </div>
+  );
+}
+
+/** The handle of a group's port. Edges and drags meet it, so it is not hidden from pointers, only from assistive tech. */
+function PortHandle({
+  side,
+  name,
+  instance,
+  connectable,
+  style,
+}: {
+  side: 'in' | 'out';
+  name: string;
+  instance: string;
+  connectable: boolean;
+  style?: CSSProperties;
+}) {
+  return (
+    <Handle
+      type={side === 'in' ? 'target' : 'source'}
+      position={side === 'in' ? Position.Left : Position.Right}
+      id={`${side}:${name}`}
+      isConnectable={connectable}
+      className={classes.portHandle}
+      style={style}
+      title={`${side === 'in' ? 'Input' : 'Output'} ${name}`}
+      data-testid={`handle:${instance}:${side}:${name}`}
+      aria-hidden
+    />
+  );
+}
+
 function PortRow({
   side,
   port,
   instance,
   label,
+  withHandle,
+  connectable,
 }: {
   side: 'in' | 'out';
   port: GroupPort;
   instance: string;
   label: string;
+  /** False on the expanded frame, whose handles sit on its edge, outside the scrolling row of chips. */
+  withHandle: boolean;
+  connectable: boolean;
 }) {
-  const { editable, groupPortBindable } = useCanvasActions();
+  const { editable, wiring, groupPortBindable } = useCanvasActions();
   const unconnected = side === 'in' && port.connected === false;
   return (
     <div className={classes.portRow} data-side={side}>
-      <Handle
-        type={side === 'in' ? 'target' : 'source'}
-        position={side === 'in' ? Position.Left : Position.Right}
-        id={`${side}:${port.name}`}
-        isConnectable={false}
-        className={classes.portHandle}
-        aria-hidden
-      />
+      {withHandle && <PortHandle side={side} name={port.name} instance={instance} connectable={connectable} />}
       <span
         role="group"
         aria-label={`${side === 'in' ? 'Input' : 'Output'} ${port.name}, type ${typeText(port)}${unconnected ? ', not connected' : ''}`}
@@ -129,7 +249,8 @@ function PortRow({
         {side} {port.name}: {typeText(port)}
         {unconnected && <span className={classes.notConnected}> not connected</span>}
       </span>
-      {side === 'in' && editable && groupPortBindable(instance, port.name) && (
+      {side === 'in' && port.rebindable && wiring && <StoredBindMenu instance={instance} port={port} label={label} />}
+      {side === 'in' && !port.rebindable && editable && groupPortBindable(instance, port.name) && (
         <PortBindMenu instance={instance} port={port} label={label} />
       )}
     </div>
@@ -183,15 +304,65 @@ function Actions({ data }: { data: CompositeNodeData }) {
   );
 }
 
-function PortRows({ data }: { data: CompositeNodeData }) {
+function PortRows({ data, withHandles }: { data: CompositeNodeData; withHandles: boolean }) {
+  const { wiring } = useCanvasActions();
   const { summary, instance } = data;
   return (
     <>
       {summary.ports.in.map((port) => (
-        <PortRow key={`in:${port.name}`} side="in" port={port} instance={instance} label={summary.label} />
+        <PortRow
+          key={`in:${port.name}`}
+          side="in"
+          port={port}
+          instance={instance}
+          label={summary.label}
+          withHandle={withHandles}
+          connectable={wiring && port.rebindable}
+        />
       ))}
       {summary.ports.out.map((port) => (
-        <PortRow key={`out:${port.name}`} side="out" port={port} instance={instance} label={summary.label} />
+        <PortRow
+          key={`out:${port.name}`}
+          side="out"
+          port={port}
+          instance={instance}
+          label={summary.label}
+          withHandle={withHandles}
+          connectable={wiring && !summary.legacy}
+        />
+      ))}
+    </>
+  );
+}
+
+const FRAME_HANDLE_TOP = 14;
+const FRAME_HANDLE_STEP = 14;
+
+/** The expanded frame's handles stand on its left (in) and right (out) edge, one under another, in port order. */
+function FrameHandles({ data }: { data: CompositeNodeData }) {
+  const { wiring } = useCanvasActions();
+  const { summary, instance } = data;
+  return (
+    <>
+      {summary.ports.in.map((port, index) => (
+        <PortHandle
+          key={`in:${port.name}`}
+          side="in"
+          name={port.name}
+          instance={instance}
+          connectable={wiring && port.rebindable}
+          style={{ top: FRAME_HANDLE_TOP + index * FRAME_HANDLE_STEP }}
+        />
+      ))}
+      {summary.ports.out.map((port, index) => (
+        <PortHandle
+          key={`out:${port.name}`}
+          side="out"
+          name={port.name}
+          instance={instance}
+          connectable={wiring && !summary.legacy}
+          style={{ top: FRAME_HANDLE_TOP + index * FRAME_HANDLE_STEP }}
+        />
       ))}
     </>
   );
@@ -203,12 +374,13 @@ function CompositeNodeView({ data }: NodeProps<CompositeNodeType>) {
   if (expanded) {
     return (
       <div className={classes.frame}>
+        <FrameHandles data={data} />
         <div className={classes.frameHead}>
           <span className={classes.nodeName}>{summary.label}</span>
           <Chips data={data} />
           <Actions data={data} />
           <div className={classes.framePorts}>
-            <PortRows data={data} />
+            <PortRows data={data} withHandles={false} />
           </div>
         </div>
       </div>
@@ -224,7 +396,7 @@ function CompositeNodeView({ data }: NodeProps<CompositeNodeType>) {
       </div>
       <div className={classes.nodeName}>{summary.label}</div>
       <div className={classes.ports}>
-        <PortRows data={data} />
+        <PortRows data={data} withHandles />
       </div>
       <Actions data={data} />
     </div>

@@ -29,6 +29,15 @@ export interface CanvasActions {
   groupBindingOptions: (instance: string, port: string) => BindingOption[];
   bindGroupPort: (instance: string, port: string, option: BindingOption) => void;
   unbindGroupPort: (instance: string, port: string) => void;
+  /** The workflow's port wiring is on and the canvas is editable: ports of stored instances accept connections. */
+  wiring: boolean;
+  /** Out ports an in port of an instance that stores its bindings could be fed from, read when its menu opens. */
+  storedBindingOptions: (instance: string, port: string) => BindingOption[];
+  /** Binds the port as a drag onto it would: the server checks the types first. */
+  bindStoredPort: (instance: string, port: string, option: BindingOption) => void;
+  setStoredLiteral: (instance: string, port: string, text: string) => void;
+  /** Removes the binding from every step of the instance, and the dependency it created. */
+  unbindStoredPort: (instance: string, port: string) => void;
 }
 
 const none: CanvasActions = {
@@ -48,6 +57,11 @@ const none: CanvasActions = {
   groupBindingOptions: () => [],
   bindGroupPort: () => {},
   unbindGroupPort: () => {},
+  wiring: false,
+  storedBindingOptions: () => [],
+  bindStoredPort: () => {},
+  setStoredLiteral: () => {},
+  unbindStoredPort: () => {},
 };
 
 export const CanvasActionsContext = createContext<CanvasActions>(none);

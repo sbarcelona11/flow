@@ -5,6 +5,7 @@ import { scanReferences } from 'shared/lib/references';
 
 import { assetSpecsFrom, type Expansion, kindConfigFrom, rewriteKeys } from './composites';
 import { downstreamIds } from './dataFlow';
+import { portBindingsPayload, withoutBindingsTo } from './portBindings';
 import type { Selection } from './SessionTreeNav';
 
 // The builder edits a local draft of the whole workflow and saves it in one
@@ -276,7 +277,8 @@ export function ungroup(steps: Step[], instance: string): Step[] {
 /**
  * The steps with `nodes` (step id to graph key) marked as one instance of `ref`; nothing is created or changed but the
  * mark. A step left over from an instance that was only partly picked loses its old mark: the block was made from the
- * picked steps alone, and the rest would point at nodes that are not in it.
+ * picked steps alone, and the rest would point at nodes that are not in it. A new instance starts with an empty map on
+ * every member, whatever a member stored before: the old map named ports of another block.
  */
 export function withProvenance(
   steps: Step[],
@@ -286,7 +288,8 @@ export function withProvenance(
 ): Step[] {
   const replaced = new Set(steps.flatMap((s) => (nodes.has(s.id) && s.composite ? [s.composite.instance] : [])));
   return steps.map((s) => {
-    if (nodes.has(s.id)) return { ...s, composite: { ref, instance, node: nodes.get(s.id) as string } };
+    if (nodes.has(s.id))
+      return { ...s, composite: { ref, instance, node: nodes.get(s.id) as string }, portBindings: {} };
     return s.composite && replaced.has(s.composite.instance) ? { ...s, composite: null, portBindings: null } : s;
   });
 }
@@ -365,7 +368,7 @@ export function aggregatePayload(workflow: Workflow, sortedSteps: Step[]) {
       kindConfig: step.kindConfig,
       canvasPosition: roundedPosition(step.canvasPosition),
       composite: step.composite ?? null,
-      portBindings: step.portBindings ?? null,
+      portBindings: step.portBindings == null ? null : portBindingsPayload(step.portBindings),
       budgetCents: step.kind === 'agent' || step.kind === 'action' ? sanitizeCapCents(step.budgetCents) : null,
       agentId: step.agentId,
       allowNonInteractive: step.allowNonInteractive,
@@ -418,10 +421,13 @@ export function withoutDependency(steps: Step[], stepId: number, dependencyId: n
   );
 }
 
-/** The steps without `stepId`, and without any dependency on it. */
-export function withoutStep(steps: Step[], stepId: number): Step[] {
+/**
+ * The steps without `stepId`, and without any dependency on it. A binding that reads it goes first, with the
+ * dependency it created (that needs `blocks`, which name the consumers).
+ */
+export function withoutStep(steps: Step[], stepId: number, blocks: ModuleBlock[] = []): Step[] {
   const key = stepKey(stepId);
-  return steps
+  return withoutBindingsTo(steps, blocks, stepId)
     .filter((s) => s.id !== stepId)
     .map((s) => {
       const dependent = s.dependsOnStepIds.includes(stepId)

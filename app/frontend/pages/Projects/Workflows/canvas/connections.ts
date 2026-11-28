@@ -2,6 +2,10 @@ import type { ModuleBlock, Step } from '@/types/generated';
 
 import { MAX_OUTPUT_TOKENS, type PortBinding, withoutPortBinding, withPortBinding } from '../actionArguments';
 import { withDependency } from '../builderDraft';
+import { blockLabel, instanceOfNode, membersOf } from '../composites';
+import { isLegacyInstance } from '../portBindings';
+
+import type { PortPair } from './usePortCheck';
 
 export type Refusal = 'self' | 'exists' | 'cycle';
 
@@ -143,4 +147,218 @@ export function bindingRefusalMessage(steps: Step[], { from, to }: PortBinding):
   const refusal = dependencyRefusal(steps, to, from);
   if (refusal && refusal !== 'exists') return refusalMessage(refusal, name(to), name(from));
   return `${name(to)} already reads ${MAX_OUTPUT_TOKENS} step outputs, the most one action can`;
+}
+
+export const PORT_HANDLE = /^(in|out):(.+)$/;
+export const NOT_PORTS = 'Connect an output port to an input port';
+
+/** One end of a port connection: the port's name and declared type, and the step or instance it belongs to. */
+interface PortEnd {
+  name: string;
+  type: string | null;
+  /** The file an out port is read from. */
+  file: string;
+  /** The step an out port is produced by, or the action step an in port belongs to. */
+  step: Step | null;
+  /** The block instance of a group's port; null for a step's own. */
+  instance: string | null;
+  /** Where the end can be connected: false for a legacy instance, whose inputs were fixed when inserted. */
+  open: boolean;
+}
+
+function portEnd(
+  steps: Step[],
+  blocks: ModuleBlock[],
+  nodeId: string,
+  handle: string | null | undefined,
+): PortEnd | null {
+  const side = handle ? PORT_HANDLE.exec(handle) : null;
+  if (!side) return null;
+  const [, direction, name] = side;
+  const instance = instanceOfNode(nodeId);
+  if (instance !== null) {
+    const members = membersOf(steps, instance);
+    const composite = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite;
+    const open = members.length > 0 && !isLegacyInstance(members);
+    if (direction === 'out') {
+      const out = composite?.ports.out[name];
+      const producer = out && members.find((m) => m.composite?.node === out.step);
+      return out && producer ? { name, type: out.type, file: out.output, step: producer, instance, open } : null;
+    }
+    const input = composite?.ports.in[name];
+    return input ? { name, type: input.type, file: '', step: null, instance, open } : null;
+  }
+  const step = steps.find((s) => String(s.id) === nodeId);
+  const block =
+    step?.kind === 'action' && step.kindConfig.block ? blocks.find((b) => b.key === step.kindConfig.block) : undefined;
+  const ports = direction === 'out' ? block?.ports.out : block?.ports.in;
+  if (!step || !block || !ports || !(name in ports)) return null;
+  const open = direction === 'out' || step.kindConfig.target !== 'wrapper';
+  return { name, type: ports[name] ?? null, file: `${name}.json`, step, instance: null, open };
+}
+
+export type ConnectionPlan =
+  | { kind: 'dependency'; stepId: number; dependencyId: number }
+  | {
+      kind: 'group';
+      instance: string;
+      port: string;
+      label: string;
+      source: { step: number; file: string };
+      sourceName: string;
+      sourcePort: string;
+      pair: PortPair;
+    }
+  | { kind: 'action'; binding: PortBinding; sourceName: string; label: string; pair: PortPair }
+  | { kind: 'refused'; message: string };
+
+export type GroupPlan = Extract<ConnectionPlan, { kind: 'group' }>;
+
+interface Linked {
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}
+
+const plain = (handle: string | null | undefined) => handle == null || handle === 'in' || handle === 'out';
+
+/**
+ * What a drop from an out handle to an in handle asks for. Port handles are wired by one path whatever their node:
+ * the pair of types goes to the server, and only the way the result is written differs between a block instance and an
+ * action step. Structural rules (loops) are checked here, type rules are not.
+ */
+export function planConnection(steps: Step[], blocks: ModuleBlock[], link: Linked): ConnectionPlan {
+  if (plain(link.sourceHandle) && plain(link.targetHandle)) {
+    const stepId = Number(link.target);
+    const dependencyId = Number(link.source);
+    if (instanceOfNode(link.source) !== null || instanceOfNode(link.target) !== null)
+      return { kind: 'refused', message: NOT_PORTS };
+    return { kind: 'dependency', stepId, dependencyId };
+  }
+  const from = portEnd(steps, blocks, link.source, link.sourceHandle);
+  const to = portEnd(steps, blocks, link.target, link.targetHandle);
+  if (!from || !to || !link.sourceHandle?.startsWith('out:') || !link.targetHandle?.startsWith('in:'))
+    return { kind: 'refused', message: NOT_PORTS };
+  if (!to.open) return { kind: 'refused', message: 'Inputs fixed when inserted: this block cannot be re-wired' };
+  const pair: PortPair = { from: from.type, to: to.type, ...(from.file ? { file: from.file } : {}) };
+  const producer = from.step as Step;
+  if (to.instance !== null) {
+    const members = membersOf(steps, to.instance);
+    const label = blockLabel(members[0]?.composite?.ref ?? '', blocks);
+    if (from.instance === to.instance) return { kind: 'refused', message: `${label} cannot read its own output` };
+    return {
+      kind: 'group',
+      instance: to.instance,
+      port: to.name,
+      label,
+      source: { step: producer.id, file: from.file },
+      sourceName: producer.name,
+      sourcePort: from.name,
+      pair,
+    };
+  }
+  const target = to.step as Step;
+  return {
+    kind: 'action',
+    binding: {
+      from: producer.id,
+      port: from.name,
+      file: from.instance === null ? undefined : from.file,
+      to: target.id,
+      argument: to.name,
+    },
+    sourceName: producer.name,
+    label: target.name,
+    pair,
+  };
+}
+
+/** Whether a handle is a port's rather than a step's plain in/out. */
+export const isPortHandle = (handle: string | null | undefined) => handle != null && PORT_HANDLE.test(handle);
+
+/** The pairs a drag from this handle could end in, for the one request made when the drag starts. */
+export function pairsFrom(
+  steps: Step[],
+  blocks: ModuleBlock[],
+  start: { nodeId: string; handleId: string | null | undefined; type: HandleType },
+): PortPair[] {
+  const ends = (direction: 'in' | 'out') => {
+    const found: { type: string | null; file: string }[] = [];
+    const groupNodes = new Set(steps.flatMap((s) => (s.composite ? [s.composite.instance] : [])));
+    const names = (type: string | null, file: string) => found.push({ type, file });
+    for (const instance of groupNodes) {
+      const members = membersOf(steps, instance);
+      const composite = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite;
+      if (!composite || isLegacyInstance(members)) continue;
+      if (direction === 'in') Object.values(composite.ports.in).forEach((p) => names(p.type, ''));
+      else Object.values(composite.ports.out).forEach((p) => names(p.type, p.output));
+    }
+    for (const step of steps) {
+      const block =
+        step.kind === 'action' && step.kindConfig.block
+          ? blocks.find((b) => b.key === step.kindConfig.block)
+          : undefined;
+      if (!block) continue;
+      if (direction === 'in' && step.kindConfig.target !== 'wrapper')
+        Object.values(block.ports.in ?? {}).forEach((type) => names(type ?? null, ''));
+      if (direction === 'out')
+        Object.entries(block.ports.out ?? {}).forEach(([port, type]) => names(type ?? null, `${port}.json`));
+    }
+    return found;
+  };
+  const known = portEnd(steps, blocks, start.nodeId, start.handleId);
+  if (!known) return [];
+  if (start.type === 'source')
+    return ends('in').map((to) => ({ from: known.type, to: to.type, ...(known.file ? { file: known.file } : {}) }));
+  return ends('out').map((from) => ({ from: from.type, to: known.type, ...(from.file ? { file: from.file } : {}) }));
+}
+
+/**
+ * The out ports an in port of a stored instance could be fed from: those of steps outside it that none of the port's
+ * consumers would loop back through.
+ */
+export function storedBindingOptions(
+  steps: Step[],
+  blocks: ModuleBlock[],
+  instance: string,
+  port: string,
+): BindingOption[] {
+  const members = membersOf(steps, instance);
+  const nodes = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite?.ports.in[port]?.consumers ?? [];
+  const consumers = members.filter((m) => m.composite && nodes.includes(m.composite.node));
+  const own = new Set(members.map((m) => m.id));
+  return bindingOptions(steps, blocks, null).filter(
+    (option) =>
+      !own.has(option.stepId) &&
+      consumers.every((c) => {
+        const refusal = dependencyRefusal(steps, c.id, option.stepId);
+        return refusal === null || refusal === 'exists';
+      }),
+  );
+}
+
+/** The plan a "Bind to…" choice stands for: the same one a drag onto the in port makes. */
+export function planStoredBinding(
+  steps: Step[],
+  blocks: ModuleBlock[],
+  instance: string,
+  port: string,
+  option: BindingOption,
+): GroupPlan | null {
+  const members = membersOf(steps, instance);
+  const input = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite?.ports.in[port];
+  const producer = steps.find((s) => s.id === option.stepId);
+  if (!input || !producer || isLegacyInstance(members)) return null;
+  const file = option.file ?? `${option.port}.json`;
+  return {
+    kind: 'group',
+    instance,
+    port,
+    label: blockLabel(members[0]?.composite?.ref ?? '', blocks),
+    source: { step: producer.id, file },
+    sourceName: option.stepName,
+    sourcePort: option.port,
+    pair: { from: option.type, to: input.type, file },
+  };
 }

@@ -1,7 +1,7 @@
 import type { ModuleBlock, Step } from '@/types/generated';
 
-import { stepKey } from './builderDraft';
-import { groupNodeId } from './composites';
+import { outputTokens, revisingApprovalOf, stepKey, withDependency, withoutDependency } from './builderDraft';
+import { groupNodeId, instancesOf, membersOf } from './composites';
 
 export type PortSource = NonNullable<Step['portBindings']>[string];
 
@@ -39,4 +39,146 @@ export function producerHandle(
   const port = source.file.replace(/\.json$/, '');
   const block = producer.kind === 'action' ? blockOf(producer.kindConfig.block) : undefined;
   return { node: String(producer.id), handle: block && port in (block.ports.out ?? {}) ? `out:${port}` : 'out' };
+}
+
+type PortMap = Record<string, PortSource>;
+
+const consumersOf = (blocks: ModuleBlock[], members: Step[], port: string): Step[] => {
+  const nodes = blocks.find((b) => b.key === members[0]?.composite?.ref)?.composite?.ports.in[port]?.consumers ?? [];
+  return members.filter((m) => m.composite && nodes.includes(m.composite.node));
+};
+
+const producerOf = (steps: Step[], source: PortSource) =>
+  source.output ? steps.find((s) => stepKey(s.id) === String(source.output?.step)) : undefined;
+
+/** What a consumer waits on to read `producer`: its revising approval when it has one, else the producer itself. */
+const anchorOf = (steps: Step[], producer: Step) => revisingApprovalOf(steps, producer.id) ?? producer.id;
+
+const withMap = (steps: Step[], instance: string, map: PortMap): Step[] =>
+  steps.map((s) => (s.composite?.instance === instance ? { ...s, portBindings: map } : s));
+
+/**
+ * The steps with `port` of `instance` bound to `source`: the full map on every step of the instance, and for an
+ * `output` source each consumer running after the producer (or its revising approval). `creates_dependency` is true
+ * only when one of those dependencies is new, so removing the binding never takes a manual one. A port that was bound
+ * is re-pointed. `null` for a legacy instance, a producer inside the instance, or a dependency that would loop.
+ */
+export function withStoredBinding(
+  steps: Step[],
+  blocks: ModuleBlock[],
+  instance: string,
+  port: string,
+  source: PortSource,
+): Step[] | null {
+  const members = membersOf(steps, instance);
+  if (members.length === 0 || isLegacyInstance(members)) return null;
+  const previous = bindingsOf(members) ?? {};
+  let result = port in previous ? withoutStoredBinding(steps, blocks, instance, port) : steps;
+  const entry: PortSource = { ...source };
+  delete entry.creates_dependency;
+  let created = false;
+
+  if (source.output) {
+    const producer = producerOf(result, source);
+    if (!producer || producer.composite?.instance === instance) return null;
+    const anchor = anchorOf(result, producer);
+    for (const consumer of consumersOf(blocks, membersOf(result, instance), port)) {
+      const current = result.find((s) => s.id === consumer.id) as Step;
+      if (current.dependsOnStepIds.includes(anchor)) continue;
+      const ordered = withDependency(result, consumer.id, anchor);
+      if (!ordered) return null;
+      result = ordered;
+      created = true;
+    }
+  }
+
+  const stored: PortMap = {
+    ...(bindingsOf(membersOf(result, instance)) ?? {}),
+    [port]: source.output ? { ...entry, creates_dependency: created } : entry,
+  };
+  return withMap(result, instance, stored);
+}
+
+/** Whether the consumer's own text or arguments name the producer or its anchor, which the server reads as a need. */
+function namesProducer(consumer: Step, keys: string[]): boolean {
+  const texts = [consumer.instructions, ...consumer.subSteps.map((s) => s.instructions)];
+  const named = (text: string | null) =>
+    keys.some((key) => (text ?? '').includes(`{{step:${key}}}`) || (text ?? '').includes(`{{output:${key}:`));
+  return (
+    texts.some(named) || outputTokens(consumer.kindConfig.arguments).some((ref) => keys.includes(ref.stepRef ?? ''))
+  );
+}
+
+/**
+ * The steps with `port` removed from every member of the instance. When the source created its dependency, each
+ * consumer stops running after the anchor unless another binding of the instance still reads it or the consumer's text
+ * names it; a binding that keeps one inherits the flag, so removing that one later cleans up too.
+ */
+export function withoutStoredBinding(steps: Step[], blocks: ModuleBlock[], instance: string, port: string): Step[] {
+  const members = membersOf(steps, instance);
+  const map = bindingsOf(members);
+  const removed = map?.[port];
+  if (!map || !removed) return steps;
+  const rest = Object.fromEntries(Object.entries(map).filter(([name]) => name !== port));
+  let result = withMap(steps, instance, rest);
+
+  const producer = producerOf(steps, removed);
+  if (!producer || removed.creates_dependency !== true) return result;
+  const anchor = anchorOf(steps, producer);
+  const keys = [stepKey(producer.id), stepKey(anchor)];
+  const sameAnchor = Object.entries(rest).filter(([, other]) => {
+    const otherProducer = producerOf(steps, other);
+    return otherProducer && anchorOf(steps, otherProducer) === anchor;
+  });
+
+  const inherit = new Set<string>();
+  for (const consumer of consumersOf(blocks, members, port)) {
+    const heir = sameAnchor.find(([name]) => consumersOf(blocks, members, name).some((c) => c.id === consumer.id));
+    if (heir) {
+      inherit.add(heir[0]);
+      continue;
+    }
+    if (namesProducer(consumer, keys)) continue;
+    result = withoutDependency(result, consumer.id, anchor);
+  }
+  if (inherit.size === 0) return result;
+  const handed: PortMap = Object.fromEntries(
+    Object.entries(rest).map(([name, other]) => [
+      name,
+      inherit.has(name) ? { ...other, creates_dependency: true } : other,
+    ]),
+  );
+  return withMap(result, instance, handed);
+}
+
+/** The steps without any binding that reads `stepId`, and without the dependencies those bindings created. */
+export function withoutBindingsTo(steps: Step[], blocks: ModuleBlock[], stepId: number): Step[] {
+  const key = stepKey(stepId);
+  let result = steps;
+  for (const instance of instancesOf(steps).keys()) {
+    const map = bindingsOf(membersOf(result, instance)) ?? {};
+    for (const [port, source] of Object.entries(map)) {
+      if (source.output && String(source.output.step) === key)
+        result = withoutStoredBinding(result, blocks, instance, port);
+    }
+  }
+  return result;
+}
+
+/** The map as the Save request sends it: an `output` step named by its payload key, like `dependsOnStepIds`. */
+export function portBindingsPayload(map: PortMap): PortMap {
+  return Object.fromEntries(
+    Object.entries(map).map(([port, source]) => [
+      port,
+      source.output
+        ? {
+            ...source,
+            output: {
+              ...source.output,
+              step: typeof source.output.step === 'number' ? stepKey(source.output.step) : source.output.step,
+            },
+          }
+        : source,
+    ]),
+  );
 }
