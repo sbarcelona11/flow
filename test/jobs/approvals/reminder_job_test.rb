@@ -19,7 +19,14 @@ module Approvals
     end
 
     test "reminds while waiting" do
+      project = @step_run.workflow_run.project
+      [ @ana, @bo ].each { |user| project.add_collaborator(user) }
       assert_enqueued_emails(2) { ReminderJob.perform_now(@step_run.id) }
+    end
+
+    test "skips a reviewer who lost access" do
+      @step_run.workflow_run.project.add_collaborator(@ana)
+      assert_enqueued_emails(1) { ReminderJob.perform_now(@step_run.id) }
     end
 
     test "says nothing once decided" do

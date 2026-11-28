@@ -46,6 +46,13 @@ class StepApprovalReviewersTest < ActiveSupport::TestCase
     assert_equal reviewers, step.kind_config["reviewers"]
   end
 
+  test "a reviewer named twice is stored once" do
+    entry = { "type" => "user", "id" => @ana.id }
+    step = approval({ "reviewers" => [ entry, entry.dup ] })
+    assert step.valid?
+    assert_equal [ entry ], step.kind_config["reviewers"]
+  end
+
   test "an empty list of reviewers is not stored" do
     step = approval({ "reviewers" => [] })
     assert step.valid?

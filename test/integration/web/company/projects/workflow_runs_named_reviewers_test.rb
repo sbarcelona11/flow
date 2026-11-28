@@ -117,4 +117,17 @@ class Web::Company::Projects::WorkflowRunsNamedReviewersTest < ActionDispatch::I
       row[:canDecide] == false && row[:awaitedReviewers] == [ @ana.name ]
     end
   end
+
+  test "the starter can't skip a named approval before it opens" do
+    @step_run_step = @approval_run.step
+    @step_run_step.update!(kind_config: @step_run_step.kind_config.merge("reviewers" => [ { "type" => "user", "id" => @ana.id } ]))
+    pending = create(:step_run, workflow_run: @run, step: @step_run_step, state: "pending")
+    sign_in_as(@starter)
+    TemporalService.expects(:send_signal).never
+
+    post skip_step_company_project_workflow_run_path(@project, @run), params: { step_run_id: pending.id }
+
+    assert_equal "pending", pending.reload.state
+    assert flash[:alert].present?
+  end
 end

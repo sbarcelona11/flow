@@ -22,13 +22,19 @@ module Approvals
 
     def named?(step_run) = step_run.reviewer_user_ids.is_a?(Array)
 
+    # An approval that has not opened yet carries no frozen list, but its step already names
+    # reviewers: until it opens, only admins may act on it.
+    def named_by_step?(step_run)
+      step_run.pending? && step_run.step&.kind_approval? && step_run.step.kind_config["reviewers"].present?
+    end
+
     def may_decide?(step_run, user)
       run = step_run.workflow_run
-      return run.controllable_by?(user) unless named?(step_run)
+      return run.controllable_by?(user) unless named?(step_run) || named_by_step?(step_run)
       return false if user.nil?
 
       company_admin?(run.project, user) ||
-        (step_run.reviewer_user_ids.include?(user.id) && WorkflowTriggers::RunAs.eligible_users(run.project).exists?(id: user.id))
+        (named?(step_run) && step_run.reviewer_user_ids.include?(user.id) && WorkflowTriggers::RunAs.eligible_users(run.project).exists?(id: user.id))
     end
 
     def may_act?(step_run, user)
@@ -53,6 +59,8 @@ module Approvals
     end
 
     def refusal(step_run)
+      return "Only a company admin can decide this approval, and only once it has opened." if named_by_step?(step_run)
+
       names = awaited_names(step_run)
       return "Only a company admin can decide this approval: none of its reviewers can still decide." if names.blank?
 

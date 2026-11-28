@@ -255,6 +255,7 @@ class Step < ApplicationRecord
                    "allow_edit" => config.fetch("allow_edit", false),
                    "max_revisions" => config.fetch("max_revisions", 0) }
     reviewers = config["reviewers"]
+    reviewers = reviewers.uniq if reviewers.is_a?(Array)
     normalized["reviewers"] = reviewers unless reviewers.nil? || reviewers == []
     normalized["notify"] = config["notify"] unless config["notify"].nil? || config["notify"] == true
     normalized

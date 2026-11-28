@@ -31,6 +31,17 @@ module PersonalTools
       assert_equal "waiting_input", @step_run.reload.state
     end
 
+    test "the starter can't skip a named approval that has not opened" do
+      @step_run.step.update!(kind_config: @step_run.step.kind_config.merge("reviewers" => [ { "type" => "user", "id" => @ana.id } ]))
+      @step_run.update!(state: "pending", reviewer_user_ids: nil)
+      TemporalService.expects(:send_signal).never
+
+      result = execute(@starter)
+
+      assert_equal 1, result[:exit_code]
+      assert_equal "pending", @step_run.reload.state
+    end
+
     test "an admin can skip it" do
       TemporalService.stubs(:send_signal).returns({ ok: true })
 

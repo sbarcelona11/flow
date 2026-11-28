@@ -20,6 +20,7 @@ class WorkflowService
   MAX_EDITED_OUTPUT_BYTES = 200 * 1024
   MAX_REVISION_INSTRUCTION_LENGTH = 2_000
   APPROVAL_RESOLVED = "This approval was already resolved."
+  APPROVAL_NOT_OPEN = "This approval has not opened yet, so it can't be skipped."
 
   class << self
     # Raises Versions::StaleVersion when `base_version` is behind.
@@ -323,13 +324,14 @@ class WorkflowService
         return { ok: false, error: step_run.step&.kind_approval? ? Approvals::Deciders.refusal(step_run) : step_run.workflow_run.not_yours_message }
       end
 
-      decided = step_run.with_lock do
-        next true if step_run.decision.present?
+      refused = step_run.with_lock do
+        error = step_run.step&.kind_approval? ? approval_skip_refusal(step_run) : (APPROVAL_RESOLVED if step_run.decision.present?)
+        next error if error
 
         step_run.mark_skipped!(reason || "Skipped by user")
-        false
+        nil
       end
-      return { ok: false, error: APPROVAL_RESOLVED } if decided
+      return { ok: false, error: refused } if refused
 
       send_signal(step_run.workflow_run, "step_skipped", step_run.id)
       { ok: true }
@@ -358,6 +360,15 @@ class WorkflowService
     end
 
     private
+
+    # Under the lock: an approval is skipped only while it is open, or, when nothing names reviewers
+    # for it, as before (a pending one included). A resolved state is never overwritten.
+    def approval_skip_refusal(step_run)
+      return APPROVAL_RESOLVED if step_run.decision.present? || %w[completed failed skipped cancelled].include?(step_run.state.to_s)
+
+      named = Approvals::Deciders.named?(step_run) || Approvals::Deciders.named_by_step?(step_run)
+      APPROVAL_NOT_OPEN if named && !open_for_decision?(step_run)
+    end
 
     def open_for_decision?(step_run) = step_run.waiting_input? && step_run.decision.nil?
 
