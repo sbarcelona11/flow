@@ -149,4 +149,20 @@ class Api::V1::Projects::Workflows::AggregatesPortBindingsTest < ActionDispatch:
     made = @workflow.steps.not_deleted.find_by!(name: "Make")
     assert_equal "For ops with {{output:#{made.id}:x.md}}", step.reload.instructions
   end
+
+  test "the step API and an aggregate save that null the map of a kept block write the ports into the text" do
+    map = { "audience" => { "literal" => "ops" } }
+    one = create(:step, workflow: @workflow, name: "One", position: 1, instructions: "For {{port:audience}}", composite: composite("a"), port_bindings: map)
+    two = create(:step, workflow: @workflow, name: "Two", position: 2, instructions: "Again {{port:audience}}", composite: composite("b").merge(instance: SecureRandom.uuid), port_bindings: map)
+
+    put api_v1_project_workflow_step_path(@project, @workflow, one),
+        params: { base_version: @workflow.reload.current_version_number, step: { port_bindings: nil } }, as: :json
+    assert_response :success
+    assert_equal "For ops", one.reload.instructions
+
+    save([ { id: one.id, name: "One", instructions: "For ops", composite: composite("a"), port_bindings: nil },
+           { id: two.id, name: "Two", instructions: "Again {{port:audience}}", composite: two.composite, port_bindings: nil } ])
+    assert_response :success
+    assert_equal "Again ops", two.reload.instructions
+  end
 end

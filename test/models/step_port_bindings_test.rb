@@ -108,4 +108,22 @@ class StepPortBindingsTest < ActiveSupport::TestCase
     assert_equal({ "since" => "{{context:period.week_start}}", "to" => "the leadership team" }, step.kind_config["arguments"])
     assert_nil step.port_bindings
   end
+
+  test "a map cleared while the step keeps its block writes the ports into the text" do
+    step = instance_step
+    step.sub_steps.create!(name: "Check", instructions: "Check {{port:audience}}", position: 1)
+
+    step.update!(port_bindings: nil)
+
+    assert_equal "Write for the leadership team.", step.reload.instructions
+    assert_nil step.port_bindings
+    assert_equal "Check the leadership team", step.sub_steps.sole.instructions
+  end
+
+  test "a map cleared while the step keeps its block is refused for a context binding in agent text" do
+    step = instance_step(instructions: "Week of {{port:week}}")
+
+    assert_not step.update(port_bindings: nil)
+    assert_match(/period\.week_start/, step.errors[:port_bindings].to_sentence)
+  end
 end

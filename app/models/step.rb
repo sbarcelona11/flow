@@ -469,7 +469,8 @@ class Step < ApplicationRecord
   end
 
   # The ports a saved map bound and this save no longer carries, because the step leaves the block instance the map
-  # belonged to (its composite is cleared or names another instance). A stored instance keeps `{{port:x}}` tokens in its
+  # belonged to (its composite is cleared or names another instance, or its map is cleared while it keeps the block: a
+  # stored instance never becomes a legacy one that still holds tokens). A stored instance keeps `{{port:x}}` tokens in its
   # text, so without this the next run would read the port's name. A port the same instance still lists is not
   # touched, and one it has no entry for stays an unbound token.
   def materialize_left_ports
@@ -478,7 +479,7 @@ class Step < ApplicationRecord
     was = composite_in_database.to_h.stringify_keys["instance"]
     return unless persisted? && old.is_a?(Hash) && was.present?
 
-    return if composite.to_h.stringify_keys["instance"] == was
+    return if composite.to_h.stringify_keys["instance"] == was && !port_bindings.nil?
 
     self.port_bindings = nil if composite.nil?
     @left_ports = old.except(*port_bindings.to_h.keys)
