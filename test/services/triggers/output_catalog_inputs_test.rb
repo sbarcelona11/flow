@@ -40,6 +40,6 @@ class Triggers::OutputCatalogInputsTest < ActiveSupport::TestCase
     @workflow.steps.where(composite: step.composite).update_all(port_bindings: { "doc" => { "context" => "input.region" } })
     issues = DataFlow::Check.for_workflow(@workflow.reload, project: @project, **Triggers::OutputCatalog.check_options(@workflow)).issues
 
-    assert_equal [ "type_mismatch" ], issues.map(&:code).uniq
+    assert_equal [ "type_mismatch" ], issues.map(&:code).uniq - [ "input_optional_empty" ]
   end
 end

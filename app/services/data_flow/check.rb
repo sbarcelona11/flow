@@ -52,6 +52,8 @@ module DataFlow
     # What a save refuses about a block instance's wiring, on top of the reference codes.
     BINDING_SAVE_CODES = (REFERENCE_CODES + %w[binding_cycle type_mismatch]).freeze
 
+    OPTIONAL_INPUT_TOKEN = /\{\{context:input\.([a-z0-9_]+)\}\}/
+
     SPEC_FIELDS = { inputs: [ "inputAssetSpecs", "input" ], outputs: [ "outputAssetSpecs", "output" ] }.freeze
 
     # `context_keys` and `context_types` are what the workflow's triggers provide to a `context` binding (key => type):
@@ -334,8 +336,6 @@ module DataFlow
       [ issue(node, "warning", "context_unavailable", field,
               "#{quote(node)} reads #{key}, which no trigger of this workflow provides; a run started another way fails this step.") ]
     end
-
-    OPTIONAL_INPUT_TOKEN = /\{\{context:input\.([a-z0-9_]+)\}\}/
 
     # A run input that is optional and has no default gets no key when left empty, so a step reading it fails at run time.
     def optional_input_issues(node)
