@@ -147,6 +147,9 @@ interface Props {
   onBlocksChanged?: () => void;
   /** What the workflow's triggers provide. Given (even empty), the canvas draws the virtual Start node. */
   startOutputs?: StartOutput[];
+  /** Loading `startOutputs` failed; the Start node says so and offers a retry. */
+  startError?: boolean;
+  onRetryStart?: () => void;
 }
 
 const noop = () => {};
@@ -162,6 +165,9 @@ function edgeLabel(edge: Edge, names: Map<string, string>): string {
   if (isBindEdge(edge)) {
     const invalid = (edge.data as { invalid?: boolean } | undefined)?.invalid;
     const port = edge.targetHandle?.replace(/^in:/, '');
+    const missing = (edge.data as { missing?: boolean } | undefined)?.missing;
+    const key = edge.sourceHandle?.replace(/^out:ctx:/, '');
+    if (missing) return `${from} feeds ${port} of ${to}, no trigger provides ${key}`;
     return `${from} feeds ${port} of ${to}${invalid ? ', output type does not match' : ''}`;
   }
   const invalid = (edge.data as { invalid?: boolean } | undefined)?.invalid;
@@ -209,6 +215,8 @@ function Canvas({
   onInsertComposite,
   onBlocksChanged = noop,
   startOutputs,
+  startError = false,
+  onRetryStart = noop,
 }: Props) {
   const reducedMotion = useReducedMotion();
   const colorScheme = useComputedColorScheme('light');
@@ -241,8 +249,19 @@ function Canvas({
   const [saveOpen, setSaveOpen] = useState(false);
 
   const graph = useMemo(
-    () => toCanvasGraph({ steps, issues, blocks, selectedId, readOnly: !editable, expanded, positions, startOutputs }),
-    [steps, issues, blocks, selectedId, editable, expanded, positions, startOutputs],
+    () =>
+      toCanvasGraph({
+        steps,
+        issues,
+        blocks,
+        selectedId,
+        readOnly: !editable,
+        expanded,
+        positions,
+        startOutputs,
+        startError,
+      }),
+    [steps, issues, blocks, selectedId, editable, expanded, positions, startOutputs, startError],
   );
 
   // Event handlers read the latest values here, so the context and callbacks below keep their identity.
@@ -833,11 +852,13 @@ function Canvas({
       bindStoredPort,
       startBindingOptions: () => latest.current.start,
       bindStartOutput,
+      retryStart: onRetryStart,
       setStoredLiteral,
       unbindStoredPort,
     }),
     [
       wiring,
+      onRetryStart,
       bindStoredPort,
       bindStartOutput,
       setStoredLiteral,

@@ -367,7 +367,11 @@ describe('toCanvasGraph with bound block ports', () => {
     ];
 
     expect(graph(steps).edges).toEqual([]);
-    expect(graph(steps, { hasStart: true }).edges).toEqual([
+    expect(
+      graph(steps, {
+        startOutputs: [{ key: 'period.week_start', type: null, label: 'Start of this week', triggers: ['schedule'] }],
+      }).edges,
+    ).toEqual([
       {
         id: `bind:${B}.goal`,
         source: 'start',
@@ -467,7 +471,7 @@ describe('toCanvasGraph start node', () => {
     expect(empty?.ariaLabel).toBe('Start, no outputs yet');
   });
 
-  it('draws the edge of a context binding from the start node only when the node provides that key', () => {
+  it('draws the edge of a context binding from the start node, invalid when no output provides the key', () => {
     const steps = [
       withId(draftBlockStep([], fetchBlock), 1),
       ...[2, 3].map((id, i) =>
@@ -483,6 +487,50 @@ describe('toCanvasGraph start node', () => {
     expect(edges(outputs).map((e) => [e.id, e.source, e.sourceHandle])).toEqual([
       [`bind:${A}.invoice`, 'start', 'out:ctx:fired_at'],
     ]);
-    expect(edges([])).toEqual([]);
+    expect(edges([]).map((e) => e.data)).toEqual([{ invalid: true, missing: true }]);
+  });
+
+  const bound = (context: string) => [
+    withId(draftBlockStep([], fetchBlock), 1),
+    ...[2, 3].map((id, i) =>
+      withId(draftStep([], `M${i}`), id, {
+        composite: { ref: buildCompositeBlock().key, instance: A, node: i === 0 ? 'summarise' : 'send_invoice' },
+        portBindings: { invoice: { context } },
+      }),
+    ),
+  ];
+  const graphOf = (context: string, list: typeof outputs | undefined, extra = {}) =>
+    toCanvasGraph(input(bound(context), { blocks: [fetchBlock, buildCompositeBlock()], startOutputs: list, ...extra }));
+
+  it('draws a sub-path of a record output from that output handle', () => {
+    const { edges } = graphOf('webhook.payload.customer.id', outputs);
+
+    expect(edges.map((e) => [e.source, e.sourceHandle, (e.data as { invalid: boolean }).invalid])).toEqual([
+      ['start', 'out:ctx:webhook.payload', false],
+    ]);
+  });
+
+  it('shows a stored key that no output provides as an invalid row and edge on the start node', () => {
+    const { edges, start } = graphOf('period.week_start', outputs);
+
+    expect(start?.data.outputs.at(-1)).toMatchObject({
+      key: 'period.week_start',
+      missing: true,
+      handle: 'out:ctx:period.week_start',
+      label: 'period.week_start, not provided by any trigger',
+    });
+    expect(edges[0]).toMatchObject({
+      sourceHandle: 'out:ctx:period.week_start',
+      data: { invalid: true, missing: true },
+    });
+    expect(start?.ariaLabel).toContain('period.week_start, not provided by any trigger');
+  });
+
+  it('draws no context edge or missing row while the outputs could not be loaded', () => {
+    const { edges, start } = graphOf('period.week_start', undefined, { startError: true });
+
+    expect(edges).toEqual([]);
+    expect(start?.data).toMatchObject({ outputs: [], error: true });
+    expect(start?.ariaLabel).toBe('Start, the trigger outputs could not be loaded');
   });
 });

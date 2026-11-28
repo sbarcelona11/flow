@@ -5,6 +5,7 @@ import { withDependency } from '../builderDraft';
 import { blockLabel, instanceOfNode, membersOf } from '../composites';
 import { isLegacyInstance } from '../portBindings';
 
+import { START_NODE_ID } from './graph';
 import type { PortPair } from './usePortCheck';
 import type { StartOutput } from './useStartOutputs';
 
@@ -170,7 +171,6 @@ interface PortEnd {
 
 /** The handle of one Start output; the key is what a `context` binding stores. */
 export const START_HANDLE = /^out:ctx:(.+)$/;
-export const START_NODE = 'start';
 
 function portEnd(
   steps: Step[],
@@ -179,7 +179,7 @@ function portEnd(
   handle: string | null | undefined,
   startOutputs: StartOutput[] = [],
 ): PortEnd | null {
-  if (nodeId === START_NODE) {
+  if (nodeId === START_NODE_ID) {
     const key = handle ? START_HANDLE.exec(handle)?.[1] : undefined;
     const output = startOutputs.find((o) => o.key === key);
     return output ? { name: output.key, type: output.type, file: '', step: null, instance: null, open: true } : null;
@@ -304,7 +304,7 @@ export function planConnection(
   const pair: PortPair = { from: from.type, to: to.type, ...(from.file ? { file: from.file } : {}) };
   const members = to.instance === null ? [] : membersOf(steps, to.instance);
   const label = blockLabel(members[0]?.composite?.ref ?? '', blocks);
-  if (link.source === START_NODE) {
+  if (link.source === START_NODE_ID) {
     if (to.instance === null) return { kind: 'refused', message: START_TO_GROUPS };
     const output = startOutputs.find((o) => o.key === from.name) as StartOutput;
     return {

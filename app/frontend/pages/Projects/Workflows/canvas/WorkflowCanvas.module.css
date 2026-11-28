@@ -30,7 +30,7 @@
 }
 
 .node[data-kind='start'] {
-  border-left-color: var(--app-success-border, var(--app-border-strong));
+  border-left-color: var(--app-success-border);
 }
 
 .node[data-kind='agent'] {

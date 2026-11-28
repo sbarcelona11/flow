@@ -3224,29 +3224,70 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
     expect(await screen.findByRole('textbox', { name: /title/ })).toBeInTheDocument();
   });
 
-  it('asks for the start outputs only with both flags on, and draws the start node from them', async () => {
+  describe('start outputs', () => {
     const OUTPUTS = 'GET /api/v1/projects/7/workflows/3/triggers/outputs';
-    answerFetch({
-      [OUTPUTS]: {
-        outputs: [
-          { key: 'fired_at', type: 'aixle/datetime@1', label: 'When the schedule fired', triggers: ['schedule'] },
-        ],
-      },
-      [BLOCKS]: [],
-      [CHECK_ROUTE]: { issues: [] },
-    });
-    const view = renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: false }) });
-    await screen.findByRole('group', { name: /^Session Draft spec/ });
-    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/triggers/outputs'), expect.anything());
-    expect(screen.queryByRole('group', { name: /^Start/ })).not.toBeInTheDocument();
-    view.unmount();
+    const fired = {
+      key: 'fired_at',
+      type: 'aixle/datetime@1',
+      label: 'When the schedule fired',
+      triggers: ['schedule'],
+    };
+    const START = 'Start, outputs: When the schedule fired (aixle/datetime@1), from schedule';
+    const answerOutputs = () =>
+      answerFetch({
+        [OUTPUTS]: { outputs: [fired] },
+        'GET /api/v1/projects/7/workflows/3/triggers': { triggers: [] },
+        [BLOCKS]: [],
+        [CHECK_ROUTE]: { issues: [] },
+      });
 
-    renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: true }) });
-    expect(
-      await screen.findByRole('group', {
-        name: 'Start, outputs: When the schedule fired (aixle/datetime@1), from schedule',
-      }),
-    ).toBeInTheDocument();
+    it('does not ask without workflowActionSteps', async () => {
+      answerOutputs();
+      renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: false }) });
+
+      await screen.findByRole('group', { name: /^Session Draft spec/ });
+      expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/triggers/outputs'), expect.anything());
+      expect(screen.queryByRole('group', { name: /^Start/ })).not.toBeInTheDocument();
+    });
+
+    it('does not ask without automationsCanvas', async () => {
+      answerOutputs();
+      renderAuthedPage(<BuilderPage />, {
+        props: { ...props({ workflowActionSteps: true }), features: { workflowActionSteps: true } },
+      });
+
+      await screen.findByRole('button', { name: 'Save' });
+      expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('/triggers/outputs'), expect.anything());
+    });
+
+    it('asks with both flags and draws the start node, then reads again when the canvas comes back from another tab', async () => {
+      const answers = [{ outputs: [fired] }, { outputs: [] }];
+      answerFetch({
+        [OUTPUTS]: () => answers.shift(),
+        'GET /api/v1/projects/7/workflows/3/triggers': { triggers: [] },
+        [BLOCKS]: [],
+        [CHECK_ROUTE]: { issues: [] },
+      });
+      renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: true }) });
+      expect(await screen.findByRole('group', { name: START })).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Triggers' }));
+      await screen.findByText('Add your first trigger');
+      await userEvent.click(screen.getByRole('button', { name: 'Sessions' }));
+
+      expect(await screen.findByRole('group', { name: 'Start, no outputs yet' })).toBeInTheDocument();
+    });
+
+    it('says the outputs could not be loaded, and reads them again on request', async () => {
+      const answers = [() => jsonResponse({ error: 'down' }, 500), () => jsonResponse({ outputs: [fired] })];
+      answerFetch({ [OUTPUTS]: () => answers.shift()?.(), [BLOCKS]: [], [CHECK_ROUTE]: { issues: [] } });
+      renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: true }) });
+
+      const node = await screen.findByRole('group', { name: 'Start, the trigger outputs could not be loaded' });
+      await userEvent.click(within(node).getByRole('button', { name: 'Try again' }));
+
+      expect(await screen.findByRole('group', { name: START })).toBeInTheDocument();
+    });
   });
 
   it('has no palette on a read-only workflow', async () => {

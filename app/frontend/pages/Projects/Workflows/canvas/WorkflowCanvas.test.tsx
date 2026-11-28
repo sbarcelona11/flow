@@ -194,6 +194,8 @@ interface HostProps {
   onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
   projectId?: number | null;
   startOutputs?: StartOutput[];
+  startError?: boolean;
+  onRetryStart?: () => void;
   onSelect?: (id: number | null) => void;
 }
 
@@ -230,6 +232,8 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
           onInstallBlock={spies.onInstallBlock}
           projectId={spies.projectId}
           startOutputs={spies.startOutputs}
+          startError={spies.startError}
+          onRetryStart={spies.onRetryStart}
           onFix={(stepId, fix) => {
             if (fix.kind !== 'add_dependency') return;
             const dependency = draft.find((s) => String(s.id) === fix.stepKey);
@@ -2154,5 +2158,170 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
 
     expect(onRequestDelete).not.toHaveBeenCalled();
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  const startBound = (context: string) => group().map((s) => ({ ...s, portBindings: { invoice: { context } } }));
+
+  it('says the outputs could not be loaded, without the no-trigger hint, and retries on request', async () => {
+    const onRetryStart = vi.fn();
+    renderPage(
+      <Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startError onRetryStart={onRetryStart} />,
+    );
+
+    const node = await screen.findByRole('group', { name: 'Start, the trigger outputs could not be loaded' });
+    expect(node).toHaveTextContent('Could not load the trigger outputs. Try again');
+    expect(node).not.toHaveTextContent('Add a trigger');
+    await userEvent.click(within(node).getByRole('button', { name: 'Try again' }));
+    expect(onRetryStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws a stored sub-path from the record output and a missing key as an invalid edge', async () => {
+    const { unmount } = renderPage(
+      <Host
+        initial={startBound('webhook.payload.customer.id')}
+        blocks={[flow]}
+        projectId={1}
+        actionsEnabled
+        startOutputs={outputs}
+      />,
+    );
+    expect(await screen.findByLabelText('Start feeds invoice of Invoice flow')).toBeInTheDocument();
+    unmount();
+
+    renderPage(
+      <Host
+        initial={startBound('period.week_start')}
+        blocks={[flow]}
+        projectId={1}
+        actionsEnabled
+        startOutputs={outputs}
+      />,
+    );
+    expect(
+      await screen.findByLabelText('Start feeds invoice of Invoice flow, no trigger provides period.week_start'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: /period\.week_start, not provided by any trigger/ })).toBeInTheDocument();
+  });
+
+  it('disconnects a start edge from every member and adds no dependency back', async () => {
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    const bound = startBound('period.last_week_start');
+    renderPage(
+      <Host
+        initial={bound}
+        blocks={[flow]}
+        projectId={1}
+        actionsEnabled
+        startOutputs={outputs}
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    fireEvent.click(await screen.findByLabelText('Start feeds invoice of Invoice flow'));
+    await userEvent.click(await screen.findByRole('button', { name: /Remove binding/ }));
+
+    const next = onStepsChange.mock.calls[0][0](bound) as Step[];
+    expect(next.map((s) => s.portBindings)).toEqual([{}, {}]);
+    expect(next.map((s) => s.dependsOnStepIds)).toEqual([[], [2]]);
+    expect(announce).toHaveBeenCalledWith('Invoice flow no longer reads invoice');
+  });
+
+  it('re-points a port from a step output to a start output and back, dropping the dependency it created', async () => {
+    answers();
+    const fetchRows = step(1, 'Fetch rows', {
+      kind: 'action',
+      kindConfig: { target: 'mcp_tool', block: 'fetch', arguments: {}, effect: 'read' },
+      outputAssetSpecs: [{ name: 'rows.json', assetType: 'file' as const, required: true }],
+    });
+    const fetchBlock = block('fetch', { in: {}, out: { rows: 'string' } });
+    const viaStep = group().map((s) => ({
+      ...s,
+      portBindings: { invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true } },
+      dependsOnStepIds: s.id === 3 ? [2, 1] : [],
+    }));
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host
+        initial={[fetchRows, ...viaStep]}
+        blocks={[fetchBlock, flow]}
+        projectId={1}
+        actionsEnabled
+        startOutputs={outputs}
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    await drag('handle:start:out:ctx:period.last_week_start', `handle:${B}:in:invoice`);
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(1));
+    const toStart = onStepsChange.mock.calls[0][0]([fetchRows, ...viaStep]) as Step[];
+    const members = toStart.filter((s) => s.composite);
+    expect(members.map((s) => s.portBindings)).toEqual(
+      Array(2).fill({ invoice: { context: 'period.last_week_start' } }),
+    );
+    expect(members.map((s) => s.dependsOnStepIds)).toEqual([[], [2]]);
+
+    await drag('handle:1:out:rows', `handle:${B}:in:invoice`);
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(2));
+    const back = onStepsChange.mock.calls[1][0](toStart) as Step[];
+    expect(back.find((s) => s.id === 3)?.portBindings).toEqual({
+      invoice: { output: { step: 1, file: 'rows.json' }, creates_dependency: true },
+    });
+    expect(back.find((s) => s.id === 3)?.dependsOnStepIds).toEqual([2, 1]);
+  });
+
+  it('refuses a start output dropped on an action step input', async () => {
+    answers();
+    const send = step(5, 'Send row', {
+      kind: 'action',
+      kindConfig: { target: 'mcp_tool', block: 'send', arguments: {}, effect: 'send' },
+    });
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host
+        initial={[send]}
+        blocks={[block('send', { in: { row: 'row' }, out: {} })]}
+        projectId={1}
+        actionsEnabled
+        startOutputs={outputs}
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    await drag('handle:start:out:ctx:webhook.payload', 'handle:5:in:row');
+
+    expect(await screen.findByText('The start outputs connect to the inputs of a block group')).toBeInTheDocument();
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('refuses a start connection when there is no project to ask', async () => {
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host
+        initial={group()}
+        blocks={[flow]}
+        projectId={null}
+        actionsEnabled
+        startOutputs={outputs}
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    await drag('handle:start:out:ctx:period.last_week_start', `handle:${B}:in:invoice`);
+
+    expect(await screen.findByText('The type check could not be reached. Try again.')).toBeInTheDocument();
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps the start node level with the steps after Tidy up', async () => {
+    const scattered = group().map((s, i) => ({ ...s, canvasPosition: { x: 900 - i * 7, y: 400 + i * 3 } }));
+    renderPage(<Host initial={scattered} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Tidy up' }));
+
+    expect(await screen.findByRole('group', { name: /^Start, outputs/ })).toBeInTheDocument();
+    expect(screen.getByTestId('handle:start:out:ctx:webhook.payload')).toBeInTheDocument();
   });
 });

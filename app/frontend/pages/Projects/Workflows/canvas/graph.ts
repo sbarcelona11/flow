@@ -53,10 +53,14 @@ export interface StartNodeOutput {
   /** What assistive tech reads: the name, the type and where it comes from. */
   label: string;
   handle: string;
+  /** A key a binding stores that no enabled trigger provides (its trigger was removed). */
+  missing?: boolean;
 }
 
 export interface StartNodeData extends Record<string, unknown> {
   outputs: StartNodeOutput[];
+  /** The outputs could not be loaded, so the node says so instead of listing or hinting. */
+  error: boolean;
 }
 
 export type StartNode = Node<StartNodeData, 'start'>;
@@ -74,10 +78,10 @@ export interface CanvasGraphInput {
   readOnly: boolean;
   /** Instances shown with their steps. The rest of the composite blocks are collapsed to one node. */
   expanded?: ReadonlySet<string>;
-  /** Whether the Start node is on the canvas. Without it a `context` binding has nothing to be drawn from. */
-  hasStart?: boolean;
   /** What the workflow's triggers provide. Given (even empty), the Start node is drawn and its outputs can be wired. */
   startOutputs?: StartOutput[];
+  /** The outputs failed to load: the Start node is drawn with that message and no context edges. */
+  startError?: boolean;
   /** Precomputed `resolvePositions(steps)`, so a caller can memoise the layout on `layoutKey`. */
   positions?: Map<number, { x: number; y: number }>;
 }
@@ -133,8 +137,8 @@ export function toCanvasGraph({
   selectedId,
   readOnly,
   expanded = new Set<string>(),
-  hasStart = false,
   startOutputs,
+  startError = false,
   positions: given,
 }: CanvasGraphInput): {
   /** The steps drawn as nodes: all of them, except the ones inside a collapsed instance. */
@@ -232,14 +236,16 @@ export function toCanvasGraph({
     };
   });
 
-  const startKeys = startOutputs ? new Set(startOutputs.map((o) => o.key)) : null;
-  const { edges: bindingEdges, justified } = bindingEdgesOf({
+  const {
+    edges: bindingEdges,
+    justified,
+    missing,
+  } = bindingEdgesOf({
     steps,
     blocks,
     expanded,
     invalidBindings,
-    hasStart: hasStart || startOutputs !== undefined,
-    startKeys,
+    startKeys: startOutputs ? startOutputs.map((o) => o.key) : null,
   });
   const ids = new Set(steps.map((s) => s.id));
   const dependencyEdges: Edge[] = steps.flatMap((to) =>
@@ -263,7 +269,8 @@ export function toCanvasGraph({
   return {
     nodes: stepNodes.filter((n) => !hidden.has(n.id)),
     groups: [...groups.frames, ...groups.collapsed],
-    start: startOutputs ? startNode(startOutputs, positions, readOnly) : null,
+    start:
+      startOutputs || startError ? startNode(startOutputs ?? [], [...missing], startError, positions, readOnly) : null,
     edges: [...rerouteEdges([...dependencyEdges, ...dataEdges], steps, expanded), ...bindingEdges],
   };
 }
@@ -273,17 +280,24 @@ interface BindingEdgesInput {
   blocks: ModuleBlock[];
   expanded: ReadonlySet<string>;
   invalidBindings: Map<string, Set<string>>;
-  hasStart: boolean;
-  /** The context keys the Start node has a handle for; null when that is not known, so any key is drawn. */
-  startKeys: Set<string> | null;
+  /** The context keys the Start node has a handle for; null while it is not drawn from outputs. */
+  startKeys: string[] | null;
+}
+
+/** The handle a stored context key leaves from: its own output, else the record output it is a field of. */
+function contextHandleKey(key: string, provided: string[]): string | null {
+  if (provided.includes(key)) return key;
+  const parents = provided.filter((k) => key.startsWith(`${k}.`)).sort((a, b) => b.length - a.length);
+  return parents[0] ?? null;
 }
 
 /**
  * One edge per stored binding, from what it reads to the group's in port. A literal draws none. `justified` holds the
  * producer -> consumer pairs of a binding that created its dependency, so the dependency edge is not drawn twice.
  */
-function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart, startKeys }: BindingEdgesInput) {
+function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, startKeys }: BindingEdgesInput) {
   const edges: Edge[] = [];
+  const missing = new Set<string>();
   const justified = new Set<string>();
   for (const [instance, members] of instancesOf(steps)) {
     const bindings = bindingsOf(members);
@@ -296,6 +310,7 @@ function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart, st
     );
     for (const [port, source] of Object.entries(bindings)) {
       let from: { node: string; handle: string } | null = null;
+      let notProvided = false;
       if (source.output) {
         from = producerHandle(steps, blocks, expanded, source.output);
         const producerId = steps.find((s) => stepKey(s.id) === String(source.output?.step))?.id;
@@ -305,8 +320,11 @@ function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart, st
             if (member.composite && consumers.includes(member.composite.node))
               justified.add(`${producerId}->${member.id}`);
         }
-      } else if (source.context && hasStart && (startKeys === null || startKeys.has(source.context))) {
-        from = { node: START_NODE_ID, handle: `out:ctx:${source.context}` };
+      } else if (source.context && startKeys) {
+        const key = contextHandleKey(source.context, startKeys);
+        if (key === null) missing.add(source.context);
+        from = { node: START_NODE_ID, handle: `out:ctx:${key ?? source.context}` };
+        notProvided = key === null;
       }
       if (!from) continue;
       edges.push({
@@ -315,16 +333,21 @@ function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, hasStart, st
         target,
         sourceHandle: from.handle,
         targetHandle: `in:${port}`,
-        data: { invalid: members.some((m) => invalidBindings.get(stepKey(m.id))?.has(port)) },
+        data: {
+          invalid: notProvided || members.some((m) => invalidBindings.get(stepKey(m.id))?.has(port)),
+          ...(notProvided ? { missing: true } : {}),
+        },
       });
     }
   }
-  return { edges, justified };
+  return { edges, justified, missing };
 }
 
 /** The Start node, one column left of the left-most step and level with the top-most one. */
 function startNode(
   outputs: StartOutput[],
+  missing: string[],
+  error: boolean,
   positions: Map<number, { x: number; y: number }>,
   readOnly: boolean,
 ): StartNode {
@@ -337,6 +360,16 @@ function startNode(
     label: `${output.label} (${output.type ?? 'any'}), from ${output.triggers.join(', ')}`,
     handle: `out:ctx:${output.key}`,
   }));
+  const gone = missing.map((key) => ({
+    key,
+    type: null,
+    triggers: [],
+    title: key,
+    label: `${key}, not provided by any trigger`,
+    handle: `out:ctx:${key}`,
+    missing: true,
+  }));
+  const all = [...rows, ...gone];
   return {
     id: START_NODE_ID,
     type: 'start',
@@ -346,12 +379,16 @@ function startNode(
     },
     initialWidth: NODE_WIDTH,
     initialHeight: NODE_HEIGHT,
-    data: { outputs: rows },
+    data: { outputs: all, error },
     draggable: false,
     deletable: false,
     selectable: false,
     connectable: !readOnly,
-    ariaLabel: rows.length === 0 ? 'Start, no outputs yet' : `Start, outputs: ${rows.map((r) => r.label).join('; ')}`,
+    ariaLabel: error
+      ? 'Start, the trigger outputs could not be loaded'
+      : all.length === 0
+        ? 'Start, no outputs yet'
+        : `Start, outputs: ${all.map((r) => r.label).join('; ')}`,
   };
 }
 

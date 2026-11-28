@@ -225,11 +225,7 @@ const BuilderPage = () => {
   );
 
   // Read again each time the canvas comes back into view, so triggers edited on their tab are reflected.
-  const startOutputs = useStartOutputs(
-    projectId,
-    workflow.id,
-    canvasView && actionsEnabled && activeTab === 'sessions',
-  );
+  const start = useStartOutputs(projectId, workflow.id, canvasView && actionsEnabled && activeTab === 'sessions');
 
   const groupsFromAixle = steps.some((s) => s.composite?.ref.startsWith('aixle/'));
   const { wantSource } = blocks;
@@ -859,7 +855,9 @@ const BuilderPage = () => {
                         dirty={dirty}
                         onInsertComposite={compositeInsertion.start}
                         onBlocksChanged={blocks.reload}
-                        startOutputs={startOutputs}
+                        startOutputs={start.outputs}
+                        startError={start.failed}
+                        onRetryStart={start.retry}
                       />
                     </Suspense>
                     <div role="status" aria-live="polite" className="app-visually-hidden">

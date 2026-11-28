@@ -39,6 +39,8 @@ export interface CanvasActions {
   /** The outputs of the Start node, offered by every in port's "Bind to…" menu. */
   startBindingOptions: () => StartOutput[];
   bindStartOutput: (instance: string, port: string, output: StartOutput) => void;
+  /** Reads the Start outputs again after they failed to load. */
+  retryStart: () => void;
   setStoredLiteral: (instance: string, port: string, text: string) => void;
   /** Removes the binding from every step of the instance, and the dependency it created. */
   unbindStoredPort: (instance: string, port: string) => void;
@@ -66,6 +68,7 @@ const none: CanvasActions = {
   bindStoredPort: () => {},
   startBindingOptions: () => [],
   bindStartOutput: () => {},
+  retryStart: () => {},
   setStoredLiteral: () => {},
   unbindStoredPort: () => {},
 };
