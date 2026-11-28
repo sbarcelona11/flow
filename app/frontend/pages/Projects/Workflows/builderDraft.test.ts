@@ -95,6 +95,13 @@ describe('budget caps in the draft', () => {
   });
 });
 
+describe('run inputs in the draft', () => {
+  it('sends run inputs in the config', () => {
+    const runInputs = [{ name: 'since', label: 'Since', type: 'aixle/date@1' as const, required: true }];
+    expect(aggregatePayload({ ...workflow, runInputs }, []).config.inputs).toEqual(runInputs);
+  });
+});
+
 describe('withDependency', () => {
   it('adds the dependency', () => {
     const next = withDependency(chain(), 3, 1);

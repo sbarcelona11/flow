@@ -966,6 +966,7 @@ const BuilderPage = () => {
               awsOidcRoles={awsOidcRoles}
               runners={runners}
               readOnly={readOnly}
+              actionsEnabled={actionsEnabled}
               onWorkflowChange={updateWorkflowField}
             />
           )}
@@ -1032,6 +1033,7 @@ const BuilderPage = () => {
               id: workflow.id,
               name: draftOf ? `${workflow.name} (draft)` : workflow.name,
               runnerId: workflow.runnerId ?? null,
+              inputs: workflow.runInputs,
               steps: steps.map((s) => ({
                 id: s.id,
                 name: s.name,

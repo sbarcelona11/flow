@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { buildAssetPicker } from 'test/factories/assetPicker';
 import { buildRunnerSummary } from 'test/factories/runner';
-import { renderAuthedPage, screen, userEvent, within } from 'test/renderPage';
+import { act, renderAuthedPage, screen, userEvent, within } from 'test/renderPage';
 
 import { RunWorkflowDrawer, type RunWorkflowOption } from './RunWorkflowDrawer';
 
@@ -496,5 +496,77 @@ describe('RunWorkflowDrawer — Runs on', () => {
     await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
 
     expect(postedRun().workflowRun).not.toHaveProperty('runnerId');
+  });
+});
+
+describe('RunWorkflowDrawer — run inputs', () => {
+  const postedRun = () => vi.mocked(router.post).mock.calls.at(-1)?.[1] as { workflowRun: Record<string, unknown> };
+  const withInputs: RunWorkflowOption[] = [
+    {
+      id: 12,
+      name: 'Regional digest',
+      steps: [{ id: 5, name: 'Digest', position: 1, allowNonInteractive: true, dependsOnStepIds: [] }],
+      inputs: [
+        { name: 'region', label: 'Region', type: 'aixle/string@1', required: false },
+        { name: 'since', label: 'Since', type: 'aixle/date@1', required: true },
+      ],
+    },
+  ];
+
+  it('asks for the workflow inputs and posts them', async () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: withInputs });
+
+    await userEvent.type(screen.getByLabelText('Region'), 'US');
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-01');
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+
+    expect(postedRun().workflowRun.inputs).toEqual({ region: 'US', since: '2026-11-01' });
+  });
+
+  it('keeps Run disabled until a required input has a value', async () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: withInputs });
+
+    expect(screen.getByRole('button', { name: /run workflow/i })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-01');
+    expect(screen.getByRole('button', { name: /run workflow/i })).toBeEnabled();
+  });
+
+  it('starts from the declared default', async () => {
+    const defaulted = [
+      {
+        ...withInputs[0],
+        inputs: [{ name: 'n', label: 'Count', type: 'aixle/integer@1' as const, required: true, default: 3 }],
+      },
+    ];
+    renderDrawer({ initialWorkflowId: 12, workflows: defaulted });
+
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+
+    expect(postedRun().workflowRun.inputs).toEqual({ n: 3 });
+  });
+
+  it('shows no inputs section for a workflow without inputs', async () => {
+    renderDrawer({ initialWorkflowId: 9 });
+
+    expect(screen.queryByText('Inputs')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+    expect(postedRun().workflowRun).not.toHaveProperty('inputs');
+  });
+
+  it('warns that values are not secret', () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: withInputs });
+
+    expect(screen.getByText("Values are not secret: don't enter passwords or keys.")).toBeInTheDocument();
+  });
+
+  it('shows the server error next to its field', async () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: withInputs });
+    await userEvent.type(screen.getByLabelText(/Since/), '2026-11-01');
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+
+    const options = vi.mocked(router.post).mock.calls.at(-1)?.[2] as { onError: (e: unknown) => void };
+    await act(async () => options.onError({ inputs: ['Since: is not a valid date'] }));
+
+    expect(screen.getByText('is not a valid date')).toBeInTheDocument();
   });
 });

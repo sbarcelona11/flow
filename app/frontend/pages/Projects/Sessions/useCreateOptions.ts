@@ -5,6 +5,7 @@ import type { RunnerSummary } from '@/types/generated';
 
 import type { AssetPickerItem } from 'shared/components/AssetPicker';
 import { ConfigItemOption } from 'shared/components/SessionNewForm';
+import type { RunInput } from 'shared/lib/runInputs';
 import type { ToolGroup } from 'shared/lib/toolPicker';
 
 interface NamedItem {
@@ -16,6 +17,7 @@ interface WorkflowOption {
   id: number;
   name: string;
   runnerId?: number | null;
+  inputs?: RunInput[];
   steps: {
     id: number;
     name: string;

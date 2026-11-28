@@ -11,6 +11,7 @@ import { RunnerSelect } from 'shared/resources/runners/runnerChoice';
 import { runnerUnusableReason } from 'shared/resources/runners/runnerCopy';
 
 import { BudgetCapField } from './BudgetCapField';
+import { RunInputsEditor } from './RunInputsEditor';
 
 interface NamedItem {
   id: number;
@@ -29,6 +30,7 @@ type BaseResources = Pick<
   | 'baseAwsOidcRoleIds'
   | 'runnerId'
   | 'budgetCents'
+  | 'runInputs'
 >;
 
 interface BaseResourcesTabProps {
@@ -44,6 +46,8 @@ interface BaseResourcesTabProps {
   awsOidcRoles?: AwsOidcRolePicker[];
   runners: RunnerSummary[];
   readOnly: boolean;
+  /** Declaring run inputs is part of the action-steps feature. */
+  actionsEnabled?: boolean;
   onWorkflowChange: (field: string, value: unknown) => void;
 }
 
@@ -59,6 +63,7 @@ export function BaseResourcesTab({
   awsOidcRoles = [],
   runners,
   readOnly,
+  actionsEnabled = false,
   onWorkflowChange,
 }: BaseResourcesTabProps) {
   const externalRunners = useFeatureFlag('externalRunners');
@@ -110,6 +115,21 @@ export function BaseResourcesTab({
           workflow.runnerId != null && (
             <RunnerDisabledNotice readOnly={readOnly} onSwitchToHosted={() => onWorkflowChange('runnerId', null)} />
           )
+        )}
+
+        {actionsEnabled && (
+          <div style={{ marginBottom: 20 }}>
+            <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-1)', marginBottom: 2 }}>Run inputs</div>
+            <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 8 }}>
+              Values asked for when the workflow starts by hand. Steps read them as input.&lt;name&gt;. Values are not
+              secret: don&apos;t use inputs for passwords or keys.
+            </div>
+            <RunInputsEditor
+              inputs={workflow.runInputs ?? []}
+              readOnly={readOnly}
+              onChange={(next) => onWorkflowChange('runInputs', next)}
+            />
+          </div>
         )}
 
         <div style={{ marginBottom: 20 }}>

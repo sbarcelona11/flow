@@ -357,6 +357,7 @@ const CONFIG_KEYS = {
   base_repository_ids: 'baseRepositoryIds',
   base_config_item_ids: 'baseConfigItemIds',
   base_aws_oidc_role_ids: 'baseAwsOidcRoleIds',
+  inputs: 'runInputs',
 } as const satisfies Record<string, keyof Workflow>;
 
 /** How the Save payload, Run after and `@` references name a step: its id, or `new-<n>` until it is saved. */

@@ -1,13 +1,21 @@
 import { router } from '@inertiajs/react';
-import { Box, Button, MultiSelect, Select, Stack, Switch, Text } from '@mantine/core';
+import { Box, Button, MultiSelect, NumberInput, Select, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { IconAdjustments, IconPlayerPlay, IconRobot, IconSitemap } from '@tabler/icons-react';
+import { IconAdjustments, IconForms, IconPlayerPlay, IconRobot, IconSitemap } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import type { RunnerSummary } from '@/types/generated';
 
 import { AssetPicker, type AssetPickerItem } from 'shared/components/AssetPicker';
 import { useFeatureFlag } from 'shared/lib/hooks/useFeatureFlag';
+import {
+  fieldErrors,
+  initialValues,
+  missingRequired,
+  payloadValues,
+  type RunInput,
+  type RunInputValue,
+} from 'shared/lib/runInputs';
 import { useUnsavedChanges } from 'shared/lib/unsaved-changes/useUnsavedChanges';
 import { RunnerCredentialNote, RunnerSelect } from 'shared/resources/runners/runnerChoice';
 import { runnerUnusableReason } from 'shared/resources/runners/runnerCopy';
@@ -36,6 +44,8 @@ export interface RunWorkflowOption {
   /** The workflow's runner, null for hosted: what "Runs on" starts from. */
   runnerId?: number | null;
   steps: RunWorkflowStep[];
+  /** The values the workflow asks for when it starts by hand. */
+  inputs?: RunInput[];
 }
 
 interface NamedItem {
@@ -136,6 +146,8 @@ export function RunWorkflowDrawer({
   const [customAutoRun, setCustomAutoRun] = useState<Record<number, boolean>>({});
   const [requestedModel, setRequestedModel] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [inputValues, setInputValues] = useState<Record<string, RunInputValue>>({});
+  const [inputErrors, setInputErrors] = useState<Record<string, string>>({});
 
   // The drawer stays mounted between opens (only `opened` toggles visibility),
   // so its form state has to be reset explicitly — otherwise reopening shows
@@ -153,6 +165,13 @@ export function RunWorkflowDrawer({
 
   const workflow = useMemo(() => workflows.find((w) => w.id === workflowId) ?? null, [workflows, workflowId]);
   const steps = workflow?.steps ?? [];
+  const inputs = workflow?.inputs ?? [];
+  const inputsKey = JSON.stringify(inputs);
+
+  useEffect(() => {
+    setInputValues(initialValues(JSON.parse(inputsKey) as RunInput[]));
+    setInputErrors({});
+  }, [opened, workflowId, inputsKey]);
   const workflowRunnerId = workflow?.runnerId ?? null;
   const runnerId = runnerPick === undefined ? workflowRunnerId : runnerPick;
   const runner = runners.find((r) => r.id === runnerId);
@@ -182,7 +201,8 @@ export function RunWorkflowDrawer({
       .map((m) => ({ value: m.modelId, label: m.displayName || m.modelId }));
   }, [agentRuntime, agentModels]);
 
-  const canSubmit = !!workflow && !!agentRuntime && steps.length > 0 && !starting;
+  const canSubmit =
+    !!workflow && !!agentRuntime && steps.length > 0 && !starting && missingRequired(inputs, inputValues).length === 0;
 
   // Mirrors what the open-effect resets. The runtime pick survives a close, and the per-step
   // switches only exist in Custom mode, which is never the default and so already counts.
@@ -192,6 +212,7 @@ export function RunWorkflowDrawer({
     selectedRepoIds.length > 0 ||
     selectedAssetIds.length > 0 ||
     requestedModel !== null ||
+    JSON.stringify(inputValues) !== JSON.stringify(initialValues(inputs)) ||
     runnerId !== workflowRunnerId;
   const requestClose = useUnsavedChanges({ opened, dirty, saving: starting, onClose });
 
@@ -210,6 +231,7 @@ export function RunWorkflowDrawer({
           repositoryIds: selectedRepoIds.map(Number),
           inputAssetIds: selectedAssetIds,
           // Only a pick that differs from the workflow's is an override (DESIGN.md §3.3); null is hosted.
+          ...(inputs.length > 0 && { inputs: payloadValues(inputs, inputValues) }),
           ...(externalRunners && runnerId !== workflowRunnerId && { runnerId }),
           ...(effectiveMode === 'custom' && {
             stepOverrides: Object.fromEntries(steps.map((s) => [s.id, { autoRun: stepAutoRun(s) }])),
@@ -219,6 +241,8 @@ export function RunWorkflowDrawer({
       {
         onSuccess: () => onClose(),
         onError: (errors) => {
+          const messages = [errors.inputs].flat().filter((m): m is string => typeof m === 'string');
+          setInputErrors(fieldErrors(inputs, messages));
           const message = Object.values(errors).flat().join(', ') || 'Failed to start workflow';
           notifications.show({ title: 'Failed to start workflow', message, color: 'red' });
         },
@@ -280,6 +304,29 @@ export function RunWorkflowDrawer({
                 {runnerWarning} The run fails at launch.
               </Text>
             )}
+          </Box>
+        )}
+
+        {inputs.length > 0 && (
+          <Box>
+            <FormSection icon={<IconForms size={14} />}>Inputs</FormSection>
+            <Stack gap="sm">
+              {inputs.map((input) => (
+                <InputField
+                  key={input.name}
+                  input={input}
+                  value={inputValues[input.name] ?? null}
+                  error={inputErrors[input.name]}
+                  onChange={(value) => {
+                    setInputValues((prev) => ({ ...prev, [input.name]: value }));
+                    setInputErrors((prev) => ({ ...prev, [input.name]: '' }));
+                  }}
+                />
+              ))}
+            </Stack>
+            <Text size="xs" c="dimmed" mt={8}>
+              Values are not secret: don&apos;t enter passwords or keys.
+            </Text>
           </Box>
         )}
 
@@ -380,4 +427,68 @@ export function RunWorkflowDrawer({
       </Stack>
     </ResourceDrawer>
   );
+}
+
+function InputField({
+  input,
+  value,
+  error,
+  onChange,
+}: {
+  input: RunInput;
+  value: RunInputValue;
+  error?: string;
+  onChange: (value: RunInputValue) => void;
+}) {
+  const common = { label: input.label, required: input.required, error: error || undefined };
+  switch (input.type) {
+    case 'aixle/number@1':
+    case 'aixle/integer@1':
+      return (
+        <NumberInput
+          {...common}
+          allowDecimal={input.type === 'aixle/number@1'}
+          value={typeof value === 'number' ? value : ''}
+          onChange={(v) => onChange(v === '' ? null : Number(v))}
+        />
+      );
+    case 'aixle/boolean@1':
+      return (
+        <Box>
+          <Switch label={input.label} checked={value === true} onChange={(e) => onChange(e.currentTarget.checked)} />
+          {error && (
+            <Text size="xs" c="red" mt={2}>
+              {error}
+            </Text>
+          )}
+        </Box>
+      );
+    case 'aixle/date@1':
+      return (
+        <TextInput
+          {...common}
+          type="date"
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => onChange(e.currentTarget.value)}
+        />
+      );
+    case 'aixle/datetime@1':
+      return (
+        <TextInput
+          {...common}
+          type="datetime-local"
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => onChange(e.currentTarget.value)}
+        />
+      );
+    default:
+      return (
+        <TextInput
+          {...common}
+          maxLength={4096}
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => onChange(e.currentTarget.value)}
+        />
+      );
+  }
 }

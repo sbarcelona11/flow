@@ -579,7 +579,13 @@ const WorkflowsPage = () => {
           opened={!!runWorkflow}
           onClose={() => setRunWorkflow(null)}
           workflows={[
-            { id: runWorkflow.id, name: runWorkflow.name, runnerId: runWorkflow.runnerId, steps: runWorkflow.steps },
+            {
+              id: runWorkflow.id,
+              name: runWorkflow.name,
+              runnerId: runWorkflow.runnerId,
+              inputs: runWorkflow.runInputs,
+              steps: runWorkflow.steps,
+            },
           ]}
           initialWorkflowId={runWorkflow.id}
           projectId={project.id}
