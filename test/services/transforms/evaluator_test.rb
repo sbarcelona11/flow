@@ -61,6 +61,8 @@ class Transforms::EvaluatorTest < ActiveSupport::TestCase
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     assert_equal "The result is over 10 MB.", run_expr(bomb(9), { "a" => [ 0 ] }, meter: meter).error
+    assert_operator meter.elements, :>, 500_000
+    assert_operator meter.elements, :<=, Transforms::Meter::MAX_ELEMENTS
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
   end
 
@@ -103,6 +105,32 @@ class Transforms::EvaluatorTest < ActiveSupport::TestCase
     assert_operator meter.elements, :>, 1_000_000
   end
 
+  test "copies made by a wildcard projection are charged" do
+    copies = Array.new(12) { "l[*]" }.join(", ")
+
+    meter = Transforms::Meter.new
+
+    assert_equal "The result is over 10 MB.", run_expr("[#{copies}]", { "l" => Array.new(200_000, 0) }, format: "text", meter: meter).error
+    assert_operator meter.elements, :>, 1_000_000
+  end
+
+  test "copies made by an object wildcard are charged" do
+    copies = Array.new(40) { "h.*" }.join(", ")
+    hash = (1..60_000).to_h { |i| [ "k#{i}", 1 ] }
+
+    meter = Transforms::Meter.new
+
+    assert_equal "The result is over 10 MB.", run_expr("[#{copies}]", { "h" => hash }, format: "text", meter: meter).error
+    assert_operator meter.elements, :>, 1_000_000
+  end
+
+  test "the charging hook runs before the fast projectors" do
+    [ JMESPath::Nodes::FastArrayProjection, JMESPath::Nodes::FastObjectProjection ].each do |node|
+      assert_equal TransformMetering::Charged, node.instance_method(:visit).owner
+    end
+    assert_equal TransformMetering::Flattened, JMESPath::Nodes::Flatten.instance_method(:visit).owner
+  end
+
   test "installing the hooks again changes nothing" do
     before = Transforms::Meter.new
     run_expr("a[].[@,@][]", { "a" => [ 0 ] }, meter: before)
@@ -114,7 +142,9 @@ class Transforms::EvaluatorTest < ActiveSupport::TestCase
     assert_equal [ 0, 0 ], run_expr("a[].[@,@][]", { "a" => [ 0 ] }, meter: after).value
     assert_equal before.elements, after.elements
     assert_equal [ 1, 1 ], JMESPath.search("[a, a][]", { "a" => 1 })
-    assert_equal 1, JMESPath::Nodes::Function.ancestors.count(TransformMetering::Charged)
+    TransformMetering::CHARGED.each do |node|
+      assert_equal 1, node.ancestors.take_while { |mod| mod != node }.count(TransformMetering::Charged), node.name
+    end
   end
 
   test "a large but legal expression still passes" do
@@ -139,6 +169,9 @@ class Transforms::EvaluatorTest < ActiveSupport::TestCase
 
   test "a result over 10 MB once pretty-printed is refused" do
     expression = "[#{Array.new(100, 'a').join(',')}][]"
+    value = JMESPath.search(expression, { "a" => Array.new(8_000) { [ 0 ] } })
+    assert_not Transforms::Size.over?(value, Step::ACTION_OUTPUT_MAX_BYTES), "the estimate must pass so the pretty-printed check is what refuses"
+    assert_operator JSON.pretty_generate(value).bytesize, :>, Step::ACTION_OUTPUT_MAX_BYTES
 
     assert_equal "The result is over 10 MB.", run_expr(expression, { "a" => Array.new(8_000) { [ 0 ] } }).error
   end

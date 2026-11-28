@@ -33,8 +33,8 @@ module TransformMetering
               JMESPath::Nodes::MultiSelectList, JMESPath::Nodes::MultiSelectHash, JMESPath::Nodes::Function ].freeze
 
   def self.install!
-    CHARGED.each { |node| node.prepend(Charged) unless node.ancestors.include?(Charged) }
-    JMESPath::Nodes::Flatten.prepend(Flattened) unless JMESPath::Nodes::Flatten.ancestors.include?(Flattened)
+    CHARGED.each { |node| node.prepend(Charged) unless node.instance_method(:visit).owner == Charged }
+    JMESPath::Nodes::Flatten.prepend(Flattened) unless JMESPath::Nodes::Flatten.instance_method(:visit).owner == Flattened
   end
 
   install!
