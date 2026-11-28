@@ -67,7 +67,7 @@ module Versions
             "budget_cents" => attrs["budget_cents"]
           )
           record.save!
-          WorkflowStepSync.new(record, Array(snapshot["steps"]).map { |step| restorable_step(step) }).sync!
+          WorkflowStepSync.new(record, Array(snapshot["steps"]).map { |step| restorable_step(step) }, inherit: true).sync!
           record.steps.reset
         end
 

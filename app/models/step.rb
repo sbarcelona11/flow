@@ -72,6 +72,10 @@ class Step < ApplicationRecord
   # takes. Clearing either while a level is set is refused, so the caller clears the
   # level with it.
   validates :reasoning_effort, reasoning_effort: { runtime: :required_agent_runtime, model: :preferred_model }
+  # What a copy, a draft or a restore takes this step's settings from: reviewers and hosts it already named are not
+  # checked again, since the person or host may have left since.
+  attr_accessor :inherited_kind_config
+
   validate :kind_config_valid
   validate :control_step_fields, if: :control?
   validate :action_steps_enabled, if: :action_target_changed?
@@ -409,9 +413,22 @@ class Step < ApplicationRecord
     else
                  [ "The action's tool is not available in this project." ]
     end
-    messages += Egress::RequestCheck.errors(workflow.scope, checked) if messages.empty? && workflow.scope_type == "Project" && checked["target"] == "http_request"
+    if messages.empty? && workflow.scope_type == "Project" && checked["target"] == "http_request"
+      messages += Egress::RequestCheck.errors(workflow.scope, checked, check_host: host_added?(checked))
+    end
     messages += Actions::BlockCheck.errors(workflow.scope, checked) if messages.empty? && kind_config["block"].present?
     messages.each { |message| errors.add(:base, message) }
+  end
+
+  def previous_kind_configs
+    [ kind_config_in_database, inherited_kind_config ].select { |config| config.is_a?(Hash) }
+  end
+
+  def host_added?(config)
+    host = Egress::RequestCheck.declared_host(config.dig("arguments", "url"))
+    previous_kind_configs.none? do |before|
+      before["secret_id"] == config["secret_id"] && Egress::RequestCheck.declared_host(before.dig("arguments", "url")) == host
+    end
   end
 
   def kind_config_with_literals
@@ -458,7 +475,7 @@ class Step < ApplicationRecord
     project = workflow&.scope
     return unless project.is_a?(Project)
 
-    before = kind_config_in_database.is_a?(Hash) ? Array(kind_config_in_database["reviewers"]) : []
+    before = previous_kind_configs.flat_map { |config| Array(config["reviewers"]) }
     added = reviewers - before
     allowed_users = WorkflowTriggers::RunAs.eligible_users(project).where(id: added.select { |e| e["type"] == "user" }.map { |e| e["id"] }).pluck(:id)
     allowed_teams = project.project_teams.where(id: added.select { |e| e["type"] == "team" }.map { |e| e["id"] }).pluck(:id)

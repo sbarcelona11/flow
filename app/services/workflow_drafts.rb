@@ -107,7 +107,7 @@ module WorkflowDrafts
     end
     Versions.save!(draft, actor: actor, metadata: { "draft_of_id" => workflow.id }) do
       draft.save!
-      WorkflowStepSync.new(draft, specs, keep_origins: true).sync!
+      WorkflowStepSync.new(draft, specs, keep_origins: true, inherit: true).sync!
     end
     draft
   end

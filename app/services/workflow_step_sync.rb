@@ -33,8 +33,9 @@ class WorkflowStepSync
     ids.select { |id| found.include?(id) }
   end
 
-  def initialize(workflow, specs, keep_origins: false)
+  def initialize(workflow, specs, keep_origins: false, inherit: false)
     @workflow = workflow
+    @inherit = inherit
     @step_columns = keep_origins ? STEP_COLUMNS + %w[origin_step_id] : STEP_COLUMNS
     @sub_step_columns = keep_origins ? SUB_STEP_COLUMNS + %w[origin_sub_step_id] : SUB_STEP_COLUMNS
     @specs = specs.each_with_index.map do |spec, index|
@@ -77,6 +78,7 @@ class WorkflowStepSync
       end
       attrs["agent_id"] = nil if attrs["agent_id"].present? && !Agent.exists?(attrs["agent_id"])
       step.sub_steps_from_caller = true
+      step.inherited_kind_config = attrs["kind_config"] if @inherit
       step.assign_attributes(attrs.merge("depends_on_step_ids" => [], "deleted_at" => nil))
       step.save!
       write_sub_steps(step, carried_sub_steps(step, Array(spec["sub_steps"])))

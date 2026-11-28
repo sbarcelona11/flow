@@ -252,6 +252,7 @@ class WorkflowDuplicator
       allow_non_interactive: step.allow_non_interactive,
       kind: step.kind,
       kind_config: carried_kind_config(step),
+      inherited_kind_config: (step.kind_config if duplicating_within_source_project?),
       canvas_position: step.canvas_position,
       composite: (step.composite if duplicating_within_source_project?),
       port_bindings: nil,

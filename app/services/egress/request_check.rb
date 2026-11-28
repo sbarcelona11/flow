@@ -31,14 +31,14 @@ module Egress
       messages.uniq
     end
 
-    def errors(project, kind_config)
+    def errors(project, kind_config, check_host: true)
       config = kind_config.to_h
       messages = shape_errors(config)
       return messages unless config["secret_id"]
 
       messages << SECRET_MESSAGE unless secret_item(project, config["secret_id"])
       host = declared_host(config.dig("arguments", "url"))
-      if host && !AllowedHosts.allowed?(project, host)
+      if check_host && host && !AllowedHosts.allowed?(project, host)
         messages << "#{host} is not on this project's allowed hosts, so a secret can't be sent to it. Add it in Project settings."
       end
       messages
