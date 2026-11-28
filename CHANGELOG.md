@@ -49,6 +49,9 @@ governance, community health — carry none.
 - **Connectors**: Updating a catalog MCP server now shows where the new version connects or what it runs, and applies only that: if the registry changes it before you click Update, you are shown the new plan instead. When the destination changes, each stored header or variable is sent there only if you tick it; the rest are cleared for you to enter again. Installing from the catalog is refused when the registry now serves something other than the entry the catalog showed.
 - **Connectors**: A block remembers the REST connector or MCP server it was reviewed against. If another connector later takes its name, the block shows as invalid and agents and the builder can't add it until you review a new version.
 - **Templates**: Revoke a package version, from your company's catalog or the public repository's revocation list, and everything installed from it — REST connectors, operations, blocks and MCP servers — is switched off; runs and pending actions that use them stop with the publisher's reason before anything is sent. A version that is only withdrawn keeps working. Uninstall a package from its install's checklist page to archive what it created; it is refused, with the list, while a workflow step still uses any of it. Behind the `workflow_action_steps` flag.
+- **Workflows**: Connect blocks on the canvas by dragging from an output port to an input port, or with an input's **Bind to…** menu; a connection that doesn't fit is refused with the reason. A connected value reaches the step's prompt as data to work on, never as instructions.
+- **Workflows**: A Start node shows what a workflow's triggers provide, and scheduled runs now carry the fire time and the current and last week, month and day in the trigger's time zone, ready to connect to a block's input. A step that reads one of them fails on a run started by hand, which has no schedule values.
+- **Workflows**: Drag a block from the library onto the canvas to insert it where you drop it.
 
 ### Changed
 - **Tasks**: the task drawer shows the ticket title in its top bar on every tab, truncated with the full title on hover.
@@ -56,6 +59,7 @@ governance, community health — carry none.
 - **Connectors**: Moving a project to another company switches its approved MCP servers, REST connectors, operations and blocks off until someone in the new company approves them again; the move page lists how many.
 - **Connectors**: An assistant can no longer create, change or delete a Config Item (secret or variable) that an approved MCP server uses; it is told to ask you to change it under **Config Items**. Config Items that REST connectors use are not covered yet.
 - **Connectors**: The scheduled tool check no longer switches a server to OAuth sign-in, which took approved servers out of use; it shows **Needs sign-in** on the server instead.
+- **Workflows**: Inputs of a newly inserted block can be reconnected later; blocks inserted before this release keep their inputs and are marked "Inputs fixed when inserted". Operators: run `bin/rails db:migrate`; it adds `steps.port_bindings`.
 
 ### Removed
 - **Tasks**: the **Upload new** button in a card's Assets tab. The drop zone remains: drop files on it, or click it to select several files.
