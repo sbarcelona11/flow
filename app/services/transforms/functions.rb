@@ -107,7 +107,6 @@ module Transforms
 
     def self.register!
       JMESPath::Nodes::Function::FUNCTIONS.merge!(REGISTRY)
-      Metering.install!
     end
   end
 end

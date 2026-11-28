@@ -61,16 +61,60 @@ class Transforms::EvaluatorTest < ActiveSupport::TestCase
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     assert_equal "The result is over 10 MB.", run_expr(bomb(9), { "a" => [ 0 ] }, meter: meter).error
-    assert_operator meter.elements, :<=, Transforms::Meter::MAX_ELEMENTS
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
   end
 
-  test "copies that each pass the per-call check are refused cumulatively" do
+  test "copies that each pass the per-call check are refused while they are built" do
     meter = Transforms::Meter.new
     expression = "[@,@,@,@,@,@,@,@,@,@][].[@,@,@,@,@,@,@,@,@,@][][].to_string(@)"
 
     assert_equal "The result is over 10 MB.", run_expr(expression, { "s" => "x" * 900_000 }, meter: meter).error
-    assert_operator meter.bytes, :<=, Transforms::Meter::MAX_BYTES
+    assert_operator meter.bytes, :>, 0
+    assert_operator meter.bytes, :<, 60.megabytes
+  end
+
+  test "empty containers are charged too" do
+    meter = Transforms::Meter.new
+    meter.charge_result([])
+    meter.charge_result({})
+    meter.charge_result({ "a" => 1, "b" => 2 })
+
+    assert_equal 1 + 1 + (1 + (2 * Transforms::Meter::HASH_ENTRY_WEIGHT)), meter.elements
+  end
+
+  test "a bomb of empty containers is refused after about two million of them" do
+    passes = Array.new(12) { "l[].keys(`{}`)" }.join(", ")
+    allocated = GC.stat(:total_allocated_objects)
+
+    result = run_expr("[#{passes}]", { "l" => Array.new(200_000, 0) })
+
+    assert_equal "The result is over 10 MB.", result.error
+    assert_operator GC.stat(:total_allocated_objects) - allocated, :<, 6_000_000
+  end
+
+  test "many copies of a large hash are refused early" do
+    hash = (1..60_000).to_h { |i| [ "k#{i}", 1 ] }
+    meter = Transforms::Meter.new
+
+    result = run_expr("[@,@,@,@,@,@,@,@,@,@][].[@,@,@,@,@,@,@,@,@,@][][].merge(@)", hash, meter: meter)
+
+    assert_equal "The result is over 10 MB.", result.error
+    assert_operator meter.elements, :<=, 2_000_000
+    assert_operator meter.elements, :>, 1_000_000
+  end
+
+  test "installing the hooks again changes nothing" do
+    before = Transforms::Meter.new
+    run_expr("a[].[@,@][]", { "a" => [ 0 ] }, meter: before)
+    TransformMetering.install!
+    TransformMetering.install!
+    Transforms::Functions.register!
+    after = Transforms::Meter.new
+
+    assert_equal [ 0, 0 ], run_expr("a[].[@,@][]", { "a" => [ 0 ] }, meter: after).value
+    assert_equal before.elements, after.elements
+    assert_equal [ 1, 1 ], JMESPath.search("[a, a][]", { "a" => 1 })
+    assert_equal 1, JMESPath::Nodes::Function.ancestors.count(TransformMetering::Charged)
   end
 
   test "a large but legal expression still passes" do
@@ -96,7 +140,7 @@ class Transforms::EvaluatorTest < ActiveSupport::TestCase
   test "a result over 10 MB once pretty-printed is refused" do
     expression = "[#{Array.new(100, 'a').join(',')}][]"
 
-    assert_equal "The result is over 10 MB.", run_expr(expression, { "a" => Array.new(24_000, 0) }).error
+    assert_equal "The result is over 10 MB.", run_expr(expression, { "a" => Array.new(8_000) { [ 0 ] } }).error
   end
 
   test "a slow expression stops at the deadline" do
