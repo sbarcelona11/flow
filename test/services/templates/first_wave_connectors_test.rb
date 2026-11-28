@@ -40,6 +40,11 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
       connectors: { "linkedin" => { host: "api.linkedin.com", token: "www.linkedin.com", authorize: "www.linkedin.com" } },
       effects: { "get_userinfo" => "read", "create_post" => "send" },
       paginated: []
+    },
+    "slack" => {
+      connectors: { "slack" => { host: "slack.com", token: "slack.com", authorize: "slack.com" } },
+      effects: { "post_message" => "send", "list_channels" => "read", "list_users" => "read", "get_channel_history" => "read" },
+      paginated: %w[list_channels list_users get_channel_history]
     }
   }.freeze
 
@@ -105,6 +110,24 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
         assert_equal({ "access_type" => "offline", "prompt" => "consent" }, connector.dig("auth_config", "extra_authorize_params"), slug)
       end
     end
+  end
+
+  test "each provider's own conventions: LinkedIn's versioned headers, Slack's comma scopes and every API's cursor" do
+    linkedin = package("linkedin").api_connectors.sole
+    slack = package("slack").api_connectors.sole
+    cursors = PACKAGES.keys.flat_map { |slug| operations(slug).select { |op| op["pagination"] } }
+                      .to_h { |op| [ op["name"], op["pagination"].values_at("kind", "cursor_param", "next_cursor_path", "items_path") ] }
+
+    assert_equal [ "X-Restli-Protocol-Version" ], linkedin["default_headers"].keys - [ "LinkedIn-Version" ]
+    assert_equal "2.0.0", linkedin.dig("default_headers", "X-Restli-Protocol-Version")
+    assert_match(/\A20\d{4}\z/, linkedin.dig("default_headers", "LinkedIn-Version"))
+    assert_equal ",", slack.dig("auth_config", "scope_separator")
+    assert_equal({ "list_files" => %w[cursor pageToken nextPageToken files],
+                   "list_contacts" => %w[cursor after paging.next.after results], "list_deals" => %w[cursor after paging.next.after results],
+                   "list_companies" => %w[cursor after paging.next.after results],
+                   "list_channels" => %w[cursor cursor response_metadata.next_cursor channels],
+                   "list_users" => %w[cursor cursor response_metadata.next_cursor members],
+                   "get_channel_history" => %w[cursor cursor response_metadata.next_cursor messages] }, cursors)
   end
 
   test "a POST is never a read, and only GET reads paginate, by the pagination rules" do

@@ -1,0 +1,54 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "slack-list-channels",
+  "version": 1,
+  "label": "List Slack channels",
+  "description": "Lists public channels (or the types you name). Flow follows response_metadata.next_cursor for up to 10 pages and returns the combined channels list.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "channels": "list<aixle/record@1>"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "types": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Comma-separated: public_channel (the default with this package's scopes), private_channel, mpim, im."
+          },
+          "exclude_archived": {
+            "type": "boolean",
+            "description": "Leave out archived channels."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Channels per page (Slack recommends at most 200)."
+          },
+          "team_id": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Only on Enterprise Grid: the workspace id."
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Slack",
+    "operation": "list_channels"
+  }
+}

@@ -1,0 +1,207 @@
+format_version: 1
+namespace: "aixle-connectors"
+slug: "slack"
+version: 1
+name: "Slack"
+summary: "Post a message to a Slack channel, list channels and users, and read a channel's messages. Not verified against the live service yet."
+categories:
+  - "integrations"
+authors:
+  - github: "AixleHQ"
+    name: "Aixle"
+requires:
+  secrets:
+    - name: "SLACK_CLIENT_ID"
+      description: "Client ID of your Slack app (Basic Information > App Credentials)."
+      prompt_at_install: true
+    - name: "SLACK_CLIENT_SECRET"
+      description: "Client secret of the same Slack app."
+      prompt_at_install: true
+api_connectors:
+  - key: "slack"
+    name: "Slack"
+    description: "The Slack Web API with a bot token. Slack answers most errors with HTTP 200 and ok: false. Not verified against the live service."
+    base_url: "https://slack.com/api"
+    auth_type: "oauth2"
+    auth_config:
+      flow: "authorization_code"
+      token_url: "https://slack.com/api/oauth.v2.access"
+      authorization_url: "https://slack.com/oauth/v2/authorize"
+      scopes:
+        - "chat:write"
+        - "channels:read"
+        - "channels:history"
+        - "users:read"
+      client_id_item: "SLACK_CLIENT_ID"
+      client_secret_item: "SLACK_CLIENT_SECRET"
+      token_auth: "body"
+      scope_separator: ","
+    operations:
+      - name: "post_message"
+        http_method: "POST"
+        path: "/chat.postMessage"
+        summary: "Post a message to a channel."
+        description: "Posts a message as the app's bot to a channel it is a member of (invite it with /invite @your-app). Other people read it as soon as it is posted, so it is a send: a workflow must ask for an approval before it. Slack answers HTTP 200 even when it refuses (ok: false, with error such as not_in_channel); Flow then still records the step as done, so check ok in the output."
+        effect: "send"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                channel:
+                  type: "string"
+                  maxLength: 100
+                  minLength: 1
+                  description: "A channel id such as C0123456789 (or a channel name)."
+                text:
+                  type: "string"
+                  maxLength: 40000
+                  minLength: 1
+                  description: "The message, in Slack's mrkdwn."
+                thread_ts:
+                  type: "string"
+                  maxLength: 32
+                  description: "Reply in the thread of this message ts."
+                reply_broadcast:
+                  type: "boolean"
+                  description: "Also show a thread reply in the channel."
+                unfurl_links:
+                  type: "boolean"
+                  description: "Show previews of links."
+                mrkdwn:
+                  type: "boolean"
+                  description: "Read text as mrkdwn (true when left out)."
+              required:
+                - "channel"
+                - "text"
+      - name: "list_channels"
+        http_method: "GET"
+        path: "/conversations.list"
+        summary: "List the workspace's channels."
+        description: "Lists public channels (or the types you name). Flow follows response_metadata.next_cursor for up to 10 pages and returns the combined channels list."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                types:
+                  type: "string"
+                  maxLength: 100
+                  description: "Comma-separated: public_channel (the default with this package's scopes), private_channel, mpim, im."
+                exclude_archived:
+                  type: "boolean"
+                  description: "Leave out archived channels."
+                limit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 1000
+                  description: "Channels per page (Slack recommends at most 200)."
+                team_id:
+                  type: "string"
+                  maxLength: 32
+                  description: "Only on Enterprise Grid: the workspace id."
+        pagination:
+          kind: "cursor"
+          cursor_param: "cursor"
+          next_cursor_path: "response_metadata.next_cursor"
+          items_path: "channels"
+          max_pages: 10
+      - name: "list_users"
+        http_method: "GET"
+        path: "/users.list"
+        summary: "List the workspace's members."
+        description: "Lists the workspace's members, bots and deactivated accounts included (deleted: true). Flow follows response_metadata.next_cursor for up to 10 pages and returns the combined members list."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                limit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 1000
+                  description: "Members per page (Slack recommends at most 200)."
+                include_locale:
+                  type: "boolean"
+                  description: "Also return each member's locale."
+                team_id:
+                  type: "string"
+                  maxLength: 32
+                  description: "Only on Enterprise Grid: the workspace id."
+        pagination:
+          kind: "cursor"
+          cursor_param: "cursor"
+          next_cursor_path: "response_metadata.next_cursor"
+          items_path: "members"
+          max_pages: 10
+      - name: "get_channel_history"
+        http_method: "GET"
+        path: "/conversations.history"
+        summary: "Read a channel's recent messages."
+        description: "Returns a public channel's messages, newest first, optionally between two timestamps. The bot must be a member of the channel. Flow follows response_metadata.next_cursor for up to 5 pages and returns the combined messages list."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                channel:
+                  type: "string"
+                  maxLength: 100
+                  minLength: 1
+                  description: "The channel id, such as C0123456789."
+                oldest:
+                  type: "string"
+                  maxLength: 32
+                  description: "Only messages after this Unix timestamp (for example 1735689600.000000)."
+                latest:
+                  type: "string"
+                  maxLength: 32
+                  description: "Only messages before this Unix timestamp."
+                inclusive:
+                  type: "boolean"
+                  description: "Include messages exactly at oldest or latest."
+                limit:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 999
+                  description: "Messages per page (100 when left out)."
+              required:
+                - "channel"
+        pagination:
+          kind: "cursor"
+          cursor_param: "cursor"
+          next_cursor_path: "response_metadata.next_cursor"
+          items_path: "messages"
+          max_pages: 5
+modules:
+  - kind: "block"
+    ref: "aixle-connectors/slack-post-message@1"
+    path: "modules/block/slack-post-message@1.json"
+    sha256: "33f0904926bb17f1365105c9e25c621fb7782a2320a43aff870188db9083faea"
+  - kind: "block"
+    ref: "aixle-connectors/slack-list-channels@1"
+    path: "modules/block/slack-list-channels@1.json"
+    sha256: "51131ff9c6f60d327d8f300c00156b9d1fa12807f74a667a45ffa5bb40abda74"
+  - kind: "block"
+    ref: "aixle-connectors/slack-list-users@1"
+    path: "modules/block/slack-list-users@1.json"
+    sha256: "dc267648c308849461ab564f631da7f6a2da63a2b7c282e7c53a5f77e788bc5e"
+  - kind: "block"
+    ref: "aixle-connectors/slack-get-channel-history@1"
+    path: "modules/block/slack-get-channel-history@1.json"
+    sha256: "30ba1a16e0e5b68e51877ceeae7f2d0f2992d408ff962660c6ce5095fad1addc"

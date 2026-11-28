@@ -1,0 +1,49 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "slack-list-users",
+  "version": 1,
+  "label": "List Slack users",
+  "description": "Lists the workspace's members, bots and deactivated accounts included (deleted: true). Flow follows response_metadata.next_cursor for up to 10 pages and returns the combined members list.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "users": "list<aixle/record@1>"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Members per page (Slack recommends at most 200)."
+          },
+          "include_locale": {
+            "type": "boolean",
+            "description": "Also return each member's locale."
+          },
+          "team_id": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Only on Enterprise Grid: the workspace id."
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Slack",
+    "operation": "list_users"
+  }
+}

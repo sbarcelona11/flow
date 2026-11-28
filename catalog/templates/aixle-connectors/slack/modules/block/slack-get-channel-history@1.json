@@ -1,0 +1,63 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "slack-get-channel-history",
+  "version": 1,
+  "label": "Read Slack channel history",
+  "description": "Returns a public channel's messages, newest first, optionally between two timestamps. The bot must be a member of the channel. Flow follows response_metadata.next_cursor for up to 5 pages and returns the combined messages list.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "messages": "list<aixle/record@1>"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "description": "The channel id, such as C0123456789."
+          },
+          "oldest": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Only messages after this Unix timestamp (for example 1735689600.000000)."
+          },
+          "latest": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Only messages before this Unix timestamp."
+          },
+          "inclusive": {
+            "type": "boolean",
+            "description": "Include messages exactly at oldest or latest."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999,
+            "description": "Messages per page (100 when left out)."
+          }
+        },
+        "required": [
+          "channel"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Slack",
+    "operation": "get_channel_history"
+  }
+}

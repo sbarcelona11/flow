@@ -1,0 +1,67 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "slack-post-message",
+  "version": 1,
+  "label": "Post a Slack message",
+  "description": "Posts a message as the app's bot to a channel it is a member of (invite it with /invite @your-app). Other people read it as soon as it is posted, so it is a send: a workflow must ask for an approval before it. Slack answers HTTP 200 even when it refuses (ok: false, with error such as not_in_channel); Flow then still records the step as done, so check ok in the output.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "message": "aixle/record@1"
+    }
+  },
+  "effect": "send",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "description": "A channel id such as C0123456789 (or a channel name)."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 40000,
+            "minLength": 1,
+            "description": "The message, in Slack's mrkdwn."
+          },
+          "thread_ts": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Reply in the thread of this message ts."
+          },
+          "reply_broadcast": {
+            "type": "boolean",
+            "description": "Also show a thread reply in the channel."
+          },
+          "unfurl_links": {
+            "type": "boolean",
+            "description": "Show previews of links."
+          },
+          "mrkdwn": {
+            "type": "boolean",
+            "description": "Read text as mrkdwn (true when left out)."
+          }
+        },
+        "required": [
+          "channel",
+          "text"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Slack",
+    "operation": "post_message"
+  }
+}
