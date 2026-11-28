@@ -279,6 +279,7 @@ namespace :api, defaults: { format: :json } do
         # Every trigger of the project's workflows; writes go through the workflow's own.
         resources :triggers, only: %i[index]
         resources :action_targets, only: %i[index]
+        resources :nodes, only: %i[index]
         resources :blocks, only: %i[index] do
           post :expand, on: :collection
           post :port_check, on: :collection

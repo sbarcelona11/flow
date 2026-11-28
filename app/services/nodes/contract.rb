@@ -1,0 +1,119 @@
+# frozen_string_literal: true
+
+module Nodes
+  # One description of every node the builder can place: the step kinds, the data targets and the blocks.
+  module Contract
+    Descriptor = Data.define(:id, :name, :category, :origin, :in_ports, :out_ports, :settings, :effect)
+
+    CATEGORIES = %w[Start AI Apps Data Review Delivery Media].freeze
+    DATA_TARGETS = %w[transform http_request].freeze
+    BLOCK_CATEGORY = {
+      "aixle/draft-review-approve" => "Review",
+      "aixle/wait-then-continue" => "Review",
+      "aixle/*" => "AI"
+    }.freeze
+
+    OBJECT = { "type" => "object", "additionalProperties" => false }.freeze
+
+    SETTINGS = {
+      "step:agent" => OBJECT.merge("properties" => {}),
+      "step:action" => OBJECT.merge("properties" => {}),
+      "step:wait" => OBJECT.merge("properties" => {
+        "delay_seconds" => { "type" => "integer", "minimum" => 0 },
+        "until_context_key" => { "type" => "string" }
+      }),
+      "step:approval" => OBJECT.merge("properties" => {
+        "timeout_seconds" => { "type" => "integer", "minimum" => 1 },
+        "on_timeout" => { "type" => "string", "enum" => %w[fail skip approve] },
+        "allow_edit" => { "type" => "boolean" },
+        "max_revisions" => { "type" => "integer", "minimum" => 0 },
+        "reviewers" => {
+          "type" => "array",
+          "items" => OBJECT.merge("properties" => { "type" => { "type" => "string", "enum" => %w[user team] }, "id" => { "type" => "integer" } },
+                                  "required" => %w[type id])
+        },
+        "notify" => { "type" => "boolean" }
+      }),
+      "action:transform" => OBJECT.merge("properties" => {
+        "expression" => { "type" => "string", "maxLength" => 4096 },
+        "output_format" => { "type" => "string", "enum" => %w[json text] },
+        "output_name" => { "type" => "string" }
+      }),
+      "action:http_request" => OBJECT.merge("properties" => {
+        "method" => { "const" => "GET" },
+        "secret_id" => { "type" => "integer" },
+        "secret_header" => { "type" => "string" },
+        "secret_prefix" => { "type" => "string" },
+        "timeout_seconds" => { "type" => "integer", "minimum" => 1, "maximum" => 60 },
+        "max_bytes" => { "type" => "integer", "minimum" => 1, "maximum" => 10_485_760 },
+        "output_name" => { "type" => "string" }
+      })
+    }.freeze
+
+    module_function
+
+    def for_project(project)
+      nodes = kinds + targets
+      Modules::BuiltinBlocks.loadable.blocks.each do |manifest|
+        nodes << block_node(manifest, origin: "builtin", effect: nil)
+      end
+      listed = nodes.map(&:id)
+      Modules::Registry.new(project).blocks.each do |entry|
+        next unless entry.status == "valid" && entry.manifest
+        next if listed.include?("block:#{entry.key}")
+
+        nodes << block_node(entry.manifest, origin: "project", effect: entry.effect)
+      end
+      nodes
+    end
+
+    def category_for_block(key, effect:)
+      namespace, slug, = Modules::Manifest.split_ref(key)
+      BLOCK_CATEGORY["#{namespace}/#{slug}"] || BLOCK_CATEGORY["#{namespace}/*"] ||
+        (%w[send irreversible].include?(effect) ? "Delivery" : "Apps")
+    end
+
+    def output_type(kind_config, _file)
+      case kind_config["target"]
+      when "transform" then kind_config["output_format"] == "text" ? Modules::PortTypes::STRING : Modules::PortTypes::RECORD
+      when "http_request" then Modules::PortTypes::FILE
+      end
+    end
+
+    def kinds
+      [
+        node("step:agent", "Agent step", "AI", out: { "output" => Modules::PortTypes::FILE }),
+        node("step:approval", "Approval", "Review"),
+        node("step:wait", "Wait", "Review"),
+        node("step:action", "Action", "Apps")
+      ]
+    end
+
+    def targets
+      [
+        node("action:transform", "Transform data", "Data", out: { "result" => Modules::PortTypes::RECORD }, effect: "read"),
+        node("action:http_request", "Read a URL", "Data", in_ports: { "url" => Modules::PortTypes::STRING },
+                                                          out: { "response" => Modules::PortTypes::FILE }, effect: "read")
+      ]
+    end
+
+    def node(id, name, category, in_ports: {}, out: {}, effect: nil)
+      Descriptor.new(id: id, name: name, category: category, origin: "core", in_ports: in_ports, out_ports: out,
+                     settings: SETTINGS.fetch(id), effect: effect)
+    end
+
+    def block_node(manifest, origin:, effect:)
+      ports = manifest.ports || {}
+      Descriptor.new(id: "block:#{manifest.key}", name: manifest.label, category: category_for_block(manifest.key, effect: effect),
+                     origin: origin, in_ports: port_types(ports["in"]), out_ports: port_types(ports["out"]),
+                     settings: manifest.config || {}, effect: effect)
+    end
+
+    def port_types(side)
+      (side || {}).filter_map do |name, port|
+        type = port.is_a?(Hash) ? port["type"] : port
+        [ name, type ] if type
+      end.to_h
+    end
+  end
+end

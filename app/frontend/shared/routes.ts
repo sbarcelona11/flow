@@ -588,6 +588,11 @@ export function apiV1ProjectActionTargetsPath(project_id: ScalarType, options?: 
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "action_targets" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
 }
 
+/** /api/v1/projects/:project_id/nodes(.:format) */
+export function apiV1ProjectNodesPath(project_id: ScalarType, options?: object): string {
+  return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "nodes" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
+}
+
 /** /api/v1/projects/:project_id/blocks/expand(.:format) */
 export function expandApiV1ProjectBlocksPath(project_id: ScalarType, options?: object): string {
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "blocks" + "/" + "expand" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","format"]);
