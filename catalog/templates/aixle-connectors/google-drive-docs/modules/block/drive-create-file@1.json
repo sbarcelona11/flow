@@ -1,0 +1,73 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "drive-create-file",
+  "version": 1,
+  "label": "Create a Google Drive file",
+  "description": "Creates a file with metadata only: a folder (mimeType application/vnd.google-apps.folder), or an empty Google Doc, Sheet or Slides file. Uploading content is not offered: it goes to Drive's separate upload address. With the drive.file scope Flow can later change only files it created.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "file": "aixle/record@1"
+    }
+  },
+  "effect": "write",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "supportsAllDrives": {
+            "type": "boolean",
+            "description": "Set to true to create it on a shared drive."
+          }
+        }
+      },
+      "body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "description": "The file's name."
+          },
+          "mimeType": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "For example application/vnd.google-apps.folder or application/vnd.google-apps.document."
+          },
+          "parents": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "A folder id."
+            },
+            "maxItems": 1,
+            "description": "The folder to create it in (one id); My Drive when left out."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 5000,
+            "description": "A description shown in Drive."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Drive",
+    "operation": "create_file"
+  }
+}

@@ -24,6 +24,12 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
       connectors: { "search_console" => { host: "www.googleapis.com", **GOOGLE_AUTH } },
       effects: { "list_sites" => "read", "query_search_analytics" => "write", "list_sitemaps" => "read" },
       paginated: []
+    },
+    "google-drive-docs" => {
+      connectors: { "google_drive" => { host: "www.googleapis.com", **GOOGLE_AUTH }, "google_docs" => { host: "docs.googleapis.com", **GOOGLE_AUTH } },
+      effects: { "list_files" => "read", "get_file" => "read", "create_file" => "write", "create_document" => "write", "get_document" => "read",
+                 "append_to_document" => "write" },
+      paginated: %w[list_files]
     }
   }.freeze
 

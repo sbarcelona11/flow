@@ -1,0 +1,58 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "drive-get-file",
+  "version": 1,
+  "label": "Get a Google Drive file",
+  "description": "Returns one file's metadata (name, type, owners, links, dates). It does not download the content; for a Google Doc's text use get_document.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "file": "aixle/record@1"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "description": "The file's id (from a Drive link or list_files)."
+          }
+        },
+        "required": [
+          "file_id"
+        ]
+      },
+      "query": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Which fields to return, in Drive's fields syntax. On list_files keep nextPageToken and files(...) in it, or paging stops after the first page."
+          },
+          "supportsAllDrives": {
+            "type": "boolean",
+            "description": "Set to true when the file is on a shared drive."
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Drive",
+    "operation": "get_file"
+  }
+}

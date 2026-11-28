@@ -1,0 +1,316 @@
+format_version: 1
+namespace: "aixle-connectors"
+slug: "google-drive-docs"
+version: 1
+name: "Google Drive and Docs"
+summary: "Find and read Google Drive files, create files and folders, and create, read and append to Google Docs. Not verified against the live service yet."
+categories:
+  - "integrations"
+authors:
+  - github: "AixleHQ"
+    name: "Aixle"
+requires:
+  secrets:
+    - name: "GOOGLE_CLIENT_ID"
+      description: "OAuth client ID of a Google Cloud OAuth client (type Web application)."
+      prompt_at_install: true
+    - name: "GOOGLE_CLIENT_SECRET"
+      description: "OAuth client secret of the same Google Cloud OAuth client."
+      prompt_at_install: true
+api_connectors:
+  - key: "google_drive"
+    name: "Google Drive"
+    description: "The Google Drive API (v3). Reads every file the account can see; creates files only as this app. Not verified against the live service."
+    base_url: "https://www.googleapis.com/drive/v3"
+    auth_type: "oauth2"
+    auth_config:
+      flow: "authorization_code"
+      token_url: "https://oauth2.googleapis.com/token"
+      authorization_url: "https://accounts.google.com/o/oauth2/v2/auth"
+      scopes:
+        - "https://www.googleapis.com/auth/drive.readonly"
+        - "https://www.googleapis.com/auth/drive.file"
+      client_id_item: "GOOGLE_CLIENT_ID"
+      client_secret_item: "GOOGLE_CLIENT_SECRET"
+      token_auth: "body"
+      extra_authorize_params:
+        access_type: "offline"
+        prompt: "consent"
+    operations:
+      - name: "list_files"
+        http_method: "GET"
+        path: "/files"
+        summary: "Search or list Drive files."
+        description: "Lists the files the account can see, optionally filtered by a Drive search query (q), for example name contains 'report' and trashed = false. Flow follows nextPageToken for up to 10 pages and returns the combined files list."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                q:
+                  type: "string"
+                  maxLength: 2000
+                  description: "A Drive search query, for example mimeType = 'application/vnd.google-apps.document' and trashed = false."
+                pageSize:
+                  type: "integer"
+                  minimum: 1
+                  maximum: 1000
+                  description: "Files per page (100 when left out)."
+                orderBy:
+                  type: "string"
+                  maxLength: 200
+                  description: "Sort order, for example modifiedTime desc."
+                fields:
+                  type: "string"
+                  maxLength: 1000
+                  description: "Which fields to return, in Drive's fields syntax. On list_files keep nextPageToken and files(...) in it, or paging stops after the first page."
+                spaces:
+                  type: "string"
+                  enum:
+                    - "drive"
+                    - "appDataFolder"
+                  description: "Where to look; drive when left out."
+                corpora:
+                  type: "string"
+                  enum:
+                    - "user"
+                    - "domain"
+                    - "drive"
+                    - "allDrives"
+                  description: "Which files to search; user when left out."
+                driveId:
+                  type: "string"
+                  maxLength: 200
+                  description: "A shared drive's id, with corpora drive."
+                includeItemsFromAllDrives:
+                  type: "boolean"
+                  description: "Include files from shared drives."
+                supportsAllDrives:
+                  type: "boolean"
+                  description: "Set to true when you use shared drives."
+        pagination:
+          kind: "cursor"
+          cursor_param: "pageToken"
+          next_cursor_path: "nextPageToken"
+          items_path: "files"
+          max_pages: 10
+      - name: "get_file"
+        http_method: "GET"
+        path: "/files/{file_id}"
+        summary: "Read a Drive file's metadata."
+        description: "Returns one file's metadata (name, type, owners, links, dates). It does not download the content; for a Google Doc's text use get_document."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            path:
+              type: "object"
+              additionalProperties: false
+              properties:
+                file_id:
+                  type: "string"
+                  maxLength: 200
+                  pattern: "^[A-Za-z0-9_-]{1,200}$"
+                  description: "The file's id (from a Drive link or list_files)."
+              required:
+                - "file_id"
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                fields:
+                  type: "string"
+                  maxLength: 1000
+                  description: "Which fields to return, in Drive's fields syntax. On list_files keep nextPageToken and files(...) in it, or paging stops after the first page."
+                supportsAllDrives:
+                  type: "boolean"
+                  description: "Set to true when the file is on a shared drive."
+      - name: "create_file"
+        http_method: "POST"
+        path: "/files"
+        summary: "Create an empty Drive file or a folder."
+        description: "Creates a file with metadata only: a folder (mimeType application/vnd.google-apps.folder), or an empty Google Doc, Sheet or Slides file. Uploading content is not offered: it goes to Drive's separate upload address. With the drive.file scope Flow can later change only files it created."
+        effect: "write"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                supportsAllDrives:
+                  type: "boolean"
+                  description: "Set to true to create it on a shared drive."
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                name:
+                  type: "string"
+                  maxLength: 1000
+                  minLength: 1
+                  description: "The file's name."
+                mimeType:
+                  type: "string"
+                  maxLength: 200
+                  description: "For example application/vnd.google-apps.folder or application/vnd.google-apps.document."
+                parents:
+                  type: "array"
+                  items:
+                    type: "string"
+                    maxLength: 200
+                    description: "A folder id."
+                  maxItems: 1
+                  description: "The folder to create it in (one id); My Drive when left out."
+                description:
+                  type: "string"
+                  maxLength: 5000
+                  description: "A description shown in Drive."
+              required:
+                - "name"
+  - key: "google_docs"
+    name: "Google Docs"
+    description: "The Google Docs API (v1): create, read and append to documents. Not verified against the live service."
+    base_url: "https://docs.googleapis.com/v1"
+    auth_type: "oauth2"
+    auth_config:
+      flow: "authorization_code"
+      token_url: "https://oauth2.googleapis.com/token"
+      authorization_url: "https://accounts.google.com/o/oauth2/v2/auth"
+      scopes:
+        - "https://www.googleapis.com/auth/documents"
+      client_id_item: "GOOGLE_CLIENT_ID"
+      client_secret_item: "GOOGLE_CLIENT_SECRET"
+      token_auth: "body"
+      extra_authorize_params:
+        access_type: "offline"
+        prompt: "consent"
+    operations:
+      - name: "create_document"
+        http_method: "POST"
+        path: "/documents"
+        summary: "Create an empty Google Doc."
+        description: "Creates a blank document with the title you give, in the root of the account's My Drive, and returns it with its documentId. Add text with append_to_document."
+        effect: "write"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                title:
+                  type: "string"
+                  maxLength: 1000
+                  minLength: 1
+                  description: "The document's title."
+              required:
+                - "title"
+      - name: "get_document"
+        http_method: "GET"
+        path: "/documents/{document_id}"
+        summary: "Read a Google Doc's content."
+        description: "Returns the document's structure and text (body.content). Large documents give large answers."
+        effect: "read"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            path:
+              type: "object"
+              additionalProperties: false
+              properties:
+                document_id:
+                  type: "string"
+                  maxLength: 200
+                  pattern: "^[A-Za-z0-9_-]{1,200}$"
+                  description: "The document's id: the part of its link after /document/d/."
+              required:
+                - "document_id"
+            query:
+              type: "object"
+              additionalProperties: false
+              properties:
+                includeTabsContent:
+                  type: "boolean"
+                  description: "Return the content of every tab (in tabs) instead of the first tab only."
+                suggestionsViewMode:
+                  type: "string"
+                  enum:
+                    - "DEFAULT_FOR_CURRENT_ACCESS"
+                    - "SUGGESTIONS_INLINE"
+                    - "PREVIEW_SUGGESTIONS_ACCEPTED"
+                    - "PREVIEW_WITHOUT_SUGGESTIONS"
+                  description: "How suggested edits are shown."
+      - name: "append_to_document"
+        http_method: "POST"
+        path: "/documents/{document_id}:batchUpdate"
+        summary: "Change a Google Doc, for example add text at the end."
+        description: "Applies Docs batchUpdate requests in order, all or none. To add text at the end of the document, send requests: [{\"insertText\": {\"endOfSegmentLocation\": {}, \"text\": \"\\nYour text\"}}]. Any other batchUpdate request (styles, tables, replacing text) works too."
+        effect: "write"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            path:
+              type: "object"
+              additionalProperties: false
+              properties:
+                document_id:
+                  type: "string"
+                  maxLength: 200
+                  pattern: "^[A-Za-z0-9_-]{1,200}$"
+                  description: "The document's id: the part of its link after /document/d/."
+              required:
+                - "document_id"
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                requests:
+                  type: "array"
+                  items:
+                    type: "object"
+                    maxProperties: 20
+                    description: "One Docs request, such as insertText or replaceAllText."
+                  maxItems: 100
+                  minItems: 1
+                  description: "1 to 100 requests, applied in order."
+                writeControl:
+                  type: "object"
+                  maxProperties: 2
+                  description: "Optional: requiredRevisionId or targetRevisionId, to refuse or merge changes made meanwhile."
+              required:
+                - "requests"
+modules:
+  - kind: "block"
+    ref: "aixle-connectors/drive-list-files@1"
+    path: "modules/block/drive-list-files@1.json"
+    sha256: "ad61d33a4cb2016d7057e796941d1de4caa92bd890cd31c0f55251a791e0e09b"
+  - kind: "block"
+    ref: "aixle-connectors/drive-get-file@1"
+    path: "modules/block/drive-get-file@1.json"
+    sha256: "e9678e4dca069b94fa2183ad689ed50df1b1c635b141e636749c5baba0e0924c"
+  - kind: "block"
+    ref: "aixle-connectors/drive-create-file@1"
+    path: "modules/block/drive-create-file@1.json"
+    sha256: "d6daa568ea51d630517d5af7c5d2ea3d55480c4e7980ef03fb39fe6ab61da23c"
+  - kind: "block"
+    ref: "aixle-connectors/docs-create-document@1"
+    path: "modules/block/docs-create-document@1.json"
+    sha256: "ad64a1d6245a4218704605f9b5a7ed0e8afa5a7918be33da3d84bec6c0ef6930"
+  - kind: "block"
+    ref: "aixle-connectors/docs-get-document@1"
+    path: "modules/block/docs-get-document@1.json"
+    sha256: "6e36c2aa5a2a469e8d1242797212accb1c0fd732fbe7ba30e07dfcffb3e143c0"
+  - kind: "block"
+    ref: "aixle-connectors/docs-append-to-document@1"
+    path: "modules/block/docs-append-to-document@1.json"
+    sha256: "9cdc622c24dc46b15c02ef7ea2c687170fd0abf4cbfbb6e003b76fcfae99db99"

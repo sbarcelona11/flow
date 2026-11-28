@@ -1,0 +1,68 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "docs-append-to-document",
+  "version": 1,
+  "label": "Append to a Google Doc",
+  "description": "Applies Docs batchUpdate requests in order, all or none. To add text at the end of the document, send requests: [{\"insertText\": {\"endOfSegmentLocation\": {}, \"text\": \"\\nYour text\"}}]. Any other batchUpdate request (styles, tables, replacing text) works too.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "result": "aixle/record@1"
+    }
+  },
+  "effect": "write",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_-]{1,200}$",
+            "description": "The document's id: the part of its link after /document/d/."
+          }
+        },
+        "required": [
+          "document_id"
+        ]
+      },
+      "body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "requests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "maxProperties": 20,
+              "description": "One Docs request, such as insertText or replaceAllText."
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "description": "1 to 100 requests, applied in order."
+          },
+          "writeControl": {
+            "type": "object",
+            "maxProperties": 2,
+            "description": "Optional: requiredRevisionId or targetRevisionId, to refuse or merge changes made meanwhile."
+          }
+        },
+        "required": [
+          "requests"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Docs",
+    "operation": "append_to_document"
+  }
+}

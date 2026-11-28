@@ -1,0 +1,86 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "drive-list-files",
+  "version": 1,
+  "label": "List Google Drive files",
+  "description": "Lists the files the account can see, optionally filtered by a Drive search query (q), for example name contains 'report' and trashed = false. Flow follows nextPageToken for up to 10 pages and returns the combined files list.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "files": "list<aixle/record@1>"
+    }
+  },
+  "effect": "read",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "query": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "A Drive search query, for example mimeType = 'application/vnd.google-apps.document' and trashed = false."
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Files per page (100 when left out)."
+          },
+          "orderBy": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Sort order, for example modifiedTime desc."
+          },
+          "fields": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Which fields to return, in Drive's fields syntax. On list_files keep nextPageToken and files(...) in it, or paging stops after the first page."
+          },
+          "spaces": {
+            "type": "string",
+            "enum": [
+              "drive",
+              "appDataFolder"
+            ],
+            "description": "Where to look; drive when left out."
+          },
+          "corpora": {
+            "type": "string",
+            "enum": [
+              "user",
+              "domain",
+              "drive",
+              "allDrives"
+            ],
+            "description": "Which files to search; user when left out."
+          },
+          "driveId": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "A shared drive's id, with corpora drive."
+          },
+          "includeItemsFromAllDrives": {
+            "type": "boolean",
+            "description": "Include files from shared drives."
+          },
+          "supportsAllDrives": {
+            "type": "boolean",
+            "description": "Set to true when you use shared drives."
+          }
+        }
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Drive",
+    "operation": "list_files"
+  }
+}

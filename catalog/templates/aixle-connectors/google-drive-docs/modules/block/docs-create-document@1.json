@@ -1,0 +1,43 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "docs-create-document",
+  "version": 1,
+  "label": "Create a Google Doc",
+  "description": "Creates a blank document with the title you give, in the root of the account's My Drive, and returns it with its documentId. Add text with append_to_document.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "document": "aixle/record@1"
+    }
+  },
+  "effect": "write",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "description": "The document's title."
+          }
+        },
+        "required": [
+          "title"
+        ]
+      }
+    }
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Google Docs",
+    "operation": "create_document"
+  }
+}
