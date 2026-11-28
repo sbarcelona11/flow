@@ -1322,6 +1322,40 @@ describe('Projects/Workflows/BuilderPage', () => {
     });
   });
 
+  describe('approval reviewers', () => {
+    const approvalProps = (features: Record<string, boolean>) =>
+      projectProps({
+        steps: [
+          makeStep({
+            id: 2,
+            name: 'Sign off',
+            position: 1,
+            kind: 'approval',
+            kindConfig: { timeoutSeconds: 86_400, onTimeout: 'fail' },
+          }),
+        ],
+        features,
+        reviewerOptions: { users: [{ id: 5, name: 'Ana' }], teams: [] },
+      });
+
+    it('hides the reviewer field without the workflow_action_steps flag', async () => {
+      renderAuthedPage(<BuilderPage />, { props: approvalProps({}) });
+
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+
+      expect(screen.getByRole('checkbox', { name: 'Allow the reviewer to edit the text' })).toBeInTheDocument();
+      expect(screen.queryByRole('combobox', { name: 'Who can decide' })).not.toBeInTheDocument();
+    });
+
+    it('shows the reviewer field with the flag', async () => {
+      renderAuthedPage(<BuilderPage />, { props: approvalProps({ workflowActionSteps: true }) });
+
+      await userEvent.click(screen.getAllByText('Sign off')[0]);
+
+      expect(screen.getByRole('combobox', { name: 'Who can decide' })).toBeInTheDocument();
+    });
+  });
+
   describe('approval revisions', () => {
     const stepsWith = (producers: number[]) => [
       makeStep({ id: 1, name: 'Draft', position: 1 }),
