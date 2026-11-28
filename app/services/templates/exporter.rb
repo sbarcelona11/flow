@@ -174,7 +174,7 @@ module Templates
       steps.map do |step|
         where = "workflow #{workflow.name} step #{step.name}"
         entry = { "key" => step_keys[step.id], "name" => step.name,
-                  "instructions" => export_instructions(with_ports(step, step.instructions, whole: false), step_keys, where) }
+                  "instructions" => export_instructions(with_ports(step, step.instructions, whole: false, where: where, agent: true), step_keys, where) }
         entry["agent"] = agent_key(step.agent_id, where) if step.agent_id
         entry["tools"] = step.tool_ids.filter_map { |id| tool_key(id, where) }
         entry["skills"] = step.skill_ids.filter_map { |id| skill_key(id, where) }
@@ -190,11 +190,11 @@ module Templates
         entry["skip_policy"] = entry["skip_policy"].to_s
         entry["kind"] = entry["kind"].to_s
         entry.delete("kind") if entry["kind"] == "agent"
-        entry["kind_config"] = export_action_config(ported_config(step), step_keys, where) if step.action?
+        entry["kind_config"] = export_action_config(ported_config(step, where), step_keys, where) if step.action?
         collect_composite_ref(step, where)
         entry.delete("kind_config") if entry["kind_config"].blank?
         entry["sub_steps"] = step.sub_steps.active.order(:position).map do |sub|
-          text = step.port_bindings.nil? ? sub.instructions : export_instructions(with_ports(step, sub.instructions, whole: false), step_keys, where)
+          text = step.port_bindings.nil? ? sub.instructions : export_instructions(with_ports(step, sub.instructions, whole: false, where: where, agent: true), step_keys, where)
           { "name" => sub.name, "instructions" => text, "required" => sub.required }.compact
         end
         entry.reject { |_, v| v.nil? || v == [] || v == "" }
@@ -203,18 +203,29 @@ module Templates
 
     # An action names its server, Wrapper, REST connector or block by package key or ref, as a step's id lists do; the
     # target is exported with the package (or required from the package that installed it) or the export stops.
-    def with_ports(step, text, whole:)
+    # Agent text never resolves `{{context:key}}`, so a context binding there cannot be written into the package.
+    def with_ports(step, text, whole:, where:, agent: false)
       return text if text.nil? || step.port_bindings.nil?
+
+      if agent
+        text.scan(Modules::Composite::PORT_TOKEN) do |(name)|
+          binding = step.port_bindings[name]
+          next unless binding.is_a?(Hash) && binding["context"]
+
+          unresolved("#{where} reads #{binding['context']} from the start of the run, which agent text cannot carry into a package; connect the input to something else first")
+          return text
+        end
+      end
 
       Modules::PortBindings.materialize(text, step.port_bindings, whole: whole)
     end
 
-    def ported_config(step)
+    def ported_config(step, where)
       config = step.kind_config
       return config if step.port_bindings.nil? || !config["arguments"].is_a?(Hash)
 
       config.merge("arguments" => Actions::OutputInputs.map_strings(config["arguments"]) do |text|
-        with_ports(step, text, whole: text.match?(Modules::Composite::WHOLE_PORT))
+        with_ports(step, text, whole: text.match?(Modules::Composite::WHOLE_PORT), where: where)
       end)
     end
 

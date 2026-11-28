@@ -144,15 +144,14 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
 
   test "the exporter writes a stored instance's ports into the text and no map, and the package installs with no port token" do
     consumer = @consumer
-    consumer.update!(instructions: "Summarise {{port:notes}} for {{port:audience}} on {{port:week}}",
-                     kind: "agent", port_bindings: @map.merge("week" => { "context" => "period.week_start" }))
+    consumer.update!(instructions: "Summarise {{port:notes}} for {{port:audience}}", kind: "agent", port_bindings: @map)
     consumer.sub_steps.create!(name: "Check", instructions: "Check {{port:notes}}", position: 1)
 
     exported = export(@project).package.definition["workflows"].sole["steps"]
     producer_key = exported.find { |step| step["name"] == "Produce" }["key"]
     draft = exported.find { |step| step["name"] == "Draft" }
     assert_not draft.key?("port_bindings")
-    assert_equal "Summarise {{output:#{producer_key}:summary.md}} for the leadership team on {{context:period.week_start}}", draft["instructions"]
+    assert_equal "Summarise {{output:#{producer_key}:summary.md}} for the leadership team", draft["instructions"]
     assert_equal "Check {{output:#{producer_key}:summary.md}}", draft["sub_steps"].first["instructions"]
 
     third = create(:project, company: @company, owner: @user)
@@ -160,7 +159,18 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
     steps = third.workflows.sole.steps.not_deleted.order(:position).to_a
     assert(steps.none? { |step| step.instructions.to_s.include?("{{port:") || step.sub_steps.any? { |sub| sub.instructions.to_s.include?("{{port:") } })
     assert(steps.all? { |step| step.port_bindings.nil? && step.composite.nil? })
-    assert_equal "Summarise {{output:#{steps.first.id}:summary.md}} for the leadership team on {{context:period.week_start}}", steps.last.instructions
+    assert_equal "Summarise {{output:#{steps.first.id}:summary.md}} for the leadership team", steps.last.instructions
+  end
+
+  test "the exporter refuses a context binding that agent text reads, like the extractor" do
+    @consumer.update!(instructions: "Week of {{port:week}}", port_bindings: @map.merge("week" => { "context" => "period.week_start" }))
+
+    error = assert_raises(Templates::Exporter::ExportError) { export(@project) }
+    assert_match(/Draft.*period\.week_start/, error.message)
+
+    @consumer.update!(instructions: "Notes {{port:notes}}")
+    @consumer.sub_steps.create!(name: "Check", instructions: "Week {{port:week}}", position: 1)
+    assert_raises(Templates::Exporter::ExportError) { export(@project) }
   end
 
   test "the exporter writes a stored action argument's literal and output into the arguments" do
@@ -170,13 +180,14 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
     Current.feature_snapshot = nil
     action = create(:step, workflow: @workflow, name: "Send", position: 3, kind: "action", depends_on_step_ids: [ @producer.id ],
                            kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "read", "output_name" => "sent.json",
-                                          "arguments" => { "body" => "{{port:notes}}", "to" => "{{port:audience}}" } },
-                           port_bindings: @map)
+                                          "arguments" => { "body" => "{{port:notes}}", "to" => "{{port:audience}}", "since" => "{{port:week}}" } },
+                           port_bindings: @map.merge("week" => { "context" => "period.week_start" }))
 
     exported = export(@project).package.definition["workflows"].sole["steps"].find { |step| step["name"] == action.name }
     producer_key = export(@project).package.definition["workflows"].sole["steps"].find { |step| step["name"] == "Produce" }["key"]
 
-    assert_equal({ "body" => "{{output:#{producer_key}:summary.md}}", "to" => "the leadership team" }, exported["kind_config"]["arguments"])
+    assert_equal({ "body" => "{{output:#{producer_key}:summary.md}}", "to" => "the leadership team", "since" => "{{context:period.week_start}}" },
+                 exported["kind_config"]["arguments"])
   end
 
   test "a legacy step exports as before" do
