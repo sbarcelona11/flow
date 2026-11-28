@@ -60,6 +60,7 @@ governance, community health — carry none.
 - **Connectors**: An assistant can no longer create, change or delete a Config Item (secret or variable) that an approved MCP server uses; it is told to ask you to change it under **Config Items**. Config Items that REST connectors use are not covered yet.
 - **Connectors**: The scheduled tool check no longer switches a server to OAuth sign-in, which took approved servers out of use; it shows **Needs sign-in** on the server instead.
 - **Workflows**: Inputs of a newly inserted block can be reconnected later; blocks inserted before this release keep their inputs and are marked "Inputs fixed when inserted". Operators: run `bin/rails db:migrate`; it adds `steps.port_bindings`.
+- **Workflows**: Ungroup, Save as block and copying a workflow into another project write a block's connected values into its steps' text, so the steps run as before; an input that reads a Start value can't be written into an agent's text, and the change is refused until that input is connected to something else. The builder now warns about an input that is no longer connected, and the canvas's type check treats a whole JSON argument the way Save does.
 
 ### Removed
 - **Tasks**: the **Upload new** button in a card's Assets tab. The drop zone remains: drop files on it, or click it to select several files.

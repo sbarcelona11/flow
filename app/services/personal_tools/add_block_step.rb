@@ -9,7 +9,8 @@ module PersonalTools
       description "Add a block to a workflow. An action block becomes one action step; a composite block is expanded into its " \
                   "ordinary steps. Only a block a person has approved and enabled can be used: a block that is waiting for " \
                   "review, switched off, rejected or archived is refused. For an action block `bindings` are its settings; " \
-                  "for a composite they are its in ports (text, or {{output:<step id>:<file>}}). Everything is saved as one " \
+                  "for a composite they are its in ports: plain text without {{ }}, a whole {{output:<step id>:<file>}} or a whole " \
+                  "{{context:<key>}} (a lowercase run-context key such as period.week_start). Everything is saved as one " \
                   "new workflow version, and the workflow's own checks apply (a send or irreversible action needs an " \
                   "approval step before it); if any check fails nothing is added."
       audience :user

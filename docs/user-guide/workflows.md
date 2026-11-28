@@ -406,7 +406,9 @@ and every check runs on **Save** as for any other step.
 - On the canvas the steps show as one **group** with its inputs and outputs, what its steps can spend ("caps up to"
   is a sum of the steps' caps, not a limit of its own) and every problem inside it. **Expand** shows the steps,
   **Collapse** folds them again.
-- A step says which block it came from. **Ungroup** removes that mark and changes nothing else.
+- A step says which block it came from. **Ungroup** removes that mark. The values you connected to its inputs are written into the steps' text, so the steps
+  run as before; an input that took a Start value can't be written into an agent's text, so Ungroup is refused until you
+  connect that input to something else. The same applies to **Save as block** and to copying the workflow into another project.
 - A group is a **copy**. A newer version of the block, or archiving it, never changes the steps already in your
   workflow; the group only tells you a newer version exists. Inputs can only be connected at insertion or from the
   group, not rebound later.
@@ -719,7 +721,8 @@ group is a port; each input can be filled in one of three ways:
   ordering it added.
 - **Bind to…** menu on an input: the keyboard route to the same thing. It lists the outputs you can connect, and
   for a step that saves several files it lists each file; it also lists the Start node's values.
-- **Type a value** into the input. It is kept as written (up to 4 KB) and can be changed later.
+- **Type a value** into the input. It is kept as written (up to 4 KB, counted in bytes, so fewer accented or non-Latin
+  characters) and can be changed later. A literal can't contain `{{`.
 
 When you add a block, a dialog lets you do this for each input right away; you can leave any of them for later.
 
@@ -737,9 +740,13 @@ Things to know:
 
 - **Inputs fixed when inserted.** A block added before this feature had its values pasted in, so they can't be
   reconnected; the group says "Inputs fixed when inserted". Insert the block again to connect its inputs.
-- **Manual runs have no schedule values.** If a step reads a Start value that a schedule gives and you start
-  the workflow by hand, that step fails before it starts with "the run's context has no value for ...". Saving only
-  warns about it.
+- **Manual runs have no schedule values.** A run you start by hand has no `fired_at`, no `period.*` dates and no form
+  to type them in. A step that reads one fails before it starts ("Context check failed" for an agent step, "the run's
+  context has no value for ..." for an action). Saving warns only when none of the workflow's triggers provides the value.
+- **Unconnected inputs.** If you disconnect an input, or delete the step it read from, the step still runs: an agent
+  sees the input's name where the value was, and an action gets an empty value. The builder warns about each unconnected
+  input, and refuses to run a block that waits on an input that is no longer connected and now waits for nothing.
+- Webhook fields can be connected only when their names are lowercase (letters, digits and underscores).
 - A block's output can be a file or text. Connecting something that isn't text to a text input is refused.
 - If the check can't be reached, or you made many connections in a minute, the connection isn't made and you are told to try again.
 - **Drag a block from the library** (the **Aixle**, **This project** or **Your company** list) onto the canvas to add
