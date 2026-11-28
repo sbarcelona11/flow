@@ -690,8 +690,9 @@ and Run, so a change made in one view shows in the other.
 - Add a step or block from the palette: it appears to the right of the selected step and
   runs after it. Use the step's **Run after** menu to connect it to other steps, and
   **Tidy up** to lay the whole graph out again.
-- To pass data between blocks, open an input port's **Bind** menu and pick another block's output.
-  The step then runs after it. A bound port whose types differ is marked "type mismatch".
+- To pass data between blocks, drag from an output port to an input port, or open the input's **Bind to…**
+  menu and pick an output. The step then runs after it. A bound port whose types differ is marked
+  "type mismatch". See "Connecting blocks on the canvas" below.
 - Problems found by the builder's check show on each step as a badge; click it to see
   them and apply a fix. Rules about approvals before actions that send or can't be undone are
   checked when you press **Save**, which refuses and keeps your changes.
@@ -702,8 +703,48 @@ Keyboard: Tab moves between steps, Enter or Space selects one, the arrow keys mo
 selected step, and Delete removes the selected connection or, after a confirmation, the step.
 Delete only works while focus is inside the canvas.
 
-Not available yet: dragging between ports to bind them (use the Bind menu), dragging from
-the palette, and warnings about approvals on the canvas itself.
+Not available yet: warnings about approvals on the canvas itself, and a form that asks for
+connected values when you start a run by hand.
+
+## Connecting blocks on the canvas
+
+A block you add to a workflow keeps its inputs connectable. On the canvas each input and output of a block
+group is a port; each input can be filled in one of three ways:
+
+- **Drag** from an output port (a block's output, or a step that saves one file) to an input port. Aixle checks the
+  types first and refuses a connection that doesn't fit, with the reason ("This output is a file that isn't text
+  (.md, .txt or .json), so it can't feed a text input.", "A date has no time of day, so it can't feed an input that
+  needs a date and time.", "Connect an output port to an input port", "<Block> cannot read its own output"). A
+  connection also makes the block run after the step it reads from. Removing the connection removes only the
+  ordering it added.
+- **Bind to…** menu on an input: the keyboard route to the same thing. It lists the outputs you can connect, and
+  for a step that saves several files it lists each file; it also lists the Start node's values.
+- **Type a value** into the input. It is kept as written (up to 4 KB) and can be changed later.
+
+When you add a block, a dialog lets you do this for each input right away; you can leave any of them for later.
+
+The **Start** node on the left shows what the workflow's triggers give every run. A schedule trigger provides
+the time it fired (`fired_at`) and these dates, all in the trigger's time zone with weeks that start on Monday:
+`period.day`, `period.week_start` and `period.week_end`, `period.last_week_start` and `period.last_week_end`,
+`period.month_start` and `period.month_end`, `period.last_month_start` and `period.last_month_end`. A webhook
+trigger provides `webhook.payload`, the request body. Without a trigger, the Start node asks you to add one.
+Connect a Start value to an input, for example "last week's start" to a report block.
+
+When a step runs, the connected value is put into the step's prompt as data to work on, never as instructions:
+a value that tries to close that section or give orders is quoted, and values longer than 4 KB are cut with a note.
+
+Things to know:
+
+- **Inputs fixed when inserted.** A block added before this feature had its values pasted in, so they can't be
+  reconnected; the group says "Inputs fixed when inserted". Insert the block again to connect its inputs.
+- **Manual runs have no schedule values.** If a step reads a Start value that a schedule gives and you start
+  the workflow by hand, that step fails before it starts with "the run's context has no value for ...". Saving only
+  warns about it.
+- A block's output can be a file or text. Connecting something that isn't text to a text input is refused.
+- If the check can't be reached, or you made many connections in a minute, the connection isn't made and you are told to try again.
+- **Drag a block from the library** (the **Aixle**, **This project** or **Your company** list) onto the canvas to add
+  it where you drop it. Adding it from the list still works.
+- Templates and packages never keep connections: when you export a workflow the connected values are written into the steps.
 
 ## Changing a workflow that is in use: drafts
 
