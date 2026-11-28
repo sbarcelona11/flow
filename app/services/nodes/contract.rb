@@ -54,11 +54,13 @@ module Nodes
 
     def for_project(project)
       nodes = kinds + targets
+      entries = Modules::Registry.new(project).blocks
+      effects = entries.to_h { |entry| [ entry.key, entry.effect ] }
       Modules::BuiltinBlocks.loadable.blocks.each do |manifest|
-        nodes << block_node(manifest, origin: "builtin", effect: nil)
+        nodes << block_node(manifest, origin: "builtin", effect: effects[manifest.key])
       end
       listed = nodes.map(&:id)
-      Modules::Registry.new(project).blocks.each do |entry|
+      entries.each do |entry|
         next unless entry.status == "valid" && entry.manifest
         next if listed.include?("block:#{entry.key}")
 

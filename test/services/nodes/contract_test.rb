@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 require "test_helper"
 
 class Nodes::ContractTest < ActiveSupport::TestCase
@@ -34,5 +36,37 @@ class Nodes::ContractTest < ActiveSupport::TestCase
     assert_equal "aixle/string@1", Nodes::Contract.output_type({ "target" => "transform", "output_format" => "text" }, "summary.txt")
     assert_equal "aixle/file@1", Nodes::Contract.output_type({ "target" => "http_request" }, "response.json")
     assert_nil Nodes::Contract.output_type({ "target" => "mcp_tool" }, "result.json")
+  end
+
+  test "a built-in block takes its effect and category from the registry entry" do
+    manifest = Modules::BuiltinBlocks.all.first
+    operation = Struct.new(:base_effect).new("send")
+    entry = Modules::Registry::Entry.new(kind: "block", key: manifest.key, manifest: manifest, builtin: true, status: "valid",
+                                         reason: nil, operation: operation)
+    Modules::Registry.stubs(:new).returns(stub(blocks: [ entry ]))
+
+    node = nodes.find { |candidate| candidate.id == "block:#{manifest.key}" }
+
+    assert_equal "send", node.effect
+    assert_equal "builtin", node.origin
+    assert_equal "AI", node.category
+  end
+
+  test "a project block carries its effect, ports and settings" do
+    manifest = { "kind" => "block", "namespace" => "acme", "slug" => "post-message", "version" => 1, "label" => "Post message",
+                 "executor" => "action", "uses" => { "transport" => "mcp", "connection" => "Chat", "operation" => "post" },
+                 "ports" => { "in" => { "text" => "aixle/string@1" }, "out" => {} }, "effect" => "send",
+                 "config" => { "type" => "object", "properties" => { "channel" => { "type" => "string" } } } }
+    operation = Struct.new(:base_effect, :key).new("write", "post")
+    parsed = Modules::Manifest.from_hash(manifest)
+    entry = Modules::Registry::Entry.new(kind: "block", key: parsed.key, manifest: parsed, builtin: false, status: "valid",
+                                         reason: nil, operation: operation)
+    Modules::Registry.stubs(:new).returns(stub(blocks: [ entry ]))
+
+    node = nodes.find { |candidate| candidate.id == "block:acme/post-message@1" }
+
+    assert_equal [ "project", "send", "Delivery" ], [ node.origin, node.effect, node.category ]
+    assert_equal({ "text" => "aixle/string@1" }, node.in_ports)
+    assert_equal manifest["config"], node.settings
   end
 end
