@@ -15,6 +15,8 @@ import type { Step } from '@/types/generated';
 import { EFFECT_LABELS } from 'shared/lib/actionEffects';
 import { formatCapCents } from 'shared/lib/budgetCap';
 
+import { reviewerLabel, type ReviewerOptions } from '../ApprovalReviewersField';
+
 import { useCanvasActions } from './CanvasActions';
 import type { PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
@@ -34,11 +36,14 @@ function duration(seconds: number): string {
   return `${seconds} s`;
 }
 
-function summary({ step, blockLabel }: StepNodeData): string {
+function summary({ step, blockLabel }: StepNodeData, reviewerOptions: ReviewerOptions | undefined): string {
   const config = step.kindConfig;
   if (step.kind === 'approval') {
     const after = config.timeoutSeconds ? `Times out after ${duration(config.timeoutSeconds)}` : 'No timeout';
-    return `${after}, then ${config.onTimeout === 'skip' ? 'skips' : 'fails'}`;
+    const timeout = `${after}, then ${config.onTimeout === 'skip' ? 'skips' : 'fails'}`;
+    const reviewers = config.reviewers ?? [];
+    if (reviewers.length === 0) return timeout;
+    return `${timeout} · Reviewers: ${reviewers.map((r) => reviewerLabel(r, reviewerOptions)).join(', ')}`;
   }
   if (step.kind === 'wait') {
     return config.untilContextKey
@@ -139,7 +144,7 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
 }
 
 function StepNodeView({ data, selected }: NodeProps<StepNodeType>) {
-  const { editable, addApprovalBefore } = useCanvasActions();
+  const { editable, addApprovalBefore, reviewerOptions } = useCanvasActions();
   const { step, kindLabel, problems, ports, binding } = data;
   const effect = step.kind === 'action' ? step.kindConfig.effect : undefined;
   const risky = effect === 'send' || effect === 'irreversible';
@@ -205,7 +210,7 @@ function StepNodeView({ data, selected }: NodeProps<StepNodeType>) {
         {problems.length > 0 && <NodeProblems stepId={step.id} name={step.name} problems={problems} />}
       </div>
       <div className={classes.nodeName}>{step.name}</div>
-      <div className={classes.nodeSummary}>{summary(data)}</div>
+      <div className={classes.nodeSummary}>{summary(data, reviewerOptions)}</div>
       {ports && (
         <div className={classes.ports}>
           {ports.in.map((port) => (

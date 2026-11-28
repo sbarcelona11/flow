@@ -12,8 +12,9 @@ import ShowPage from './ShowPage';
 
 const project = { id: 7, name: 'Orbital Migration' };
 
-const approval = (allowEdit = true) =>
+const approval = (allowEdit = true, canDecide = true) =>
   buildStepRun({
+    canDecide,
     id: 401,
     stepName: 'Sign off',
     stepPosition: 1,
@@ -30,11 +31,11 @@ const draft = (overrides: Partial<EditableAsset> = {}): EditableAsset => ({
   ...overrides,
 });
 
-function renderReview(editableAssets: EditableAsset[], runOverrides = {}, allowEdit = true) {
+function renderReview(editableAssets: EditableAsset[], runOverrides = {}, allowEdit = true, canDecide = true) {
   renderAuthedPage(<ShowPage />, {
     props: {
       project,
-      run: buildWorkflowRun({ stepRuns: [approval(allowEdit)], ...runOverrides }),
+      run: buildWorkflowRun({ stepRuns: [approval(allowEdit, canDecide)], ...runOverrides }),
       assets: [],
       editableAssets,
       cableStream: 'signed-stream',
@@ -108,7 +109,7 @@ describe('approval panel with editable outputs', () => {
   });
 
   it('offers no editing to a viewer who cannot decide', () => {
-    renderReview([draft()], { controllableByViewer: false });
+    renderReview([draft()], { controllableByViewer: false }, true, false);
 
     expect(screen.queryByRole('button', { name: 'Edit draft.md' })).not.toBeInTheDocument();
   });

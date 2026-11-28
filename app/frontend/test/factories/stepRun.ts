@@ -26,6 +26,8 @@ export const buildStepRun = (overrides: Partial<StepRun> = {}): StepRun => ({
   totalTokens: 0,
   costCents: 0,
   liveViewPrivate: false,
+  canDecide: true,
+  awaitedReviewers: null,
   suspendable: false,
   restorable: false,
   restoreExpiresAt: null,

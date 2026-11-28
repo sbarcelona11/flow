@@ -680,7 +680,7 @@ const WorkflowRunShowPage = () => {
                     key={step.id}
                     step={step}
                     now={now}
-                    canControl={canControl}
+                    canControl={step.canDecide}
                     notYoursNote={notYoursNote}
                     loading={actionLoading}
                     onDecide={(decision, note) => post(`${runPath}/${decision}_step`, { step_run_id: step.id, note })}

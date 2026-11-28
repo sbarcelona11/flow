@@ -37,6 +37,7 @@ import { UnsavedChangesNotice } from 'shared/ui/UnsavedChangesNotice';
 
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
 
+import type { ReviewerOptions } from './ApprovalReviewersField';
 import { BaseResourcesTab } from './BaseResourcesTab';
 import { withAixle } from './blockSections';
 import {
@@ -100,6 +101,8 @@ interface Props {
   assets?: AssetPickerItem[];
   repositories?: Picker[];
   configItems?: ConfigItemPicker[];
+  /** Company members with access to the project, and its teams; deferred. */
+  reviewerOptions?: ReviewerOptions;
   /** Roles of the project's AWS integration; empty without one. */
   awsOidcRoles?: AwsOidcRolePicker[];
   agentModels?: AgentModelsEntry[];
@@ -142,6 +145,7 @@ const BuilderPage = () => {
     assets: rawAssets,
     repositories: rawRepositories,
     configItems: rawConfigItems,
+    reviewerOptions,
     awsOidcRoles: rawAwsOidcRoles,
     agentModels: rawAgentModels,
     runners: rawRunners,
@@ -859,6 +863,7 @@ const BuilderPage = () => {
                         startOutputs={start.outputs}
                         startError={start.failed}
                         onRetryStart={start.retry}
+                        reviewerOptions={reviewerOptions}
                       />
                     </Suspense>
                     <div role="status" aria-live="polite" className="app-visually-hidden">
@@ -903,6 +908,7 @@ const BuilderPage = () => {
                     assets={assets}
                     repositories={repositories}
                     configItems={configItems}
+                    reviewerOptions={reviewerOptions}
                     awsOidcRoles={awsOidcRoles}
                     agentModels={agentModels}
                     readOnly={readOnly}

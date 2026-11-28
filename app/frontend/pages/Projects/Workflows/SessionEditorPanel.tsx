@@ -26,6 +26,7 @@ import { InfoHint } from 'shared/ui/InfoHint';
 
 import { fileSources } from './actionArguments';
 import { ActionStepFields, type StepUpgradeContext } from './ActionStepFields';
+import { ApprovalReviewersField, type ReviewerOptions } from './ApprovalReviewersField';
 import { BudgetCapField } from './BudgetCapField';
 import { CONTROL_STEP_MAX_SECONDS, isControlKind, runsSession, type StepKind } from './builderDraft';
 import classes from './BuilderPage.module.css';
@@ -120,7 +121,14 @@ function ApprovalSettings({
   onFieldChange,
   canRevise,
   skipBlocksRevise,
-}: ControlSettingsProps & { canRevise: boolean; skipBlocksRevise: boolean }) {
+  actionsEnabled,
+  reviewerOptions,
+}: ControlSettingsProps & {
+  canRevise: boolean;
+  skipBlocksRevise: boolean;
+  actionsEnabled: boolean;
+  reviewerOptions?: ReviewerOptions;
+}) {
   const config = step.kindConfig;
   const [hours, setHours] = useState<string | number>((config.timeoutSeconds ?? 0) / 3600);
   const [revisions, setRevisions] = useState<string | number>(config.maxRevisions ?? 0);
@@ -167,6 +175,23 @@ function ApprovalSettings({
             : 'The workflow run stops when the time runs out.'}
         </div>
       </div>
+      {actionsEnabled && (
+        <ApprovalReviewersField
+          value={config.reviewers ?? []}
+          notify={config.notify ?? true}
+          options={reviewerOptions}
+          readOnly={readOnly}
+          onChange={({ reviewers, notify }) => {
+            const rest = { ...config };
+            delete rest.reviewers;
+            delete rest.notify;
+            onFieldChange(
+              'kindConfig',
+              reviewers.length === 0 ? rest : { ...rest, reviewers, ...(notify ? {} : { notify: false }) },
+            );
+          }}
+        />
+      )}
       <Checkbox
         mt={10}
         label="Allow the reviewer to edit the text"
@@ -468,6 +493,7 @@ interface SessionEditorPanelProps {
   available: AvailableInput[];
   onOutputRenamed: (before: string, after: string) => void;
   actionsEnabled: boolean;
+  reviewerOptions?: ReviewerOptions;
   actionTargets: ActionTargets;
   blocks: Blocks;
   projectId: number | null;
@@ -500,6 +526,7 @@ export function SessionEditorPanel({
   available,
   onOutputRenamed,
   actionsEnabled,
+  reviewerOptions,
   actionTargets,
   blocks,
   projectId,
@@ -960,6 +987,8 @@ export function SessionEditorPanel({
               onFieldChange={onFieldChange}
               canRevise={revisable && revisionProducer?.skipPolicy !== 'if_outputs_exist'}
               skipBlocksRevise={revisable && revisionProducer?.skipPolicy === 'if_outputs_exist'}
+              actionsEnabled={actionsEnabled}
+              reviewerOptions={reviewerOptions}
             />
           ) : (
             <WaitSettings step={step} readOnly={readOnly} onFieldChange={onFieldChange} />

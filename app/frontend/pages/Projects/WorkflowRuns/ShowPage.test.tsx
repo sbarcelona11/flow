@@ -558,7 +558,11 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
     it('tells a viewer who cannot decide an approval whose run it is', () => {
       renderAuthedPage(<ShowPage />, {
         props: seed({
-          run: makeRun({ controllableByViewer: false, userName: 'Dana Operator', stepRuns: [approval()] }),
+          run: makeRun({
+            controllableByViewer: false,
+            userName: 'Dana Operator',
+            stepRuns: [approval({ canDecide: false })],
+          }),
         }),
       });
 
@@ -567,6 +571,45 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
         within(panel).getByText('Started by Dana Operator — only they or a company admin can control this run.'),
       ).toBeInTheDocument();
       expect(within(panel).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    });
+
+    it('shows who is awaited and no buttons to a starter who is not listed', () => {
+      renderAuthedPage(<ShowPage />, {
+        props: seed({
+          run: makeRun({
+            controllableByViewer: true,
+            stepRuns: [approval({ canDecide: false, awaitedReviewers: ['Ana'] })],
+          }),
+        }),
+      });
+
+      const panel = screen.getByRole('region', { name: 'Approval needed' });
+      expect(within(panel).getByText('Waiting for Ana (or a company admin)')).toBeInTheDocument();
+      expect(within(panel).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    });
+
+    it('says a company admin decides when no listed reviewer can', () => {
+      renderAuthedPage(<ShowPage />, {
+        props: seed({ run: makeRun({ stepRuns: [approval({ canDecide: false, awaitedReviewers: [] })] }) }),
+      });
+
+      expect(screen.getByText('Waiting for a company admin')).toBeInTheDocument();
+    });
+
+    it('a listed reviewer who did not start the run gets the buttons', () => {
+      renderAuthedPage(<ShowPage />, {
+        props: seed({
+          run: makeRun({
+            controllableByViewer: false,
+            userName: 'Dana Operator',
+            stepRuns: [approval({ canDecide: true, awaitedReviewers: ['Ana'] })],
+          }),
+        }),
+      });
+
+      const panel = screen.getByRole('region', { name: 'Approval needed' });
+      expect(within(panel).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+      expect(within(panel).getByRole('button', { name: 'Reject' })).toBeInTheDocument();
     });
 
     it('posts the note to reject_step when Reject is clicked', async () => {

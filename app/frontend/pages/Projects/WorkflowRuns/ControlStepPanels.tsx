@@ -229,7 +229,14 @@ export function ApprovalPanel({
             Another version was requested, waiting for it.
           </Text>
         )}
-        {!canControl && (
+        {step.awaitedReviewers && (
+          <Text size="sm" c="dimmed">
+            {step.awaitedReviewers.length === 0
+              ? 'Waiting for a company admin'
+              : `Waiting for ${step.awaitedReviewers.join(', ')} (or a company admin)`}
+          </Text>
+        )}
+        {!canControl && !step.awaitedReviewers && (
           <Text size="sm" c="dimmed">
             {notYoursNote}
           </Text>

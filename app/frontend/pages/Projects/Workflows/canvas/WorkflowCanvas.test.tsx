@@ -121,6 +121,40 @@ describe('Projects/Workflows/canvas/WorkflowCanvas', () => {
     );
   });
 
+  it('an approval node names its reviewers', () => {
+    const named = [
+      step(2, 'Approve spec', {
+        kind: 'approval',
+        kindConfig: {
+          timeoutSeconds: 7200,
+          onTimeout: 'skip',
+          reviewers: [
+            { type: 'user', id: 5 },
+            { type: 'team', id: 2 },
+            { type: 'user', id: 99 },
+          ],
+        },
+      }),
+    ];
+    renderPage(
+      <div style={{ width: 1200, height: 600 }}>
+        <WorkflowCanvas
+          steps={named}
+          issues={[]}
+          blocks={[]}
+          selection={null}
+          readOnly
+          onSelect={vi.fn()}
+          reviewerOptions={{ users: [{ id: 5, name: 'Ana' }], teams: [{ id: 2, name: 'Legal' }] }}
+        />
+      </div>,
+    );
+
+    expect(screen.getByRole('group', { name: /^Approval Approve spec/ })).toHaveTextContent(
+      'Reviewers: Ana, Team: Legal, someone',
+    );
+  });
+
   it('shows a cap chip as plain text on a capped agent step and on none else', () => {
     renderPage(
       <div style={{ width: 1200, height: 600 }}>

@@ -63,7 +63,7 @@ describe('requesting another version from the approval panel', () => {
   });
 
   it('offers no box to a viewer who cannot decide', () => {
-    renderReview([approval()], [], { controllableByViewer: false });
+    renderReview([approval({ canDecide: false })], [], { controllableByViewer: false });
 
     expect(screen.queryByRole('button', { name: 'Request another version' })).not.toBeInTheDocument();
   });

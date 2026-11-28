@@ -37,6 +37,7 @@ import {
 import type { CompanyBlock, ModuleBlock, Step } from '@/types/generated';
 
 import { withoutPortBinding, withPortBinding } from '../actionArguments';
+import type { ReviewerOptions } from '../ApprovalReviewersField';
 import { BLOCK_DRAG_TYPE } from '../BlockLibrary';
 import { withAixle } from '../blockSections';
 import {
@@ -164,6 +165,7 @@ interface Props {
   /** Loading `startOutputs` failed; the Start node says so and offers a retry. */
   startError?: boolean;
   onRetryStart?: () => void;
+  reviewerOptions?: ReviewerOptions;
 }
 
 const noop = () => {};
@@ -231,6 +233,7 @@ function Canvas({
   startOutputs,
   startError = false,
   onRetryStart = noop,
+  reviewerOptions,
 }: Props) {
   const reducedMotion = useReducedMotion();
   const colorScheme = useComputedColorScheme('light');
@@ -907,11 +910,13 @@ function Canvas({
       startBindingOptions: () => latest.current.start,
       bindStartOutput,
       retryStart: onRetryStart,
+      reviewerOptions,
       setStoredLiteral,
       unbindStoredPort,
     }),
     [
       wiring,
+      reviewerOptions,
       onRetryStart,
       bindStoredPort,
       bindStartOutput,

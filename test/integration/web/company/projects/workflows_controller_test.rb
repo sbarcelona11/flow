@@ -218,6 +218,17 @@ class Web::Company::Projects::WorkflowsControllerTest < ActionDispatch::Integrat
                                    component: "Projects/Workflows/WorkflowsPage", key: "awsOidcRoles")
   end
 
+  test "builder offers the reviewers who can decide an approval and the project's teams" do
+    wf = create(:workflow, scope: @project)
+    team = create(:project_team, project: @project, name: "Legal")
+
+    options = deferred_prop(builder_company_project_workflow_path(@project, wf),
+                            component: "Projects/Workflows/BuilderPage", key: "reviewerOptions")
+
+    assert_equal Approvals::Deciders.options(@project).deep_stringify_keys, options
+    assert_includes options["teams"], { "id" => team.id, "name" => "Legal" }
+  end
+
   test "create redirects on success" do
     post company_project_workflows_path(@project), params: { workflow: { name: "Proj WF", description: "D" } }
     assert_response :redirect

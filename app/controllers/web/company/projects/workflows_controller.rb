@@ -132,6 +132,7 @@ class Web::Company::Projects::WorkflowsController < Web::Company::Projects::Appl
       mcp_servers: InertiaRails.defer(group: "resources") {
         MCPServer.visible_for_project(current_project).map { |r| MCPServerPickerResource.new(r).to_h }
       },
+      reviewer_options: InertiaRails.defer(group: "resources") { Approvals::Deciders.options(current_project) },
       # Company-scoped assets are shared with every project in the company and are
       # already offered by the assets page, the session form and the Aixle Builder.
       # `current_project.assets` walks the has_many and sees project-owned rows only,

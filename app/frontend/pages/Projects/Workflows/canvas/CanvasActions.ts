@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 
+import type { ReviewerOptions } from '../ApprovalReviewersField';
 import type { IssueFix } from '../dataFlow';
 
 import type { BindingOption } from './connections';
@@ -7,6 +8,8 @@ import type { StartOutput } from './useStartOutputs';
 
 export interface CanvasActions {
   editable: boolean;
+  /** Names the approval nodes' reviewers; unknown ids read as "someone". */
+  reviewerOptions?: ReviewerOptions;
   /** Steps `stepId` could be made to run after, read when a menu opens. */
   eligible: (stepId: number) => { id: number; name: string }[];
   runAfter: (stepId: number, dependencyId: number) => void;

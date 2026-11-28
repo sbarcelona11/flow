@@ -32,6 +32,7 @@ interface Props extends Pick<
   | 'fixLabel'
   | 'available'
   | 'actionsEnabled'
+  | 'reviewerOptions'
   | 'actionTargets'
   | 'blocks'
   | 'projectId'
