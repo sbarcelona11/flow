@@ -72,6 +72,26 @@ class Api::V1::Projects::Workflows::AggregatesPortBindingsTest < ActionDispatch:
     assert_match(/binds a port to a step that is not in the workflow/, response.body)
   end
 
+  test "a save with only existing step refs stores integer refs" do
+    producer = create(:step, workflow: @workflow, name: "Produce", position: 1)
+    spec = { id: producer.id, name: "Produce" }
+    bound = { "notes" => { "output" => { "step" => producer.id.to_s, "file" => "summary.md" } } }
+    save([ spec, { key: "new-2", name: "Draft", composite: composite("draft"), port_bindings: bound, depends_on_step_ids: [ producer.id ] } ])
+
+    assert_response :success
+    assert_equal producer.id, @workflow.steps.not_deleted.find_by!(name: "Draft").port_bindings.dig("notes", "output", "step")
+  end
+
+  test "the single-step API refuses an output of a step in another project" do
+    foreign = create(:step, workflow: create(:workflow, scope: create(:project, company: @project.company, owner: @project.owner)))
+    bound = { "notes" => { "output" => { "step" => foreign.id, "file" => "summary.md" } } }
+    post api_v1_project_workflow_steps_path(@project, @workflow),
+         params: { base_version: @workflow.reload.current_version_number, step: { name: "Draft", port_bindings: bound } }, as: :json
+
+    assert_response :unprocessable_entity
+    assert_match(/not in this workflow/, response.body)
+  end
+
   test "a malformed map is refused" do
     bad = { "notes" => { "literal" => 5 } }
     save(members(bad, bad))

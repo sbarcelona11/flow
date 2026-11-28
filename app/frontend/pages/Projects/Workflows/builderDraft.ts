@@ -270,7 +270,7 @@ export function draftCompositeSteps(steps: Step[], expansion: Expansion, origin:
 
 /** The steps of the instance without their provenance: they stay as ordinary steps, nothing else changes. */
 export function ungroup(steps: Step[], instance: string): Step[] {
-  return steps.map((s) => (s.composite?.instance === instance ? { ...s, composite: null } : s));
+  return steps.map((s) => (s.composite?.instance === instance ? { ...s, composite: null, portBindings: null } : s));
 }
 
 /**
@@ -287,7 +287,7 @@ export function withProvenance(
   const replaced = new Set(steps.flatMap((s) => (nodes.has(s.id) && s.composite ? [s.composite.instance] : [])));
   return steps.map((s) => {
     if (nodes.has(s.id)) return { ...s, composite: { ref, instance, node: nodes.get(s.id) as string } };
-    return s.composite && replaced.has(s.composite.instance) ? { ...s, composite: null } : s;
+    return s.composite && replaced.has(s.composite.instance) ? { ...s, composite: null, portBindings: null } : s;
   });
 }
 

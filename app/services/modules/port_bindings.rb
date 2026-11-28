@@ -10,17 +10,23 @@ module Modules
     MAX_PORTS = 64
     OPTIONS = %w[creates_dependency].freeze
     SHARED_MESSAGE = "steps of one block must share the same port bindings"
-    LITERAL_TOKENS = [ Composite::PORT_TOKEN, InstructionReferences::SCANNER, Actions::Arguments::PLACEHOLDER ].freeze
+    MAX_CONTEXT_LENGTH = 255
+    MAX_FILE_LENGTH = 255
+    MAX_STEP_LENGTH = 64
+    MAX_STEP_ID = (2**63) - 1
+    PACKAGE_STEP_KEY = /\A[a-z][a-z0-9_]*\z/
+    NUMERIC_STEP = /\A[1-9]\d*\z/
 
     module_function
 
-    def errors(map)
+    # `package: true` is the shape inside a template package, where an output names its step by package key.
+    def errors(map, package: false)
       return [] if map.nil?
       return [ "port bindings must be a map of port names to bindings" ] unless map.is_a?(Hash)
 
       found = []
       found << "port bindings can name at most #{MAX_PORTS} ports" if map.size > MAX_PORTS
-      map.each { |port, binding| found.concat(port_errors(port.to_s, binding)) }
+      map.each { |port, binding| found.concat(port_errors(port.to_s, binding, package)) }
       if output_step_refs(map).size > Step::ACTION_OUTPUT_REFERENCES_MAX
         found << "port bindings can read at most #{Step::ACTION_OUTPUT_REFERENCES_MAX} step outputs"
       end
@@ -47,6 +53,15 @@ module Modules
       end
     end
 
+    # The map without the ports whose output step the block does not keep; nil stays nil.
+    def prune(map)
+      return map unless map.is_a?(Hash)
+
+      map.reject do |_, binding|
+        binding.is_a?(Hash) && binding["output"].is_a?(Hash) && !yield(binding["output"]["step"])
+      end
+    end
+
     # Checked per workflow rather than per row: a save writes the instance's steps one at a time, so the rows only
     # agree once all of them are in.
     def verify!(workflow)
@@ -61,7 +76,7 @@ module Modules
       nil
     end
 
-    def port_errors(port, binding)
+    def port_errors(port, binding, package)
       return [ "port name #{port.inspect} is invalid" ] unless port.match?(Manifest::PORT_NAME)
       return [ "port #{port} binding must be an object" ] unless binding.is_a?(Hash)
 
@@ -71,7 +86,7 @@ module Modules
       return [ "port #{port} has an unknown key #{(keys - SOURCES - OPTIONS).first}" ] if (keys - SOURCES - OPTIONS).any?
 
       source = sources.first
-      found = source_errors(port, source, binding[source])
+      found = source_errors(port, source, binding[source], package)
       if binding.key?("creates_dependency")
         found << "port #{port} creates_dependency applies to an output source only" unless source == "output"
         found << "port #{port} creates_dependency must be true or false" unless [ true, false ].include?(binding["creates_dependency"])
@@ -79,10 +94,10 @@ module Modules
       found
     end
 
-    def source_errors(port, source, value)
+    def source_errors(port, source, value, package)
       case source
       when "literal" then literal_errors(port, value)
-      when "output" then output_errors(port, value)
+      when "output" then output_errors(port, value, package)
       else context_errors(port, value)
       end
     end
@@ -91,30 +106,39 @@ module Modules
       return [ "port #{port} literal must be text" ] unless value.is_a?(String)
       return [ "port #{port} literal is longer than #{MAX_VALUE_BYTES} bytes" ] if value.bytesize > MAX_VALUE_BYTES
       return [ "port #{port} literal is not valid text" ] if !value.valid_encoding? || value.match?(Manifest::UNSAFE_TEXT)
-      return [ "port #{port} literal cannot hold a {{token}}" ] if LITERAL_TOKENS.any? { |token| value.match?(token) }
+      return [ "port #{port} literal cannot hold {{ }}" ] if value.include?("{{")
 
       []
     end
 
-    def output_errors(port, value)
+    def output_errors(port, value, package)
       unless value.is_a?(Hash) && value.keys.map(&:to_s).sort == %w[file step]
         return [ "port #{port} output must be {step, file}" ]
       end
 
       step = value["step"]
       found = []
-      found << "port #{port} output step must be a step id" unless (step.is_a?(Integer) && step.positive?) ||
-                                                                  (step.is_a?(String) && step.match?(InstructionReferences::STEP_KEY))
-      found << "port #{port} output file is not a safe relative path" unless SafeRelativePath.valid?(value["file"])
+      found << "port #{port} output step must be a step id" unless step_ref_valid?(step, package)
+      unless SafeRelativePath.valid?(value["file"]) && value["file"].length <= MAX_FILE_LENGTH
+        found << "port #{port} output file is not a safe relative path of at most #{MAX_FILE_LENGTH} characters"
+      end
       found
     end
 
     def context_errors(port, value)
-      return [] if value.is_a?(String) && value.match?(Step::CONTEXT_KEY_FORMAT)
+      return [] if value.is_a?(String) && value.length <= MAX_CONTEXT_LENGTH && value.match?(Step::CONTEXT_KEY_FORMAT)
 
       [ "port #{port} context must be a context key such as period.week_start" ]
     end
 
-    private_class_method :port_errors, :source_errors, :literal_errors, :output_errors, :context_errors
+    def step_ref_valid?(step, package)
+      return step.is_a?(String) && step.length <= MAX_STEP_LENGTH && step.match?(PACKAGE_STEP_KEY) if package
+
+      (step.is_a?(Integer) && step.positive? && step <= MAX_STEP_ID) ||
+        (step.is_a?(String) && step.length <= MAX_STEP_LENGTH && step.match?(InstructionReferences::STEP_KEY) &&
+          (!step.match?(NUMERIC_STEP) || step.to_i <= MAX_STEP_ID))
+    end
+
+    private_class_method :step_ref_valid?, :port_errors, :source_errors, :literal_errors, :output_errors, :context_errors
   end
 end

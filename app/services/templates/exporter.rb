@@ -192,7 +192,7 @@ module Templates
         entry.delete("kind") if entry["kind"] == "agent"
         entry["kind_config"] = export_action_config(step.kind_config, step_keys, where) if step.action?
         collect_composite_ref(step, where)
-        unless step.port_bindings.nil?
+        unless step.port_bindings.nil? || step.composite.nil?
           entry["port_bindings"] = Modules::PortBindings.remap(step.port_bindings) do |id|
             step_keys[id.to_i] || unresolved("#{where} binds a port to a step outside this workflow")
           end

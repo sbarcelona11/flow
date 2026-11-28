@@ -71,6 +71,7 @@ class Step < ApplicationRecord
   validate :canvas_position_valid
   validate :composite_valid
   validate :port_bindings_valid
+  validate :port_binding_steps_belong_to_workflow
   validate :depends_on_step_ids_valid
   validate :config_item_ids_belong_to_project
   validate :resource_ids_belong_to_project
@@ -82,6 +83,7 @@ class Step < ApplicationRecord
 
   before_validation :assign_next_position, on: :create
   before_validation :normalize_kind_config
+  before_validation :normalize_port_binding_steps
   before_validation :normalize_control_step, if: :control?
   before_validation :normalize_action_step, if: :action?
   before_validation :normalize_asset_specs
@@ -442,6 +444,23 @@ class Step < ApplicationRecord
 
   def port_bindings_valid
     Modules::PortBindings.errors(port_bindings).each { |message| errors.add(:port_bindings, message) }
+  end
+
+  # A step id may name a step of this workflow only. A draft key (`new-<n>`) is rewritten by the save that carries it.
+  def port_binding_steps_belong_to_workflow
+    return unless workflow && port_bindings.is_a?(Hash) && will_save_change_to_port_bindings?
+
+    ids = Modules::PortBindings.output_step_refs(port_bindings).grep(Integer).uniq
+    foreign = ids - workflow.steps.where(id: ids).pluck(:id)
+    errors.add(:port_bindings, "read steps that are not in this workflow: #{foreign.sort.join(', ')}") if foreign.any?
+  end
+
+  def normalize_port_binding_steps
+    return unless port_bindings.is_a?(Hash)
+
+    self.port_bindings = Modules::PortBindings.remap(port_bindings) do |ref|
+      ref.is_a?(String) && ref.length < 19 && ref.match?(Modules::PortBindings::NUMERIC_STEP) ? ref.to_i : ref
+    end
   end
 
   def depends_on_step_ids_valid

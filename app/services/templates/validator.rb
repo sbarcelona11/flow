@@ -135,6 +135,7 @@ module Templates
           next unless step.key?("port_bindings")
 
           label = "workflow #{workflow['key']} step #{step['key']} port_bindings"
+          Modules::PortBindings.errors(step["port_bindings"], package: true).each { |message| @errors << "#{label}: #{message}" }
           unknown_refs(Modules::PortBindings.output_step_refs(step["port_bindings"]), keys, label)
         end
       end

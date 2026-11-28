@@ -17,6 +17,37 @@ class Modules::PortBindingsTest < ActiveSupport::TestCase
     end
   end
 
+  test "a literal cannot hold any double brace" do
+    refute_empty Modules::PortBindings.errors({ "notes" => { "literal" => "see {{foo}}" } })
+    refute_empty Modules::PortBindings.errors({ "notes" => { "literal" => "open {{ only" } })
+  end
+
+  test "values are capped like the package schema" do
+    refute_empty Modules::PortBindings.errors({ "n" => { "context" => "a" * 256 } })
+    assert_equal [], Modules::PortBindings.errors({ "n" => { "context" => "a" * 255 } })
+    refute_empty Modules::PortBindings.errors({ "n" => { "output" => { "step" => 1, "file" => "#{'a' * 253}.md" } } })
+    assert_equal [], Modules::PortBindings.errors({ "n" => { "output" => { "step" => 1, "file" => "#{'a' * 252}.md" } } })
+    refute_empty Modules::PortBindings.errors({ "n" => { "output" => { "step" => "new-#{'9' * 70}", "file" => "a.md" } } })
+    refute_empty Modules::PortBindings.errors({ "n" => { "output" => { "step" => "9" * 70, "file" => "a.md" } } })
+    refute_empty Modules::PortBindings.errors({ "n" => { "output" => { "step" => 2**63, "file" => "a.md" } } })
+    assert_equal [], Modules::PortBindings.errors({ "n" => { "output" => { "step" => (2**63) - 1, "file" => "a.md" } } })
+  end
+
+  test "package mode takes package keys for steps and runs the same shape rules" do
+    ok = { "n" => { "output" => { "step" => "collect", "file" => "a.md" } } }
+    assert_equal [], Modules::PortBindings.errors(ok, package: true)
+    refute_empty Modules::PortBindings.errors(ok)
+    refute_empty Modules::PortBindings.errors({ "n" => { "output" => { "step" => "Bad Key", "file" => "a.md" } } }, package: true)
+    refute_empty Modules::PortBindings.errors({ "n" => { "literal" => "{{config_item:3}}" } }, package: true)
+  end
+
+  test "prune drops the ports whose output step the block refuses" do
+    map = { "a" => { "output" => { "step" => 1, "file" => "x.md" } }, "b" => { "output" => { "step" => 2, "file" => "y.md" } },
+            "c" => { "literal" => "t" } }
+    assert_equal({ "a" => map["a"], "c" => { "literal" => "t" } }, Modules::PortBindings.prune(map) { |ref| ref == 1 })
+    assert_nil Modules::PortBindings.prune(nil) { false }
+  end
+
   test "shape errors name the port" do
     assert_match(/notes/, Modules::PortBindings.errors({ "notes" => { "literal" => "a", "context" => "b" } }).first)
     refute_empty Modules::PortBindings.errors([])

@@ -13,7 +13,7 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
     @map = { "notes" => { "output" => { "step" => @producer.id, "file" => "summary.md" }, "creates_dependency" => true },
              "audience" => { "literal" => "the leadership team" } }
     @consumer = create(:step, workflow: @workflow, name: "Draft", position: 2, depends_on_step_ids: [ @producer.id ],
-                              port_bindings: @map)
+                              port_bindings: @map, composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" })
   end
 
   def reviewer = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @user))
@@ -48,16 +48,41 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
     assert_equal @map, @consumer.reload.port_bindings
   end
 
-  test "a map survives duplicate in the same project and in another" do
-    [ @project, @other_project ].each do |scope|
-      copy = duplicate(scope)
+  test "a map survives a duplicate in the same project, with its output step remapped" do
+    copy = duplicate(@project)
 
-      producer = copy.steps.not_deleted.find_by!(name: "Produce")
-      consumer = copy.steps.not_deleted.find_by!(name: "Draft")
-      assert_equal({ "notes" => { "output" => { "step" => producer.id, "file" => "summary.md" }, "creates_dependency" => true },
-                     "audience" => { "literal" => "the leadership team" } }, consumer.port_bindings)
-      assert_nil producer.port_bindings
-    end
+    producer = copy.steps.not_deleted.find_by!(name: "Produce")
+    consumer = copy.steps.not_deleted.find_by!(name: "Draft")
+    assert_equal({ "notes" => { "output" => { "step" => producer.id, "file" => "summary.md" }, "creates_dependency" => true },
+                   "audience" => { "literal" => "the leadership team" } }, consumer.port_bindings)
+    assert_nil producer.port_bindings
+  end
+
+  test "a binding to a step that is not in the copy is dropped, in the same and in another project" do
+    gone = create(:step, workflow: @workflow, name: "Gone", position: 3)
+    @consumer.update!(port_bindings: @map.merge("extra" => { "output" => { "step" => gone.id, "file" => "x.md" } }))
+    gone.soft_delete!
+
+    consumer = duplicate(@project).steps.not_deleted.find_by!(name: "Draft")
+    assert_equal %w[audience notes], consumer.port_bindings.keys.sort
+    assert_not_includes consumer.port_bindings.to_json, gone.id.to_s
+
+    assert_nil duplicate(@other_project).steps.not_deleted.find_by!(name: "Draft").port_bindings
+  end
+
+  test "a copy into another project leaves no map on a step that has no composite" do
+    copy = duplicate(@other_project)
+    assert_nil copy.steps.not_deleted.find_by!(name: "Draft").port_bindings
+
+    same = duplicate(@project)
+    assert_not_nil same.steps.not_deleted.find_by!(name: "Draft").port_bindings
+  end
+
+  test "the exporter leaves out the map of a step with no composite" do
+    @consumer.update!(composite: nil)
+
+    exported = export(@project).package.definition["workflows"].sole["steps"]
+    assert_not exported.find { |step| step["name"] == "Draft" }.key?("port_bindings")
   end
 
   test "a map survives drafts translation" do
@@ -103,6 +128,7 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
     install(definition(bindings: bindings), @other_project)
 
     producer, consumer = @other_project.workflows.sole.steps.not_deleted.order(:position).to_a
+    consumer.update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" })
     assert_equal({ "notes" => { "output" => { "step" => producer.id, "file" => "summary.md" }, "creates_dependency" => true },
                    "audience" => { "literal" => "the leadership team" } }, consumer.port_bindings)
     assert_nil producer.port_bindings
@@ -122,11 +148,13 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
     install(definition(bindings: {}), @other_project)
     consumer = @other_project.workflows.sole.steps.not_deleted.find_by!(name: "Draft")
     assert_equal({}, consumer.port_bindings)
+    consumer.update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" })
     assert_equal({}, export(@other_project).package.definition["workflows"].sole["steps"].find { |s| s["name"] == "Draft" }["port_bindings"])
 
     legacy = create(:project, company: @company, owner: @user)
     install(definition(bindings: :absent, slug: "legacy"), legacy)
     assert_nil legacy.workflows.sole.steps.not_deleted.find_by!(name: "Draft").port_bindings
+    legacy.workflows.sole.steps.not_deleted.find_by!(name: "Draft").update!(composite: { "ref" => "acme/report@1", "instance" => SecureRandom.uuid, "node" => "draft" })
     assert_not export(legacy).package.definition["workflows"].sole["steps"].find { |s| s["name"] == "Draft" }.key?("port_bindings")
   end
 
@@ -140,5 +168,21 @@ class PortBindingsRoundTripTest < ActiveSupport::TestCase
     assert_raises(Templates::Validator::InvalidPackage) do
       Templates::Validator.validate!(Templates::Package.new(definition: definition(bindings: { "notes" => { "literal" => 3 } })))
     end
+  end
+
+  test "the validator refuses a hostile literal or an oversize value before install" do
+    [ { "notes" => { "literal" => "see {{config_item:3}}" } }, { "notes" => { "literal" => "a\u0000b" } },
+      { "notes" => { "literal" => "{{anything}}" } } ].each do |bindings|
+      error = assert_raises(Templates::Validator::InvalidPackage) do
+        Templates::Validator.validate!(Templates::Package.new(definition: definition(bindings: bindings)))
+      end
+      assert_match(/workflow flow step draft port_bindings/, error.message)
+    end
+
+    long_file = { "notes" => { "output" => { "step" => "produce", "file" => "#{'a' * 300}.md" } } }
+    error = assert_raises(Templates::Validator::InvalidPackage) do
+      Templates::Validator.validate!(Templates::Package.new(definition: definition(bindings: long_file)))
+    end
+    assert_match(/port_bindings/, error.message)
   end
 end

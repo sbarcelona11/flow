@@ -359,6 +359,20 @@ describe('composite blocks in the draft', () => {
     expect(result.map((s) => ({ ...s, composite: null }))).toEqual(steps.map((s) => ({ ...s, composite: null })));
   });
 
+  it('ungroup and a re-marked instance clear the bindings of the steps that lose their mark', () => {
+    const bound = { audience: { literal: 'the team' } };
+    const steps = [
+      buildStep({ id: 1, composite: { ref: 'local/x@1', instance: INSTANCE, node: 'a' }, portBindings: bound }),
+      buildStep({ id: 2, composite: { ref: 'local/x@1', instance: INSTANCE, node: 'b' }, portBindings: bound }),
+    ];
+
+    expect(ungroup(steps, INSTANCE).map((s) => s.portBindings)).toEqual([null, null]);
+    expect(withProvenance(steps, 'local/y@1', 'other', new Map([[1, 'z']])).map((s) => s.portBindings)).toEqual([
+      bound,
+      null,
+    ]);
+  });
+
   it('marks existing steps as an instance without creating or changing anything else', () => {
     const result = withProvenance(
       chain(),

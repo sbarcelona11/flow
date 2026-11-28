@@ -36,6 +36,7 @@ module PersonalTools
               skip_policy: step.skip_policy.to_s, preferred_model: step.preferred_model,
               required_agent_runtime: step.required_agent_runtime,
               reasoning_effort: step.reasoning_effort, budget_cents: step.budget_cents, composite: step.composite,
+              port_bindings: step.port_bindings,
               repository_ids: step.repository_ids,
               input_asset_specs: step.input_asset_specs, output_asset_specs: step.output_asset_specs,
               asset_ids: step.asset_ids,
