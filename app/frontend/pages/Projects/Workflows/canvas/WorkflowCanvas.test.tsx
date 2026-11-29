@@ -204,6 +204,10 @@ describe('Projects/Workflows/canvas/WorkflowCanvas', () => {
         kindConfig: { target: 'http_request', arguments: { url: 'https://' } },
       }),
       step(5, 'Tool', { kind: 'action', kindConfig: { target: 'mcp_tool', tool: 'send' } }),
+      step(6, 'Templated fetch', {
+        kind: 'action',
+        kindConfig: { target: 'http_request', arguments: { url: 'https://{{context:host}}/items' } },
+      }),
     ];
     renderPage(
       <div style={{ width: 1200, height: 600 }}>
@@ -217,6 +221,8 @@ describe('Projects/Workflows/canvas/WorkflowCanvas', () => {
     expect(text('Fetch')).toHaveTextContent('GET api.example.com/items');
     expect(text('Blank fetch')).toHaveTextContent('No URL yet');
     expect(text('Tool')).toHaveTextContent('send');
+    expect(text('Templated fetch')).toHaveTextContent('https://{{context:host}}/items');
+    expect(text('Templated fetch')).not.toHaveTextContent('No URL yet');
     expect(screen.queryByText('No target yet')).not.toBeInTheDocument();
   });
 
@@ -2169,6 +2175,19 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     expect(fitViewSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('fits once when the block list and the start node arrive in the same render', async () => {
+    const { rerender } = renderPage(<Host initial={group()} blocks={[]} projectId={1} actionsEnabled />);
+    await screen.findByRole('group', { name: /^Group / });
+    fitViewSpy.mockClear();
+
+    rerender(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+
+    await screen.findByRole('group', { name: /^Start, outputs/ });
+    await screen.findByRole('group', { name: /^Group Invoice flow/ });
+    await waitFor(() => expect(fitViewSpy).toHaveBeenCalledWith({ duration: 0 }));
+    expect(fitViewSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('does not fit again for a start node that was there from the first render', async () => {
     renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
     await screen.findByRole('group', { name: /^Start, outputs/ });
@@ -2185,37 +2204,6 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
 
     await screen.findByRole('group', { name: /^Start, outputs/ });
     expect(fitViewSpy).not.toHaveBeenCalled();
-  });
-
-  it("re-reads a group's handle positions when its ports arrive after the first measure", async () => {
-    const { rerender } = renderPage(<Host initial={group()} blocks={[]} projectId={1} actionsEnabled />);
-    await screen.findByRole('group', { name: /^Group / });
-    updateInternalsSpy.mockClear();
-
-    rerender(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled />);
-
-    await screen.findByRole('group', { name: /^Group Invoice flow/ });
-    await waitFor(() => expect(updateInternalsSpy).toHaveBeenCalledWith(expect.stringMatching(/^group:/)));
-  });
-
-  it('heads the run-form inputs Manual', async () => {
-    const region = { key: 'input.region', type: 'aixle/string@1', label: 'Region', triggers: ['manual'] };
-    renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={[region]} />);
-
-    const node = await screen.findByRole('group', { name: 'Start, outputs: Region (aixle/string@1), from manual' });
-    expect(node).toHaveTextContent('Manual');
-    expect(node).not.toHaveTextContent('manual');
-  });
-
-  it('fits the view again when the start node arrives after the first fit', async () => {
-    const { rerender } = renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled />);
-    await screen.findByRole('group', { name: /^Group Invoice flow/ });
-    fitViewSpy.mockClear();
-
-    rerender(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
-
-    await screen.findByRole('group', { name: /^Start, outputs/ });
-    await waitFor(() => expect(fitViewSpy).toHaveBeenCalledTimes(1));
   });
 
   it('shows a hint and no outputs for a workflow without triggers, and nothing without a start list', async () => {

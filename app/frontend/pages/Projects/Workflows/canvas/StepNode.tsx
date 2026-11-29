@@ -53,7 +53,7 @@ function dataSummary(config: StepNodeData['step']['kindConfig']): string | null 
       const { host, pathname } = new URL(url);
       return host ? clip(`GET ${host}${pathname === '/' ? '' : pathname}`) : 'No URL yet';
     } catch {
-      return 'No URL yet';
+      return url.includes('{{') ? clip(url) : 'No URL yet';
     }
   }
   return null;
