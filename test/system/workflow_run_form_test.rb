@@ -37,6 +37,7 @@ class WorkflowRunFormTest < ApplicationSystemTestCase
     end
 
     assert_current_path %r{/workflow_runs/\d+\z}, wait: 10
+    assert_text "Weekly digest", wait: 10
     assert_equal 1, WorkflowRun.count
     assert_equal({ "amount" => 1.5, "starts_at" => "2026-12-01T09:30:00+01:00", "region" => "EU" },
                  WorkflowRun.order(:id).last.shared_context["input"])

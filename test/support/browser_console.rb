@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 # Fails a system test on any browser error: a console.error, an error-level log entry or an uncaught
-# exception. Include it in the test class; the check runs in teardown.
+# exception. Include it in the test class; the check runs in teardown (test/lib/system_test_console_gate_test.rb
+# fails a builder system test that does not).
 module BrowserConsole
   # Exact message texts that may appear. Every entry names the finding (F<n>) that allows it.
   ALLOWED = [].freeze
@@ -18,7 +19,7 @@ module BrowserConsole
   end
 
   def browser_errors(allow: ALLOWED)
-    browser_console_messages.select(&:error?).map { |m| "#{m.source}: #{m.text}" }.reject { |line| allow.any? { |text| line.include?(text) } }
+    browser_console_messages.select(&:error?).reject { |m| allow.include?(m.text) }.map { |m| "#{m.source}: #{m.text}" }
   end
 
   def assert_no_browser_errors(allow: ALLOWED)

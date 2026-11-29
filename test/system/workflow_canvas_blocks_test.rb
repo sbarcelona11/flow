@@ -43,7 +43,6 @@ class WorkflowCanvasBlocksTest < ApplicationSystemTestCase
       assert_not find_button("Insert", exact_text: true).obscured?
       click_button "Insert without connecting"
     end
-    assert_selector @canvas.group_selector("Draft with an agent")
     assert_selector @canvas.group_selector("Draft with an agent"), count: 1
     assert_no_selector "[data-drop-active]"
     dropped = @canvas.group("Draft with an agent").rect

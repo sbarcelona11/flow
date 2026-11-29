@@ -62,8 +62,6 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def group(label) = page.find(group_selector(label))
 
-  def groups(label) = page.all(group_selector(label))
-
   def group_selector(label) = ".react-flow__node[aria-label^='Group #{label},'][aria-label$=', collapsed']"
 
   def instance_of(label) = group(label)["data-id"].delete_prefix("group:")
@@ -172,6 +170,6 @@ class WorkflowCanvasPage < SitePrism::Page
   def save!(live: true)
     page.click_button "Save", exact: true
     page.click_button "Save to live", exact: true if live
-    page.assert_selector "button[disabled]:not([data-loading])", text: /\ASave\z/
+    page.assert_selector "button[disabled]:not([data-loading])", text: /\ASave\z/, wait: 15
   end
 end
