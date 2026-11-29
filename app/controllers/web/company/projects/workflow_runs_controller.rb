@@ -15,7 +15,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
                      .includes(
                        step_runs: [ { sub_step_runs: :sub_step }, :step, :terminal_session, :workflow_version, :action_jobs,
                                     { action_calls: [ :mcp_server, :tool, { api_operation: :api_connector } ] } ],
-                       workflow: { steps: :sub_steps },
+                       workflow: :steps,
                        workflow_run_assets: { produced_by_step_run: :step }
                      )
                      .find(params[:id])

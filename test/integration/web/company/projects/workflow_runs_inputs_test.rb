@@ -65,4 +65,12 @@ class Web::Company::Projects::WorkflowRunsInputsTest < ActionDispatch::Integrati
 
     assert_equal({ "region" => "US", "since" => "2026-11-01" }, WorkflowRun.order(:id).last.shared_context["input"])
   end
+
+  test "the page of a run started from the form loads a plain step without its sub-steps" do
+    run = WorkflowService.start(workflow: @workflow, project: @project, user: @admin, source: :web, inputs: { "region" => "US", "since" => "2026-11-01" })
+
+    get company_project_workflow_run_path(@project, run)
+
+    assert_response :success
+  end
 end
