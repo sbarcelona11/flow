@@ -1,0 +1,70 @@
+# frozen_string_literal: true
+
+# A project with a workflow open in the builder canvas: an admin who owns the project, a reviewer
+# on it, the flags the canvas needs, a scheduled trigger, and helpers to place steps and block
+# instances at known canvas positions.
+#
+#   scenario = WorkflowCanvasScenario.new.build
+#   scenario.add_step(name: "Collect notes", at: { "x" => 0, "y" => 0 })
+class WorkflowCanvasScenario
+  include FactoryBot::Syntax::Methods
+  include CompositeHelper
+
+  COUNT_BLOCK = "local/count-report@1"
+
+  attr_reader :company, :user, :reviewer, :project, :workflow
+
+  def build(inputs: [], schedule: true)
+    @company = create(:company)
+    @user = create(:user, :admin, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
+    @reviewer = create(:user, :onboarding_completed, company: @company, name: "Rita Reviewer")
+    @project = create(:project, company: @company, owner: @user)
+    @project.add_collaborator(@reviewer)
+    enable_company_feature(:workflow_action_steps, @company)
+    enable_company_feature(:automations_canvas, @company)
+    @workflow = create(:workflow, scope: @project, name: "Weekly digest", config: { "inputs" => inputs })
+    if schedule
+      create(:trigger_binding, project: @project, workflow: @workflow, created_by: @user, event_type: "schedule.fired",
+                               schedule_config: { "cron" => "0 9 * * 1" }, enabled: true)
+    end
+    self
+  end
+
+  def add_step(name:, at:, kind: "agent", **attrs)
+    create(:step, workflow: @workflow, name: name, kind: kind, canvas_position: at, **attrs)
+  end
+
+  def insert_block(ref, at:, stored: true, bindings: {})
+    result = Modules::BlockInsertion.call(project: @project, workflow: @workflow, ref: ref, bindings: bindings, stored: stored)
+    steps = result.steps
+    left = steps.map { |step| step.canvas_position["x"] }.min
+    top = steps.map { |step| step.canvas_position["y"] }.min
+    steps.each do |step|
+      step.update_columns(canvas_position: { "x" => step.canvas_position["x"] - left + at["x"],
+                                             "y" => step.canvas_position["y"] - top + at["y"] })
+    end
+    steps.first.composite.to_h["instance"]
+  end
+
+  def stamp_count_block
+    stamp_composite(
+      { "format_version" => 1, "kind" => "block", "namespace" => "local", "slug" => "count-report", "version" => 1,
+        "executor" => "composite", "label" => "Count report",
+        "ports" => { "in" => { "count" => { "type" => "aixle/number@1" }, "title" => { "type" => "aixle/string@1" },
+                               "notes" => { "type" => "aixle/string@1" } },
+                     "out" => { "report" => { "type" => "aixle/file@1", "step" => "report", "output" => "report.md" } } },
+        "graph" => { "steps" => [ { "key" => "report", "kind" => "agent", "name" => "Write the count report",
+                                    "instructions" => "Count {{port:count}} for {{port:title}} with {{port:notes}}",
+                                    "output_asset_specs" => [ { "name" => "report.md", "asset_type" => "file", "required" => true } ] } ] } }
+    )
+    COUNT_BLOCK
+  end
+
+  def add_secret(name: "API_TOKEN")
+    create(:config_item, :secret, scope: @project, name: name)
+  end
+
+  def members(instance)
+    @workflow.reload.visible_steps.select { |step| step.composite.to_h["instance"] == instance }
+  end
+end

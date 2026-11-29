@@ -41,4 +41,9 @@ Capybara.default_max_wait_time = 5
 
 class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   driven_by :cuprite_alpine
+
+  def sign_in_with_browser(user)
+    LoginPage.new.tap(&:load).sign_in(user.email, AuthHelper::TEST_PASSWORD)
+    assert_current_path "/company/#{user.companies.first.slug}/projects", wait: 10
+  end
 end

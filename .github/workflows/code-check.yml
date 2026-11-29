@@ -51,6 +51,11 @@ on:
         required: false
         type: string
         default: ""
+      failure-artifact:
+        # Name to upload tmp/screenshots under when the check fails. Empty uploads nothing.
+        required: false
+        type: string
+        default: ""
     outputs:
       backend-line-coverage:
         description: >-
@@ -217,6 +222,7 @@ jobs:
         env:
           # Forwarded into the container by docker-compose.ci.yml (RUN_COVERAGE).
           RUN_COVERAGE: ${{ inputs.run-coverage }}
+          FAILURE_ARTIFACT: ${{ inputs.failure-artifact }}
           # The tags this run leaves out; read by the Rails suite and, through the Makefile, Vitest.
           TEST_EXCLUDE_TAGS: ${{ steps.tags.outputs.exclude }}
         run: |
@@ -229,6 +235,12 @@ jobs:
             mkdir -p coverage
             chmod 777 coverage
             mounts+=(-v "$GITHUB_WORKSPACE/coverage:/app/coverage")
+          fi
+
+          if [ -n "$FAILURE_ARTIFACT" ]; then
+            mkdir -p tmp/screenshots
+            chmod 777 tmp/screenshots
+            mounts+=(-v "$GITHUB_WORKSPACE/tmp/screenshots:/app/tmp/screenshots")
           fi
 
           docker compose -f "$COMPOSE_FILE" run --rm --no-deps \
@@ -290,6 +302,15 @@ jobs:
             !coverage/shards
           include-hidden-files: true
           retention-days: 14
+
+      - name: Upload failure screenshots
+        if: ${{ failure() && inputs.failure-artifact != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.failure-artifact }}
+          path: tmp/screenshots
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Tear down
         if: ${{ always() && inputs.needs-db }}

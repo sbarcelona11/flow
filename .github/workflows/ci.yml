@@ -133,6 +133,7 @@ jobs:
       needs-db: true
       run-coverage: '0'
       timeout: 30
+      failure-artifact: system-test-screenshots
 
   rails:
     name: Rails Tests (${{ matrix.shard }}/${{ strategy.job-total }})
