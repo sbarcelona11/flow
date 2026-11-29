@@ -3,6 +3,8 @@
 require "test_helper"
 
 class Api::V1::Projects::Workflows::AggregatesTest < ActionDispatch::IntegrationTest
+  include FeatureFlagsHelper
+
   setup do
     @company = create(:company)
     @owner = create(:user, :admin, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
@@ -34,6 +36,33 @@ class Api::V1::Projects::Workflows::AggregatesTest < ActionDispatch::Integration
     assert_equal "shipped", @workflow.reload.description
     assert_equal [ "created", "saved" ], @workflow.entity_versions.reorder(:number).map { |v| v.event.to_s }
     assert_equal 2, response.parsed_body["currentVersionNumber"]
+  end
+
+  test "a save keeps the settings of a transform, a URL read and an approval with reviewers" do
+    enable_company_feature(:workflow_action_steps, @company)
+    @project.update!(settings: @project.settings.merge("http_allowed_hosts" => [ "api.example.com" ]))
+    secret = create(:config_item, :secret, scope: @project, name: "API_TOKEN")
+    reviewer = create(:user, :onboarding_completed, company: @company)
+    @project.add_collaborator(reviewer)
+    save([
+      { id: @build.id, name: "Build" },
+      { key: "new-1", name: "Shape", kind: "action",
+        kind_config: { target: "transform", expression: "region", output_format: "text", output_name: "result.txt",
+                       effect: "read", arguments: { region: "{{context:input.region}}" } } },
+      { key: "new-2", name: "Fetch", kind: "action",
+        kind_config: { target: "http_request", method: "GET", max_bytes: 2048, timeout_seconds: 10, output_name: "response.json",
+                       effect: "read", secret_id: secret.id, secret_header: "X-Api-Key",
+                       arguments: { url: "https://api.example.com/items", headers: { Accept: "application/json" } } } },
+      { key: "new-3", name: "Sign off", kind: "approval",
+        kind_config: { notify: false, reviewers: [ { type: "user", id: reviewer.id } ] } }
+    ])
+
+    assert_response :success
+    steps = @workflow.steps.not_deleted.index_by(&:name)
+    assert_equal [ "region", "text" ], steps["Shape"].kind_config.values_at("expression", "output_format")
+    assert_equal [ "GET", 2048, secret.id, "X-Api-Key" ], steps["Fetch"].kind_config.values_at("method", "max_bytes", "secret_id", "secret_header")
+    assert_equal({ "Accept" => "application/json" }, steps["Fetch"].kind_config.dig("arguments", "headers"))
+    assert_equal [ false, [ { "type" => "user", "id" => reviewer.id } ] ], steps["Sign off"].kind_config.values_at("notify", "reviewers")
   end
 
   test "a save that drops a step, then another save, load no sub-steps or links for the dropped step" do

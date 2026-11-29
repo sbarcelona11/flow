@@ -7,7 +7,9 @@ module Api
         class ApplicationController < Api::V1::Projects::ApplicationController
           KIND_CONFIG_FIELDS = [
             :timeout_seconds, :on_timeout, :allow_edit, :max_revisions, :delay_seconds, :until_context_key,
-            :target, :mcp_server_id, :tool, :tool_id, :api_operation_id, :effect, :output_name, :block, { arguments: {} }
+            :target, :mcp_server_id, :tool, :tool_id, :api_operation_id, :effect, :output_name, :block,
+            :expression, :output_format, :method, :max_bytes, :secret_id, :secret_header, :notify,
+            { arguments: {}, reviewers: %i[type id] }
           ].freeze
 
           # Step keys a client clears by sending null ("back to auto-layout", "no cap").
