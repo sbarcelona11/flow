@@ -32,6 +32,15 @@ class Web::Company::Projects::SettingsAllowedHostsTest < ActionDispatch::Integra
     assert_equal [], @project.reload.http_allowed_hosts
   end
 
+  test "an empty list sent as JSON, as the settings page does, clears it" do
+    @project.update!(settings: { "http_allowed_hosts" => [ "a.example.com" ] })
+    sign_in_as(@owner)
+
+    patch company_project_settings_path(@project), params: { project: { name: @project.name }, http_allowed_hosts: [] }, as: :json
+
+    assert_equal [], @project.reload.http_allowed_hosts
+  end
+
   test "a request that leaves the list out keeps it" do
     @project.update!(settings: { "http_allowed_hosts" => [ "a.example.com" ] })
     sign_in_as(@owner)
