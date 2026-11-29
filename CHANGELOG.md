@@ -73,8 +73,6 @@ governance, community health — carry none.
 - **Tasks**: the **Upload new** button in a card's Assets tab. The drop zone remains: drop files on it, or click it to select several files.
 
 ### Fixed
-- **Workflows**: The canvas fits its view again when the Start node appears, so Start is no longer left outside the visible canvas when the trigger outputs load after the first fit.
-- **Workflows**: The canvas's Start node heads run-form inputs "Manual" instead of the raw key.
 - **Assets**: the file drop zone, in the Assets upload dialog and on a card's Assets tab, can be reached with Tab and opens the file picker with Enter or Space.
 - **Tasks**: pressing `n` or `/` while a task's drawer is open, with the cursor outside a field, no longer opens Create task over it or jumps to the board search.
 - **Tasks**: Retrying a failed task from the board ("Retry run" on a card or in the Runs tab) now asks first when the retry would send actions again, such as a call to a connected tool whose outcome succeeded, is unknown or never finished. The dialog lists those calls and the retry starts only once you confirm; the board endpoint refuses an unconfirmed retry (`confirm_resend`).

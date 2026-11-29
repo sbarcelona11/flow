@@ -21,6 +21,7 @@ import { useCanvasActions } from './CanvasActions';
 import type { CompositeNode as CompositeNodeType, CompositeNodeData } from './graph';
 import { COMPOSITE_HEIGHT } from './graph';
 import { NODE_WIDTH } from './layout';
+import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
 const keepKeys = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
@@ -408,8 +409,12 @@ function FrameHandles({ data }: { data: CompositeNodeData }) {
   );
 }
 
-function CompositeNodeView({ data }: NodeProps<CompositeNodeType>) {
+function CompositeNodeView({ id, data }: NodeProps<CompositeNodeType>) {
   const { summary, expanded } = data;
+  useRemeasureHandles(
+    id,
+    `${expanded}:${[...summary.ports.in, ...summary.ports.out].map((port) => port.name).join('|')}`,
+  );
 
   if (expanded) {
     return (

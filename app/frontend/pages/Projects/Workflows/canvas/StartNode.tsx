@@ -5,6 +5,7 @@ import { memo } from 'react';
 import { useCanvasActions } from './CanvasActions';
 import type { StartNode as StartNodeType, StartNodeOutput } from './graph';
 import { NODE_WIDTH } from './layout';
+import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
 const TRIGGER_LABELS: Record<string, string> = {
@@ -25,8 +26,9 @@ function groupByTriggers(outputs: StartNodeOutput[]): { heading: string; outputs
   return [...groups].map(([heading, list]) => ({ heading, outputs: list }));
 }
 
-function StartNodeView({ data }: NodeProps<StartNodeType>) {
+function StartNodeView({ id, data }: NodeProps<StartNodeType>) {
   const { wiring, retryStart } = useCanvasActions();
+  useRemeasureHandles(id, data.outputs.map((output) => output.handle).join('|'));
   return (
     <div className={classes.node} data-kind="start" style={{ width: NODE_WIDTH }}>
       <div className={classes.nodeHead}>

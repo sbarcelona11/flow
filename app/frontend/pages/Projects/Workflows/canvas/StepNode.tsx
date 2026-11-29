@@ -21,6 +21,7 @@ import { useCanvasActions } from './CanvasActions';
 import type { PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
 import { NodeProblems } from './NodeProblems';
+import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
 const ICONS: Record<Step['kind'], ReactNode> = {
@@ -143,9 +144,10 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
   );
 }
 
-function StepNodeView({ data, selected }: NodeProps<StepNodeType>) {
+function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   const { editable, addApprovalBefore, reviewerOptions } = useCanvasActions();
   const { step, kindLabel, problems, ports, binding } = data;
+  useRemeasureHandles(id, ports ? [...ports.in, ...ports.out].map((port) => port.name).join('|') : '');
   const effect = step.kind === 'action' ? step.kindConfig.effect : undefined;
   const risky = effect === 'send' || effect === 'irreversible';
   const capped = step.kind === 'agent' || step.kind === 'action';

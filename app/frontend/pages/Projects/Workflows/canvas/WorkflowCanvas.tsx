@@ -1005,8 +1005,9 @@ function Canvas({
 
   const startShown = startOutputs != null || startError;
   const startWasShown = useRef(startShown);
+  const viewMovedByPerson = useRef(false);
   useEffect(() => {
-    if (startShown && !startWasShown.current) void fitView({ duration: 0 });
+    if (startShown && !startWasShown.current && !viewMovedByPerson.current) void fitView({ duration: 0 });
     startWasShown.current = startShown;
   }, [startShown, fitView]);
 
@@ -1116,6 +1117,9 @@ function Canvas({
           fitViewOptions={{ duration: 0 }}
           minZoom={0.1}
           onlyRenderVisibleElements={graph.nodes.length > VISIBLE_ONLY_FROM && !focusWithin}
+          onMoveStart={(event) => {
+            if (event) viewMovedByPerson.current = true;
+          }}
           onKeyDown={handleKeyDown}
           onKeyUp={handleKeyUp}
           onNodesChange={handleNodesChange}

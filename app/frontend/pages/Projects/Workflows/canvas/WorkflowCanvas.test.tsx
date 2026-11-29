@@ -20,11 +20,22 @@ import type { StartOutput } from './useStartOutputs';
 import WorkflowCanvas from './WorkflowCanvas';
 
 const fitViewSpy = vi.hoisted(() => vi.fn());
+const updateInternalsSpy = vi.hoisted(() => vi.fn());
 vi.mock('@xyflow/react', async (importOriginal) => {
   const original = await importOriginal<typeof import('@xyflow/react')>();
   const { useMemo } = await import('react');
   return {
     ...original,
+    useUpdateNodeInternals: () => {
+      const update = original.useUpdateNodeInternals();
+      return useMemo(
+        () => (id: Parameters<typeof update>[0]) => {
+          updateInternalsSpy(id);
+          update(id);
+        },
+        [update],
+      );
+    },
     useReactFlow: () => {
       const flow = original.useReactFlow();
       return useMemo(
@@ -2090,6 +2101,69 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     expect(node).toHaveTextContent('Start of last week (Monday)');
     expect(node).toHaveTextContent('aixle/date@1');
     expect(node).toHaveTextContent('Webhook');
+  });
+
+  it("re-reads a group's handle positions when its ports arrive after the first measure", async () => {
+    const { rerender } = renderPage(<Host initial={group()} blocks={[]} projectId={1} actionsEnabled />);
+    await screen.findByRole('group', { name: /^Group / });
+    updateInternalsSpy.mockClear();
+
+    rerender(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled />);
+
+    await screen.findByRole('group', { name: /^Group Invoice flow/ });
+    await waitFor(() => expect(updateInternalsSpy).toHaveBeenCalledWith(expect.stringMatching(/^group:/)));
+  });
+
+  it('heads the run-form inputs Manual', async () => {
+    const region = { key: 'input.region', type: 'aixle/string@1', label: 'Region', triggers: ['manual'] };
+    renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={[region]} />);
+
+    const node = await screen.findByRole('group', { name: 'Start, outputs: Region (aixle/string@1), from manual' });
+    expect(node).toHaveTextContent('Manual');
+    expect(node).not.toHaveTextContent('manual');
+  });
+
+  it('fits the view again, once, when the start node arrives after the first fit', async () => {
+    const { rerender } = renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled />);
+    await screen.findByRole('group', { name: /^Group Invoice flow/ });
+    fitViewSpy.mockClear();
+
+    rerender(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+    await screen.findByRole('group', { name: /^Start, outputs/ });
+    await waitFor(() => expect(fitViewSpy).toHaveBeenCalledWith({ duration: 0 }));
+
+    rerender(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={[...outputs]} />);
+    await screen.findByRole('group', { name: /^Start, outputs/ });
+    expect(fitViewSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fit again for a start node that was there from the first render', async () => {
+    renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+    await screen.findByRole('group', { name: /^Start, outputs/ });
+    expect(fitViewSpy).not.toHaveBeenCalled();
+  });
+
+  it('leaves the view alone when the start node arrives after the person moved it', async () => {
+    const { rerender } = renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled />);
+    const node = await screen.findByRole('group', { name: /^Group Invoice flow/ });
+    fitViewSpy.mockClear();
+
+    fireEvent.wheel(node, { deltaY: -100, ctrlKey: true });
+    rerender(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+
+    await screen.findByRole('group', { name: /^Start, outputs/ });
+    expect(fitViewSpy).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a group's handle positions when its ports arrive after the first measure", async () => {
+    const { rerender } = renderPage(<Host initial={group()} blocks={[]} projectId={1} actionsEnabled />);
+    await screen.findByRole('group', { name: /^Group / });
+    updateInternalsSpy.mockClear();
+
+    rerender(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled />);
+
+    await screen.findByRole('group', { name: /^Group Invoice flow/ });
+    await waitFor(() => expect(updateInternalsSpy).toHaveBeenCalledWith(expect.stringMatching(/^group:/)));
   });
 
   it('heads the run-form inputs Manual', async () => {
