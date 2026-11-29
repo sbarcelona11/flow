@@ -66,6 +66,14 @@ class WorkflowCanvasScenario
     create(:config_item, :secret, scope: @project, name: name)
   end
 
+  def add_variable(name:)
+    create(:config_item, :variable, scope: @project, name: name)
+  end
+
+  def add_secret_elsewhere(name:)
+    create(:config_item, :secret, scope: create(:project, company: @company, owner: @user), name: name)
+  end
+
   def members(instance)
     @workflow.reload.visible_steps.select { |step| step.composite.to_h["instance"] == instance }
   end

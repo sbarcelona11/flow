@@ -158,8 +158,9 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def fit_view = page.find(".react-flow__controls-fitview").click
 
-  def pick(label, option)
+  def pick(label, option, absent: [])
     page.find_field(label).click
+    absent.each { |name| page.assert_no_selector "[role='option']", text: name }
     page.find("[role='option']", text: option, exact_text: true).click
   end
 

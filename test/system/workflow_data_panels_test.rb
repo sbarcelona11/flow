@@ -10,6 +10,8 @@ class WorkflowDataPanelsTest < ApplicationSystemTestCase
   setup do
     @s = WorkflowCanvasScenario.new.build(inputs: [ REGION ], schedule: false)
     @secret = @s.add_secret(name: "API_TOKEN")
+    @s.add_variable(name: "PLAIN_VAR")
+    @s.add_secret_elsewhere(name: "OTHER_PROJECT_TOKEN")
     @s.add_step(name: "Collect notes", at: { "x" => 0, "y" => 0 })
     sign_in_with_browser(@s.user)
   end
@@ -34,8 +36,9 @@ class WorkflowDataPanelsTest < ApplicationSystemTestCase
     click_button "Add header"
     fill_in "Header name 1", with: "Accept"
     fill_in "Header value 1", with: "application/json"
-    canvas.pick("Secret", "API_TOKEN")
+    canvas.pick("Secret", "API_TOKEN", absent: [ "PLAIN_VAR", "OTHER_PROJECT_TOKEN" ])
     fill_in "Secret header", with: "X-Api-Key"
+    fill_in "Secret prefix", with: "Bearer "
 
     within(canvas.palette) { click_button "Approval", exact_text: true }
     canvas.pick("Who can decide", "Rita Reviewer")
@@ -45,9 +48,12 @@ class WorkflowDataPanelsTest < ApplicationSystemTestCase
     uncheck "Email them when the approval opens", allow_label_click: true
 
     canvas.fit_view
+    assert_selector ".react-flow__node", text: "GET api.example.com/items"
+    assert_selector ".react-flow__node", text: "Transform data\nregion"
     find(".react-flow__node", text: "Read a URL").click
     assert_field "Secret header", with: "X-Api-Key"
     assert_field "Header name 1", with: "Accept"
+    assert_field "Secret prefix", with: "Bearer "
     find(".react-flow__node", text: "Transform data").click
     assert_field "Expression", with: "region"
     assert_field "Input value 1", with: "{{context:input.region}}"
@@ -60,10 +66,9 @@ class WorkflowDataPanelsTest < ApplicationSystemTestCase
     http = steps.find { |s| s.kind_config.to_h["target"] == "http_request" }.kind_config
     assert_equal "https://api.example.com/items", http.dig("arguments", "url")
     assert_equal({ "Accept" => "application/json" }, http.dig("arguments", "headers"))
-    assert_equal [ @secret.id, "X-Api-Key" ], http.values_at("secret_id", "secret_header")
+    assert_equal [ @secret.id, "X-Api-Key", "Bearer " ], http.values_at("secret_id", "secret_header", "secret_prefix")
     approval = steps.find { |s| s.kind == "approval" }.kind_config
     assert_equal [ { "type" => "user", "id" => @s.reviewer.id } ], approval["reviewers"]
-    assert_includes approval, "notify"
-    refute approval["notify"]
+    assert_equal({ "notify" => false }, approval.slice("notify"))
   end
 end
