@@ -35,7 +35,8 @@ class WorkflowCanvasScenario
   end
 
   def insert_block(ref, at:, stored: true, bindings: {})
-    result = Modules::BlockInsertion.call(project: @project, workflow: @workflow, ref: ref, bindings: bindings, stored: stored)
+    insertion = Modules::BlockInsertion.new(project: @project, workflow: @workflow, ref: ref, bindings: bindings, stored: stored)
+    result = ref.start_with?("aixle/") ? insertion.send(:insert_composite) : insertion.call
     steps = result.steps
     left = steps.map { |step| step.canvas_position["x"] }.min
     top = steps.map { |step| step.canvas_position["y"] }.min

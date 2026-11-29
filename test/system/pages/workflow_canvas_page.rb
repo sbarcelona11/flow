@@ -34,7 +34,9 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def palette = page.find("[data-block-palette]")
 
-  def node(id) = page.find("[data-testid='rf__node-#{id}']")
+  def node_selector(id) = "[data-testid='rf__node-#{id}']"
+
+  def node(id) = page.find(node_selector(id))
 
   def group(label) = page.find(group_selector(label))
 
@@ -49,6 +51,13 @@ class WorkflowCanvasPage < SitePrism::Page
   def start_handle(key) = handle("start", :out, "ctx:#{key}")
 
   def edge_selector(id) = "[data-testid='rf__edge-#{id}']"
+
+  def press(element, key)
+    page.execute_script("arguments[0].focus()", element)
+    page.driver.browser.keyboard.type(key)
+  end
+
+  def remove_edge(id) = press(page.find(edge_selector(id)), :Delete)
 
   def pane_rect
     page.evaluate_script("document.querySelector('.react-flow__pane').getBoundingClientRect().toJSON()")
