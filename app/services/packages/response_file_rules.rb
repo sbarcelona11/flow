@@ -11,6 +11,7 @@ module Packages
     MAX_REASON_PATHS = 3
     KEYS = %w[data_path mime_path content_types max_bytes ai_generated model_argument reason_paths].freeze
     FILE_PATH = /\A(?:[A-Za-z0-9_-]{1,64}|\*)(?:\.(?:[A-Za-z0-9_-]{1,64}|\*)){0,7}\z/
+    RESERVED_SEGMENTS = %w[__proto__ constructor prototype].freeze
 
     module_function
 
@@ -78,14 +79,26 @@ module Packages
       if entry.key?("mime_path")
         if !file_path?(entry["mime_path"])
           errors << path_message("mime_path")
-        elsif file_path?(entry["data_path"]) && prefix(entry["mime_path"]) != prefix(entry["data_path"])
-          errors << "response_files.0.mime_path must share data_path's path up to *"
+        elsif file_path?(entry["data_path"])
+          errors.concat(mime_path_errors(entry["data_path"], entry["mime_path"]))
         end
       end
       errors
     end
 
-    def file_path?(value) = value.is_a?(String) && value.match?(FILE_PATH) && value.split(".").count("*") <= 1
+    def mime_path_errors(data_path, mime_path)
+      return [ "response_files.0.mime_path must use * where data_path does" ] if data_path.split(".").include?("*") != mime_path.split(".").include?("*")
+      return [] if prefix(mime_path) == prefix(data_path)
+
+      [ "response_files.0.mime_path must share data_path's path up to *" ]
+    end
+
+    def file_path?(value)
+      return false unless value.is_a?(String) && value.match?(FILE_PATH)
+
+      parts = value.split(".")
+      parts.count("*") <= 1 && parts.last != "*" && (parts & RESERVED_SEGMENTS).empty?
+    end
 
     def prefix(path)
       parts = path.split(".")

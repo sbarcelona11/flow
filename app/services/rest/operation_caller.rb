@@ -7,6 +7,7 @@ module Rest
     PAGINATION_BUDGET = 120
     MAX_BYTES = Step::ACTION_OUTPUT_MAX_BYTES
     ERROR_EXCERPT = 500
+    FILE_MAX_NESTING = 20
     NOT_SENT = [ Net::OpenTimeout, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH,
                  Errno::EADDRNOTAVAIL, SocketError ].freeze
     NOT_CONNECTED = [ OauthTokens::NotConnected, OauthTokens::TokenUnavailable, OauthSettings::MissingClient ].freeze
@@ -19,8 +20,8 @@ module Rest
     class DeadlineExceeded < Exception; end # rubocop:disable Lint/InheritException
 
     Result = Struct.new(:ok, :structured, :text, :error, :unknown, :status, :config_item_names, :redactor,
-                        :headers, :notes, keyword_init: true) do
-      def initialize(notes: [], **rest)
+                        :headers, :notes, :file, :charged, keyword_init: true) do
+      def initialize(notes: [], charged: false, **rest)
         super
       end
 
@@ -48,9 +49,13 @@ module Rest
       @verb = operation.http_method
       @redactor = Actions::SecretRedactor.new
       @config_item_names = []
+      @file_field = operation.response_file unless operation.async? || operation.paginated?
+      @max_bytes = @file_field ? Packages::ResponseFileRules.max_bytes(operation.response_files) : MAX_BYTES
       @pagination = Pagination.new(operation.pagination_config) if paginating?
       prepare_pagination if @pagination
     end
+
+    attr_reader :max_bytes
 
     def call = run
 
@@ -120,10 +125,18 @@ module Rest
     rescue DeadlineExceeded
       timed_out
     rescue TooLarge
-      failure("#{@connector.name} answered with more than #{MAX_BYTES / 1.megabyte} MB", unknown: @verb != "GET",
-                                                                                         status: @status)
+      too_large
     rescue StandardError => e
       unexpected(e)
+    end
+
+    def too_large
+      return failure("#{@connector.name} answered with more than #{MAX_BYTES / 1.megabyte} MB", unknown: @verb != "GET", status: @status) unless @file_field
+
+      message = "#{@connector.name} answered with more than #{ActiveSupport::NumberHelper.number_to_human_size(@max_bytes)}"
+      return charged_failure(message, status: @status) if @status&.between?(200, 299)
+
+      failure(message, unknown: @verb != "GET", status: @status)
     end
 
     def build_request(access_token: nil, page: {})
@@ -248,14 +261,14 @@ module Rest
           @capture_headers.each { |name| @captured[name] = response[name] if response[name] }
           response.read_body do |chunk|
             body << chunk
-            raise TooLarge if body.bytesize > MAX_BYTES
+            raise TooLarge if body.bytesize > @max_bytes
 
             check_deadline!(started)
           end
         end
       end
       check_deadline!(started)
-      [ @status, content_type, body.force_encoding(Encoding::UTF_8).scrub ]
+      [ @status, content_type, body.force_encoding(Encoding::UTF_8).scrub! ]
     end
 
     # Net::HTTP's timeouts bound each connect and each read, so a server dripping header or body bytes never trips
@@ -295,11 +308,31 @@ module Rest
     end
 
     def success(status, content_type, body)
+      return file_success(status, content_type, body) if @file_field
+
       structured = json?(content_type) ? parse(body) : nil
       text = structured.nil? ? @redactor.redact_text(body) : nil
       Result.new(ok: true, structured: @redactor.redact(structured), text: text, error: nil, unknown: false, status: status,
                  config_item_names: @config_item_names, redactor: @redactor.method(:redact_text),
                  headers: captured_headers)
+    end
+
+    def file_success(status, content_type, body)
+      structured = json?(content_type) ? parse(body, max_nesting: FILE_MAX_NESTING) : nil
+      return charged_failure("#{@connector.name} did not answer #{described} with JSON", status: status) if structured.nil?
+
+      extracted = ResponseFiles.extract(structured, field: @file_field, label: @connector.name,
+                                                    provenance: ResponseFiles.provenance(@operation, @arguments))
+      return charged_failure(extracted.error, status: status) if extracted.error
+
+      begin
+        Result.new(ok: true, structured: @redactor.redact(extracted.structured), file: extracted.file, error: nil, unknown: false,
+                   status: status, config_item_names: @config_item_names, redactor: @redactor.method(:redact_text),
+                   headers: captured_headers)
+      rescue Exception # rubocop:disable Lint/RescueException
+        extracted.file.io.close!
+        raise
+      end
     end
 
     def captured_headers = @captured.transform_values { |value| @redactor.redact_text(value.to_s) }
@@ -308,14 +341,15 @@ module Rest
       content_type.to_s.split(";").first.to_s.strip.match?(%r{\Aapplication/(?:[\w.-]+\+)?json\z}i)
     end
 
-    def parse(body)
-      body.blank? ? nil : JSON.parse(body)
+    def parse(body, max_nesting: nil)
+      body.blank? ? nil : JSON.parse(body, max_nesting: max_nesting || 100)
     rescue JSON::ParserError
       nil
     end
 
     def answered(status, body)
       excerpt = AssetLink.redact(@redactor.redact_text(body.to_s)).strip[0, ERROR_EXCERPT]
+      excerpt = ResponseFiles.without_data(excerpt) if @file_field
       [ "#{@connector.name} answered #{status} to #{described}", excerpt.presence ].compact.join(": ")
     end
 
@@ -336,6 +370,8 @@ module Rest
     def log(message)
       Rails.logger.info("[Rest::OperationCaller] operation=#{@operation.id} #{described} #{AssetLink.redact(message)}")
     end
+
+    def charged_failure(message, status:) = failure(message, status: status).tap { |result| result.charged = true }
 
     def failure(message, unknown: false, status: nil)
       message = "page #{@page}: #{message}" if @page

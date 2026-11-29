@@ -1,0 +1,1 @@
+{"candidates":[{"content":{"parts":[{"text":"Here is your image."},{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}}],"role":"model"},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-flash-image"}

@@ -196,6 +196,23 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_equal "keep", row[:action]
   end
 
+  test "an upgrade that removes the response file clears the row and lists the change" do
+    file = [ { "data_path" => "image", "content_types" => %w[image/png], "ai_generated" => true } ]
+    with_file = record_version(px(2, connectors: [ connector(ops: operations(create_item: operations.last.merge("response_files" => file))) ]))
+    upgraded = apply(with_file).install
+    create = @connector.api_operations.find_by!(name: "create_item")
+    assert_equal file, create.response_files
+
+    without = record_version(px(3, connectors: [ connector(ops: operations(create_item: operations.last)) ]))
+    row = upgrader(without, install: upgraded).plan.connectors.sole[:operations].find { |operation| operation[:name] == "create_item" }
+    assert_equal "change", row[:action]
+    assert_includes row[:changes], "Its image output changes"
+    plan = upgrader(without, install: upgraded).plan
+    upgrader(without, install: upgraded).apply!(reviewer: reviewer, confirmed_digest: plan.digest, acknowledged: true, confirmed_secrets: []) { nil }
+
+    assert_nil create.reload.response_files
+  end
+
   test "a changed response file is listed and needs review" do
     file = { "data_path" => "image", "content_types" => %w[image/png], "ai_generated" => true }
     v2 = record_version(px(2, connectors: [ connector(ops: operations(create_item: operations.last.merge("response_files" => [ file ]))) ]))

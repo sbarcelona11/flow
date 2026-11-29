@@ -51,6 +51,17 @@ class Packages::ResponseFileRulesTest < ActiveSupport::TestCase
     assert_includes errors([ GEMINI.merge("required" => true) ]), "response_files.0.required is not a file field setting"
   end
 
+  test "a star stands for an array item, sits in the middle and is used in both paths or neither" do
+    star_message = "response_files.0.mime_path must use * where data_path does"
+    assert_includes errors([ GEMINI.merge("data_path" => "a.b.*") ]), PATH_MESSAGE
+    assert_includes errors([ GEMINI.merge("data_path" => "*") ]), PATH_MESSAGE
+    assert_includes errors([ GEMINI.merge("mime_path" => "candidates.0.content.parts.*") ]), PATH_MESSAGE.sub("data_path", "mime_path")
+    assert_includes errors([ { "data_path" => "x.y", "mime_path" => "x.*.z", "content_types" => %w[image/png] } ]), star_message
+    assert_includes errors([ { "data_path" => "x.*.y", "mime_path" => "x.z", "content_types" => %w[image/png] } ]), star_message
+    assert_empty errors([ { "data_path" => "x.y", "mime_path" => "x.z", "content_types" => %w[image/png] } ])
+    assert_empty errors([ { "data_path" => "x.*.y", "mime_path" => "x.*.z", "content_types" => %w[image/png] } ])
+  end
+
   test "a file field is refused with async or pagination" do
     assert_includes errors([ GEMINI ], async: true), "response_files can't be used with async"
     assert_includes errors([ GEMINI ], pagination: true), "response_files can't be used with pagination"
@@ -88,5 +99,12 @@ class Packages::ResponseFileRulesTest < ActiveSupport::TestCase
     assert_equal "output_name must end in .png, .jpg, .webp for an operation that returns an image", Rules.output_name_error([ GEMINI ], "result.json")
     assert_equal "output_name must end in .png for an operation that returns an image",
                  Rules.output_name_error([ GEMINI.merge("content_types" => %w[image/png]) ], "image.jpg")
+  end
+
+  test "a path never names __proto__, constructor or prototype" do
+    %w[a.__proto__.b constructor.x a.prototype].each do |path|
+      assert_includes errors([ GEMINI.merge("data_path" => path, "mime_path" => nil).compact ]), PATH_MESSAGE, path
+    end
+    assert_empty errors([ GEMINI.merge("data_path" => "candidates.0.content.parts.*.inlineData.data") ])
   end
 end

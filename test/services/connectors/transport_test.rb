@@ -43,6 +43,6 @@ class Connectors::ValuesTest < ActiveSupport::TestCase
     assert_not result.unknown?
     assert Connectors::Result.new(ok: true).ok?
     assert Connectors::Result.new(unknown: true).unknown?
-    assert_equal %i[ok structured text error unknown status config_item_names redactor file notes], Connectors::Result.members
+    assert_equal %i[ok structured text error unknown status config_item_names redactor file notes charged], Connectors::Result.members
   end
 end

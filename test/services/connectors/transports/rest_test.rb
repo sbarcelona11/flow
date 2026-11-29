@@ -108,6 +108,18 @@ class Connectors::Transports::RestTest < ActiveSupport::TestCase
     assert_equal [ true, { "ok" => 1 }, 200 ], [ result.ok?, result.structured, result.status ]
   end
 
+  test "call passes the file and the charged flag of the caller through unchanged" do
+    context = Connectors::Context.new(project: @project, user: nil, step_run_id: 1, run_id: 2)
+    file = Connectors::FileResult.new(io: StringIO.new("png"), content_type: "image/png", bytes: 3, provenance: { "ai_generated" => true })
+    Rest::OperationCaller.stubs(:call).returns(Rest::OperationCaller::Result.new(ok: true, structured: { "ok" => 1 }, file: file, status: 200))
+    result = @transport.call(connection: @refund, operation: @transport.operations(@refund).first, arguments: {}, context: context)
+    assert_same file, result.file
+
+    Rest::OperationCaller.stubs(:call).returns(Rest::OperationCaller::Result.new(ok: false, error: "no image", charged: true, status: 200))
+    refused = @transport.call(connection: @refund, operation: @transport.operations(@refund).first, arguments: {}, context: context)
+    assert_equal [ false, true, nil ], [ refused.ok?, refused.charged, refused.file ]
+  end
+
   test "a JSON body that is not an object or a list comes back as its JSON text" do
     context = Connectors::Context.new(project: @project, user: nil, step_run_id: 1, run_id: 2)
     Rest::OperationCaller.stubs(:call).returns(Rest::OperationCaller::Result.new(ok: true, structured: "done", status: 200,
