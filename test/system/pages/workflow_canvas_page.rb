@@ -69,7 +69,7 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def drag_pointer(from, to, steps: 12)
     x1, y1 = from.native.node.find_position
-    x2, y2 = to.native.node.find_position
+    x2, y2 = to.is_a?(Array) ? to : to.native.node.find_position
     mouse = page.driver.browser.mouse
     mouse.move(x: x1, y: y1)
     mouse.down
@@ -88,11 +88,24 @@ class WorkflowCanvasPage < SitePrism::Page
     mouse.up
   end
 
+  def pane_point
+    rect = pane_rect
+    point = [ rect["x"] + rect["width"] - 40, rect["y"] + rect["height"] - 40 ]
+    on_pane = page.evaluate_script("document.elementFromPoint(#{point[0]}, #{point[1]}).classList.contains('react-flow__pane')")
+    raise "no empty canvas at #{point}" unless on_pane
+
+    point
+  end
+
+  def zoom
+    page.evaluate_script("new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a")
+  end
+
   def fit_view = page.find(".react-flow__controls-fitview").click
 
   def save!
     page.click_button "Save", exact: true
     page.click_button "Save to live", exact: true, wait: 2 if page.has_button?("Save to live", exact: true, wait: 2)
-    page.assert_selector "button[disabled]", text: /\ASave\z/
+    page.assert_selector "button[disabled]:not([data-loading])", text: /\ASave\z/
   end
 end

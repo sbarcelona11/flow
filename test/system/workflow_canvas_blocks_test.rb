@@ -44,7 +44,7 @@ class WorkflowCanvasBlocksTest < ApplicationSystemTestCase
       click_button "Insert without connecting"
     end
     assert_selector @canvas.group_selector("Draft with an agent")
-    assert_equal 1, @canvas.groups("Draft with an agent").size
+    assert_selector @canvas.group_selector("Draft with an agent"), count: 1
     assert_no_selector "[data-drop-active]"
     dropped = @canvas.group("Draft with an agent").rect
     assert_in_delta pane["x"] + 480, dropped["x"], 40
@@ -53,30 +53,49 @@ class WorkflowCanvasBlocksTest < ApplicationSystemTestCase
 
     @canvas.drop_block("Summarize text with an agent", offset: [ 480, 420 ])
     within(find("[role='dialog']", text: "Connect inputs of Summarize text with an agent")) { click_button "Insert without connecting" }
+    assert_selector @canvas.group_selector("Summarize text with an agent"), count: 1
     summary = @canvas.instance_of("Summarize text with an agent")
+    dropped = @canvas.group("Summarize text with an agent").rect
+    assert_in_delta pane["x"] + 480, dropped["x"], 40
+    assert_in_delta pane["y"] + 420, dropped["y"], 40
     @canvas.fit_view
 
     from = @canvas.handle(draft, :out, "draft")
     to = @canvas.handle(summary, :in, "text")
     assert_not from.obscured?, "the draft out handle is covered"
     assert_not to.obscured?, "the text in handle is covered"
+    assert_no_selector "[data-testid^='rf__edge-bind:']"
+    @canvas.drag_pointer(from, @canvas.pane_point)
+    assert_no_selector "[data-testid^='rf__edge-bind:']"
+    assert_no_browser_errors
     @canvas.drag_pointer(from, to)
-    assert_selector @canvas.edge_selector("bind:#{summary}.text")
+    assert_selector @canvas.edge_selector("bind:#{summary}.text"), count: 1
     assert_selector "[role='group'][aria-label='Input text, type aixle/string@1']"
 
-    @canvas.move_node(@canvas.node(@notes.id), dx: 160, dy: 0)
+    assert_selector @canvas.group_selector("Draft with an agent"), count: 1
+    assert_selector @canvas.group_selector("Summarize text with an agent"), count: 1
+    notes_node = @canvas.node(@notes.id)
+    before_x = notes_node.rect["x"]
+    seeded_x = @notes.reload.canvas_position["x"]
+    @canvas.move_node(notes_node, dx: 160, dy: 0)
+    moved = notes_node.rect["x"] - before_x
+    assert_in_delta 160, moved, 25
+    zoom = @canvas.zoom
     @canvas.save!
 
     producer = @s.members(draft).sole
+    assert_not_empty @s.members(summary)
     @s.members(summary).each do |step|
+      assert_equal %w[text], step.port_bindings.keys
       assert_equal({ "step" => producer.id, "file" => "draft.md" }, step.port_bindings.dig("text", "output"))
     end
     notes = @s.workflow.reload.visible_steps.find { |step| step.name == "Collect notes" }
-    assert_operator notes.canvas_position["x"], :>, 40
+    assert_in_delta seeded_x + (moved / zoom), notes.canvas_position["x"], 3
 
     visit current_url
     @canvas.wait_until_ready
-    assert_selector @canvas.edge_selector("bind:#{summary}.text")
+    assert_selector @canvas.edge_selector("bind:#{summary}.text"), count: 1
+    assert_in_delta seeded_x + (moved / zoom), @notes.reload.canvas_position["x"], 3
     assert_no_browser_errors
   end
 end
