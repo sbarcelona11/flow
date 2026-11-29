@@ -19,6 +19,8 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     @canvas = WorkflowCanvasPage.new.open(@s, ready_group: "Summarize text with an agent", hold_aixle_blocks: 1)
   end
 
+  teardown { @canvas&.release_held }
+
   test "ports refuse a mismatch, bind by keyboard and from Start, and come apart again" do
     within(@canvas.node("start")) do
       assert_text "Schedule"

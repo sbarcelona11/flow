@@ -36,19 +36,23 @@ class WorkflowCanvasPage < SitePrism::Page
   end
 
   def hold_aixle(seconds)
-    cdp = page.driver.browser.page
+    @held = []
     page.driver.browser.network.intercept
-    cdp.on(:request) do |request|
+    page.driver.browser.page.on(:request) do |request|
       if request.url.include?("/blocks/aixle")
-        Thread.new do
+        @held << Thread.new do
           sleep seconds
           request.continue
+        rescue Ferrum::Error
+          nil
         end
       else
         request.continue
       end
     end
   end
+
+  def release_held = Array(@held).each(&:join)
 
   def palette = page.find("[data-block-palette]")
 
@@ -160,6 +164,7 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def pick(label, option, absent: [])
     page.find_field(label).click
+    page.assert_selector "[role='option']", text: option, exact_text: true
     absent.each { |name| page.assert_no_selector "[role='option']", text: name }
     page.find("[role='option']", text: option, exact_text: true).click
   end
