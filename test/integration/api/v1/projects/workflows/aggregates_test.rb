@@ -39,7 +39,8 @@ class Api::V1::Projects::Workflows::AggregatesTest < ActionDispatch::Integration
   test "a save that drops a step, then another save, load no sub-steps or links for the dropped step" do
     save([ { id: @build.id, name: "Build" } ])
     assert_response :success
-    save([ { id: @build.id, name: "Build" } ])
+
+    assert_no_step_preload_for(@test.id) { save([ { id: @build.id, name: "Build" } ]) }
     assert_response :success
     assert_equal [ "Build" ], @workflow.steps.not_deleted.pluck(:name)
   end

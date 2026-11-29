@@ -54,9 +54,9 @@ class Web::Company::Projects::WorkflowsControllerTest < ActionDispatch::Integrat
   test "builder opens a workflow that has a deleted step without loading its sub-steps and links" do
     wf = create(:workflow, scope: @project)
     create(:step, workflow: wf, name: "Kept", position: 1)
-    create(:step, workflow: wf, name: "Gone", position: 2, deleted_at: Time.current)
+    gone = create(:step, workflow: wf, name: "Gone", position: 2, deleted_at: Time.current)
 
-    get builder_company_project_workflow_path(@project, wf)
+    assert_no_step_preload_for(gone.id) { get builder_company_project_workflow_path(@project, wf) }
     assert_inertia_page "Projects/Workflows/BuilderPage"
   end
 
