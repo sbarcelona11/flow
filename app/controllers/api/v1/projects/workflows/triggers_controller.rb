@@ -13,6 +13,11 @@ module Api
         class TriggersController < Workflows::ApplicationController
           # An archived workflow opens read-only in the builder and still shows its
           # triggers; every write below goes through `current_workflow`, active ones only.
+          # A condition names a field of the sender's payload, which the ingress keeps in its own casing.
+          def preserved_param_paths
+            [ [ :trigger, :filter_predicate ] ]
+          end
+
           def index
             render json: { triggers: serialized_triggers(current_project.workflows.find(params[:workflow_id])),
                            run_as: WorkflowTriggers::RunAs.options(current_project, policy(policy_method_params)) }
