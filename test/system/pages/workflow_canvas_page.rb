@@ -1,6 +1,17 @@
 # frozen_string_literal: true
 
 class WorkflowCanvasPage < SitePrism::Page
+  DROP_SCRIPT = <<~JS
+    const [source, target, x, y] = arguments;
+    const dataTransfer = new DataTransfer();
+    const fire = (el, type, at = {}) =>
+      el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, ...at }));
+    fire(source, 'dragstart');
+    const at = { clientX: x, clientY: y };
+    fire(target, 'dragenter', at); fire(target, 'dragover', at); fire(target, 'drop', at);
+    fire(source, 'dragend');
+  JS
+
   set_url "/company/{company_slug}/projects/{project_id}/workflows/{workflow_id}/builder?view=canvas"
 
   def open(scenario)
@@ -25,9 +36,11 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def node(id) = page.find("[data-testid='rf__node-#{id}']")
 
-  def group(label) = page.find(".react-flow__node[aria-label='#{label}, collapsed']")
+  def group(label) = page.find(group_selector(label))
 
-  def groups(label) = page.all(".react-flow__node[aria-label='#{label}, collapsed']")
+  def groups(label) = page.all(group_selector(label))
+
+  def group_selector(label) = ".react-flow__node[aria-label^='Group #{label},'][aria-label$=', collapsed']"
 
   def instance_of(label) = group(label)["data-id"].delete_prefix("group:")
 
@@ -39,5 +52,47 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def pane_rect
     page.evaluate_script("document.querySelector('.react-flow__pane').getBoundingClientRect().toJSON()")
+  end
+
+  # Chrome's CDP mouse input never starts an HTML5 drag, and pressing the mouse on the entry's
+  # button is a click that inserts the block a second time (Review Focus 1). The events are
+  # dispatched by script with one shared DataTransfer and no mouse event, so this proves the
+  # app's dragstart/dragover/drop handlers, payload, drop position and insertion, not that the
+  # browser starts a native drag (see the manual checklist).
+  def drop_block(label, offset:)
+    palette.fill_in "Search blocks", with: label
+    source = palette.find("li[draggable]", text: label, match: :first)
+    pane = page.find(".react-flow__pane")
+    rect = pane_rect
+    page.execute_script(DROP_SCRIPT, source, pane, rect["x"] + offset[0], rect["y"] + offset[1])
+  end
+
+  def drag_pointer(from, to, steps: 12)
+    x1, y1 = from.native.node.find_position
+    x2, y2 = to.native.node.find_position
+    mouse = page.driver.browser.mouse
+    mouse.move(x: x1, y: y1)
+    mouse.down
+    mouse.move(x: x2, y: y2, steps: steps)
+    mouse.up
+  end
+
+  def move_node(node, dx:, dy:)
+    rect = node.rect
+    x1 = rect["x"] + 24
+    y1 = rect["y"] + 12
+    mouse = page.driver.browser.mouse
+    mouse.move(x: x1, y: y1)
+    mouse.down
+    mouse.move(x: x1 + dx, y: y1 + dy, steps: 12)
+    mouse.up
+  end
+
+  def fit_view = page.find(".react-flow__controls-fitview").click
+
+  def save!
+    page.click_button "Save", exact: true
+    page.click_button "Save to live", exact: true, wait: 2 if page.has_button?("Save to live", exact: true, wait: 2)
+    page.assert_selector "button[disabled]", text: /\ASave\z/
   end
 end
