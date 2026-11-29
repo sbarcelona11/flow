@@ -633,7 +633,7 @@ module Templates
         "summary" => operation.summary.presence, "description" => operation.description.presence, "effect" => operation.effect,
         "input_schema" => operation.input_schema, "cost_cents" => operation.cost_cents, "unit_cost_cents" => operation.unit_cost_cents,
         "quantity_path" => operation.quantity_path, "async" => operation.async_config,
-        "pagination" => operation.pagination_config }.compact
+        "pagination" => operation.pagination_config, "response_files" => operation.response_files }.compact
     end
 
     # Each module is one file, so the package digest covers it byte for byte (C2).

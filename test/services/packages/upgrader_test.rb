@@ -174,6 +174,46 @@ class Packages::UpgraderTest < ActiveSupport::TestCase
     assert_equal pagination, @list.reload.pagination_config
   end
 
+  test "a fresh install stores the shipped response file" do
+    file = [ { "data_path" => "image", "content_types" => %w[image/png], "ai_generated" => true } ]
+    shipped = record_version(px(5, connectors: [ connector(ops: operations(create_item: operations.last.merge("response_files" => file))) ]))
+    other = create(:project, company: @company, owner: @user)
+
+    install = install_px(shipped, project: other, session: @session)
+
+    stored = ApiConnector.for_project(other).sole.api_operations.find_by!(name: "create_item")
+    assert_equal file, stored.response_files
+    assert_nil ApiConnector.for_project(other).sole.api_operations.find_by!(name: "list_items").response_files
+
+    changed = file.map { |entry| entry.merge("max_bytes" => 1_000_000) }
+    v6 = record_version(px(6, connectors: [ connector(ops: operations(create_item: operations.last.merge("response_files" => changed))) ]))
+    row = upgrader(v6, install: install).plan.connectors.sole[:operations].find { |operation| operation[:name] == "create_item" }
+    assert_equal "change", row[:action]
+    assert_includes row[:changes], "Its image output changes"
+
+    v7 = record_version(px(7, connectors: [ connector(ops: operations(create_item: operations.last.merge("response_files" => file))) ]))
+    row = upgrader(v7, install: install).plan.connectors.sole[:operations].find { |operation| operation[:name] == "create_item" }
+    assert_equal "keep", row[:action]
+  end
+
+  test "a changed response file is listed and needs review" do
+    file = { "data_path" => "image", "content_types" => %w[image/png], "ai_generated" => true }
+    v2 = record_version(px(2, connectors: [ connector(ops: operations(create_item: operations.last.merge("response_files" => [ file ]))) ]))
+
+    plan = upgrader(v2).plan
+
+    assert_empty plan.blockers
+    row = plan.connectors.sole[:operations].find { |operation| operation[:name] == "create_item" }
+    assert_equal "change", row[:action]
+    assert_includes row[:changes], "Its image output changes"
+    assert_equal [ file ], row[:fields]["response_files"]
+
+    apply(v2)
+
+    create = @connector.api_operations.find_by!(name: "create_item")
+    assert_equal [ file ], create.response_files
+  end
+
   test "a connector's new rate limit is shown in the plan and applied" do
     limit = { "requests" => 5, "per_seconds" => 60 }
     v2 = record_version(px(2, connectors: [ connector(rate_limit: limit) ]))

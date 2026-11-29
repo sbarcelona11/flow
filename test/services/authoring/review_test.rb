@@ -132,6 +132,19 @@ class Authoring::ReviewTest < ActiveSupport::TestCase
     assert_equal Authoring::Review.digest_for(connector), Authoring::Review.digest_for(ApiConnector.find(connector.id))
   end
 
+  test "the digest of an operation covers its response file" do
+    _, operation = connector_with_operation
+    operation.update!(http_method: "POST", effect: "write")
+    before = Authoring::Review.digest_for(operation)
+
+    operation.update!(response_files: [ { "data_path" => "image", "content_types" => %w[image/png] } ])
+    declared = Authoring::Review.digest_for(operation)
+    operation.update!(response_files: [ { "data_path" => "image", "content_types" => %w[image/png], "ai_generated" => true } ])
+
+    assert_not_equal before, declared
+    assert_not_equal declared, Authoring::Review.digest_for(operation)
+  end
+
   test "approve! refuses content that changed after the reviewer saw it" do
     connector, = connector_with_operation
     seen = digests(connector)

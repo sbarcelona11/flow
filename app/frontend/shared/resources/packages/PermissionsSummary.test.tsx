@@ -74,6 +74,40 @@ describe('PermissionsSummary', () => {
     expect(screen.getByText('$0.10 per body.duration_seconds (estimated before it is sent)')).toBeInTheDocument();
   });
 
+  it('says an operation returns an AI-generated image and its size limit', () => {
+    const base = buildPackagePermissions();
+    renderSummary({
+      permissions: {
+        ...base,
+        operations: [
+          {
+            connector: 'Gemini',
+            label: 'POST /v1/models',
+            effect: 'write',
+            costCents: 4,
+            responseFile: {
+              contentTypes: ['image/png', 'image/jpeg', 'image/webp'],
+              maxBytes: 20 * 1024 * 1024,
+              aiGenerated: true,
+            },
+            package: 'aixle/gemini@1',
+          },
+          {
+            connector: 'Files',
+            label: 'GET /logo',
+            effect: 'read',
+            costCents: null,
+            responseFile: { contentTypes: ['image/png'], maxBytes: 5 * 1024 * 1024, aiGenerated: false },
+            package: 'aixle/files@1',
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByText('Returns an AI-generated image (PNG, JPEG or WebP, up to 20 MB)')).toBeInTheDocument();
+    expect(screen.getByText('Returns an image (PNG, up to 5 MB)')).toBeInTheDocument();
+  });
+
   it('shows the Config Item a secret is bound to, and package text cannot pose as a secret line', () => {
     const permissions = buildPackagePermissions({
       hosts: [

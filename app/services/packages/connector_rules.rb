@@ -340,6 +340,10 @@ module Packages
       if attrs.key?("pagination")
         errors.concat(PaginationRules.errors(attrs["pagination"], effect: attrs["effect"], async: attrs["async"].present?).map { |message| [ :pagination, message ] })
       end
+      if attrs.key?("response_files")
+        errors.concat(ResponseFileRules.errors(attrs["response_files"], async: attrs["async"].present?, pagination: attrs["pagination"].present?)
+                                       .map { |message| [ :response_files, message ] })
+      end
       errors
     end
 

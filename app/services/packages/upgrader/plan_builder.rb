@@ -315,6 +315,7 @@ module Packages
           fetch_host_changes("#{line(installed.name)} / #{line(shipped['name'])}", target["async_config"], operation.async_config, changes)
         end
         changes << "Its pagination changes" if operation.pagination_config != target["pagination_config"]
+        changes << "Its image output changes" if operation.response_files != target["response_files"]
         changes << "Its summary or description changes" if [ operation.summary.to_s, operation.description.to_s ] != [ target["summary"].to_s, target["description"].to_s ]
         renamed_blocks(installed, renamed_from, shipped["name"]) if renamed_from
         { name: shipped["name"], action: changes.empty? ? "keep" : "change", operation_id: operation.id, renamed_from: renamed_from,

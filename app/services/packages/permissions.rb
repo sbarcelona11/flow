@@ -42,6 +42,7 @@ module Packages
             row = { connector: name, label: "#{operation['http_method']} #{base_path}#{operation['path']}",
                     effect: operation["effect"], cost_cents: operation["cost_cents"], package: "#{package.identifier}@#{package.version}" }
             row.merge!(unit_cost_cents: operation["unit_cost_cents"], quantity_path: operation["quantity_path"]) if operation["unit_cost_cents"]
+            row[:response_file] = ResponseFileRules.summary(operation["response_files"]) if operation["response_files"].present?
             operations << row
           end
         end

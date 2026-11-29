@@ -180,6 +180,21 @@ class Templates::ExporterTest < ActiveSupport::TestCase
     end
   end
 
+  test "export carries an operation's response file" do
+    file = [ { "data_path" => "image", "content_types" => %w[image/png], "ai_generated" => true } ]
+    operation = create(:api_operation, api_connector: create(:api_connector, scope: @source), http_method: "POST", effect: "write", response_files: file)
+    with_feature(:workflow_action_steps, true, company: @company) do
+      @source.workflows.sole.steps.create!(
+        name: "Draw", position: 10, kind: "action",
+        kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "write" }
+      )
+
+      shipped = export.package.api_connectors.flat_map { |connector| connector["operations"] }.find { |entry| entry["name"] == operation.name }
+
+      assert_equal file, shipped["response_files"]
+    end
+  end
+
   test "export refuses a workflow with a block this project does not have" do
     sentry = create(:mcp_server, :with_tool_schemas, scope: @source, snapshot_tools: [ { "name" => "search" } ])
     with_feature(:workflow_action_steps, true, company: @company) do

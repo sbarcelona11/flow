@@ -23,6 +23,7 @@ import {
   proposedBy,
   schemaSummary,
 } from 'shared/resources/connectors/reviewText';
+import { imageLine } from 'shared/resources/packages/imageLine';
 import {
   approveCompanyProjectApiConnectorPath,
   rejectCompanyProjectApiConnectorPath,
@@ -115,6 +116,14 @@ function oauthLines(connector: ApiConnector): string[] {
   }
   lines.push(names.length > 0 ? `Scopes: ${names.join(', ')}` : 'Scopes: none');
   return lines;
+}
+
+/** The image an operation takes out of its answer, and where it reads it from; both are covered by the digest. */
+function imageOutputLine(operation: ApiOperation): string | null {
+  if (!operation.responseFile) return null;
+  const path = operation.responseFiles?.[0]?.data_path;
+  const from = typeof path === 'string' ? `, read from ${plainLine(path, 120)}` : '';
+  return `${imageLine(operation.responseFile)}${from}`;
 }
 
 /** How a read operation walks the pages of a list; each part is something the digest covers. */
@@ -345,6 +354,7 @@ export function ConnectorReviewDrawer({
                     )}
                     <EffectLine effect={operation.effect} />
                     {paginationLine(operation) && <Text fz={12}>{paginationLine(operation)}</Text>}
+                    {imageOutputLine(operation) && <Text fz={12}>{imageOutputLine(operation)}</Text>}
                     {asyncLines(operation).map((line) => (
                       <Text key={line} fz={12}>
                         {line}
@@ -399,13 +409,14 @@ export function ConnectorReviewDrawer({
             <AdvancedJson
               label="Advanced: the operations as written"
               value={review.operations.map(
-                ({ name, httpMethod, path, inputSchema, asyncConfig, paginationConfig }) => ({
+                ({ name, httpMethod, path, inputSchema, asyncConfig, paginationConfig, responseFiles }) => ({
                   name,
                   httpMethod,
                   path,
                   inputSchema,
                   ...(asyncConfig ? { asyncConfig } : {}),
                   ...(paginationConfig ? { paginationConfig } : {}),
+                  ...(responseFiles ? { responseFiles } : {}),
                 }),
               )}
             />

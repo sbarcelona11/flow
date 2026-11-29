@@ -26,6 +26,7 @@ class ApiOperation < ApplicationRecord
   validate :input_schema_shape
   validate :async_section
   validate :pagination_section
+  validate :response_files_section
   validate :unit_cost_section
 
   scope :enabled, -> { where(enabled: true) }
@@ -48,6 +49,12 @@ class ApiOperation < ApplicationRecord
   def async? = async_config.present?
 
   def paginated? = pagination_config.present?
+
+  def response_file? = response_file.present?
+
+  def response_file = Packages::ResponseFileRules.field(response_files)
+
+  def response_file_summary = Packages::ResponseFileRules.summary(response_files)
 
   def result_hosts = Packages::AsyncRules.result_hosts(async_config)
 
@@ -98,6 +105,12 @@ class ApiOperation < ApplicationRecord
     return if pagination_config.nil?
 
     Packages::PaginationRules.errors(pagination_config, effect: effect, async: async?).each { |message| errors.add(:pagination_config, message) }
+  end
+
+  def response_files_section
+    return if response_files.nil?
+
+    Packages::ResponseFileRules.errors(response_files, async: async?, pagination: paginated?).each { |message| errors.add(:response_files, message) }
   end
 
   def input_schema_shape

@@ -1,3 +1,5 @@
+import type { ResponseFileSummary } from './imageLine';
+
 /** C14: who stands behind a package. Information for the reviewer, never a reason to skip review. */
 export type TemplateTrust = 'company' | 'verified' | 'community';
 
@@ -40,6 +42,7 @@ export interface PackagePermissions {
     costCents: number | null;
     unitCostCents?: number | null;
     quantityPath?: string | null;
+    responseFile?: ResponseFileSummary;
     package: string;
   }[];
   modules: PackageModule[];

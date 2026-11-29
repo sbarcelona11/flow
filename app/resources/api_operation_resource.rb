@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class ApiOperationResource < ApplicationResource
-  preserve_keys :input_schema, :async_config, :pagination_config
+  preserve_keys :input_schema, :async_config, :pagination_config, :response_files
 
   attributes :id, :name, :path, :summary, :description, :effect, :enabled
 
@@ -24,6 +24,16 @@ class ApiOperationResource < ApplicationResource
   typelize "Record<string, unknown> | null"
   attribute :pagination_config do |operation|
     DeepKeyCamelizer.verbatim(operation.pagination_config) if operation.paginated?
+  end
+
+  typelize "Record<string, unknown>[] | null"
+  attribute :response_files do |operation|
+    operation.response_files.map { |entry| DeepKeyCamelizer.verbatim(entry) } if operation.response_file?
+  end
+
+  typelize "{ contentTypes: string[]; maxBytes: number; aiGenerated: boolean } | null"
+  attribute :response_file do |operation|
+    operation.response_file_summary
   end
 
   typelize "{ deadlineSeconds: number | null; resultHosts: string[]; resultKind: 'inline' | 'file'; contentTypes: string[] } | null"

@@ -366,4 +366,36 @@ describe('Projects/ApiConnectors/ConnectorReviewDrawer', () => {
     ).toBeInTheDocument();
     expect(within(drawer).getAllByText(/Follows pages/)).toHaveLength(2);
   });
+
+  it('shows that an operation returns an AI-generated image and where it is read from', async () => {
+    answerFetch({
+      [REVIEW]: reviewPayload({
+        operations: [
+          buildApiOperation({
+            id: 15,
+            name: 'generate_image',
+            httpMethod: 'POST',
+            effect: 'write',
+            reviewState: 'waiting',
+            responseFiles: [
+              {
+                data_path: 'candidates.0.content.parts.*.inlineData.data',
+                content_types: ['image/png'],
+                ai_generated: true,
+              },
+            ],
+            responseFile: { contentTypes: ['image/png'], maxBytes: 20 * 1024 * 1024, aiGenerated: true },
+          }),
+        ],
+      }),
+    });
+    render();
+    const drawer = await open();
+
+    expect(
+      await within(drawer).findByText(
+        'Returns an AI-generated image (PNG, up to 20 MB), read from candidates.0.content.parts.*.inlineData.data',
+      ),
+    ).toBeInTheDocument();
+  });
 });

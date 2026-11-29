@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_28_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_28_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -205,6 +205,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_130000) do
     t.integer "unit_cost_cents"
     t.string "quantity_path"
     t.jsonb "pagination_config"
+    t.jsonb "response_files"
     t.index ["api_connector_id", "name"], name: "index_api_operations_on_api_connector_id_and_name", unique: true
     t.index ["api_connector_id"], name: "index_api_operations_on_api_connector_id"
     t.index ["created_by_id"], name: "index_api_operations_on_created_by_id"

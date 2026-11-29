@@ -481,6 +481,30 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     assert(on_write.any? { |e| e.include?("only read operations can paginate") }, on_write.inspect)
   end
 
+  RESPONSE_FILE = { "data_path" => "candidates.0.content.parts.*.inlineData.data", "content_types" => %w[image/png image/jpeg image/webp],
+                    "ai_generated" => true }.freeze
+
+  test "a package operation with a malformed response file is refused" do
+    assert_empty api_errors { |d| d["api_connectors"][0]["operations"][1]["response_files"] = [ RESPONSE_FILE ] }
+
+    errors = api_errors { |d| d["api_connectors"][0]["operations"][1]["response_files"] = [ RESPONSE_FILE.merge("content_types" => %w[image/svg+xml]) ] }
+    assert_includes errors, "api connector acme operation create_invoice response_files: response_files.0.content_types must list image/png, image/jpeg or image/webp"
+
+    with_async = api_errors do |d|
+      d["api_connectors"][0]["operations"][1]["async"] = ASYNC_SECTION
+      d["api_connectors"][0]["operations"][1]["response_files"] = [ RESPONSE_FILE ]
+    end
+    assert(with_async.any? { |e| e.include?("response_files can't be used with async") }, with_async.inspect)
+  end
+
+  test "template.v1.json accepts response_files and refuses a list of two or a bare object" do
+    schema = JSON.parse(Rails.root.join("config/templates/template.v1.json").read)
+    operation = schema.dig("properties", "api_connectors", "items", "properties", "operations", "items", "properties")
+    assert_equal({ "type" => "array", "minItems" => 1, "maxItems" => 1, "items" => { "type" => "object" } }, operation["response_files"])
+    assert_empty api_errors { |d| d["api_connectors"][0]["operations"][1]["response_files"] = [ RESPONSE_FILE ] }
+    assert_predicate api_errors { |d| d["api_connectors"][0]["operations"][1]["response_files"] = RESPONSE_FILE }, :any?
+  end
+
   test "an auth_config item missing from requires.secrets, or an extra key in auth_config, is refused" do
     assert_includes api_errors { |d| d["requires"]["secrets"] = [] }, "api connector acme: secret ACME_TOKEN is used but not declared in requires.secrets"
     assert(api_errors { |d| d["api_connectors"][0]["auth_config"]["token"] = "x" }.any? { |e| e.include?("token is not used by bearer auth") })

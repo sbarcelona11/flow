@@ -6,6 +6,7 @@ import { type ActionEffect, EFFECT_LABELS } from 'shared/lib/actionEffects';
 import { formatCostCents } from 'shared/lib/formatUsage';
 import { plainLine } from 'shared/resources/connectors/reviewText';
 
+import { imageLine } from './imageLine';
 import { TrustBadge } from './PublisherLabel';
 import type { PackageDependency, PackagePermissions, TemplateTrust } from './types';
 
@@ -187,6 +188,11 @@ export function PermissionsSummary(props: Props) {
                   {unitCostLine(operation) && (
                     <Text size="xs" c="dimmed">
                       {plainLine(unitCostLine(operation) ?? '', 160)}
+                    </Text>
+                  )}
+                  {operation.responseFile && (
+                    <Text size="xs" c="dimmed">
+                      {imageLine(operation.responseFile)}
                     </Text>
                   )}
                 </div>

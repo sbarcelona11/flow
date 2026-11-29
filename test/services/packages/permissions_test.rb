@@ -101,6 +101,19 @@ class Packages::PermissionsTest < ActiveSupport::TestCase
     assert_equal [ 10, "body.duration_seconds" ], row.values_at(:unit_cost_cents, :quantity_path)
   end
 
+  test "an image-returning operation shows its file field" do
+    api = api_package("acme", host: "api.acme.example.com", connector: "Acme")
+    operation = api.definition["api_connectors"].first["operations"].last
+    operation["response_files"] = [ { "data_path" => "candidates.0.content.parts.*.inlineData.data", "content_types" => %w[image/png image/jpeg image/webp],
+                                      "ai_generated" => true } ]
+
+    rows = summary(packages: [ { version: @version, package: api } ]).operations
+    row = rows.find { |entry| entry[:label].include?(operation["path"]) }
+
+    assert_equal({ content_types: %w[image/png image/jpeg image/webp], max_bytes: 20.megabytes, ai_generated: true }, row[:response_file])
+    assert_not rows.excluding(row).any? { |entry| entry.key?(:response_file) }
+  end
+
   test "trust and publisher follow the source: a company package, a verified publisher and the community" do
     member = create(:user, name: "Ada Lovelace")
     company_version = record_version(api_package("ledger", namespace: @project.company.slug), company: @project.company, publisher: member)

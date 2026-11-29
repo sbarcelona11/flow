@@ -75,6 +75,33 @@ class ApiOperationTest < ActiveSupport::TestCase
     assert_not build_operation.paginated?
   end
 
+  test "response_files is validated and refused with async" do
+    gemini = { "data_path" => "candidates.0.content.parts.*.inlineData.data", "content_types" => %w[image/png] }
+    async = { "handle" => { "body_path" => "id" },
+              "status" => { "path" => "/jobs/{handle}", "state_path" => "status", "done_values" => [ "succeeded" ], "failed_values" => [ "failed" ] },
+              "result" => { "result_path" => "output" } }
+
+    operation = build_operation(http_method: "POST", effect: "write", response_files: [ gemini ])
+    assert operation.valid?, operation.errors.full_messages.to_sentence
+    assert_predicate operation, :response_file?
+    assert_equal gemini, operation.response_file
+    assert_equal({ content_types: %w[image/png], max_bytes: 20.megabytes, ai_generated: false }, operation.response_file_summary)
+    assert_not build_operation.response_file?
+    assert_nil build_operation.response_file_summary
+
+    bad = build_operation(http_method: "POST", effect: "write", response_files: [ gemini.merge("content_types" => %w[image/svg+xml]) ])
+    assert_not bad.valid?
+    assert_includes bad.errors[:response_files], "response_files.0.content_types must list image/png, image/jpeg or image/webp"
+
+    with_async = build_operation(http_method: "POST", effect: "write", async_config: async, response_files: [ gemini ])
+    assert_not with_async.valid?
+    assert_includes with_async.errors[:response_files], "response_files can't be used with async"
+
+    paginated = build_operation(pagination_config: { "kind" => "link_header" }, response_files: [ gemini ])
+    assert_not paginated.valid?
+    assert_includes paginated.errors[:response_files], "response_files can't be used with pagination"
+  end
+
   test "an operation without an async section is unchanged" do
     operation = build_operation
 

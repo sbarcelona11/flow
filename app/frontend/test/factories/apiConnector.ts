@@ -36,6 +36,8 @@ export const buildApiOperation = (overrides: Partial<ApiOperation> = {}): ApiOpe
   async: null,
   asyncConfig: null,
   paginationConfig: null,
+  responseFiles: null,
+  responseFile: null,
   origin: 'web',
   reviewState: 'reviewed',
   reviewDigest: 'digest-operation-11',
