@@ -19,6 +19,28 @@ import { autoLayout } from './layout';
 import type { StartOutput } from './useStartOutputs';
 import WorkflowCanvas from './WorkflowCanvas';
 
+const fitViewSpy = vi.hoisted(() => vi.fn());
+vi.mock('@xyflow/react', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@xyflow/react')>();
+  const { useMemo } = await import('react');
+  return {
+    ...original,
+    useReactFlow: () => {
+      const flow = original.useReactFlow();
+      return useMemo(
+        () => ({
+          ...flow,
+          fitView: (options?: Parameters<typeof flow.fitView>[0]) => {
+            fitViewSpy(options);
+            return flow.fitView(options);
+          },
+        }),
+        [flow],
+      );
+    },
+  };
+});
+
 const step = (id: number, name: string, patch: Partial<Step> = {}): Step => ({
   ...draftStep([], name),
   id,
@@ -2077,6 +2099,17 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     const node = await screen.findByRole('group', { name: 'Start, outputs: Region (aixle/string@1), from manual' });
     expect(node).toHaveTextContent('Manual');
     expect(node).not.toHaveTextContent('manual');
+  });
+
+  it('fits the view again when the start node arrives after the first fit', async () => {
+    const { rerender } = renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled />);
+    await screen.findByRole('group', { name: /^Group Invoice flow/ });
+    fitViewSpy.mockClear();
+
+    rerender(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+
+    await screen.findByRole('group', { name: /^Start, outputs/ });
+    await waitFor(() => expect(fitViewSpy).toHaveBeenCalledTimes(1));
   });
 
   it('shows a hint and no outputs for a workflow without triggers, and nothing without a start list', async () => {

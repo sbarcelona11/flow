@@ -1003,6 +1003,13 @@ function Canvas({
 
   const canSaveAsBlock = editable && actionsEnabled && projectId != null && workflowId != null;
 
+  const startShown = startOutputs != null || startError;
+  const startWasShown = useRef(startShown);
+  useEffect(() => {
+    if (startShown && !startWasShown.current) void fitView({ duration: 0 });
+    startWasShown.current = startShown;
+  }, [startShown, fitView]);
+
   const [tidied, setTidied] = useState(0);
   const tidyUp = () => {
     onStepsChange?.((prev) => withPositions(prev, new Map([...autoLayout(prev)].map(([id, p]) => [id, round(p)]))));
