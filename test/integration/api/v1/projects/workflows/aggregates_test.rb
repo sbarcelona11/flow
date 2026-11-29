@@ -51,7 +51,7 @@ class Api::V1::Projects::Workflows::AggregatesTest < ActionDispatch::Integration
                        effect: "read", arguments: { region: "{{context:input.region}}" } } },
       { key: "new-2", name: "Fetch", kind: "action",
         kind_config: { target: "http_request", method: "GET", max_bytes: 2048, timeout_seconds: 10, output_name: "response.json",
-                       effect: "read", secret_id: secret.id, secret_header: "X-Api-Key",
+                       effect: "read", secret_id: secret.id, secret_header: "X-Api-Key", secret_prefix: "Bearer ",
                        arguments: { url: "https://api.example.com/items", headers: { Accept: "application/json" } } } },
       { key: "new-3", name: "Sign off", kind: "approval",
         kind_config: { notify: false, reviewers: [ { type: "user", id: reviewer.id } ] } }
@@ -60,9 +60,16 @@ class Api::V1::Projects::Workflows::AggregatesTest < ActionDispatch::Integration
     assert_response :success
     steps = @workflow.steps.not_deleted.index_by(&:name)
     assert_equal [ "region", "text" ], steps["Shape"].kind_config.values_at("expression", "output_format")
-    assert_equal [ "GET", 2048, secret.id, "X-Api-Key" ], steps["Fetch"].kind_config.values_at("method", "max_bytes", "secret_id", "secret_header")
+    assert_equal [ "GET", 2048, secret.id, "X-Api-Key", "Bearer " ],
+                 steps["Fetch"].kind_config.values_at("method", "max_bytes", "secret_id", "secret_header", "secret_prefix")
     assert_equal({ "Accept" => "application/json" }, steps["Fetch"].kind_config.dig("arguments", "headers"))
     assert_equal [ false, [ { "type" => "user", "id" => reviewer.id } ] ], steps["Sign off"].kind_config.values_at("notify", "reviewers")
+  end
+
+  test "the permitted kind_config keys cover every key a step keeps" do
+    permitted = Api::V1::Projects::Workflows::ApplicationController::KIND_CONFIG_FIELDS.flat_map { |f| f.is_a?(Hash) ? f.keys : f }.map(&:to_s)
+
+    assert_empty Step::KIND_CONFIG_KEYS - permitted
   end
 
   test "a save that drops a step, then another save, load no sub-steps or links for the dropped step" do

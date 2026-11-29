@@ -6,9 +6,7 @@ module Api
       module Workflows
         class ApplicationController < Api::V1::Projects::ApplicationController
           KIND_CONFIG_FIELDS = [
-            :timeout_seconds, :on_timeout, :allow_edit, :max_revisions, :delay_seconds, :until_context_key,
-            :target, :mcp_server_id, :tool, :tool_id, :api_operation_id, :effect, :output_name, :block,
-            :expression, :output_format, :method, :max_bytes, :secret_id, :secret_header, :notify,
+            *(Step::KIND_CONFIG_KEYS - %w[arguments reviewers]).map(&:to_sym),
             { arguments: {}, reviewers: %i[type id] }
           ].freeze
 

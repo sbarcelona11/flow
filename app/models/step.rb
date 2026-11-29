@@ -29,6 +29,11 @@ class Step < ApplicationRecord
   WAIT_DELAY_SECONDS = 1..CONTROL_STEP_MAX_SECONDS
   ACTION_EFFECTS = %w[read write send irreversible].freeze
   ACTION_TARGETS = %w[mcp_tool wrapper rest_operation transform http_request].freeze
+  ACTION_CONFIG_KEYS = %w[target mcp_server_id tool tool_id api_operation_id arguments effect output_name block
+                          expression output_format method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
+  APPROVAL_CONFIG_KEYS = %w[timeout_seconds on_timeout allow_edit max_revisions reviewers notify].freeze
+  WAIT_CONFIG_KEYS = %w[delay_seconds until_context_key].freeze
+  KIND_CONFIG_KEYS = (ACTION_CONFIG_KEYS + APPROVAL_CONFIG_KEYS + WAIT_CONFIG_KEYS).uniq.freeze
   HTTP_REQUEST_KEYS = %w[method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
   HTTP_REQUEST_DEFAULT_TIMEOUT_SECONDS = 30
   HTTP_REQUEST_DEFAULT_MAX_BYTES = 1_048_576
@@ -245,7 +250,7 @@ class Step < ApplicationRecord
       when "approval"
         normalized_approval_config(config)
       when "wait"
-        config.slice("delay_seconds", "until_context_key").compact
+        config.slice(*WAIT_CONFIG_KEYS).compact
       when "action"
         normalized_action_config(config)
       else
@@ -290,9 +295,7 @@ class Step < ApplicationRecord
   end
 
   def normalized_action_config(config)
-    normalized = config.slice("target", "mcp_server_id", "tool", "tool_id", "api_operation_id", "arguments", "effect",
-                              "output_name", "block", "expression", "output_format", "method", "secret_id", "secret_header",
-                              "secret_prefix", "timeout_seconds", "max_bytes").compact
+    normalized = config.slice(*ACTION_CONFIG_KEYS).compact
     normalized["arguments"] = {} unless normalized.key?("arguments")
     normalized["effect"] = "read" if Nodes::Contract::DATA_TARGETS.include?(normalized["target"])
     normalized["output_format"] = "json" if normalized["target"] == "transform" && !normalized.key?("output_format")
