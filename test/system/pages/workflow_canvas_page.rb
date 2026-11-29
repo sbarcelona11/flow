@@ -57,7 +57,35 @@ class WorkflowCanvasPage < SitePrism::Page
     page.driver.browser.keyboard.type(key)
   end
 
-  def remove_edge(id) = press(page.find(edge_selector(id)), :Delete)
+  EDGE_POINT_SCRIPT = <<~JS
+    (function (selector) {
+    const path = document.querySelector(selector + ' path.react-flow__edge-interaction') || document.querySelector(selector + ' path');
+    const edge = path.closest('.react-flow__edge');
+    const total = path.getTotalLength();
+    const ctm = path.getScreenCTM();
+    for (let i = 1; i < 40; i++) {
+      const p = path.getPointAtLength((total * i) / 40);
+      const x = ctm.a * p.x + ctm.c * p.y + ctm.e;
+      const y = ctm.b * p.x + ctm.d * p.y + ctm.f;
+      const hit = document.elementFromPoint(x, y);
+      if (hit && edge.contains(hit)) return [x, y];
+    }
+    return null;
+    })
+  JS
+
+  def edge_point(id) = page.evaluate_script("#{EDGE_POINT_SCRIPT}(#{edge_selector(id).to_json})")
+
+  def remove_edge(id)
+    x, y = edge_point(id)
+    raise "no point of #{id} can be clicked" unless x
+
+    mouse = page.driver.browser.mouse
+    mouse.move(x: x, y: y)
+    mouse.down
+    mouse.up
+    page.driver.browser.keyboard.type(:Delete)
+  end
 
   def pane_rect
     page.evaluate_script("document.querySelector('.react-flow__pane').getBoundingClientRect().toJSON()")

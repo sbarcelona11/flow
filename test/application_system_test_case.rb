@@ -39,6 +39,8 @@ Capybara.server = :puma, { Silent: true }
 # updates on slower/loaded CI without resorting to explicit sleeps.
 Capybara.default_max_wait_time = 5
 
+Capybara.enable_aria_label = true
+
 class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   driven_by :cuprite_alpine
 
