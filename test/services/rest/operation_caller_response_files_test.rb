@@ -122,13 +122,10 @@ module Rest
       assert_equal OperationCaller::MAX_BYTES, OperationCaller.new(operation: plain, arguments: ARGS, project: @project).max_bytes
     end
 
-    test "a file operation without max_bytes stops at 20 MB and a stored 100 MB at 40 MB" do
+    test "a file operation without max_bytes stops at 20 MB" do
       stub_gemini("{\"a\":\"#{'x ' * 11.megabytes}\"}")
       result = call
       assert_equal [ false, true, "Gemini answered with more than 20 MB" ], [ result.ok?, result.charged, result.error ]
-      bypassed = create_operation(name: "bypassed").tap { |op| op.update_columns(response_files: [ GEMINI.merge("max_bytes" => 100.megabytes) ]) }
-      stub_gemini("{\"a\":\"#{'x ' * 21.megabytes}\"}")
-      assert_equal "Gemini answered with more than 40 MB", call(bypassed).error
     end
 
     test "a file operation that stays under its cap is read in full above the plain 10 MB" do
@@ -158,15 +155,58 @@ module Rest
       assert call.charged
     end
 
-    test "a duplicate key keeps the last value and no trace of the first" do
+    test "a duplicate key is refused as not JSON, charged, with nothing printed" do
       body = %({"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"#{PNG * 5}","data":"#{PNG}"}}]}}]})
       stub_gemini(body)
       result = nil
-      capture_io { result = call }
-      assert result.ok?
-      assert_equal 70, result.file.bytes
-      assert_not_includes result.structured.to_json, PNG[0, 20]
-      result.file.io.close!
+      _out, err = capture_io { result = call }
+      assert_equal [ false, true, false, "Gemini did not answer POST /v1beta/models/{model}:generateContent with JSON" ],
+                   [ result.ok?, result.charged, result.unknown?, result.error ]
+      assert_nil result.file
+      assert_nil result.structured
+      assert_empty err
+      assert_empty leftover_files
+    end
+
+    test "an answer the provider sent that Aixle Flow can't process is charged, not unknown, and keeps nothing" do
+      stub_gemini(image_answer)
+      Tempfile.stubs(:new).raises(Errno::ENOSPC)
+      result = call
+      assert_equal [ false, true, false, "Gemini sent an answer Aixle Flow could not read" ], [ result.ok?, result.charged, result.unknown?, result.error ]
+      assert_nil result.file
+      assert_nil result.structured
+      assert_empty leftover_files
+    end
+
+    test "a lone surrogate is not JSON and invalid UTF-8 is scrubbed: both are charged or read, never unknown" do
+      stub_gemini(%({"candidates":[{"content":{"parts":[{"text":"\\ud800"}]}}]}))
+      lone = call
+      assert_equal [ false, true, false ], [ lone.ok?, lone.charged, lone.unknown? ]
+      stub_gemini(image_answer.sub('"ok"', %("bad \xFF")).b)
+      scrubbed = call
+      assert scrubbed.ok?, scrubbed.error
+      scrubbed.file.io.close!
+    end
+
+    test "a row that bypassed validation is refused before anything is sent, and not charged" do
+      async = { "handle" => { "body_path" => "id" } }
+      {
+        "async" => { async_config: async },
+        "pagination" => { pagination_config: { "kind" => "link_header" } },
+        "100 MB" => { response_files: [ GEMINI.merge("max_bytes" => 100.megabytes) ] },
+        "svg" => { response_files: [ GEMINI.merge("content_types" => %w[image/svg+xml]) ] },
+        "GET" => { http_method: "GET", effect: "read" }
+      }.each do |label, columns|
+        operation = create_operation(name: "bypassed_#{label.parameterize(separator: '_')}")
+        operation.update_columns(columns)
+        stub_gemini(image_answer)
+        result = call(operation.reload)
+        assert_equal [ false, false, false ], [ result.ok?, result.charged, result.unknown? ], label
+        assert_match(/\AGemini bypassed_\w+ has an invalid image declaration \(.+\); nothing was sent\z/, result.error, label)
+        assert_nil result.structured, label
+        assert_nil result.file, label
+      end
+      assert_not_requested :any, /api\.example\.com/
     end
 
     test "a failed answer never repeats the image bytes in its error" do
@@ -205,13 +245,6 @@ module Rest
       assert_not_includes result.structured.to_json, "k-secret-1"
       assert_equal 70, result.file.bytes
       result.file.io.close!
-    end
-
-    test "a file operation that is also asynchronous or paginated is read like a plain one" do
-      paginated = create_operation(name: "paged").tap { |op| op.update_columns(effect: "read", http_method: "GET", pagination_config: { "type" => "page" }) }
-      assert_equal OperationCaller::MAX_BYTES, OperationCaller.new(operation: paginated, arguments: ARGS, project: @project).max_bytes
-      async = create_operation(name: "async").tap { |op| op.update_columns(async_config: { "handle" => { "body_path" => "id" } }) }
-      assert_equal OperationCaller::MAX_BYTES, OperationCaller.new(operation: async, arguments: ARGS, project: @project).max_bytes
     end
   end
 end

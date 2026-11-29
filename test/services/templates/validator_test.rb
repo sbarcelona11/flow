@@ -490,6 +490,9 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     errors = api_errors { |d| d["api_connectors"][0]["operations"][1]["response_files"] = [ RESPONSE_FILE.merge("content_types" => %w[image/svg+xml]) ] }
     assert_includes errors, "api connector acme operation create_invoice response_files: response_files.0.content_types must list image/png, image/jpeg or image/webp"
 
+    on_a_read = api_errors { |d| d["api_connectors"][0]["operations"][0]["response_files"] = [ RESPONSE_FILE ] }
+    assert(on_a_read.any? { |e| e.include?("response_files is only for POST operations") }, on_a_read.inspect)
+
     with_async = api_errors do |d|
       d["api_connectors"][0]["operations"][1]["async"] = ASYNC_SECTION
       d["api_connectors"][0]["operations"][1]["response_files"] = [ RESPONSE_FILE ]

@@ -1,14 +1,16 @@
 # frozen_string_literal: true
 
 module Rest
-  # Takes the base64 image out of a provider's parsed JSON answer, before the answer is redacted, stored or logged. The
-  # answer is untrusted: the field is decoded in bounded chunks into a Tempfile (never one second full-size String), the
-  # file type is whatever Marcel sniffs (the provider's own label only has to be on the allow-list too), and the bytes
-  # never stay in the structure, only `{ "file" => "kept" | "dropped", "bytes" => n }` where each copy was.
+  # Takes the base64 image out of a provider's parsed JSON answer before it is redacted, stored or logged. The file is
+  # decoded in bounded chunks into a Tempfile, its type is what Marcel sniffs, and the structure keeps placeholders only.
   #
-  # `*` in a declared path stands for the items of the array in front of it: the first item whose rest of the path
-  # resolves to a non-empty String is the image, every other match is dropped. A segment is a Hash key, or an index when
-  # the value there is an Array; nothing is ever called by name.
+  # `*` in a declared path stands for the items of the array in front of it: the first item whose rest of the path is a
+  # non-empty String is the image, every other match is dropped. A segment is a Hash key, or an index when the value
+  # there is an Array; nothing is called by name.
+  #
+  # Limit: only the declared path and long (1,024+ characters) unbroken base64-like strings are removed. MIME-wrapped
+  # base64 (line breaks), data: URIs and a payload split across array items can stay in the structure, up to the 10 MB
+  # text limit; P14a stores no part of the remaining JSON.
   module ResponseFiles
     Extracted = Data.define(:structured, :file, :error)
 
@@ -17,7 +19,7 @@ module Rest
     CHUNK_CHARS = 65_536
     LONG_STRING = 1_024
     LONG_KEY = 256
-    MAX_DEPTH = 100
+    MAX_DEPTH = 20
     REASON_LIMIT = 500
     REASON_SCAN = 20_000
     MIME_LIMIT = 256
@@ -44,7 +46,7 @@ module Rest
       file = decode(matches.first.value, label, field["content_types"], provenance)
       begin
         matches.each_with_index { |match, index| match.replace(index.zero? ? kept(file) : dropped(match.value)) }
-        swept, text_bytes = sweep(document)
+        swept, text_bytes = sweep(document, label)
         if text_bytes > Step::ACTION_OUTPUT_MAX_BYTES
           raise Refused, "#{label} answered with more than #{ActiveSupport::NumberHelper.number_to_human_size(Step::ACTION_OUTPUT_MAX_BYTES)} of text besides the image"
         end
@@ -79,7 +81,7 @@ module Rest
 
     def kept(file) = { "file" => "kept", "bytes" => file.bytes }
 
-    def dropped(value) = { "file" => "dropped", "bytes" => estimated_size(value) }
+    def dropped(value) = { "file" => "dropped", "bytes" => estimated_size(readable(value)) }
 
     def estimated_size(value)
       padding = value.end_with?("==") ? 2 : (value.end_with?("=") ? 1 : 0)
@@ -89,6 +91,7 @@ module Rest
     def check_declared_type!(label, field, declared)
       return unless field["mime_path"]
 
+      declared = readable(declared) if declared.is_a?(String)
       text = declared.is_a?(String)
       control = text && declared.length <= MIME_LIMIT && declared.match?(CONTROL)
       normalized = declared.split(";").first.to_s.strip.downcase if text && declared.length <= MIME_LIMIT
@@ -133,21 +136,22 @@ module Rest
       raise Refused, invalid
     end
 
-    def sweep(document)
+    def sweep(document, label)
       text_bytes = 0
-      swept = sweep_value(document, 0) { |bytes| text_bytes += bytes }
+      swept = sweep_value(document, 0, label) { |bytes| text_bytes += bytes }
       [ swept, text_bytes ]
     end
 
-    def sweep_value(value, depth, &tally)
-      raise Refused, "the answer is nested too deeply" if depth > MAX_DEPTH
+    def sweep_value(value, depth, label, &tally)
+      raise Refused, "#{label} sent an answer nested too deeply" if depth > MAX_DEPTH
 
       case value
       when Hash
-        value.each_with_index.to_h { |(key, item), index| [ sweep_key(key, index, &tally), sweep_value(item, depth + 1, &tally) ] }
-      when Array then value.map { |item| sweep_value(item, depth + 1, &tally) }
+        sweep_hash(value, depth, label, &tally)
+      when Array then value.map { |item| sweep_value(item, depth + 1, label, &tally) }
       when String
-        return dropped(value) if value.length >= LONG_STRING && value.match?(BASE64_LIKE)
+        value = value.scrub unless value.valid_encoding?
+        return { "omitted" => "data" } if value.length >= LONG_STRING && value.match?(BASE64_LIKE)
 
         tally.call(value.bytesize)
         value
@@ -155,10 +159,23 @@ module Rest
       end
     end
 
-    def sweep_key(key, index, &tally)
-      return key unless key.is_a?(String)
-      return "[long key #{index}]" if key.length > LONG_KEY
+    def sweep_hash(hash, depth, label, &tally)
+      used = hash.keys.to_set
+      hash.each_with_object({}) do |(key, item), swept|
+        swept[sweep_key(key, used, &tally)] = sweep_value(item, depth + 1, label, &tally)
+      end
+    end
 
+    def sweep_key(key, used, &tally)
+      return key unless key.is_a?(String)
+
+      key = key.scrub unless key.valid_encoding?
+      if key.length > LONG_KEY
+        number = 0
+        number += 1 while used.include?("[omitted key #{number}]")
+        key = "[omitted key #{number}]"
+        used << key
+      end
       tally.call(key.bytesize)
       key
     end
@@ -169,9 +186,12 @@ module Rest
     end
 
     def reason_for(document, field, locator)
-      declared = Array(field["reason_paths"]).filter_map { |path| dig(document, path.to_s.split(".")) }.find { |value| value.is_a?(String) && value.strip.present? }
+      declared = Array(field["reason_paths"]).filter_map { |path| dig(document, path.to_s.split(".")) }
+                                             .grep(String).map { |value| readable(value) }.find { |value| value.strip.present? }
       clean_reason(locator.text_part(document) || declared)
     end
+
+    def readable(text) = text.valid_encoding? ? text : text.scrub
 
     def without_data(text) = text.gsub(BASE64_RUN, "[data omitted]")
 
@@ -182,7 +202,6 @@ module Rest
       cleaned.presence
     end
 
-    # Finds the image candidates of one declaration inside one parsed document.
     class Locator
       Match = Data.define(:node, :rest, :mime_rest) do
         def value = ResponseFiles.dig(node, rest)
@@ -215,7 +234,7 @@ module Rest
         return unless @star
 
         items = ResponseFiles.dig(document, @data[0...@star])
-        items.is_a?(Array) ? items.filter_map { |item| item["text"] if item.is_a?(Hash) && item["text"].is_a?(String) && item["text"].strip.present? }.first : nil
+        items.is_a?(Array) ? items.filter_map { |item| ResponseFiles.readable(item["text"]) if item.is_a?(Hash) && item["text"].is_a?(String) && ResponseFiles.readable(item["text"]).strip.present? }.first : nil
       end
 
       private

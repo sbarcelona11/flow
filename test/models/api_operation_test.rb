@@ -97,6 +97,10 @@ class ApiOperationTest < ActiveSupport::TestCase
     assert_not with_async.valid?
     assert_includes with_async.errors[:response_files], "response_files can't be used with async"
 
+    read = build_operation(http_method: "GET", effect: "read", response_files: [ gemini ])
+    assert_not read.valid?
+    assert_includes read.errors[:response_files], "response_files is only for POST operations"
+
     paginated = build_operation(pagination_config: { "kind" => "link_header" }, response_files: [ gemini ])
     assert_not paginated.valid?
     assert_includes paginated.errors[:response_files], "response_files can't be used with pagination"

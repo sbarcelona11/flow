@@ -62,6 +62,13 @@ class Packages::ResponseFileRulesTest < ActiveSupport::TestCase
     assert_empty errors([ { "data_path" => "x.*.y", "mime_path" => "x.*.z", "content_types" => %w[image/png] } ])
   end
 
+  test "a file field is for POST operations only" do
+    message = "response_files is only for POST operations"
+    %w[GET PUT PATCH DELETE].each { |verb| assert_includes errors([ GEMINI ], http_method: verb), message, verb }
+    assert_not_includes errors([ GEMINI ], http_method: "POST"), message
+    assert_not_includes errors([ GEMINI ]), message
+  end
+
   test "a file field is refused with async or pagination" do
     assert_includes errors([ GEMINI ], async: true), "response_files can't be used with async"
     assert_includes errors([ GEMINI ], pagination: true), "response_files can't be used with pagination"

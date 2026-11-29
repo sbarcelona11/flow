@@ -23,7 +23,7 @@ module Rest
       status = ApiOperation.new(api_connector: @api_operation.api_connector, name: @api_operation.name, http_method: "GET",
                                 path: path, effect: "read")
       OperationCaller.call(operation: status, arguments: { "path" => { "handle" => @handle } }, project: @project,
-                           deadline: @deadline)
+                           deadline: @deadline).tap { |result| result.file&.io&.close! }
     end
   end
 end

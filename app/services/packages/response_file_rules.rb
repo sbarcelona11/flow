@@ -15,7 +15,7 @@ module Packages
 
     module_function
 
-    def errors(value, async: false, pagination: false)
+    def errors(value, async: false, pagination: false, http_method: "POST")
       errors = []
       if !value.is_a?(Array) || value.size != 1
         errors << "response_files must be a list with one file field"
@@ -24,6 +24,7 @@ module Packages
       else
         errors.concat(field_errors(value.first.stringify_keys))
       end
+      errors << "response_files is only for POST operations" unless http_method == "POST"
       errors << "response_files can't be used with async" if async
       errors << "response_files can't be used with pagination" if pagination
       errors

@@ -23,6 +23,26 @@ module Rest
 
     def audit = Audit.where(action: "rest.test_call").order(:id).last
 
+    test "a file the caller returns is closed and leaves no temp file behind" do
+      dir = Dir.mktmpdir("test_call_files")
+      original = ENV["TMPDIR"]
+      ENV["TMPDIR"] = dir
+      file = Tempfile.new("response_file_", binmode: true)
+      file.write("png")
+      result = OperationCaller::Result.new(ok: true, structured: { "id" => 7 }, status: 200, redactor: :to_s.to_proc,
+                                           file: Connectors::FileResult.new(io: file, content_type: "image/png", bytes: 3))
+      OperationCaller.stubs(:call).returns(result)
+
+      outcome = run_call
+
+      assert outcome[:ok]
+      assert_predicate file, :closed?
+      assert_empty Dir.children(dir)
+    ensure
+      ENV["TMPDIR"] = original
+      FileUtils.remove_entry(dir)
+    end
+
     test "returns a pretty preview of a JSON answer" do
       stub_thing.to_return(status: 200, body: { "id" => 7 }.to_json, headers: { "Content-Type" => "application/json" })
 

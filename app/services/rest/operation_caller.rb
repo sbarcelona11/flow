@@ -49,7 +49,8 @@ module Rest
       @verb = operation.http_method
       @redactor = Actions::SecretRedactor.new
       @config_item_names = []
-      @file_field = operation.response_file unless operation.async? || operation.paginated?
+      @file_field = operation.response_file
+      @declaration_errors = declaration_errors(operation)
       @max_bytes = @file_field ? Packages::ResponseFileRules.max_bytes(operation.response_files) : MAX_BYTES
       @pagination = Pagination.new(operation.pagination_config) if paginating?
       prepare_pagination if @pagination
@@ -80,6 +81,7 @@ module Rest
 
     def run
       return failure("#{@operation.name} belongs to another project") unless own_connector?
+      return failure("#{@connector.name} #{@operation.name} has an invalid image declaration (#{@declaration_errors.first}); nothing was sent") if @declaration_errors.any?
 
       url_errors = within_deadline { UrlSafetyValidator.errors_for(@connector.base_url, require_https: true) }
       return failure("#{@connector.name} base URL #{url_errors.join(', ')}") if url_errors.any?
@@ -92,6 +94,13 @@ module Rest
       failure(e.message)
     rescue DeadlineExceeded
       timed_out
+    end
+
+    def declaration_errors(operation)
+      return [] if operation.response_files.nil?
+
+      Packages::ResponseFileRules.errors(operation.response_files, async: operation.async?, pagination: operation.paginated?,
+                                                                   http_method: operation.http_method)
     end
 
     def own_connector?
@@ -318,7 +327,7 @@ module Rest
     end
 
     def file_success(status, content_type, body)
-      structured = json?(content_type) ? parse(body, max_nesting: FILE_MAX_NESTING) : nil
+      structured = json?(content_type) ? parse(body, max_nesting: FILE_MAX_NESTING, allow_duplicate_key: false) : nil
       return charged_failure("#{@connector.name} did not answer #{described} with JSON", status: status) if structured.nil?
 
       extracted = ResponseFiles.extract(structured, field: @file_field, label: @connector.name,
@@ -333,6 +342,9 @@ module Rest
         extracted.file.io.close!
         raise
       end
+    rescue StandardError => e
+      log("#{e.class} while reading the answer")
+      charged_failure("#{@connector.name} sent an answer Aixle Flow could not read", status: status)
     end
 
     def captured_headers = @captured.transform_values { |value| @redactor.redact_text(value.to_s) }
@@ -341,8 +353,8 @@ module Rest
       content_type.to_s.split(";").first.to_s.strip.match?(%r{\Aapplication/(?:[\w.-]+\+)?json\z}i)
     end
 
-    def parse(body, max_nesting: nil)
-      body.blank? ? nil : JSON.parse(body, max_nesting: max_nesting || 100)
+    def parse(body, max_nesting: nil, **options)
+      body.blank? ? nil : JSON.parse(body, max_nesting: max_nesting || 100, **options)
     rescue JSON::ParserError
       nil
     end

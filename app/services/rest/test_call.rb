@@ -37,6 +37,8 @@ module Rest
       result = OperationCaller.call(operation: @operation, arguments: @arguments, project: @connector.scope,
                                     read_timeout: READ_TIMEOUT, deadline: DEADLINE)
       finish(answer(result), result.ok? ? "ok" : "failed", result.config_item_names)
+    ensure
+      result&.file&.io&.close!
     end
 
     private

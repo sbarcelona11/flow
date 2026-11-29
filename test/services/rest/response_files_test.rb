@@ -103,9 +103,41 @@ module Rest
       extracted = extract(document)
       with_file(extracted) do |_|
         assert_not_includes extracted.structured.to_json, PNG[0, 30]
-        assert_equal "dropped", extracted.structured.dig("candidates", 1, "content", "parts", 0, "backup", "file")
+        assert_equal({ "omitted" => "data" }, extracted.structured.dig("candidates", 1, "content", "parts", 0, "backup"))
         assert_equal "short", extracted.structured.dig("blob", "list", 1)
       end
+    end
+
+    test "a long key is renamed without colliding with a real key of that name" do
+      document = answer(image_part)
+      document["blob"] = { "[omitted key 0]" => "real", PNG * 40 => 1, "[omitted key 1]" => "also real" }
+      extracted = extract(document)
+      with_file(extracted) do |_|
+        blob = extracted.structured["blob"]
+        assert_equal 3, blob.size
+        assert_equal [ "real", "also real" ], blob.values_at("[omitted key 0]", "[omitted key 1]")
+        assert_equal [ 1 ], blob.except("[omitted key 0]", "[omitted key 1]").values
+        assert_not_includes extracted.structured.to_json, PNG[0, 30]
+        assert(blob.keys.all? { |key| key.length < 40 })
+      end
+    end
+
+    test "invalid UTF-8 in a string never raises: it is scrubbed in the reason, the sweep and the declared type" do
+      bad = "bad \xFF text".dup.force_encoding("UTF-8")
+      assert_equal "Gemini answered without an image: bad \uFFFD text", extract(answer({ "text" => bad })).error
+      long = "#{'a' * 1_100}\xFF".dup.force_encoding("UTF-8")
+      with_file(extract(answer({ "text" => bad }, image_part, { "other" => long, long => 1 }))) { |file| assert_equal 70, file.bytes }
+      refused = extract(answer(image_part(mime: bad)))
+      assert_nil refused.file
+      assert_match(/\AGemini sent .*, not PNG, JPEG or WebP\z/, refused.error)
+    end
+
+    test "an answer nested deeper than the parse limit is refused when called directly" do
+      deep = answer(image_part)
+      deep["x"] = (1..25).reduce("leaf") { |inner, _| [ inner ] }
+      extracted = extract(deep)
+      assert_equal [ nil, nil, "Gemini sent an answer nested too deeply" ], [ extracted.file, extracted.structured, extracted.error ]
+      assert_empty tmp_files
     end
 
     test "an answer that is mostly other text is refused" do

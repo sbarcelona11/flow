@@ -110,7 +110,7 @@ class ApiOperation < ApplicationRecord
   def response_files_section
     return if response_files.nil?
 
-    Packages::ResponseFileRules.errors(response_files, async: async?, pagination: paginated?).each { |message| errors.add(:response_files, message) }
+    Packages::ResponseFileRules.errors(response_files, async: async?, pagination: paginated?, http_method: http_method).each { |message| errors.add(:response_files, message) }
   end
 
   def input_schema_shape
