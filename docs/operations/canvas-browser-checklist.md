@@ -61,7 +61,7 @@ Checked: ______
 
 Checked: ______
 
-## 3. The floating palette over Start (finding F5)
+## 3. The floating palette over Start
 
 The Blocks palette floats over the left of the pane and the first fit ignores it. At the default test window Start
 clears the palette by about 18 px; a shorter window or one more palette entry can put Start under it.
@@ -69,8 +69,9 @@ clears the palette by about 18 px; a shorter window or one more palette entry ca
 - [ ] Open a workflow that has a schedule trigger, with the palette open, at window heights 1400, 1000, 800 and 700
   px (resize, then press **Fit view** (the zoom controls' button)).
   Expect: Start's handles are not under the palette. Write down the smallest height where they still are not.
-  Under it is the known open finding F5 ([workflows.md known limits](../architecture/workflows.md#browser-tests-of-the-builder)); a
-  report here is not a new regression unless it is clearly worse than the F5 screenshot's 18 px.
+  Under it is the known open limit "Start sits beside the floating palette" in
+  [the known limits](../architecture/workflows.md#browser-tests-of-the-builder); it is not a new regression unless Start is
+  clearly worse than the 18 px that limit describes.
 - [ ] Collapse the palette and press **Fit view** (the zoom controls' button): Start moves into the freed space or stays put, and is fully visible.
 
 Checked: ______
@@ -79,6 +80,9 @@ Checked: ______
 
 - [ ] Drop a block that has inputs at 1280 x 800: the Connect-inputs dialog fits, every row and its menu is readable,
   and the buttons are reachable without scrolling the page.
+- [ ] The journeys only press **Insert without connecting**. Here, in the same dialog, pick an earlier block's output
+  for one input, a Start value for another, and type a literal for a third, then press **Insert**.
+  Expect: the group is inserted with an edge for each picked source, none for the literal, and **Save** keeps them.
 - [ ] Narrow the window to about 390 px wide (or use the browser's device mode) and open the dialog again.
   Expect: it fits the width, no horizontal page scroll, the primary button is reachable.
 - [ ] Focus a legacy group's chip with the Tab key (do not use the mouse).
@@ -136,7 +140,7 @@ Checked: ______
 
 Cuprite sets a `datetime-local` field by script. The offset and payload are proven; the native widget's keyboard is not.
 
-- [ ] Open a workflow with a date and time input and press **Run workflow** to open the form.
+- [ ] Open a workflow with a date and time input and press **Run** (or **Test run** on a draft) in the builder to open the form; **Run workflow** is the submit button inside it.
 - [ ] Click into the field and type a date and time with the keyboard (digits, and the Arrow keys between day, month,
   year, hour and minute). Expect: each segment accepts digits and moves on, and **Run workflow** enables once the
   required fields are filled.
@@ -147,8 +151,8 @@ Checked: ______
 
 ## 10. The slow blocks response
 
-The journeys always hold the Aixle block list for 1 s on purpose (the F4 case: ports arrive after the first measure),
-so the "blocks already loaded before the first measure" order is not exercised by them.
+Only the wiring journey holds the Aixle block list for 1 s on purpose (the case where ports arrive after the first
+measure); the other journeys open without a hold, so both orders are exercised there. This item checks a real slow network.
 
 - [ ] In the browser's developer tools set the network throttle to "Slow 3G". Reload a canvas that has a Start-bound
   input on a Summarize block. Expect: when the groups appear the edge from Start to the input is drawn (it is not missing

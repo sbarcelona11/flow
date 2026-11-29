@@ -4,7 +4,7 @@
 # exception. Include it in the test class; the check runs in teardown (test/lib/system_test_console_gate_test.rb
 # fails a builder system test that does not).
 module BrowserConsole
-  # Exact message texts that may appear. Every entry names the finding (F<n>) that allows it.
+  # Exact message texts that may appear. Every entry says in a comment why it is allowed.
   ALLOWED = [].freeze
 
   def teardown
