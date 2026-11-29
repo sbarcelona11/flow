@@ -4,8 +4,8 @@ class WorkflowCanvasPage < SitePrism::Page
   set_url "/company/{company_slug}/projects/{project_id}/workflows/{workflow_id}/builder?view=canvas"
 
   def open(scenario)
-    load(company_slug: scenario.company.slug, project_id: scenario.project.id, workflow_id: scenario.workflow.id)
     emulate!
+    load(company_slug: scenario.company.slug, project_id: scenario.project.id, workflow_id: scenario.workflow.id)
     wait_until_ready
     self
   end

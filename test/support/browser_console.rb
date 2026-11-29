@@ -23,6 +23,7 @@ module BrowserConsole
 
   def assert_no_browser_errors(allow: ALLOWED)
     errors = browser_errors(allow: allow)
+    take_screenshot if errors.any?
     assert_empty errors, "Browser errors:\n#{errors.join("\n")}"
   end
 
