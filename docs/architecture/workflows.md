@@ -1514,7 +1514,7 @@ P12 makes the inputs of an inserted block *connections* rather than pasted text,
 - Fence hardening deliberately left out: the phrase hidden in long HTML attributes or comments, small-capital and a few other lookalikes outside the fold table, and a fence end split over two lines are not recognised. The run page still shows raw `{{port:x}}` tokens.
 - Deleting a manual dependency edge that a `creates_dependency: false` binding relies on leaves the binding without ordering (live validation reports it). Removing a binding after a revising approval was added can leave the dependency anchor on the approval.
 - A workflow that already holds an orphan map becomes unsaveable until it is cleared (neither the exporter nor the installer can produce one).
-- **Not verified in a browser** (tests use jsdom, which has no layout): dragging from the 8 px frame-edge handles, the Start node's layout with ten schedule outputs, drag and drop from the library (the drop outline can stay on if a drag is cancelled without a `dragleave`; exact drop coordinates are not pinned because `screenToFlowPosition` returns NaN in jsdom), the connect dialog layout, the legacy chip tooltip, and a screen-reader pass. Start outputs load only while the canvas is open with the action flags on, so from the list view the connect dialog offers none until the canvas has loaded them once.
+- **Browser coverage.** Four system tests now drive the canvas in headless Chromium (see [Browser tests of the builder](#browser-tests-of-the-builder)): the frame-edge handles, all eleven Start handles, the library drop (scripted), the connect dialog, the data panels and the run form. What they cannot prove stays on the [manual browser checklist](../operations/canvas-browser-checklist.md): native drag from the library (the drop outline can stay on if a drag is cancelled without a `dragleave`), the Start node's layout with ten schedule outputs, the legacy chip tooltip, a screen-reader pass, touch, Firefox and Safari. Start outputs load only while the canvas is open with the action flags on, so from the list view the connect dialog offers none until the canvas has loaded them once.
 
 ### Start outputs and the schedule run context
 
@@ -1587,10 +1587,81 @@ fetches it once (`useNodes`) and lists the Data nodes in a **Data** section, onl
 Deferred: the `step:agent` and `step:action` `settings` schemas have empty `properties` with
 `additionalProperties: false`, so they describe but would reject any config if validated.
 
-UI limits: browser behaviour of the data panels, the reviewers field, the run drawer and the inputs editor is
-tested with jsdom only, not in a real browser; the transform panel's function list is static text (keep it in step with
+UI limits: the data panels, the reviewers field and the run form are exercised in a real browser by the system tests
+listed under [Browser tests of the builder](#browser-tests-of-the-builder); the run drawer, the inputs editor and the
+native date and time widget are not (jsdom, or the [manual checklist](../operations/canvas-browser-checklist.md)); the transform panel's function list is static text (keep it in step with
 `Transforms::Functions::REGISTRY`); step validation errors reach the author as the save-failure notice, with no inline channel;
 and the palette's Data section exists on the canvas only.
+
+### Browser tests of the builder
+
+Four Cuprite system tests (headless Chromium, built assets) drive the canvas and the builder's panels. One page object,
+`test/system/pages/workflow_canvas_page.rb` (`WorkflowCanvasPage`), owns every canvas gesture; `WorkflowCanvasScenario`
+(`test/support/workflow_canvas_scenario.rb`) seeds through FactoryBot and the real services.
+
+| Journey (`test/system/`) | Covers |
+|---|---|
+| `workflow_canvas_blocks_test.rb` | the canvas opens with no browser error; two blocks dropped from the library, one group each, at the drop point; mouse port-to-port connection; a release on empty canvas makes no edge; node move; Save and reload keep the binding, position and edge |
+| `workflow_canvas_wiring_test.rb` | frame-edge and Start handles unobscured; a type mismatch is refused with the server's reason and leaves no edge, binding or dependency; binding by keyboard and from Start, stored; edge and node removal; the legacy group; Start inside the pane |
+| `workflow_data_panels_test.rb` | Transform data, Read a URL (secret, header, prefix) and Approval reviewers are filled, saved and read back; node subtitles; allowed hosts |
+| `workflow_run_form_test.rb` | a number typed key by key, a date and time in `Europe/Madrid` sent with `+01:00`, the run starts and its page loads |
+
+Run one (every command in the `web` container; a system run is a backend test run, so never two at once, and the
+flock is the one the Makefile uses):
+
+```bash
+# test-mode assets: required after any frontend change, system tests serve built assets
+docker compose exec -T web timeout 600 env -u VITE_RUBY_ASSET_HOST -u ASSET_HOST VITE_RUBY_MODE=test bin/vite build --force
+# one journey
+docker compose exec -T web timeout 900 env SKIP_COVERAGE=1 VITE_RUBY_PORT=59999 flock tmp/.rails-test.lock bin/rails test test/system/workflow_canvas_wiring_test.rb
+```
+
+- **Console gate.** `BrowserConsole` (`test/support/browser_console.rb`) fails a journey in teardown on any
+  `console.error`, error log entry or uncaught exception, and prints the console and takes a screenshot
+  (`tmp/screenshots/`). A message is allowed only by adding its exact text to `BrowserConsole::ALLOWED` with the finding
+  (`F<n>`) that allows it; the list is empty. Messages come from Ferrum's console, not `js_errors: true`, which raises
+  on the main thread at a time of its own.
+- **Scripted drop.** CDP mouse input does not start an HTML5 drag, so the page object dispatches `dragstart`,
+  `dragover`, `drop` and `dragend` with one `DataTransfer`. The app's handlers, payload, drop position and insertion are
+  proven; the browser's own drag is on the manual checklist.
+- **Budget.** `docs/testing.md` caps the system suite at 10 specs and it is full: 10 of 10 (asset upload 2,
+  authentication 2, project management 1, project move 1, and these four). A later P15 slice must extend one of these
+  journeys with its new gesture or raise the cap in `docs/testing.md`, not add a fifth canvas test. A finding's RED
+  is an extra assertion inside a journey, or a Vitest or request test.
+- **Time.** Measured on 2026-11-29 (whole system suite three times in a row, nothing else running, 14 runs, 33 to 36 s each,
+  about 38 to 42 s with the boot): the four journeys together 23 to 28 s (wiring 13 to 15 s, data panels 5 to 7 s,
+  blocks 4 s, run form 2 s), inside the 90 s budget (30 s per journey).
+
+**Known limits and open findings of the browser tests.** Findings F1 to F4 and F6 to F8 were fixed in this piece; these are open.
+
+- **F5 (Minor, owner: the P15 canvas piece).** The first fit ignores the floating Blocks palette: at the 1400 x 1400 test
+  window Start starts about 18 px below the palette's bottom edge, with its handles inside the palette's x range. One more
+  palette entry or a shorter window puts Start under it. Proposed fix: a per-side `fitView` padding for the palette's
+  width while it is open. The journey's Start check is deterministic for the fixed window and scenario only. See the
+  manual checklist, section 3.
+- **Design remark: a token in a Read a URL path is shown on the node.** The node subtitle shows `GET host/path`, and the
+  first 60 characters of a templated URL. A secret placed in the path (`/bot<TOKEN>/x`) is visible to everyone who can see
+  the canvas. Secrets belong in the secret field or a `{{...}}` reference. No change made.
+- **A templated path shows percent-encoded.** `https://api.example.com/{{x}}` is shown with the path encoded
+  (`%7B%7Bx%7D%7D`); a templated host shows the raw first 60 characters. Cosmetic; follow-up.
+- **Other over-preload callers.** Sub-steps and resource links are still preloaded for soft-deleted steps in
+  `workflow_list_props.rb:16` and `sessions_controller.rb:154` (Bullet stays quiet there because the visible siblings read
+  the associations). A wasted query, not a bug; follow-up. The same pattern in `WorkflowRunsController#show` and the editor
+  save and builder load was fixed (F8, F3).
+- **CI artifact wiring is unverified.** `code-check.yml` mounts `tmp/screenshots` and uploads it as
+  `system-test-screenshots` on failure, and `ci.yml` passes the name; no pipeline has run it. Confirm on the first CI run
+  that a failing journey leaves the screenshots. The same run confirms that the empty `ALLOWED` list does not trip on
+  a benign console error that appears while the page opens.
+- **The flake gate holds in isolation.** The wiring, data panels and run form journeys each passed 15 of 15 consecutive runs with nothing else running (the blocks journey was mutation-checked, not gated that way); it was not
+  tried under contention with other system tests or a loaded CI machine. Errors that arrive after a journey's last assertion
+  are checked only if they are already delivered.
+- **The delayed-blocks journey.** The wiring journey always holds `GET .../blocks/aixle` for 1 s (the F4 case: ports arrive
+  after the first measure), so the order "blocks loaded before the first measure" is not exercised by it; the other
+  journeys open without the hold. A slow response is on the manual checklist, section 10.
+- **Narrower proofs.** The date and time field is set by script (only the number is typed key by key). The node-move
+  check tolerates 25 px of 160. A server field error on the run form is covered by request tests, not by a journey.
+  A binding edge whose centre is covered is removed by the journey by clicking a free point of it; the keyboard-only route
+  is a manual check (section 6). The `period.day` binding by the menu is proven in the DOM, not in the saved map.
 
 ### 2.3 SubStep
 

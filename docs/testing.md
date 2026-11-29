@@ -46,10 +46,25 @@ app-owned boundaries, and let linters — not reviewers — hold the line.**
 | Adapter (one per vendor) | translation to the vendor API | WebMock `stub_request` contract tests with realistic payloads | leak vendor constants upward |
 | FE component/page | rendering + interaction given props | RTL role/label queries, `userEvent`, typed factories | `querySelector`, snapshots, style assertions |
 | FE pure lib | logic | plain Vitest, no DOM | — |
-| E2E (Capybara + Cuprite, SitePrism page objects in `test/system/pages/`) | login, create project, run session/workflow — critical paths | the real stack (headless Chromium against built Vite assets) | broad regression duty |
+| E2E (Capybara + Cuprite, SitePrism page objects in `test/system/pages/`) | login, create project, run session/workflow, and the four workflow-canvas journeys (blocks, wiring, data panels, run form) — critical paths | the real stack (headless Chromium against built Vite assets) | broad regression duty |
 
 New controllers get `ActionDispatch::IntegrationTest` request tests; do not add new
 `ActionController::TestCase` subclasses (legacy API tests are grandfathered).
+
+### Canvas journeys (system tests)
+
+The workflow canvas is driven in a real browser by four journeys; see
+[Browser tests of the builder](architecture/workflows.md#browser-tests-of-the-builder) for what they cover and how to
+run one.
+
+- Canvas gestures go through `WorkflowCanvasPage` (`test/system/pages/workflow_canvas_page.rb`), not hand-rolled in a journey.
+- The palette drop is scripted (CDP mouse input does not start an HTML5 drag). It proves the app's handlers, payload,
+  position and insertion; the browser's own drag, the click after a drag and a cancelled drag are left to
+  [the manual checklist](operations/canvas-browser-checklist.md), as are layout, screen readers, touch and other browsers.
+- `BrowserConsole` fails a journey on any browser error (`console.error`, an error log entry, an uncaught exception);
+  allow a message only by adding its exact text to `BrowserConsole::ALLOWED` with the finding that allows it.
+- The suite is at its 10-spec budget (10 of 10). A new canvas gesture extends a journey; a finding's RED is an extra
+  assertion, or a Vitest or request test. Raise the cap here, with the reason, before adding an eleventh.
 
 ## 3. Mocking rules (R1–R8)
 
