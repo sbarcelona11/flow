@@ -25,17 +25,10 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
       assert_text "Manual"
       assert_text "Region"
     end
-    start_covered = begin
-      page.document.synchronize(2) do
-        raise Capybara::ExpectationNotMet if all("[data-testid^='handle:start:out:ctx:']", count: 11).any?(&:obscured?)
-      end
-      false
-    rescue Capybara::ExpectationNotMet
-      true
+    page.document.synchronize(2) do
+      covered = all("[data-testid^='handle:start:out:ctx:']", count: 11).select(&:obscured?)
+      raise Capybara::ExpectationNotMet, "#{covered.map { |h| h['data-testid'] }.join(', ')} covered at the default viewport" if covered.any?
     end
-    @canvas.fit_view # F2: the app's own first fit leaves Start under the sidebar; the skip at the end of this journey names it
-    starts = all("[data-testid^='handle:start:out:ctx:']", count: 11)
-    starts.each { |h| assert_not h.obscured?, "#{h['data-testid']} is covered" }
 
     click_button "Collapse Draft with an agent"
     assert_selector @canvas.group_selector("Draft with an agent")
@@ -63,9 +56,6 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     assert_text "This block was inserted before inputs could be reconnected"
     assert_no_button "Bind data of Clean and summarize a dataset to…"
 
-    @canvas.remove_edge("bind:#{@summary}.text")
-    assert_no_selector @canvas.edge_selector("bind:#{@summary}.text")
-
     @canvas.press(@canvas.node(@old_wait.id), :Delete)
     within(find("[role='dialog']", text: "Remove Session")) { click_button "Remove" }
     assert_no_selector @canvas.node_selector(@old_wait.id)
@@ -73,8 +63,7 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     @canvas.save!
     producer = @s.members(@draft).sole
     summarizer = @s.members(@summary).sole
-    assert_not_empty @s.members(@summary)
-    @s.members(@summary).each { |step| assert_nil step.port_bindings&.dig("text") }
+    assert_equal({ "context" => "period.day" }, summarizer.port_bindings["text"])
     assert_not_empty @s.members(@count)
     @s.members(@count).each do |step|
       assert_equal %w[notes title], step.port_bindings.keys.sort
@@ -87,6 +76,17 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     @s.members(@legacy).each { |step| assert_nil step.port_bindings }
     assert_not(@s.workflow.visible_steps.any? { |step| step.name == "Old wait" })
 
-    skip("P15-0 finding F2: the Start node opens under the sidebar at the default viewport. See the findings file.") if start_covered
+    @canvas.remove_edge("bind:#{@count}.title")
+    assert_no_selector @canvas.edge_selector("bind:#{@count}.title")
+    @canvas.save!
+    @s.members(@count).each { |step| assert_equal [ "notes" ], step.port_bindings.keys }
+    assert_equal({ "context" => "period.day" }, @s.members(@summary).sole.port_bindings["text"])
+
+    visit current_url
+    @canvas.wait_until_ready
+    assert_selector @canvas.edge_selector("bind:#{@summary}.text")
+    assert_selector @canvas.edge_selector("bind:#{@count}.notes")
+    assert_no_selector @canvas.edge_selector("bind:#{@count}.title")
+    assert_no_selector @canvas.node_selector(@old_wait.id)
   end
 end
