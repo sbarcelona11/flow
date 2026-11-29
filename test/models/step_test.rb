@@ -453,6 +453,35 @@ class StepTest < ActiveSupport::TestCase
     assert step.control?
   end
 
+  test "an approval step normalises a legacy config to the same hash, in the same order" do
+    step = build(:step, workflow: @workflow, kind: "approval", agent: nil,
+                        kind_config: { "max_revisions" => 2, "allow_edit" => true, "on_timeout" => "approve", "timeout_seconds" => 600 })
+    step.valid?
+
+    assert_equal [ [ "timeout_seconds", 600 ], [ "on_timeout", "approve" ], [ "allow_edit", true ], [ "max_revisions", 2 ] ], step.kind_config.to_a
+  end
+
+  test "an approval step normalises reviewers and notify" do
+    reviewer = { "type" => "user", "id" => 7 }
+    step = build(:step, workflow: @workflow, kind: "approval", agent: nil,
+                        kind_config: { "notify" => false, "reviewers" => [ reviewer, reviewer ], "unknown" => 1 })
+    step.valid?
+
+    assert_equal({ "timeout_seconds" => 86_400, "on_timeout" => "fail", "allow_edit" => false, "max_revisions" => 0,
+                   "reviewers" => [ reviewer ], "notify" => false }, step.kind_config)
+    assert_equal %w[timeout_seconds on_timeout allow_edit max_revisions reviewers notify], step.kind_config.keys
+  end
+
+  test "an approval step keeps every key APPROVAL_CONFIG_KEYS lists" do
+    Step::APPROVAL_CONFIG_KEYS.each do |key|
+      value = key == "reviewers" ? [ { "type" => "user", "id" => 7 } ] : "kept"
+      step = build(:step, workflow: @workflow, kind: "approval", agent: nil, kind_config: { key => value })
+      step.valid?
+
+      assert_equal value, step.kind_config[key], "#{key} was dropped"
+    end
+  end
+
   test "an approval step keeps allow_edit and exposes it through its readers" do
     step = create(:step, workflow: @workflow, kind: "approval", agent: nil, kind_config: { "allow_edit" => true, "unknown" => 1 })
 

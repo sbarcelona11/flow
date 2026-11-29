@@ -32,6 +32,8 @@ class Step < ApplicationRecord
   ACTION_CONFIG_KEYS = %w[target mcp_server_id tool tool_id api_operation_id arguments effect output_name block
                           expression output_format method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
   APPROVAL_CONFIG_KEYS = %w[timeout_seconds on_timeout allow_edit max_revisions reviewers notify].freeze
+  APPROVAL_CONFIG_DEFAULTS = { "timeout_seconds" => APPROVAL_DEFAULT_TIMEOUT_SECONDS, "on_timeout" => "fail", "allow_edit" => false,
+                               "max_revisions" => 0 }.freeze
   WAIT_CONFIG_KEYS = %w[delay_seconds until_context_key].freeze
   KIND_CONFIG_KEYS = (ACTION_CONFIG_KEYS + APPROVAL_CONFIG_KEYS + WAIT_CONFIG_KEYS).uniq.freeze
   HTTP_REQUEST_KEYS = %w[method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
@@ -259,14 +261,15 @@ class Step < ApplicationRecord
   end
 
   def normalized_approval_config(config)
-    normalized = { "timeout_seconds" => config.fetch("timeout_seconds", APPROVAL_DEFAULT_TIMEOUT_SECONDS),
-                   "on_timeout" => config.fetch("on_timeout", "fail"),
-                   "allow_edit" => config.fetch("allow_edit", false),
-                   "max_revisions" => config.fetch("max_revisions", 0) }
-    reviewers = config["reviewers"]
+    kept = config.slice(*APPROVAL_CONFIG_KEYS)
+    normalized = APPROVAL_CONFIG_DEFAULTS.merge(kept.slice(*APPROVAL_CONFIG_DEFAULTS.keys))
+    reviewers = kept["reviewers"]
     reviewers = reviewers.uniq if reviewers.is_a?(Array)
     normalized["reviewers"] = reviewers unless reviewers.nil? || reviewers == []
-    normalized["notify"] = config["notify"] unless config["notify"].nil? || config["notify"] == true
+    normalized["notify"] = kept["notify"] unless kept["notify"].nil? || kept["notify"] == true
+    (APPROVAL_CONFIG_KEYS - APPROVAL_CONFIG_DEFAULTS.keys - %w[reviewers notify]).each do |key|
+      normalized[key] = kept[key] unless kept[key].nil?
+    end
     normalized
   end
 
