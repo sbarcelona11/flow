@@ -1628,7 +1628,7 @@ docker compose exec -T web timeout 900 env SKIP_COVERAGE=1 VITE_RUBY_PORT=59999 
   authentication 2, project management 1, project move 1, and these four). A later P15 slice must extend one of these
   journeys with its new gesture or raise the cap in `docs/testing.md`, not add a fifth canvas test. A finding's RED
   is an extra assertion inside a journey, or a Vitest or request test.
-- **Time.** Measured on 2026-11-29 (whole system suite three times in a row, nothing else running, 14 runs, 33 to 36 s each,
+- **Time.** Measured on 2026-11-29 (whole system suite three times in a row, nothing else running, the 10 system test methods (Rails reports 14 runs because of inherited cases), 33 to 36 s each,
   about 38 to 42 s with the boot): the four journeys together 23 to 28 s (wiring 13 to 15 s, data panels 5 to 7 s,
   blocks 4 s, run form 2 s), inside the 90 s budget (30 s per journey).
 
