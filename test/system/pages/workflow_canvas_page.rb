@@ -158,9 +158,14 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def fit_view = page.find(".react-flow__controls-fitview").click
 
-  def save!
+  def pick(label, option)
+    page.find_field(label).click
+    page.find("[role='option']", text: option, exact_text: true).click
+  end
+
+  def save!(live: true)
     page.click_button "Save", exact: true
-    page.click_button "Save to live", exact: true
+    page.click_button "Save to live", exact: true if live
     page.assert_selector "button[disabled]:not([data-loading])", text: /\ASave\z/
   end
 end
