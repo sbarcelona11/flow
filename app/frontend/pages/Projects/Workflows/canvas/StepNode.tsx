@@ -37,6 +37,28 @@ function duration(seconds: number): string {
   return `${seconds} s`;
 }
 
+const SUMMARY_MAX = 60;
+
+const clip = (text: string) => (text.length > SUMMARY_MAX ? `${text.slice(0, SUMMARY_MAX - 1)}…` : text);
+
+function dataSummary(config: StepNodeData['step']['kindConfig']): string | null {
+  if (config.target === 'transform') {
+    const first = (config.expression ?? '').split('\n').find((line) => line.trim());
+    return first ? clip(first.trim()) : 'JMESPath transform';
+  }
+  if (config.target === 'http_request') {
+    const url = (config.arguments as { url?: unknown } | undefined)?.url;
+    if (typeof url !== 'string') return 'No URL yet';
+    try {
+      const { host, pathname } = new URL(url);
+      return host ? clip(`GET ${host}${pathname === '/' ? '' : pathname}`) : 'No URL yet';
+    } catch {
+      return 'No URL yet';
+    }
+  }
+  return null;
+}
+
 function summary({ step, blockLabel }: StepNodeData, reviewerOptions: ReviewerOptions | undefined): string {
   const config = step.kindConfig;
   if (step.kind === 'approval') {
@@ -51,7 +73,8 @@ function summary({ step, blockLabel }: StepNodeData, reviewerOptions: ReviewerOp
       ? `Waits until ${config.untilContextKey}`
       : `Waits ${duration(config.delaySeconds ?? 0)}`;
   }
-  if (step.kind === 'action') return blockLabel ?? config.block ?? config.tool ?? 'No target yet';
+  if (step.kind === 'action')
+    return blockLabel ?? config.block ?? config.tool ?? dataSummary(config) ?? 'No target yet';
   const firstLine = (step.instructions ?? '').split('\n').find((line) => line.trim());
   return step.requiredAgentRuntime ?? firstLine?.trim() ?? 'No instructions yet';
 }

@@ -188,6 +188,38 @@ describe('Projects/Workflows/canvas/WorkflowCanvas', () => {
     );
   });
 
+  it('data nodes say what they do instead of "No target yet"', () => {
+    const data = [
+      step(1, 'Shape', {
+        kind: 'action',
+        kindConfig: { target: 'transform', expression: '\n  sum(rows[].amount)\nmore' },
+      }),
+      step(2, 'Empty transform', { kind: 'action', kindConfig: { target: 'transform', expression: '' } }),
+      step(3, 'Fetch', {
+        kind: 'action',
+        kindConfig: { target: 'http_request', arguments: { url: 'https://api.example.com/items?page=2' } },
+      }),
+      step(4, 'Blank fetch', {
+        kind: 'action',
+        kindConfig: { target: 'http_request', arguments: { url: 'https://' } },
+      }),
+      step(5, 'Tool', { kind: 'action', kindConfig: { target: 'mcp_tool', tool: 'send' } }),
+    ];
+    renderPage(
+      <div style={{ width: 1200, height: 600 }}>
+        <WorkflowCanvas steps={data} issues={[]} blocks={[]} selection={null} readOnly onSelect={vi.fn()} />
+      </div>,
+    );
+
+    const text = (name: string) => screen.getByRole('group', { name: new RegExp(`^Action ${name}`) });
+    expect(text('Shape')).toHaveTextContent('sum(rows[].amount)');
+    expect(text('Empty transform')).toHaveTextContent('JMESPath transform');
+    expect(text('Fetch')).toHaveTextContent('GET api.example.com/items');
+    expect(text('Blank fetch')).toHaveTextContent('No URL yet');
+    expect(text('Tool')).toHaveTextContent('send');
+    expect(screen.queryByText('No target yet')).not.toBeInTheDocument();
+  });
+
   it('shows a cap chip as plain text on a capped agent step and on none else', () => {
     renderPage(
       <div style={{ width: 1200, height: 600 }}>
