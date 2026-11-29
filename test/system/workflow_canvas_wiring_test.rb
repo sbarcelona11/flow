@@ -16,7 +16,7 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
                                                          bindings: { "data" => "a,b\n1,2", "question" => "totals" })
     @old_wait = @s.add_step(name: "Old wait", kind: "wait", kind_config: { "delay_seconds" => 60 }, position: 99, at: { "x" => 840, "y" => 0 })
     sign_in_with_browser(@s.user)
-    @canvas = WorkflowCanvasPage.new.open(@s)
+    @canvas = WorkflowCanvasPage.new.open(@s, ready_group: "Summarize text with an agent", hold_aixle_blocks: 1)
   end
 
   test "ports refuse a mismatch, bind by keyboard and from Start, and come apart again" do
@@ -25,7 +25,7 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
       assert_text "Manual"
       assert_text "Region"
     end
-    page.document.synchronize(2) do
+    page.document.synchronize do
       covered = all("[data-testid^='handle:start:out:ctx:']", count: 11).select(&:obscured?)
       raise Capybara::ExpectationNotMet, "#{covered.map { |h| h['data-testid'] }.join(', ')} covered at the default viewport" if covered.any?
     end
@@ -48,7 +48,7 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     assert_selector @canvas.node_selector("frame:#{@draft}")
     @canvas.fit_view
     edge_handle = @canvas.handle(@draft, :out, "draft")
-    assert_not edge_handle.obscured?, "the frame-edge out handle is covered"
+    page.document.synchronize { raise Capybara::ExpectationNotMet, "the frame-edge out handle is covered" if edge_handle.obscured? }
     @canvas.drag_pointer(edge_handle, @canvas.handle(@count, :in, "notes"))
     assert_selector @canvas.edge_selector("bind:#{@count}.notes")
 
@@ -79,7 +79,7 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     @canvas.remove_edge("bind:#{@count}.title")
     assert_no_selector @canvas.edge_selector("bind:#{@count}.title")
     @canvas.save!
-    @s.members(@count).each { |step| assert_equal [ "notes" ], step.port_bindings.keys }
+    assert_equal [ "notes" ], @s.members(@count).sole.port_bindings.keys
     assert_equal({ "context" => "period.day" }, @s.members(@summary).sole.port_bindings["text"])
 
     visit current_url

@@ -14,7 +14,9 @@ class WorkflowCanvasPage < SitePrism::Page
 
   set_url "/company/{company_slug}/projects/{project_id}/workflows/{workflow_id}/builder?view=canvas"
 
-  def open(scenario)
+  def open(scenario, ready_group: nil, hold_aixle_blocks: nil)
+    @ready_group = ready_group
+    hold_aixle(hold_aixle_blocks) if hold_aixle_blocks
     emulate!
     load(company_slug: scenario.company.slug, project_id: scenario.project.id, workflow_id: scenario.workflow.id)
     wait_until_ready
@@ -30,6 +32,22 @@ class WorkflowCanvasPage < SitePrism::Page
   def wait_until_ready
     page.assert_selector "[data-testid='rf__node-start']", visible: :visible, wait: 15
     palette.assert_text :all, "Blocks"
+    page.assert_selector ".react-flow__node[aria-label^='Group #{@ready_group},']", wait: 15 if @ready_group
+  end
+
+  def hold_aixle(seconds)
+    cdp = page.driver.browser.page
+    page.driver.browser.network.intercept
+    cdp.on(:request) do |request|
+      if request.url.include?("/blocks/aixle")
+        Thread.new do
+          sleep seconds
+          request.continue
+        end
+      else
+        request.continue
+      end
+    end
   end
 
   def palette = page.find("[data-block-palette]")
@@ -142,7 +160,7 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def save!
     page.click_button "Save", exact: true
-    page.click_button "Save to live", exact: true, wait: 2 if page.has_button?("Save to live", exact: true, wait: 2)
+    page.click_button "Save to live", exact: true
     page.assert_selector "button[disabled]:not([data-loading])", text: /\ASave\z/
   end
 end
