@@ -7,7 +7,11 @@ import type { StartNode as StartNodeType, StartNodeOutput } from './graph';
 import { NODE_WIDTH } from './layout';
 import classes from './WorkflowCanvas.module.css';
 
-const TRIGGER_LABELS: Record<string, string> = { schedule: 'Schedule', webhook: 'Webhook' };
+const TRIGGER_LABELS: Record<string, string> = {
+  schedule: 'Schedule',
+  webhook: 'Webhook',
+  manual: 'Manual',
+};
 const NOT_PROVIDED = 'Not provided by any trigger';
 const triggerLabel = (kind: string) => TRIGGER_LABELS[kind] ?? kind;
 

@@ -2070,6 +2070,15 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     expect(node).toHaveTextContent('Webhook');
   });
 
+  it('heads the run-form inputs Manual', async () => {
+    const region = { key: 'input.region', type: 'aixle/string@1', label: 'Region', triggers: ['manual'] };
+    renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={[region]} />);
+
+    const node = await screen.findByRole('group', { name: 'Start, outputs: Region (aixle/string@1), from manual' });
+    expect(node).toHaveTextContent('Manual');
+    expect(node).not.toHaveTextContent('manual');
+  });
+
   it('shows a hint and no outputs for a workflow without triggers, and nothing without a start list', async () => {
     const { unmount } = renderPage(
       <Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={[]} />,
