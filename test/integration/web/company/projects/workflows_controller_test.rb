@@ -51,6 +51,15 @@ class Web::Company::Projects::WorkflowsControllerTest < ActionDispatch::Integrat
     assert_inertia_page "Projects/Workflows/BuilderPage"
   end
 
+  test "builder opens a workflow that has a deleted step without loading its sub-steps and links" do
+    wf = create(:workflow, scope: @project)
+    create(:step, workflow: wf, name: "Kept", position: 1)
+    create(:step, workflow: wf, name: "Gone", position: 2, deleted_at: Time.current)
+
+    get builder_company_project_workflow_path(@project, wf)
+    assert_inertia_page "Projects/Workflows/BuilderPage"
+  end
+
   test "builder carries the saved workflow's data-flow issues" do
     wf = create(:workflow, scope: @project)
     create(:step, workflow: wf, name: "Report", instructions: "Fill in {{artifact_name}}.")

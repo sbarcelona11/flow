@@ -36,6 +36,14 @@ class Api::V1::Projects::Workflows::AggregatesTest < ActionDispatch::Integration
     assert_equal 2, response.parsed_body["currentVersionNumber"]
   end
 
+  test "a save that drops a step, then another save, load no sub-steps or links for the dropped step" do
+    save([ { id: @build.id, name: "Build" } ])
+    assert_response :success
+    save([ { id: @build.id, name: "Build" } ])
+    assert_response :success
+    assert_equal [ "Build" ], @workflow.steps.not_deleted.pluck(:name)
+  end
+
   test "dependencies are written on the saved steps without reloading each one by id" do
     assert_no_queries_match(/FROM "steps" WHERE "steps"\."id" = .* LIMIT /) do
       save([

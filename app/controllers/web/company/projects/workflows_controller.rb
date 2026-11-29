@@ -90,9 +90,8 @@ class Web::Company::Projects::WorkflowsController < Web::Company::Projects::Appl
   private
 
   def render_builder(workflow)
-    ActiveRecord::Associations::Preloader.new(
-      records: [ workflow ], associations: [ :base_resource_links, { steps: %i[sub_steps resource_links] } ]
-    ).call
+    ActiveRecord::Associations::Preloader.new(records: [ workflow ], associations: %i[base_resource_links steps]).call
+    ActiveRecord::Associations::Preloader.new(records: workflow.visible_steps, associations: %i[sub_steps resource_links]).call
     render inertia: "Projects/Workflows/BuilderPage", props: {
       project: project_props,
       workflow: WorkflowResource.new(workflow).to_h,

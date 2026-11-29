@@ -44,7 +44,9 @@ class WorkflowStepSync
   end
 
   def sync!
-    rows = @workflow.steps.unscope(:order).includes(:sub_steps, :resource_links).lock.to_a.index_by(&:id)
+    rows = @workflow.steps.unscope(:order).lock.to_a.index_by(&:id)
+    listed = @specs.filter_map { |spec| spec["id"].presence&.to_i }.to_set
+    ActiveRecord::Associations::Preloader.new(records: rows.values.select { |row| listed.include?(row.id) }, associations: %i[sub_steps resource_links]).call
     park_positions(rows.values)
     steps = write_steps(rows)
     key_map = steps.transform_values(&:id)
