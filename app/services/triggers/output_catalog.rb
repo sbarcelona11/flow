@@ -20,7 +20,9 @@ module Triggers
       [ "period.month_start", DATE, "Start of this month" ],
       [ "period.month_end", DATE, "End of this month" ],
       [ "period.last_month_start", DATE, "Start of last month" ],
-      [ "period.last_month_end", DATE, "End of last month" ]
+      [ "period.last_month_end", DATE, "End of last month" ],
+      [ "period.prior_month_start", DATE, "Start of the month before last" ],
+      [ "period.prior_month_end", DATE, "End of the month before last" ]
     ].freeze
 
     WEBHOOK = [ [ "webhook.payload", RECORD, "The request body (untrusted)" ] ].freeze
@@ -39,10 +41,12 @@ module Triggers
     end
 
     def trigger_outputs(workflow)
-      bindings = (workflow.draft_of || workflow).trigger_bindings.active.to_a
+      all = (workflow.draft_of || workflow).trigger_bindings.to_a
+      bindings = all.select(&:enabled?)
       kinds = { "schedule" => bindings.any?(&:schedule?), "webhook" => bindings.any?(&:webhook?) }
       declarations = { "schedule" => SCHEDULE, "webhook" => WEBHOOK }
       rows = declarations.select { |kind, _| kinds[kind] }.flat_map { |kind, list| list.map { |row| [ kind, *row ] } }
+      rows += SCHEDULE.map { |row| [ "manual", *row ] } if all.count(&:schedule?) == 1
       rows.group_by { |_, key, type, label| [ key, type, label ] }.map do |(key, type, label), group|
         Output.new(key: key, type: type, label: label, triggers: group.map(&:first).uniq.sort)
       end

@@ -23,11 +23,12 @@ class Triggers::OutputCatalogTest < ActiveSupport::TestCase
     outputs = Triggers::OutputCatalog.for_workflow(@workflow).index_by(&:key)
 
     assert_equal %w[fired_at period.day period.week_start period.week_end period.last_week_start period.last_week_end
-                    period.month_start period.month_end period.last_month_start period.last_month_end].sort, outputs.keys.sort
+                    period.month_start period.month_end period.last_month_start period.last_month_end
+                    period.prior_month_start period.prior_month_end].sort, outputs.keys.sort
     assert_equal "aixle/datetime@1", outputs["fired_at"].type
     assert_equal "When the schedule fired", outputs["fired_at"].label
     assert_equal "aixle/date@1", outputs["period.week_start"].type
-    assert_equal [ "schedule" ], outputs["period.week_start"].triggers
+    assert_equal %w[manual schedule], outputs["period.week_start"].triggers
   end
 
   test "the union of a schedule and a webhook trigger marks each output with its trigger kinds" do
@@ -37,7 +38,7 @@ class Triggers::OutputCatalogTest < ActiveSupport::TestCase
 
     assert_equal [ "webhook" ], outputs["webhook.payload"].triggers
     assert_equal "aixle/record@1", outputs["webhook.payload"].type
-    assert_equal [ "schedule" ], outputs["fired_at"].triggers
+    assert_equal %w[manual schedule], outputs["fired_at"].triggers
     assert_equal "aixle/date@1", Triggers::OutputCatalog.type_of("period.week_start")
     assert_includes Triggers::OutputCatalog.keys_for(@workflow), "webhook.payload"
   end
@@ -49,9 +50,29 @@ class Triggers::OutputCatalogTest < ActiveSupport::TestCase
   end
 
   test "only enabled triggers provide outputs" do
-    bind("schedule.fired", schedule_config: { "cron" => "0 9 * * 1" }, enabled: false)
+    bind("webhook.received", enabled: false)
 
     assert_empty Triggers::OutputCatalog.for_workflow(@workflow)
+  end
+
+  test "a disabled single schedule still lists the period for manual runs" do
+    bind("schedule.fired", schedule_config: { "cron" => "0 9 * * 1" }, enabled: false)
+    outputs = Triggers::OutputCatalog.for_workflow(@workflow).index_by(&:key)
+
+    assert_includes outputs.keys, "period.prior_month_start"
+    assert_equal [ [ "manual" ] ], outputs.values.map(&:triggers).uniq
+  end
+
+  test "an enabled schedule lists schedule and manual" do
+    bind("schedule.fired", schedule_config: { "cron" => "0 9 * * 1" })
+
+    assert_equal [ %w[manual schedule] ], Triggers::OutputCatalog.for_workflow(@workflow).map(&:triggers).uniq
+  end
+
+  test "two schedules list the period for the schedule only" do
+    2.times { |n| bind("schedule.fired", schedule_config: { "cron" => "0 9 * * #{n + 1}" }) }
+
+    assert_equal [ [ "schedule" ] ], Triggers::OutputCatalog.for_workflow(@workflow).map(&:triggers).uniq
   end
 
   test "a draft provides what its live workflow's triggers provide" do

@@ -15,16 +15,28 @@ module Schedules
       { "fired_at" => fired.iso8601, "period" => period(fired.to_date) }
     end
 
+    # A person starting a scheduled workflow by hand gets the period it would have if it fired now, so a
+    # report reads the same keys either way. Nothing when the schedule is ambiguous (none or several).
+    def manual(workflow, now: Time.current)
+      schedules = (workflow.draft_of || workflow).trigger_bindings.select(&:schedule?)
+      return {} unless schedules.one?
+
+      fired = now.in_time_zone(zone_for(schedules.first))
+      { "fired_at" => fired.iso8601, "period" => period(fired.to_date) }
+    end
+
     def period(day)
       week = day.beginning_of_week(:monday)
       month = day.beginning_of_month
       last_week = week - 7
       last_month = month - 1
+      prior_month = last_month.beginning_of_month - 1
       {
         "day" => day, "week_start" => week, "week_end" => week + 6,
         "last_week_start" => last_week, "last_week_end" => week - 1,
         "month_start" => month, "month_end" => day.end_of_month,
-        "last_month_start" => last_month.beginning_of_month, "last_month_end" => last_month
+        "last_month_start" => last_month.beginning_of_month, "last_month_end" => last_month,
+        "prior_month_start" => prior_month.beginning_of_month, "prior_month_end" => prior_month
       }.transform_values(&:iso8601)
     end
 

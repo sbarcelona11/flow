@@ -79,7 +79,7 @@ class WorkflowService
         input_asset_ids: input_asset_ids,
         repository_ids: repository_ids,
         agent_runtime: agent_runtime.presence,
-        shared_context: { "requested_model" => requested_model.presence }.compact.merge(shared_context.to_h.stringify_keys)
+        shared_context: { "requested_model" => requested_model.presence }.compact.merge(manual_period(workflow, source)).merge(shared_context.to_h.stringify_keys)
       )
 
       run.errors.add(:workflow, "has been deleted") if workflow.deleted?
@@ -512,6 +512,10 @@ class WorkflowService
     end
 
     # The values the person gave, checked again against what the workflow declares now.
+    def manual_period(workflow, source)
+      %w[web mcp].include?(source.to_s) ? Schedules::RunContext.manual(workflow) : {}
+    end
+
     def retry_inputs(run)
       return {} if Workflows::RunInputs.declared(run.workflow).empty?
 
