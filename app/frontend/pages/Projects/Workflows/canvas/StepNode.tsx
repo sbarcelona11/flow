@@ -108,7 +108,7 @@ function ConnectionLine({ connection }: { connection: NodeConnection }) {
   const { connectPath } = connection;
   return (
     <div className={`${classes.connection} nodrag nopan`} onKeyDown={keepKeys} onClick={keepClicks}>
-      <span>{`${connection.connectorName}: ${CONNECTION_LABELS[connection.state]}`}</span>
+      <span role="status">{`${connection.connectorName}: ${CONNECTION_LABELS[connection.state]}`}</span>
       {connectPath && (
         <Button
           size="compact-xs"

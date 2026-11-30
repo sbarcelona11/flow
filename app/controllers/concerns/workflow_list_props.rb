@@ -7,7 +7,7 @@ module WorkflowListProps
   include RunnerOptions
 
   WORKFLOW_TEMPLATE_LIMIT = 50
-  # Both sources are cut at the limit by this order and merged by the same key (case-insensitive name), so the merged list is the first 50 by name.
+  # Both sources are cut at the limit by this order and merged by the same key (case-insensitive name), so the merged list is the first 50 by name when the database collation orders names like Ruby's byte order (a locale collation can order punctuation differently; it matters only past 50 templates).
   TEMPLATE_NAME_ORDER = Arel.sql("LOWER(name)")
 
   private

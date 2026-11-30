@@ -66,7 +66,7 @@ class Web::Company::CompanyPackagesTest < ActionDispatch::IntegrationTest
     get new_company_project_package_publication_path(@project), as: :json
 
     assert_equal [ { "workflow_id" => @workflow.id, "step_id" => approval.id, "step_name" => "Sign off" } ], response.parsed_body["reviewer_steps"]
-    assert_not_includes response.body, %("id":#{@user.id})
+    assert_not_includes response.body, @user.email
   end
 
   test "reviewer labels sent as the dialog sends them are kept" do

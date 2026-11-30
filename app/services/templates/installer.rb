@@ -569,7 +569,7 @@ module Templates
       return unless entry["kind"] == "approval" && placeholder
 
       reviewer_placeholders << { step_id: step.id, workflow_id: workflow.id, step_name: step.name,
-                                 label: placeholder["label"], required: placeholder["required"] }
+                                 label: ReviewerLabels.plain(placeholder["label"]) || step.name, required: placeholder["required"] }
     end
 
     def install_action_config(config)

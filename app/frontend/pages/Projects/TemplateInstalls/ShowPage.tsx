@@ -291,8 +291,8 @@ function ItemActions({ item, props }: { item: SetupItem; props: Props }) {
             Ask someone who manages connectors to connect it
           </Text>
         ))}
-      {item.kind === 'review' && typeof item.detail.review_path === 'string' && (
-        <Button size="xs" component="a" href={item.detail.review_path} variant="light">
+      {item.kind === 'review' && typeof item.detail.reviewPath === 'string' && (
+        <Button size="xs" component="a" href={item.detail.reviewPath} variant="light">
           Review
         </Button>
       )}

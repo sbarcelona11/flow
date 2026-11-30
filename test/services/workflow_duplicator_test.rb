@@ -450,6 +450,15 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     assert_nil other[0].composite
   end
 
+  test "each copy a duplicator makes gets its own block instance ids" do
+    @step1.update!(composite: { "ref" => "aixle/kpi-narrative@1", "instance" => "0b6f5a52-3c1e-4c5e-9d3b-6f1c2a7e8d90", "node" => "write" })
+    duplicator = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer)
+
+    instances = 2.times.map { duplicator.duplicate!.steps.not_deleted.order(:position).first.composite["instance"] }
+
+    assert_equal 2, instances.uniq.size
+  end
+
   test "a web copy into another project is a server reviewed by the person who copied, switched on as in the source" do
     copy = WorkflowDuplicator.new(@source, target_scope: @project, reviewer: web_reviewer).duplicate!
 

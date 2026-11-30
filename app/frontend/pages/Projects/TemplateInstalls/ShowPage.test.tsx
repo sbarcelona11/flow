@@ -124,6 +124,16 @@ describe('Projects/TemplateInstalls/ShowPage', () => {
     expect(form.getAttribute('action')).toBe('/oauth/api_connectors/7/connect?return_to=%2Fback');
   });
 
+  it('links a review item to its page by the camel-cased reviewPath the page receives', () => {
+    renderAuthedPage(<ShowPage />, {
+      props: props([
+        item({ id: 9, kind: 'review', ref: 'review:9', label: 'Review the server', detail: { reviewPath: '/company/acme/mcp_servers?review=9' } }),
+      ]),
+    });
+
+    expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/company/acme/mcp_servers?review=9');
+  });
+
   it('offers no Dismiss on a connection or a required reviewers item, only on an optional one', () => {
     const reviewers = (id: number, required: boolean) =>
       item({

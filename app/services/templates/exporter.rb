@@ -282,7 +282,7 @@ module Templates
       config = Approvals::Deciders.portable(step.kind_config, keep_notify: true)
       return config if step.kind_config["reviewers"].blank?
 
-      label = @reviewer_labels[step.id] || step.name.first(80)
+      label = @reviewer_labels[step.id] || ReviewerLabels.plain(step.name) || "Reviewer"
       config.merge("reviewer_placeholder" => { "label" => label, "required" => true })
     end
 

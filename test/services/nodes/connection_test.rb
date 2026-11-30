@@ -97,6 +97,17 @@ class Nodes::ConnectionTest < ActiveSupport::TestCase
     assert_nil Nodes::Connection.for(@project, manifest(connection: "Missing-name", slug: "unbound"), user: @admin)
   end
 
+  test "an archived connector that is still enabled is not ready" do
+    bound = oauth_connector(name: "ARCHIVED")
+    create_items("ARCHIVED")
+    connect!(bound)
+    create(:module_definition, kind: "block", scope: @project, namespace: "acme", slug: "crm-read", manifest: manifest.to_h, bound_connection: bound)
+    bound.update_columns(archived_at: Time.current)
+
+    assert_predicate bound.reload, :enabled?
+    assert_equal "waiting_review", state_of("CRM")[:state]
+  end
+
   test "a connector bound from another project is not read" do
     foreign = create(:api_connector, scope: create(:project, :standalone), name: "Foreign")
     definition = create(:module_definition, kind: "block", scope: @project, namespace: "acme", slug: "crm-read", manifest: manifest.to_h)

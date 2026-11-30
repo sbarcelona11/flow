@@ -21,7 +21,7 @@ class Api::V1::Projects::Workflows::TriggerOutputsTest < ActionDispatch::Integra
     outputs = response.parsed_body["outputs"].index_by { |output| output["key"] }
 
     assert_equal({ "key" => "period.week_start", "type" => "aixle/date@1", "label" => "Start of this week (Monday)",
-                   "triggers" => [ "schedule" ] }, outputs["period.week_start"])
+                   "triggers" => %w[manual schedule] }, outputs["period.week_start"])
     assert_equal "aixle/datetime@1", outputs["fired_at"]["type"]
   end
 
@@ -51,12 +51,14 @@ class Api::V1::Projects::Workflows::TriggerOutputsTest < ActionDispatch::Integra
     assert_includes response.parsed_body["outputs"].pluck("key"), "period.week_start"
   end
 
-  test "a disabled trigger provides nothing" do
+  test "a disabled trigger provides only the values a manual run gets" do
     create(:trigger_binding, project: @project, workflow: @workflow, created_by: @owner, enabled: false,
                              event_type: "schedule.fired", schedule_config: { "cron" => "0 9 * * 1" })
 
     get outputs_api_v1_project_workflow_triggers_path(@project, @workflow)
 
-    assert_empty response.parsed_body["outputs"]
+    outputs = response.parsed_body["outputs"]
+    assert_includes outputs.pluck("key"), "period.week_start"
+    assert_equal [ [ "manual" ] ], outputs.pluck("triggers").uniq
   end
 end

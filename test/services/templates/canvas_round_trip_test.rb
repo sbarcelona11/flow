@@ -116,6 +116,16 @@ class Templates::CanvasRoundTripTest < ActiveSupport::TestCase
     assert_not review.kind_config.key?("reviewers")
   end
 
+  test "installing cleans the reviewer label a package carries" do
+    definition = export.package.definition
+    review = definition["workflows"][0]["steps"].find { |step| step["key"] == "review" }
+    review["kind_config"]["reviewer_placeholder"]["label"] = "Account\u202E manager\u200B"
+    subject = installer(definition)
+    subject.apply
+
+    assert_equal [ "Account manager" ], subject.reviewer_placeholders.pluck(:label)
+  end
+
   test "a re-export of the installed workflow equals the package except for the placeholder" do
     first = export.package.definition
     install!(first)

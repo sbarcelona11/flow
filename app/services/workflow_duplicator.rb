@@ -23,6 +23,7 @@ class WorkflowDuplicator
 
   def duplicate!
     @summary = nil
+    @instances = {}
 
     workflow = ActiveRecord::Base.transaction do
       @dep_copier = DependencyCopier.new(source: @source, target_project: target_project, actor: @actor,

@@ -54,7 +54,7 @@ describe('Projects/Workflows/canvas/StepNode', () => {
       connectPath: '/oauth/api_connectors/5/connect',
     });
 
-    expect(screen.getByText('CRM: Needs connecting')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('CRM: Needs connecting');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Connect CRM' }));
 
     expect(postNavigate).toHaveBeenCalledWith('/oauth/api_connectors/5/connect', {

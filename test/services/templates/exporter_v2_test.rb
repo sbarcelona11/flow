@@ -76,6 +76,14 @@ class Templates::ExporterV2Test < ActiveSupport::TestCase
     assert_equal "Review", review.dig("kind_config", "reviewer_placeholder", "label")
   end
 
+  test "the step name used as the reviewer role is cleaned, and a name with nothing left reads Reviewer" do
+    @review.update_columns(name: "Re\u202Eview\u0007")
+    assert_equal "Review", steps_of(export).find { |s| s["kind"] == "approval" }.dig("kind_config", "reviewer_placeholder", "label")
+
+    @review.update_columns(name: "\u200B\u200B")
+    assert_equal "Reviewer", steps_of(export).find { |s| s["kind"] == "approval" }.dig("kind_config", "reviewer_placeholder", "label")
+  end
+
   test "a secret value in a literal, a default or an argument stops the export without echoing it" do
     @project.config_items.create!(name: "GA4_TOKEN", item_type: "secret", value: "s3cr3t-value-123")
     @workflow.update!(config: @workflow.config.merge("inputs" => [ input("client"), input("ga4_property", default: "s3cr3t-value-123") ]))

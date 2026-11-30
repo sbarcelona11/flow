@@ -48,11 +48,13 @@ module Approvals
     test "names are escaped and nothing from the run is sent" do
       @workflow.update!(name: "<https://evil.test|click> & co")
       @step_run.step.update!(name: "<!channel>")
+      Actions::OutputWriter.write!(step_run: @step_run, name: "kpi-narrative.md", payload: "draft-narrative-text")
       SlackNotice.deliver(@step_run, user_ids: [ @a.id ])
       text = fake_slack.posted_messages.sole[:text]
       assert_equal "&lt;https://evil.test|click&gt; &amp; co is waiting for your review at &lt;!channel&gt;. #{run_url}", text
       assert_not_includes text, "run-input-secret"
       assert_not_includes text, "xoxb"
+      assert_not_includes text, "draft-narrative-text"
     end
 
     test "a reviewer is told once per event, the reminder is its own event" do
