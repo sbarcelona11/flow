@@ -39,7 +39,7 @@ The block has no input ports. Type the model id (for example `gemini-2.5-flash-i
 ## Known limits
 
 - One image per step. If Google sends more, the first is kept and the others are dropped.
-- PNG, JPEG or WebP only, in an answer of up to 20 MB. Anything else, or a payload that is not a valid image, fails the step and stores nothing.
+- PNG, JPEG or WebP only, up to about 15 MB (an answer of up to 20 MB). Anything else, or a payload that is not a valid image, fails the step and stores nothing.
 - 10 calls per 60 seconds per connector. A call over the limit waits for a free slot and is sent a little later; if Google then takes too long, the step ends "outcome unknown" and is not sent again.
 - A prompt Google refuses, or an answer with only text, fails the step with Google's reason; the call is still counted and may be billed.
 - Google says images made by Gemini carry a SynthID watermark (not verified here). Nothing is added to a post a workflow publishes.

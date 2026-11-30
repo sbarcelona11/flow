@@ -19,7 +19,7 @@ class Web::PublicAssetsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_includes response.body, "iframe"
     assert_includes response.body, public_asset_raw_path(token: @token)
-    assert_includes response.headers["Content-Security-Policy"], "frame-ancestors"
+    assert_equal "frame-ancestors *", response.headers["Content-Security-Policy"]
     assert_nil response.headers["X-Frame-Options"]
   end
 
@@ -102,7 +102,7 @@ class Web::PublicAssetsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, response.body.scan("AI-generated").size
     assert_not_includes response.body, "onerror"
     assert_not_includes response.body, "<b>gen"
-    assert_includes response.headers["Content-Security-Policy"], "frame-ancestors"
+    assert_equal "frame-ancestors *", response.headers["Content-Security-Policy"]
     assert_nil response.headers["X-Frame-Options"]
     assert_includes response.body, "sandbox"
   end

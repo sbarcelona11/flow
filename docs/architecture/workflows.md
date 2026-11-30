@@ -702,8 +702,8 @@ entry; POST only (a stored row on another method is refused); never together wit
 **The read cap.** `max_bytes` bounds the HTTP body while it streams, so the decoded image (3/4 of its base64) can never
 pass it. It replaces the 10 MB `Rest::OperationCaller::MAX_BYTES` only for a declared file operation (20 MB default, 40 MB at
 most; a stored row that holds more is clamped to 40 MB). Every other operation keeps 10 MB. A stored row that bypassed
-validation (an invalid declaration, or `response_files` beside `async`/`pagination`) is refused before anything is sent and
-is not charged.
+validation (an invalid declaration, or `response_files` beside `async`/`pagination`) is refused before anything is sent: the provider receives nothing and charges nothing. It is
+recorded as a failed call, and its estimate still counts toward the budget cap, as for every attempted call.
 
 **The decode.** `Rest::ResponseFiles.extract` takes the field out of the parsed JSON before the answer is redacted, stored or
 logged:
@@ -721,7 +721,7 @@ logged:
 **Charged failures.** A 2xx answer that has no usable image (none, a refused type, bad base64, over the cap, not JSON, duplicate
 JSON keys) is recorded as a `succeeded` `ActionCall` with the error, with the estimate counted, and the step fails as
 `action_failed` ("the provider did the work and may have charged"). An exception after a 2xx is a charged failure too
-(`Result#charged`). A 4xx or 5xx is classified as for any REST call and is not charged. The text of a refusal comes from
+(`Result#charged`). A 4xx or 5xx is classified as for any REST call and is a failed call, not a charged one (the budget ledger still counts its estimate). The text of a refusal comes from
 the first text part, then `reason_paths`; base64 runs are scrubbed from it.
 
 **Storing it.** `Actions::Pipeline` stores the file through `Actions::MediaAsset` inside `StepRunOutcome.complete!`, in the

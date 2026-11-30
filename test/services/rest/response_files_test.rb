@@ -400,5 +400,14 @@ module Rest
       end
       assert_equal "m" * 100, ResponseFiles.provenance(operation, { "path" => { "model" => "m" * 100 } })["model"]
     end
+
+    test "the model is nil when the argument holds a file link" do
+      connector = build_stubbed(:api_connector, name: "Gemini")
+      operation = build_stubbed(:api_operation, api_connector: connector, name: "generate_image", response_files: [ GEMINI ])
+      token = "A" * AssetLink::TOKEN_LENGTH
+      [ "https://flow.example.com/l/#{token}", "https%3A%2F%2Fflow.example.com%2Fl%2F#{token}", "x/l/#{token}" ].each do |model|
+        assert_nil ResponseFiles.provenance(operation, { "path" => { "model" => model } })["model"], model
+      end
+    end
   end
 end

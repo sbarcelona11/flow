@@ -123,8 +123,8 @@ operations:
   the call's arguments whose text value is shown as the model. `reason_paths` (at most 3) are read to explain an answer that
   has no image.
 - An answer with no usable image fails the step but counts as a call made: the provider may have billed it.
-- Flow shows the image declaration at install and to the administrator reviewing the version, and a change to it asks for a
-  new review.
+- Flow shows the image declaration at install. The administrator reviewing the version sees it only in the raw definition diff, not as a line of its own.
+  A change to it asks for a new review.
 
 The rules are in `docs/architecture/workflows.md` ("Image files from REST responses (P14a)"). The Gemini example is
 `catalog/templates/aixle-connectors/google-gemini-image/`.

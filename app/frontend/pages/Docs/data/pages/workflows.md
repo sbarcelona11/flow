@@ -666,7 +666,7 @@ started from an impersonated session, and a package can only link to a step's ou
 project file.
 
 **Image answers and the AI-generated label.** Some operations answer with a picture inside their reply (an image model
-such as Gemini). The action saves it as the step's output file, a PNG, JPEG or WebP of up to 20 MB, never as text in a
+such as Gemini). The action saves it as the step's output file, a PNG, JPEG or WebP of about 15 MB at most (an answer of up to 20 MB), never as text in a
 JSON output. A block over such an operation saves `image.png` (named after its result port); on a plain action over the
 operation, name the output file with an image ending: `.png`, `.jpg`, `.jpeg` or `.webp`. The name is yours and
 doesn't change when the file is saved, and a `.json` name is refused when you save and when the step runs. Only file

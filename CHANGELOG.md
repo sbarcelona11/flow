@@ -14,7 +14,7 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
-- **Workflows**: An action on a REST operation that returns an image (declared by its package) saves the image as the step's file, PNG, JPEG or WebP up to 20 MB, never as text in a JSON output; only file inputs can read it, and a block over such an operation saves `image.png`. A plain action over it must name an image file.
+- **Workflows**: An action on a REST operation that returns an image (declared by its package) saves the image as the step's file, PNG, JPEG or WebP of about 15 MB at most (an answer of up to 20 MB), never as text in a JSON output; only file inputs can read it, and a block over such an operation saves `image.png`. A plain action over it must name an image file.
 - **Connectors**: A Gemini image package (`google-gemini-image`) generates an image from a prompt with a Google AI Studio API key. It is not yet confirmed against Google's live service, and its default model `gemini-2.5-flash-image` is deprecated and shuts down on 2027-03-15. Behind the `workflow_action_steps` flag.
 - **Workflows**: Files an AI provider made carry an **AI-generated** badge and a small preview on the run page, with the provider and model, and keep the badge when promoted to the project's Assets or moved to another project; a public share page shows a fixed **AI-generated** label, and file links stay raw. Nothing is added to what a workflow publishes.
 - **Workflows**: A **Transform data** step shapes data without an agent: a JMESPath expression over named inputs (with sum, avg, min, max, round, diff, pct_change and format_date) writes a JSON or text file. Behind the `workflow_action_steps` flag.

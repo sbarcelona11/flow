@@ -57,4 +57,4 @@ Not verified (keep as unverified defaults; run these with a test key, following 
 - [ ] A 400 for an unknown model names it.
 - [ ] A 429 fails the step with Google's message and is not retried.
 - [ ] The key never appears in a step output, an error or the logs (acceptance checklist section 5).
-- [ ] The image Google returns is PNG, JPEG or WebP, below 20 MB.
+- [ ] The image Google returns is PNG, JPEG or WebP, about 15 MB at most (an answer of up to 20 MB).
