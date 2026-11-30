@@ -6,27 +6,16 @@ class Templates::ExporterV2Test < ActiveSupport::TestCase
   ALLOWED_ID_KEYS = %w[].freeze
   BLOCK = "aixle/kpi-narrative@1"
 
+  include CanvasTemplateHelper
+
   setup do
-    @scenario = WorkflowCanvasScenario.new.build(inputs: [ input("client"), input("ga4_property", default: "123456789") ])
+    @scenario = WorkflowCanvasScenario.new.build
     @project = @scenario.project
-    @workflow = @scenario.workflow
-    @workflow.steps.destroy_all
-    TriggerBinding.find_by!(project: @project).update!(schedule_config: { "cron" => "0 9 1 * *", "timezone" => "Europe/Madrid" })
-    @connector = create(:api_connector, scope: @project, name: "ga4")
-    @operation = create(:api_operation, api_connector: @connector, name: "run_report")
-    @ga4 = @scenario.add_step(name: "GA4", at: { "x" => 0, "y" => 0 }, kind: "action", position: 1,
-                              kind_config: { "target" => "rest_operation", "api_operation_id" => @operation.id, "effect" => "read",
-                                             "output_name" => "ga4.json", "arguments" => { "property" => "{{context:input.ga4_property}}" } })
-    @kpis = @scenario.add_step(name: "KPIs", at: { "x" => 200, "y" => 0 }, kind: "action", position: 2, depends_on_step_ids: [ @ga4.id ],
-                               kind_config: { "target" => "transform", "effect" => "read", "output_name" => "kpis.txt", "output_format" => "text",
-                                              "expression" => "report", "arguments" => { "report" => "{{output:#{@ga4.id}:ga4.json}}" } })
-    @scenario.insert_block(BLOCK, at: { "x" => 400, "y" => 0 },
-                                  bindings: { "metrics" => "{{output:#{@kpis.id}:kpis.txt}}", "context" => "{{context:input.client}}" })
-    @review = @workflow.steps.not_deleted.find_by!(kind: "approval")
-    @review.update_columns(name: "Review", kind_config: @review.kind_config.merge("notify" => false, "reviewers" => [ { "type" => "user", "id" => @scenario.reviewer.id } ]))
+    canvas = build_canvas_workflow(@scenario)
+    @workflow, @ga4, @kpis, @review, @connector, @operation = canvas.workflow, canvas.ga4, canvas.kpis, canvas.review, canvas.connector, canvas.operation
   end
 
-  def input(name, **extra) = { "name" => name, "label" => name.humanize, "type" => "aixle/string@1", "required" => true }.merge(extra.stringify_keys)
+  def input(name, **extra) = canvas_run_input(name, **extra)
 
   def export(**options)
     Templates::Exporter.new(project: @project, namespace: "acme", slug: "exported", name: "Exported", include_board: false, **options).call

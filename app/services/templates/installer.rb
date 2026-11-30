@@ -64,6 +64,9 @@ module Templates
 
     attr_reader :idempotency_key
 
+    # Approvals whose package named a reviewer role instead of people, filled in by create_steps (apply installs once).
+    def reviewer_placeholders = (@reviewer_placeholders ||= [])
+
     def plan(require_inputs: true, lock: false)
       Planner.new(catalog_template: @catalog_template, package_version: @package_version, user: @user, target: @target,
                   inputs: @inputs, resolutions: @resolutions, expected: @expected, provided_secrets: @secrets.keys,
@@ -492,6 +495,7 @@ module Templates
             "base_repository_ids" => [], "inherit_all_project_resources" => false
           }
         )
+        workflow.config = workflow.config.merge("inputs" => install_run_inputs(entry["run_inputs"])) if entry["run_inputs"].present?
         Versions.save!(workflow, actor: @actor) do
           workflow.save!
           create_steps(workflow, entry["steps"])
@@ -500,10 +504,23 @@ module Templates
       end
     end
 
+    def install_run_inputs(inputs)
+      inputs.map { |input| input.key?("default") ? input.merge("default" => substitute(input["default"])) : input }
+    end
+
+    # A v2 package carries a block instance as a string and its wiring by step key; a v1 package has neither, and a
+    # stray composite in one is ignored.
     def create_steps(workflow, entries)
+      canvas = @package.format_version.to_i >= 2
+      instances = Hash.new { |hash, name| hash[name] = SecureRandom.uuid }
       steps = entries.each_with_index.to_h do |entry, index|
         settings = entry.slice(*STEP_SETTINGS)
         settings["kind_config"] = install_action_config(settings["kind_config"]) if entry["kind"] == "action"
+        settings["kind_config"] = settings["kind_config"].to_h.except("reviewer_placeholder") if entry["kind"] == "approval"
+        if canvas && (composite = entry["composite"])
+          check_installed_block!(composite["ref"]) unless Modules::Manifest.split_ref(composite["ref"])&.first == Modules::Registry::BUILTIN_NAMESPACE
+          settings["composite"] = composite.merge("instance" => instances[composite["instance"]])
+        end
         step = workflow.steps.create!(
           settings.merge(
             "name" => entry["name"], "position" => index + 1, "instructions" => substitute(entry["instructions"]),
@@ -517,20 +534,32 @@ module Templates
           step.sub_steps.create!(name: sub["name"], instructions: substitute(sub["instructions"]),
                                  required: sub.fetch("required", true), position: sub_index + 1)
         end
+        collect_reviewer_placeholder(workflow, step, entry)
         [ entry["key"], step ]
       end
       step_ids = steps.transform_values(&:id)
       entries.each do |entry|
         attrs = {}
         attrs[:depends_on_step_ids] = entry["depends_on"].map { |key| step_ids.fetch(key) } if entry["depends_on"].present?
-        # A package's port_bindings are not installed: an installed step has no composite, and a map without one would be unchecked.
         step = steps[entry["key"]]
+        if canvas && step.composite && entry["port_bindings"]
+          attrs[:port_bindings] = Modules::PortBindings.remap(entry["port_bindings"]) { |key| step_ids.fetch(key) }
+        end
         instructions = install_references(step.instructions, step_ids)
         attrs[:instructions] = instructions if instructions != step.instructions
         installed = install_arguments(step.kind_config, step_ids) if step.action?
         attrs[:kind_config] = installed if installed && installed != step.kind_config
         step.update!(attrs) if attrs.any?
       end
+    end
+
+    # The reviewers of an approval are never installed; the person installing picks them afterwards.
+    def collect_reviewer_placeholder(workflow, step, entry)
+      placeholder = entry.dig("kind_config", "reviewer_placeholder")
+      return unless entry["kind"] == "approval" && placeholder
+
+      reviewer_placeholders << { step_id: step.id, workflow_id: workflow.id, step_name: step.name,
+                                 label: placeholder["label"], required: placeholder["required"] }
     end
 
     def install_action_config(config)
@@ -574,7 +603,7 @@ module Templates
     end
 
     def install_arguments(config, step_ids)
-      arguments = Actions::OutputInputs.map_strings(config["arguments"]) do |text|
+      rewrite = lambda do |text|
         InstructionReferences.rewrite_tokens(text) do |type, body|
           next nil unless type == "output"
 
@@ -582,7 +611,9 @@ module Templates
           (id = step_ids[key]) && name.present? ? "{{output:#{id}:#{name}}}" : nil
         end
       end
-      config.merge("arguments" => arguments)
+      installed = config.merge("arguments" => Actions::OutputInputs.map_strings(config["arguments"], &rewrite))
+      installed["expression"] = rewrite.call(config["expression"]) if config["expression"].is_a?(String)
+      installed
     end
 
     # A package's references carry keys (Templates::Exporter#export_instructions);
