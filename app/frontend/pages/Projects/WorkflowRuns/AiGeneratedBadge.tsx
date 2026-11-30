@@ -4,12 +4,14 @@ import type WorkflowRunAsset from 'types/generated/WorkflowRunAsset';
 
 import { plainLine } from 'shared/resources/connectors/reviewText';
 
-export function AiGeneratedBadge({ provenance }: { provenance: WorkflowRunAsset['provenance'] }) {
-  if (!provenance?.aiGenerated) return null;
+const text = (value: unknown) => (typeof value === 'string' ? plainLine(value, 100) : '');
 
-  const maker = plainLine(provenance.generatedBy, 100);
-  const model = provenance.model ? plainLine(provenance.model, 100) : '';
-  const detail = `Made by ${maker}${model ? ` with ${model}` : ''}`;
+export function AiGeneratedBadge({ provenance }: { provenance: WorkflowRunAsset['provenance'] }) {
+  if (provenance?.aiGenerated !== true) return null;
+
+  const maker = text(provenance.generatedBy);
+  const model = text(provenance.model);
+  const detail = `Made by${maker ? ` ${maker}` : ''}${model ? ` with ${model}` : ''}`;
 
   return (
     <Tooltip label={detail} multiline maw={320} events={{ hover: true, focus: true, touch: true }}>

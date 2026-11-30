@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, expect, it } from 'vitest';
 
-import { renderAuthedPage, screen, userEvent } from 'test/renderPage';
+import { fireEvent, renderAuthedPage, screen, userEvent } from 'test/renderPage';
 
 import { AiGeneratedBadge } from './AiGeneratedBadge';
 import { AssetImagePreview } from './AssetImagePreview';
@@ -43,6 +43,23 @@ describe('AiGeneratedBadge', () => {
   });
 });
 
+describe('AiGeneratedBadge against a drifting server shape', () => {
+  it.each(['false', 'true', 1, {}, null])('shows nothing when aiGenerated is %j', (aiGenerated) => {
+    renderAuthedPage(<AiGeneratedBadge provenance={{ ...made, aiGenerated } as never} />);
+
+    expect(screen.queryByText('AI-generated')).not.toBeInTheDocument();
+  });
+
+  it('leaves out a maker or model that is not a string instead of throwing', async () => {
+    renderAuthedPage(
+      <AiGeneratedBadge provenance={{ generatedBy: 42, model: { a: 1 }, aiGenerated: true } as never} />,
+    );
+
+    await userEvent.hover(screen.getByText('AI-generated'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Made by\s*$/);
+  });
+});
+
 describe('AssetImagePreview', () => {
   const file = { name: 'image.png', contentType: 'image/png', downloadUrl: '/files/image.png' };
 
@@ -65,5 +82,14 @@ describe('AssetImagePreview', () => {
     renderAuthedPage(<AssetImagePreview asset={{ ...file, downloadUrl: undefined }} />);
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  });
+
+  it('falls back to a plain link when the image fails to load', () => {
+    renderAuthedPage(<AssetImagePreview asset={file} />);
+
+    fireEvent.error(screen.getByRole('img', { name: 'image.png' }));
+
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'image.png' })).toHaveAttribute('href', '/files/image.png');
   });
 });
