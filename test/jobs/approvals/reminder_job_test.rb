@@ -5,6 +5,7 @@ require "test_helper"
 module Approvals
   class ReminderJobTest < ActiveJob::TestCase
     include ActionMailer::TestHelper
+    include SlackTestHelper
 
     setup do
       company = create(:company)
@@ -22,6 +23,23 @@ module Approvals
       project = @step_run.workflow_run.project
       [ @ana, @bo ].each { |user| project.add_collaborator(user) }
       assert_enqueued_emails(2) { ReminderJob.perform_now(@step_run.id) }
+    end
+
+    test "the reminder also goes to Slack for reviewers who may still decide" do
+      Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
+      stub_slack_client!
+      project = @step_run.workflow_run.project
+      Integration.create!(provider: :slack, company: project.company, connected_by: project.owner, name: "Acme",
+                          status: :active, settings: { "team_id" => "T1" }, credentials_data: { "bot_token" => "xoxb-1" })
+      [ @ana, @bo ].each do |user|
+        ChatIdentity.create!(provider: "slack", workspace_id: "T1", external_user_id: "U_#{user.id}", user: user,
+                             proof: "slack_sign_in", linked_at: Time.current)
+      end
+      project.add_collaborator(@ana)
+      perform_enqueued_jobs { ReminderJob.perform_now(@step_run.id) }
+      message = fake_slack.posted_messages.sole
+      assert_equal "U_#{@ana.id}", message[:channel]
+      assert message[:text].start_with?("Reminder: ")
     end
 
     test "skips a reviewer who lost access" do
