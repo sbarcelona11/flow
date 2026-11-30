@@ -79,6 +79,11 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
     assert_empty errors(definition)
   end
 
+  test "an instance whose steps carry no port bindings passes" do
+    legacy = definition.tap { |d| %w[write review].each { |key| step(d, key).delete("port_bindings") } }
+    assert_empty errors(legacy)
+  end
+
   test "hostile v2 packages are refused" do
     {
       "reviewers" => [ approval(kind_config: { "reviewers" => [ { "type" => "user", "id" => 1 } ] }), "workflow monthly_report step review: a package can't name reviewers; use reviewer_placeholder" ],

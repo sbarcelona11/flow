@@ -29,6 +29,7 @@ module Templates
     CONFIG_ITEM_REF = /config_item:([A-Z][A-Z0-9_]*)/
     STEP_SETTINGS = Installer::STEP_SETTINGS
     BUILTIN_NAMESPACE = Packages::SectionCheck::RESERVED_NAMESPACE
+    V2_FEATURES = %i[run_inputs port_bindings block_instances action_targets approval_settings input_reads].freeze
     ConnectorEntry = Struct.new(:record, :key, :used_operation_ids)
     ModuleEntry = Struct.new(:definition, :ref)
     ResourceNamer = Struct.new(:agent_key, :row_key, :operation) do
@@ -47,8 +48,9 @@ module Templates
     # @param version [Integer] the package version; a public export is always the first, and the repository's CI bumps it
     def initialize(project:, namespace:, slug:, name:, workflow_ids: nil, agent_ids: [], skill_ids: [], include_board: true,
                    include_assets: false, summary: nil, api_connector_ids: [], module_definition_ids: [], public_catalog: true,
-                   version: 1)
+                   version: 1, reviewer_labels: {})
       @project = project
+      @reviewer_labels = reviewer_labels.to_h
       @version = version
       @namespace = namespace
       @slug = slug
@@ -72,10 +74,12 @@ module Templates
       @modules = {}
       @ref_map = {}
       @dependencies = {}
+      @v2 = false
     end
 
     def call
       definition = build_definition
+      scan_v2(definition) if @v2
       raise ExportError, @errors if @errors.any?
 
       package = Package.new(definition: definition, files: @files)
@@ -85,10 +89,47 @@ module Templates
       raise ExportError, e.errors
     end
 
+    # True when the workflow uses something only format 2 can carry; one such workflow makes the whole package v2.
+    def needs_v2?(workflow, steps)
+      V2_FEATURES.any? { |feature| send(:"uses_#{feature}?", workflow, steps) }
+    end
+
     private
 
+    def scan_v2(definition)
+      @errors.concat(ExportScan.secret_errors(@project, definition))
+      @notes.concat(ExportScan.project_specific_notes(definition))
+    end
+
+    def uses_run_inputs?(workflow, _steps) = workflow.config.to_h["inputs"].present?
+
+    def uses_port_bindings?(_workflow, steps) = steps.any? { |step| !step.port_bindings.nil? }
+
+    def uses_block_instances?(_workflow, steps) = steps.any? { |step| exportable_block_ref(step.composite.to_h["ref"]) }
+
+    def uses_action_targets?(_workflow, steps)
+      steps.any? { |step| step.action? && Actions::PortableTargets::NAMES.key?(step.kind_config.to_h["target"]) }
+    end
+
+    def uses_approval_settings?(_workflow, steps)
+      steps.any? { |step| step.kind_approval? && (step.kind_config.to_h["reviewers"].present? || step.kind_config.to_h["notify"] == false) }
+    end
+
+    def uses_input_reads?(_workflow, steps) = steps.any? { |step| Actions::PortableTargets.reads_run_inputs?(step) }
+
+    # The ref when a package can carry the block (a built-in one, or a project block that exports), else nil.
+    def exportable_block_ref(ref)
+      namespace, slug, version = ref.is_a?(String) ? Modules::Manifest.split_ref(ref) : nil
+      return unless namespace
+      return ref if namespace == BUILTIN_NAMESPACE
+
+      definition = ModuleDefinition.for_project(@project).find_by(kind: "block", namespace: namespace, slug: slug, version: version)
+      ref if definition && exportable?(definition, "block #{ref}", "", record_error: false)
+    end
+
     def build_definition
-      definition = { "format_version" => Package::FORMAT_VERSION, "namespace" => @namespace, "slug" => @slug,
+      @v2 = workflows_scope.any? { |workflow| needs_v2?(workflow, workflow.steps.not_deleted.includes(:sub_steps).to_a) }
+      definition = { "format_version" => @v2 ? 2 : Package::FORMAT_VERSION, "namespace" => @namespace, "slug" => @slug,
                      "version" => @version, "name" => @name }
       definition["summary"] = @summary if @summary.present?
       workflows = export_workflows
@@ -137,6 +178,7 @@ module Templates
         {
           "key" => key, "name" => workflow.name, "description" => workflow.description,
           "budget_cents" => workflow.budget_cents,
+          "run_inputs" => (workflow.config.to_h["inputs"].presence if @v2),
           "base" => {
             "tools" => base[:tools].filter_map { |id| tool_key(id, "workflow #{workflow.name} base") },
             "skills" => base[:skills].filter_map { |id| skill_key(id, "workflow #{workflow.name} base") },
@@ -171,10 +213,13 @@ module Templates
       steps = workflow.steps.not_deleted.includes(:resource_links).order(:position).to_a
       note_aws_oidc_roles(workflow, steps)
       step_keys = steps.to_h { |step| [ step.id, key_for("steps:#{workflow.id}", step.id, step.name) ] }
+      instances = {}
       steps.map do |step|
         where = "workflow #{workflow.name} step #{step.name}"
+        block = @v2 ? v2_block(step, instances, where) : {}
+        keep_ports = block.key?("composite")
         entry = { "key" => step_keys[step.id], "name" => step.name,
-                  "instructions" => export_instructions(with_ports(step, step.instructions, whole: false, where: where, agent: true), step_keys, where) }
+                  "instructions" => export_instructions(keep_ports ? step.instructions : with_ports(step, step.instructions, whole: false, where: where, agent: true), step_keys, where) }
         entry["agent"] = agent_key(step.agent_id, where) if step.agent_id
         entry["tools"] = step.tool_ids.filter_map { |id| tool_key(id, where) }
         entry["skills"] = step.skill_ids.filter_map { |id| skill_key(id, where) }
@@ -190,18 +235,55 @@ module Templates
         entry["skip_policy"] = entry["skip_policy"].to_s
         entry["kind"] = entry["kind"].to_s
         entry.delete("kind") if entry["kind"] == "agent"
-        entry["kind_config"] = export_action_config(ported_config(step, where), step_keys, where) if step.action?
-        entry["kind_config"] = Approvals::Deciders.portable(step.kind_config) if step.kind_approval?
-        refuse_data_target(step, where)
-        refuse_run_inputs(step, where)
-        collect_composite_ref(step, where)
+        entry["kind_config"] = export_action_config(keep_ports ? step.kind_config : ported_config(step, where), step_keys, where) if step.action?
+        entry["kind_config"] = approval_config(step) if step.kind_approval?
+        if @v2
+          entry.merge!(block)
+          entry["port_bindings"] = export_bindings(step, step_keys, where) if keep_ports && !step.port_bindings.nil?
+        else
+          refuse_data_target(step, where)
+          refuse_run_inputs(step, where)
+          collect_composite_ref(step, where)
+        end
         entry.delete("kind_config") if entry["kind_config"].blank?
         entry["sub_steps"] = step.sub_steps.active.order(:position).map do |sub|
-          text = step.port_bindings.nil? ? sub.instructions : export_instructions(with_ports(step, sub.instructions, whole: false, where: where, agent: true), step_keys, where)
+          text = step.port_bindings.nil? ? sub.instructions : export_instructions(keep_ports ? sub.instructions : with_ports(step, sub.instructions, whole: false, where: where, agent: true), step_keys, where)
           { "name" => sub.name, "instructions" => text, "required" => sub.required }.compact
         end
         entry.reject { |_, v| v.nil? || v == [] || v == "" }
       end
+    end
+
+    # The `composite` entry of a step in a v2 package, or {} (with a note) when its block can't travel; the second case
+    # materialises the step's ports as a v1 package does.
+    def v2_block(step, instances, where)
+      composite = step.composite.to_h
+      return {} if composite["ref"].blank?
+
+      if exportable_block_ref(composite["ref"])
+        ref = collect_module("block", composite["ref"], where)
+        instance = instances[composite["instance"]] ||= "i#{instances.size + 1}"
+        { "composite" => { "ref" => ref, "instance" => instance, "node" => composite["node"] } }
+      else
+        @notes << "#{where} came from the block #{composite['ref']}, which is not available to export; its inputs are written into the step's text."
+        {}
+      end
+    end
+
+    def export_bindings(step, step_keys, where)
+      Modules::PortBindings.remap(step.port_bindings) do |id|
+        step_keys[Modules::PortBindings.normalize_step(id)] || unresolved("#{where} binds an input to a step outside this workflow")
+      end
+    end
+
+    def approval_config(step)
+      return Approvals::Deciders.portable(step.kind_config) unless @v2
+
+      config = Approvals::Deciders.portable(step.kind_config, keep_notify: true)
+      return config if step.kind_config["reviewers"].blank?
+
+      label = @reviewer_labels[step.id].presence&.strip&.first(80) || step.name.first(80)
+      config.merge("reviewer_placeholder" => { "label" => label, "required" => true })
     end
 
     # An action names its server, Wrapper, REST connector or block by package key or ref, as a step's id lists do; the
@@ -245,6 +327,7 @@ module Templates
     def export_action_config(config, step_keys, where)
       exported = config.except("mcp_server_id", "tool_id", "api_operation_id")
       exported["arguments"] = export_arguments(config["arguments"], step_keys, where) if config["arguments"].present?
+      refuse_http_secret(config, exported, where) if @v2
       exported["block"] = collect_module("block", config["block"], where) || config["block"] if config["block"].present?
 
       case config["target"]
@@ -253,6 +336,13 @@ module Templates
       when "rest_operation" then exported.merge(rest_target(config["api_operation_id"], where) || {})
       else exported
       end
+    end
+
+    def refuse_http_secret(config, exported, where)
+      return unless config["target"] == "http_request" && config["secret_id"]
+
+      unresolved("#{where}: Read a URL steps that send a secret can't be put in a package yet; remove the secret or keep the step out of the export")
+      exported.delete("secret_id")
     end
 
     # `{{output:<step id>:<name>}}` in the arguments becomes the step's package key.

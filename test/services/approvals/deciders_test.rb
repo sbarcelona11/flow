@@ -81,6 +81,11 @@ module Approvals
       assert_equal [ { id: @team.id, name: @team.name } ], options[:teams]
     end
 
+    test "portable keeps notify on request and still drops the reviewers" do
+      config = { "timeout_seconds" => 60, "reviewers" => [ { "type" => "user", "id" => 1 } ], "notify" => false }
+      assert_equal({ "timeout_seconds" => 60, "notify" => false }, Approvals::Deciders.portable(config, keep_notify: true))
+    end
+
     test "portable drops the reviewers and notify" do
       config = { "timeout_seconds" => 60, "reviewers" => [ { "type" => "user", "id" => 1 } ], "notify" => false }
       assert_equal({ "timeout_seconds" => 60 }, Approvals::Deciders.portable(config))

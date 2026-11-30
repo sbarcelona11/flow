@@ -285,7 +285,9 @@ class Templates::ExporterModulesTest < ActiveSupport::TestCase
     workflow = create(:workflow, scope: @project, name: "Expanded")
     create(:step, workflow: workflow, name: "Think", position: 1, composite: { "ref" => "local/flow@1", "instance" => SecureRandom.uuid, "node" => "think" })
 
-    assert_equal %w[acme/flow@1], export(workflow_ids: [ workflow.id ]).package.modules.pluck("ref")
+    exported = export(workflow_ids: [ workflow.id ])
+    assert_equal %w[acme/flow@1], exported.package.modules.pluck("ref")
+    assert_equal "acme/flow@1", exported.package.definition.dig("workflows", 0, "steps", 0, "composite", "ref")
 
     composite.update_columns(enabled: false)
     result = export(workflow_ids: [ workflow.id ])
@@ -293,16 +295,16 @@ class Templates::ExporterModulesTest < ActiveSupport::TestCase
     assert(result.notes.any? { |note| note.include?("came from the block local/flow@1") })
   end
 
-  test "a step from a built-in Aixle block exports as an ordinary step with a note that it needs no export" do
+  test "a step from a built-in Aixle block keeps its block in a v2 package, which needs no export" do
     workflow = create(:workflow, scope: @project, name: "Waits")
     create(:step, workflow: workflow, name: "Wait", position: 1, kind: "wait", kind_config: { "delay_seconds" => 3600 },
                   composite: { "ref" => "aixle/wait-then-continue@1", "instance" => SecureRandom.uuid, "node" => "wait" })
 
     result = export(workflow_ids: [ workflow.id ])
 
+    assert_equal 2, result.package.definition["format_version"]
     assert_empty result.package.modules
-    assert_includes result.notes, "workflow Waits step Wait came from the built-in block aixle/wait-then-continue@1. Built-in blocks are part of Aixle " \
-                                  "and need no export; the step is exported as an ordinary step."
+    assert_equal({ "ref" => "aixle/wait-then-continue@1", "instance" => "i1", "node" => "wait" }, result.package.definition.dig("workflows", 0, "steps", 0, "composite"))
     assert(result.notes.none? { |note| note.include?("not available to export") })
   end
 

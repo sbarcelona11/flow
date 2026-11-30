@@ -1,0 +1,211 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class Templates::ExporterV2Test < ActiveSupport::TestCase
+  ALLOWED_ID_KEYS = %w[].freeze
+  BLOCK = "aixle/kpi-narrative@1"
+
+  setup do
+    @scenario = WorkflowCanvasScenario.new.build(inputs: [ input("client"), input("ga4_property", default: "123456789") ])
+    @project = @scenario.project
+    @workflow = @scenario.workflow
+    @workflow.steps.destroy_all
+    TriggerBinding.find_by!(project: @project).update!(schedule_config: { "cron" => "0 9 1 * *", "timezone" => "Europe/Madrid" })
+    @connector = create(:api_connector, scope: @project, name: "ga4")
+    @operation = create(:api_operation, api_connector: @connector, name: "run_report")
+    @ga4 = @scenario.add_step(name: "GA4", at: { "x" => 0, "y" => 0 }, kind: "action", position: 1,
+                              kind_config: { "target" => "rest_operation", "api_operation_id" => @operation.id, "effect" => "read",
+                                             "output_name" => "ga4.json", "arguments" => { "property" => "{{context:input.ga4_property}}" } })
+    @kpis = @scenario.add_step(name: "KPIs", at: { "x" => 200, "y" => 0 }, kind: "action", position: 2, depends_on_step_ids: [ @ga4.id ],
+                               kind_config: { "target" => "transform", "effect" => "read", "output_name" => "kpis.txt", "output_format" => "text",
+                                              "expression" => "report", "arguments" => { "report" => "{{output:#{@ga4.id}:ga4.json}}" } })
+    @scenario.insert_block(BLOCK, at: { "x" => 400, "y" => 0 },
+                                  bindings: { "metrics" => "{{output:#{@kpis.id}:kpis.txt}}", "context" => "{{context:input.client}}" })
+    @review = @workflow.steps.not_deleted.find_by!(kind: "approval")
+    @review.update_columns(name: "Review", kind_config: @review.kind_config.merge("notify" => false, "reviewers" => [ { "type" => "user", "id" => @scenario.reviewer.id } ]))
+  end
+
+  def input(name, **extra) = { "name" => name, "label" => name.humanize, "type" => "aixle/string@1", "required" => true }.merge(extra.stringify_keys)
+
+  def export(**options)
+    Templates::Exporter.new(project: @project, namespace: "acme", slug: "exported", name: "Exported", include_board: false, **options).call
+  end
+
+  def refusal(**options) = assert_raises(Templates::Exporter::ExportError) { export(**options) }
+
+  def steps_of(result) = result.package.definition.dig("workflows", 0, "steps")
+
+  test "a canvas exports as v2 with its wiring by step key" do
+    definition = export.package.definition
+    assert_equal 2, definition["format_version"]
+    workflow = definition["workflows"].sole
+    assert_equal [ "client", "ga4_property" ], workflow["run_inputs"].pluck("name")
+    write = workflow["steps"].find { |s| s["key"] == "write_the_kpi_narrative" }
+    assert_equal({ "ref" => BLOCK, "instance" => "i1", "node" => "write" }, write["composite"])
+    assert_equal({ "output" => { "step" => "kpis", "file" => "kpis.txt" }, "creates_dependency" => true }, write.dig("port_bindings", "metrics"))
+    assert_equal({ "context" => "input.client" }, write.dig("port_bindings", "context"))
+    assert_includes write["instructions"], "{{port:metrics}}"
+    review = workflow["steps"].find { |s| s["key"] == "review" }
+    assert_equal({ "label" => "Review", "required" => true }, review.dig("kind_config", "reviewer_placeholder"))
+    assert review["kind_config"].key?("notify")
+    refute review.dig("kind_config", "notify")
+    assert_not review["kind_config"].key?("reviewers")
+  end
+
+  test "every step of a v2 package is written in v2 mode, the Transform and the Read a URL included" do
+    steps = steps_of(export)
+
+    transform = steps.find { |s| s["key"] == "kpis" }
+    assert_equal({ "target" => "transform", "effect" => "read", "output_name" => "kpis.txt", "output_format" => "text",
+                   "expression" => "report", "arguments" => { "report" => "{{output:ga4:ga4.json}}" } }, transform["kind_config"])
+    assert_equal "{{context:input.ga4_property}}", steps.find { |s| s["key"] == "ga4" }.dig("kind_config", "arguments", "property")
+  end
+
+  test "a block that is not available to export is written into the step's text with a note" do
+    write = @workflow.steps.find_by!(name: "Write the KPI narrative")
+    map = write.port_bindings.merge("context" => { "literal" => "Q3" })
+    @workflow.steps.where.not(composite: nil).update_all(port_bindings: map, composite: { "ref" => "local/gone@1", "instance" => "x", "node" => "write" })
+
+    result = export
+    write = steps_of(result).find { |s| s["key"] == "write_the_kpi_narrative" }
+
+    assert_not write.key?("composite")
+    assert_not write.key?("port_bindings")
+    assert_includes result.notes, "workflow Weekly digest step Write the KPI narrative came from the block local/gone@1, which is not available to export; its inputs are written into the step's text."
+    assert_not_includes write["instructions"], "{{port:"
+    assert_includes write["instructions"], "{{output:kpis:kpis.txt}}"
+  end
+
+  test "the exporting person names the reviewer role" do
+    review = steps_of(export(reviewer_labels: { @review.id => "  Account manager " })).find { |s| s["key"] == "review" }
+    assert_equal "Account manager", review.dig("kind_config", "reviewer_placeholder", "label")
+  end
+
+  test "a blank reviewer label falls back to the step name" do
+    review = steps_of(export(reviewer_labels: { @review.id => "   ", 0 => "unknown ids are ignored" })).find { |s| s["key"] == "review" }
+    assert_equal "Review", review.dig("kind_config", "reviewer_placeholder", "label")
+  end
+
+  test "a secret value in a literal, a default or an argument stops the export without echoing it" do
+    @project.config_items.create!(name: "GA4_TOKEN", item_type: "secret", value: "s3cr3t-value-123")
+    @workflow.update!(config: @workflow.config.merge("inputs" => [ input("client"), input("ga4_property", default: "s3cr3t-value-123") ]))
+    @ga4.update_columns(kind_config: @ga4.kind_config.merge("arguments" => { "property" => "id s3cr3t-value-123" }))
+    error = refusal
+    assert_includes error.errors, "workflows.0.run_inputs.1.default holds the value of the secret GA4_TOKEN; reference the secret instead"
+    assert_includes error.errors, "workflows.0.steps.0.kind_config.arguments.property holds the value of the secret GA4_TOKEN; reference the secret instead"
+    assert_not_includes error.message, "s3cr3t-value-123"
+  end
+
+  test "a secret value inside a list argument stops the export" do
+    @project.config_items.create!(name: "GA4_TOKEN", item_type: "secret", value: "s3cr3t-value-123")
+    @ga4.update_columns(kind_config: @ga4.kind_config.merge("arguments" => { "ids" => [ "x", "id s3cr3t-value-123" ] }))
+    assert_includes refusal.errors, "workflows.0.steps.0.kind_config.arguments.ids.1 holds the value of the secret GA4_TOKEN; reference the secret instead"
+  end
+
+  test "an argument that looks project-specific is not noted" do
+    @ga4.update_columns(kind_config: @ga4.kind_config.merge("arguments" => { "property" => "987654321" }))
+    assert(export.notes.none? { |note| note.include?("kind_config") })
+  end
+
+  test "instances are numbered by first appearance" do
+    @scenario.insert_block(BLOCK, at: { "x" => 400, "y" => 300 }, bindings: { "metrics" => "plain", "context" => "text" })
+    composites = steps_of(export).filter_map { |s| s["composite"] }
+    assert_equal [ [ "i1", "write" ], [ "i1", "review" ], [ "i2", "write" ], [ "i2", "review" ] ], composites.map { |c| c.values_at("instance", "node") }
+  end
+
+  test "a secret value in a port literal stops the export" do
+    @project.config_items.create!(name: "GA4_TOKEN", item_type: "secret", value: "s3cr3t-value-123")
+    write = @workflow.steps.find_by!(name: "Write the KPI narrative")
+    map = write.port_bindings.merge("context" => { "literal" => "s3cr3t-value-123" })
+    @workflow.steps.where.not(composite: nil).update_all(port_bindings: map)
+    assert_includes refusal.errors, "workflows.0.steps.2.port_bindings.context.literal holds the value of the secret GA4_TOKEN; reference the secret instead"
+  end
+
+  test "a short secret value is not scanned for" do
+    @project.config_items.create!(name: "SHORT", item_type: "secret", value: "abc")
+    @workflow.update!(config: @workflow.config.merge("inputs" => [ input("client", default: "abc") ]))
+    assert_nothing_raised { export }
+  end
+
+  test "the exported package carries no id" do
+    keys = []
+    walk = ->(node) { node.is_a?(Hash) ? node.each { |k, v| keys << k; walk.(v) } : Array(node).each { |v| walk.(v) if v.is_a?(Hash) || v.is_a?(Array) } }
+    walk.(export.package.definition)
+    assert_empty keys.grep(/_ids?\z/) - ALLOWED_ID_KEYS
+    refute_match(/"(user|team)"/, export.package.definition.to_json)
+  end
+
+  test "a Read a URL step with a secret is refused" do
+    secret = create(:config_item, :secret, scope: @project, name: "READ_TOKEN")
+    @project.update!(settings: @project.settings.to_h.merge("http_allowed_hosts" => [ "example.com" ]))
+    @scenario.add_step(name: "Fetch", at: { "x" => 0, "y" => 300 }, kind: "action", position: 9,
+                       kind_config: { "target" => "http_request", "effect" => "read", "output_name" => "page.json", "secret_id" => secret.id,
+                                      "arguments" => { "url" => "https://example.com/x" } })
+    assert_includes refusal.errors, "workflow Weekly digest step Fetch: Read a URL steps that send a secret can't be put in a package yet; remove the secret or keep the step out of the export"
+  end
+
+  test "a step bound to a step outside the workflow is refused" do
+    other = create(:step, workflow: create(:workflow, scope: @project), name: "Elsewhere", position: 1)
+    @workflow.steps.where.not(composite: nil).update_all(port_bindings: { "metrics" => { "output" => { "step" => other.id, "file" => "x.txt" } } })
+    assert_includes refusal.errors, "workflow Weekly digest step Write the KPI narrative binds an input to a step outside this workflow"
+  end
+
+  test "a project-specific literal is noted, not refused" do
+    assert_includes export.notes, "workflows.0.run_inputs.1.default looks project-specific (GA4 property); consider an install question ({{inputs.*}})"
+  end
+
+  test "a Slack id and a Search Console site are noted as project-specific" do
+    @workflow.update!(config: @workflow.config.merge("inputs" => [ input("client", default: "C01234ABCDE"), input("site", default: "sc-domain:example.com") ]))
+    notes = export.notes
+    assert_includes notes, "workflows.0.run_inputs.0.default looks project-specific (Slack id); consider an install question ({{inputs.*}})"
+    assert_includes notes, "workflows.0.run_inputs.1.default looks project-specific (Search Console site); consider an install question ({{inputs.*}})"
+  end
+
+  test "a workflow with no v2 feature exports as v1" do
+    plain = create(:workflow, scope: @project, name: "Plain")
+    create(:step, workflow: plain, name: "Only", position: 1)
+    result = export(workflow_ids: [ plain.id ])
+    assert_equal 1, result.package.definition["format_version"]
+  end
+
+  test "one workflow that needs v2 makes every workflow v2" do
+    plain = create(:workflow, scope: @project, name: "Plain")
+    create(:step, workflow: plain, name: "Only", position: 1)
+    result = export
+    assert_equal 2, result.package.definition["format_version"]
+    assert_equal 2, result.package.definition["workflows"].size
+  end
+
+  test "needs_v2? is true for each feature on its own" do
+    exporter = Templates::Exporter.new(project: @project, namespace: "acme", slug: "x", name: "X")
+    plain = create(:workflow, scope: @project, name: "Plain")
+    step = create(:step, workflow: plain, name: "Only", position: 1)
+    assert_not exporter.needs_v2?(plain, [ step ])
+
+    assert exporter.needs_v2?(@workflow, [ step ])
+    plain.update!(config: { "inputs" => [ input("a") ] })
+    assert exporter.needs_v2?(plain.reload, [ step ])
+    plain.update!(config: {})
+    step.update_columns(instructions: "Use {{context:input.a}}")
+    assert exporter.needs_v2?(plain, [ step.reload ])
+    step.update_columns(instructions: "plain", kind: "approval", kind_config: { "notify" => false })
+    assert exporter.needs_v2?(plain, [ step.reload ])
+    step.update_columns(kind_config: { "reviewers" => [ { "type" => "user", "id" => @scenario.reviewer.id } ] })
+    assert exporter.needs_v2?(plain, [ step.reload ])
+    step.update_columns(kind: "action", kind_config: { "target" => "transform", "effect" => "read", "output_name" => "a.txt", "expression" => "x" })
+    assert exporter.needs_v2?(plain, [ step.reload ])
+    step.update_columns(kind_config: { "target" => "http_request", "effect" => "read", "output_name" => "a.txt", "arguments" => { "url" => "https://x.io" } })
+    assert exporter.needs_v2?(plain, [ step.reload ])
+    step.update_columns(kind_config: {}, port_bindings: {})
+    assert exporter.needs_v2?(plain, [ step.reload ])
+  end
+
+  test "a composite whose block cannot be exported does not make a v2 package" do
+    exporter = Templates::Exporter.new(project: @project, namespace: "acme", slug: "x", name: "X")
+    plain = create(:workflow, scope: @project, name: "Plain")
+    step = create(:step, workflow: plain, name: "Only", position: 1)
+    step.update_columns(composite: { "ref" => "local/missing@1", "instance" => "x", "node" => "n" })
+    assert_not exporter.needs_v2?(plain, [ step.reload ])
+  end
+end

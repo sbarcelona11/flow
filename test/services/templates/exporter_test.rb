@@ -26,6 +26,11 @@ class Templates::ExporterTest < ActiveSupport::TestCase
     Templates::Exporter.new(project: project, namespace: "acme", slug: "exported", name: "Exported", include_assets: true, **options).call
   end
 
+  test "a workflow without v2 features still exports v1 byte for byte" do
+    expected = Rails.root.join("test/fixtures/files/templates/exports/plain_v1.yaml").read
+    assert_equal expected, export.template_yaml
+  end
+
   test "an installed template exports to a valid package that installs again the same way" do
     result = export
 

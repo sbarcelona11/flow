@@ -1,0 +1,138 @@
+format_version: 1
+namespace: acme
+slug: exported
+version: 1
+name: Exported
+board:
+  name: Dev Team
+  columns:
+  - key: backlog
+    name: Backlog
+    purpose: Tasks ready for development.
+  - key: tech_design
+    name: Tech Design
+    purpose: Write a design note.
+  - key: code_review
+    name: Code Review
+    purpose: Review the change.
+  - key: done
+    name: Done
+agents:
+- key: architect
+  name: architect
+  title: Architect
+  persona: Designs systems and writes clear notes.
+  principles: Answer in English.
+skills:
+- key: house_style
+  path: skills/house_style/SKILL.md
+- key: code_review
+  registry: acme/skills@code-review
+  snapshot:
+    path: snapshots/skills/code_review.md
+    sha256: 4bcd2375a9001ca7149b21ba7f615016b7f321418b4d5abcc24819fd32579995
+mcp_servers:
+- key: sentry
+  custom:
+    name: Sentry
+    transport: http
+    url: https://mcp.sentry.dev/mcp
+    headers:
+      X-Org: config_item:SENTRY_ORG
+    auth_type: oauth
+- key: app_linear_linear
+  connector:
+    name: app.linear/linear
+    version: 1.0.0
+    target: remote:http:https://mcp.linear.app/mcp
+    manifest:
+      path: snapshots/connectors/app_linear_linear.json
+      sha256: b212f62468113095dc1c543a301d6b081e0b0c537302e40669e56a6dbdfa8743
+tools:
+- key: board_add_comment
+  platform: board_add_comment
+- key: run_tests
+  name: run_tests
+  display_name: Run tests
+  execution_mode: container
+  docker_image: ghcr.io/acme/runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  command: bash /workspace/run.sh {{target}}
+  required_config_items:
+  - SENTRY_TOKEN
+  files:
+  - path: "/workspace/run.sh"
+    from: tools/run_tests/run.sh
+assets:
+- key: coding_standards
+  name: Coding standards
+  folder: docs
+  path: assets/coding_standards/coding-standards.md
+workflows:
+- key: delivery
+  name: Delivery
+  description: From tech design to an open pull request.
+  base:
+    skills:
+    - house_style
+    mcp_servers:
+    - sentry
+    config_items:
+    - SENTRY_TOKEN
+  steps:
+  - key: tech_design
+    name: Tech design
+    instructions: Write the design note in English.
+    agent: architect
+    tools:
+    - board_add_comment
+    skills:
+    - code_review
+    assets:
+    - coding_standards
+    on_failure: fail
+    skip_policy: never
+    max_retries: 1
+    allow_non_interactive: false
+    bmad_enabled: false
+    sub_steps:
+    - name: Read the task
+      instructions: Read the card and its comments.
+      required: true
+  - key: implement
+    name: Implement
+    instructions: Implement the design and open a pull request.
+    agent: architect
+    tools:
+    - run_tests
+    mcp_servers:
+    - app_linear_linear
+    depends_on:
+    - tech_design
+    on_failure: fail
+    skip_policy: never
+    max_retries: 0
+    allow_non_interactive: false
+    bmad_enabled: false
+triggers:
+- kind: column
+  workflow: delivery
+  column: tech_design
+  trigger_mode: manual
+  cooldown_seconds: 5
+- kind: schedule
+  workflow: delivery
+  trigger_mode: auto
+  subject_policy: create_task
+  subject_title_template: Daily — {{date}}
+  cooldown_seconds: 0
+  status_reporting: failures
+  cron: 0 9 * * 1-5
+  timezone: UTC
+  subject_column: backlog
+variables:
+- name: SENTRY_ORG
+  value: acme
+requires:
+  secrets:
+  - name: SENTRY_TOKEN
+    description: Sentry auth token.

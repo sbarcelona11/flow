@@ -66,8 +66,8 @@ module Approvals
       "Only #{names.join(', ')} or a company admin can decide this approval."
     end
 
-    def portable(kind_config)
-      kind_config.except("reviewers", "notify")
+    def portable(kind_config, keep_notify: false)
+      kind_config.except(*(keep_notify ? %w[reviewers] : %w[reviewers notify]))
     end
 
     def company_admin?(project, user)

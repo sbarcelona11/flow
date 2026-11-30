@@ -60,7 +60,7 @@ module Templates
 
     def instance_errors(workflow)
       workflow["steps"].select { |step| step["composite"] }.group_by { |step| step.dig("composite", "instance") }.filter_map do |instance, members|
-        next if members.map { |step| step["port_bindings"] }.uniq.one?
+        next if members.map { |step| step["port_bindings"] }.uniq.size == 1
 
         "workflow #{workflow['key']} instance #{instance}: #{Modules::PortBindings::SHARED_MESSAGE}"
       end
