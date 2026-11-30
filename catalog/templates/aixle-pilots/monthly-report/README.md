@@ -13,9 +13,10 @@ it in a new Google Doc and, when a channel is given, post the link to Slack.
 
 ## What it does
 
-1. **GA4 top pages**, **GA4 totals** and **Search Console** run side by side. GA4 is asked twice with the same two date ranges
-   and metrics (sessions, users, conversions): once per page (10 rows, for the top pages) and once with no dimension, which
-   gives the real totals of each month. Search Console returns the top 10 search queries of last month.
+1. **GA4 top pages**, **GA4 totals** and **Search Console** run side by side. GA4 is asked twice: the top pages are the 10 pages
+   of last month with the most sessions (one date range, ordered by sessions), and the totals come from a second request with
+   no dimension, the same two date ranges and the metrics sessions, users and conversions, which gives the real totals of each
+   month. Search Console returns the top 10 search queries of last month.
 2. **Total the months** and **Compute the KPIs** (two Transforms) take the totals from the second GA4 request, work out the
    percentage change, and list the top pages and queries with their figures. A change is `null` when the earlier month's
    figure is zero.
@@ -36,15 +37,21 @@ The install asks for one client. To report on another, press **Run** on the work
 ## What it leaves for you
 
 - Reviewers for the approval (the role is named **Account manager**), on the install's checklist.
-- Connections to Google Analytics 4, Search Console, Google Docs, Slack and Google Drive. This workflow only calls Docs; Drive is
-  on the list because it ships in the same package, and the schedule stays off until it is connected too.
-- A schedule (`0 7 1 * *`, UTC) that is installed **switched off**. Set your time zone on the workflow's Triggers tab and turn it
-  on when the checklist is done.
+- Connections to Google Analytics 4, Search Console, Google Docs and Slack: the apps the workflow's steps call. The schedule stays
+  off until each is connected. Slack is on the list even though the note is optional: if you never want the Slack note, archive
+  the Slack connector (Connectors > REST APIs) and its item leaves the checklist. Google Drive ships in the Docs package but
+  no step calls it, so it is not on the list.
+- A schedule (`0 7 3 * *`, UTC) that is installed **switched off**. Set your time zone on the workflow's Triggers tab and turn it
+  on when the checklist is done. It runs on the 3rd, not the 1st, because GA4 and Search Console data for the last days of a
+  month arrives a day or two late; on the 1st the month would look lower than it was.
 
 See SETUP.md.
 
 ## Known limits
 
 - The Doc gets the narrative as plain text at the top; there is no styling or chart.
-- The percentage change is `null` when the earlier month's figure is zero.
+- The percentage change is `null` when the earlier month's figure is zero. It is rounded to one decimal.
+- A month with no GA4 data at all (a property that was only just created) still reports: the totals ask GA4 for empty rows, so
+  that month reads as zero.
+- A manual run on the 1st or 2nd reports figures that are still incomplete for the same reason as above.
 - Slack needs the bot invited to the channel (`/invite @your-app`).

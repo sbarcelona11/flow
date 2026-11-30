@@ -139,10 +139,11 @@ class Templates::PilotMonthlyReportTest < ActiveSupport::TestCase
     metrics = [ { "name" => "sessions" }, { "name" => "totalUsers" }, { "name" => "conversions" } ]
     stub_rest("Google Analytics 4", "run_report",
               { "path" => { "property_id" => "987654321" },
-                "body" => { "dateRanges" => ranges, "metrics" => metrics, "dimensions" => [ { "name" => "pagePath" } ], "limit" => 10 } },
+                "body" => { "dateRanges" => ranges.first(1), "metrics" => [ { "name" => "sessions" } ], "dimensions" => [ { "name" => "pagePath" } ],
+                            "orderBys" => [ { "metric" => { "metricName" => "sessions" }, "desc" => true } ], "limit" => 10 } },
               "ga4_monthly_report")
     stub_rest("Google Analytics 4", "run_report",
-              { "path" => { "property_id" => "987654321" }, "body" => { "dateRanges" => ranges, "metrics" => metrics } }, "ga4_monthly_totals")
+              { "path" => { "property_id" => "987654321" }, "body" => { "dateRanges" => ranges, "metrics" => metrics, "keepEmptyRows" => true } }, "ga4_monthly_totals")
     stub_rest("Google Search Console", "query_search_analytics",
               { "path" => { "site_url" => "sc-domain:beta.test" },
                 "body" => { "startDate" => "2026-11-01", "endDate" => "2026-11-30", "dimensions" => [ "query" ], "rowLimit" => 10 } },
@@ -153,7 +154,7 @@ class Templates::PilotMonthlyReportTest < ActiveSupport::TestCase
     assert_equal({ "sessions" => 200, "users" => 110, "conversions" => 7 }, kpis.dig("ga4", "last_month"))
     assert_equal({ "sessions" => 160, "users" => 90, "conversions" => 0 }, kpis.dig("ga4", "prior_month"))
     assert_in_delta 25.0, kpis.dig("ga4", "pct_change", "sessions")
-    assert_in_delta 22.22, kpis.dig("ga4", "pct_change", "users"), 0.01
+    assert_equal 22.2, kpis.dig("ga4", "pct_change", "users")
     assert_nil kpis.dig("ga4", "pct_change", "conversions")
     assert_equal [ [ "/", 100 ], [ "/pricing", 50 ], [ "/blog", 30 ] ], kpis["top_pages"].map { |page| page.values_at("page", "sessions") }
     assert_equal [ [ "acme widgets", 30, 400 ], [ "acme pricing", 12, 150 ] ], kpis["top_queries"].map { |query| query.values_at("query", "clicks", "impressions") }
@@ -206,7 +207,18 @@ class Templates::PilotMonthlyReportTest < ActiveSupport::TestCase
     kpis = JSON.parse(outcome.value)
 
     assert_nil outcome.error
-    assert_nil kpis["top_queries"]
+    assert_equal [], kpis["top_queries"]
     assert_equal %w[/ /pricing /blog], kpis["top_pages"].pluck("page")
+  end
+
+  test "the totals expression gives no percentage, and does not fail, for a month with no traffic" do
+    expression = package.definition.dig("workflows", 0, "steps").find { |step| step["key"] == "totals" }.dig("kind_config", "expression")
+    row = ->(range, *values) { { "dimensionValues" => [ { "value" => range } ], "metricValues" => values.map { |value| { "value" => value } } } }
+    totals = { "rows" => [ row.("last_month", "40", "30", "2"), row.("prior_month", "0", "0", "0") ] }
+
+    outcome = Transforms::Evaluator.call(expression: expression, format: "json", inputs: { "totals" => totals })
+
+    assert_nil outcome.error
+    assert_equal({ "sessions" => nil, "users" => nil, "conversions" => nil }, outcome.value["pct_change"])
   end
 end

@@ -26,20 +26,22 @@ The three Google packages can share one Google Cloud OAuth client. Never put a c
 ## 3. Finish the checklist
 
 1. **Choose reviewers**: who approves the narrative (the **Account manager** role). Pick at least one person or team.
-2. **Connect each app**: open each connector and press **Connect**. Sign in at the provider and accept the scopes. Google Drive
-   is listed only because it ships in the same package as Google Docs; this template does not call it, but the schedule
-   stays off until it is connected as well.
+2. **Connect each app**: open each connector and press **Connect**. Sign in at the provider and accept the scopes. Only the apps
+   the workflow calls are listed (Google Drive is not). Slack is listed even if you leave the channel empty; to skip Slack
+   for good, archive the Slack connector and its item goes away.
 3. Invite the Slack bot to the channel with `/invite @your-app`.
 4. Run it once by hand (**Run**), with a test client. Check the Doc and the Slack note.
 5. Set the time zone on the workflow's **Triggers** tab, then **turn the schedule on** from the checklist. It runs at 07:00 on the
-   first of each month. The checklist will not turn it on while a connection or the reviewers are missing.
+   3rd of each month, once GA4 and Search Console have the last days of the month. The checklist will not turn it on while a connection or the reviewers are missing.
 
 ## To verify
 
 Run these with a test account and record the results before calling the template verified:
 
-- GA4: the per-page report returns one row per page and date range, with the range's name in the second dimension value, and the
-  report with no dimension returns one row per date range with the range's name in the first.
+- GA4: the per-page report returns up to 10 rows, one per page of last month, the busiest first, and the report with no
+  dimension returns one row per date range with the range's name in the first dimension value (and a zero row for a month with no data).
+- GA4: the Data API still accepts the `conversions` metric (Google renamed Conversions to Key events in 2024). A refused
+  metric fails both GA4 steps; if so, change the metric in both and in the Total the months expression.
 - Search Console: the property name is accepted as typed, and rows come back ordered by clicks.
 - Docs: a new Doc is created in My Drive and the narrative lands at the top of it.
 - Slack: the message posts, and with an empty channel the step fails and is skipped by its `on_failure: skip` setting, and the run still finishes.

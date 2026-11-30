@@ -88,15 +88,14 @@ workflows:
           - startDate: "{{context:period.last_month_start}}"
             endDate: "{{context:period.last_month_end}}"
             name: last_month
-          - startDate: "{{context:period.prior_month_start}}"
-            endDate: "{{context:period.prior_month_end}}"
-            name: prior_month
           metrics:
           - name: sessions
-          - name: totalUsers
-          - name: conversions
           dimensions:
           - name: pagePath
+          orderBys:
+          - metric:
+              metricName: sessions
+            desc: true
           limit: 10
   - key: ga4_totals
     name: GA4 totals
@@ -127,6 +126,7 @@ workflows:
           - name: sessions
           - name: totalUsers
           - name: conversions
+          keepEmptyRows: true
   - key: gsc
     name: Search Console
     kind: action
@@ -170,7 +170,7 @@ workflows:
         } | {
           last_month: last_month,
           prior_month: prior_month,
-          pct_change: {sessions: pct_change(prior_month.sessions, last_month.sessions), users: pct_change(prior_month.users, last_month.users), conversions: pct_change(prior_month.conversions, last_month.conversions)}
+          pct_change: {sessions: pct_change(prior_month.sessions, last_month.sessions) && round(pct_change(prior_month.sessions, last_month.sessions), `1`), users: pct_change(prior_month.users, last_month.users) && round(pct_change(prior_month.users, last_month.users), `1`), conversions: pct_change(prior_month.conversions, last_month.conversions) && round(pct_change(prior_month.conversions, last_month.conversions), `1`)}
         }
       arguments:
         totals: "{{output:ga4_totals:report.json}}"
@@ -192,8 +192,8 @@ workflows:
       expression: |-
         {
           ga4: totals,
-          top_pages: pages.rows[?dimensionValues[1].value == 'last_month'].{page: dimensionValues[0].value, sessions: to_number(metricValues[0].value)},
-          top_queries: gsc.rows[].{query: keys[0], clicks: clicks, impressions: impressions}
+          top_pages: pages.rows[].{page: dimensionValues[0].value, sessions: to_number(metricValues[0].value)},
+          top_queries: gsc.rows[].{query: keys[0], clicks: clicks, impressions: impressions} || `[]`
         }
       arguments:
         totals: "{{output:totals:totals.json}}"
@@ -359,6 +359,6 @@ workflows:
 triggers:
 - kind: schedule
   workflow: monthly_report
-  cron: 0 7 1 * *
+  cron: 0 7 3 * *
   timezone: UTC
   trigger_mode: auto
