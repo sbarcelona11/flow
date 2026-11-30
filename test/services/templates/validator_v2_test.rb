@@ -159,4 +159,13 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
     assert_includes messages, "workflow monthly_report step write port_bindings: acme/list-clients@1 has no input port nope"
     assert_not_includes messages.join, "neither built in"
   end
+
+  test "a block of a required package is accepted, as the installer accepts it" do
+    candidate = composite_ref("acme/summarize@1")
+    candidate["requires"] = { "packages" => [ { "ref" => "partner/blocks@1", "digest" => "a" * 64 } ] }
+    messages = errors(candidate)
+
+    assert_not_includes messages.join, "neither built in"
+    assert_not_includes messages.join, "has no input port"
+  end
 end

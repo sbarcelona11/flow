@@ -68,10 +68,18 @@ module Templates
 
     def composite_errors(step, label)
       ref = step.dig("composite", "ref")
-      return [] if ref.nil? || manifest_for(ref)
+      return [] if ref.nil? || manifest_for(ref) || required_package_block?(ref)
 
       [ "#{label} composite: block #{ref} is neither built in nor in this package" ]
     end
+
+    # A block an installed package brought: the exporter keeps its ref and requires that package, and the installer
+    # resolves it from the install's dependencies. Its manifest isn't here, so its ports can't be checked.
+    def required_package_block?(ref)
+      Modules::Manifest.split_ref(ref) && @package.dependencies.any? && !in_this_package?(ref)
+    end
+
+    def in_this_package?(ref) = @package.modules.any? { |entry| entry["ref"] == ref }
 
     def manifest_for(ref)
       return Modules::BuiltinBlocks.find(ref) if Modules::Manifest.split_ref(ref)&.first == Modules::Registry::BUILTIN_NAMESPACE

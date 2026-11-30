@@ -266,4 +266,20 @@ class Templates::ExporterV2Test < ActiveSupport::TestCase
     step.update_columns(composite: { "ref" => "local/missing@1", "instance" => "x", "node" => "n" })
     assert_not exporter.needs_v2?(plain, [ step.reload ])
   end
+
+  test "a canvas that uses a block an installed package brought exports, and the package requires the installer's package" do
+    manifest = Modules::BuiltinBlocks.find(BLOCK).to_h.merge("namespace" => "partner", "slug" => "kpi-narrative")
+    definition = create(:module_definition, scope: @project, kind: "block", namespace: "partner", slug: "kpi-narrative", version: 1, manifest: manifest)
+    install = TemplateInstall.create!(project: @project, namespace: "partner", slug: "blocks", version: 1, commit_sha: "a" * 40,
+                                      package_digest: "b" * 64, idempotency_key: SecureRandom.hex(4))
+    definition.update_columns(template_install_id: install.id)
+    @workflow.steps.not_deleted.where("composite ->> 'ref' = ?", BLOCK).find_each do |step|
+      step.update_columns(composite: step.composite.merge("ref" => "partner/kpi-narrative@1"))
+    end
+
+    result = export
+
+    assert_equal [ "partner/blocks@1" ], result.package.dependencies.pluck(:ref)
+    assert_equal "partner/kpi-narrative@1", steps_of(result).find { |s| s["key"] == "write_the_kpi_narrative" }.dig("composite", "ref")
+  end
 end
