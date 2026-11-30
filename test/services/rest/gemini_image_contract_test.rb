@@ -59,7 +59,7 @@ module Rest
       assert_requested stub
     end
 
-    test "the stored image is the one Google sent" do
+    test "the decoded image file holds the bytes Google sent" do
       answer(file_fixture("gemini/image.json").read)
       result = call
       assert_equal Base64.strict_decode64(PNG), result.file.io.read
@@ -99,6 +99,7 @@ module Rest
       result = call
       assert_equal [ false, false ], [ result.ok?, result.charged ]
       assert_includes result.error, "models/gemini-9 is not found"
+      assert_not_includes result.error, KEY
     end
 
     test "the package installs as declared: operation, billing note, header auth, rate limit and a file block" do
@@ -108,6 +109,28 @@ module Rest
       assert_equal %w[image/png image/jpeg image/webp], Packages::ResponseFileRules.summary(@operation.response_files).fetch(:content_types)
       assert @operation.response_files.first["ai_generated"]
       assert_includes ConfigItem.find_by!(scope: @project, name: "GEMINI_API_KEY").description, "billing-enabled"
+    end
+
+    test "the model setting says the id is deprecated and the first-call help is in the descriptions" do
+      assert_equal @operation.input_schema, @block.manifest["config"]
+      [ @operation.input_schema, @block.manifest["config"] ].each do |schema|
+        model = schema.dig("properties", "path", "properties", "model", "description")
+        assert_includes model, "deprecated by Google, shuts down 2027-03-15"
+        assert_includes model, "aistudio.google.com/docs"
+      end
+      assert_includes @block.manifest["description"], "If the first call fails"
+      assert_includes @operation.description, "If the first call fails"
+      assert_includes @operation.description, "holds only for gemini-2.5-flash-image"
+    end
+
+    test "settings that would always fail after being billed are refused before sending" do
+      with_modalities = ->(value) { ARGS.deep_merge("body" => { "generationConfig" => { "responseModalities" => value } }) }
+      [ @operation.input_schema, @block.manifest["config"] ].each do |input_schema|
+        schema = JSONSchemer.schema(input_schema)
+        assert schema.valid?(with_modalities.call(%w[IMAGE TEXT]))
+        assert_not schema.valid?(with_modalities.call(%w[TEXT]))
+        assert_not schema.valid?(with_modalities.call(%w[IMAGE IMAGE]))
+      end
     end
 
     test "the block is a Media node with an image file out port and a write effect" do

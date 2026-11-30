@@ -5,7 +5,7 @@
   "slug": "gemini-generate-image",
   "version": 1,
   "label": "Generate an image",
-  "description": "Generates one image from a text prompt with a Gemini image model and keeps it as this step's file, image.png. Type the model id (for example gemini-2.5-flash-image) and the prompt in the settings; the prompt accepts {{output:<step id>:<file>}}. Each call is billed by Google. Only file inputs can read the image.",
+  "description": "Generates one image from a text prompt with a Gemini image model and keeps it as this step's file, image.png. Type the model id (gemini-2.5-flash-image is the one checked: deprecated by Google, shuts down 2027-03-15; newer ids not verified here) and the prompt in the settings; the prompt accepts {{output:<step id>:<file>}}. Each call is billed by Google; the 4 cent budget estimate holds only for gemini-2.5-flash-image. If the first call fails: the endpoint was never confirmed against Google (its current docs describe /v1beta/interactions); a 404 or a 400 about an unknown field means the package needs a new version, a 400 naming the model means the model id, a 401 or 403 means the key or billing. Only file inputs can read the image.",
   "executor": "action",
   "ports": {
     "in": {},
@@ -29,7 +29,7 @@
             "examples": [
               "gemini-2.5-flash-image"
             ],
-            "description": "The Gemini image model id, such as gemini-2.5-flash-image. Google renames and retires models: check ai.google.dev for the current id."
+            "description": "The Gemini image model id. gemini-2.5-flash-image is the one checked (deprecated by Google, shuts down 2027-03-15; newer ids not verified here). Google renames and retires models: check aistudio.google.com/docs for the current id."
           }
         },
         "required": [
@@ -88,6 +88,10 @@
               "responseModalities": {
                 "type": "array",
                 "maxItems": 2,
+                "uniqueItems": true,
+                "contains": {
+                  "const": "IMAGE"
+                },
                 "items": {
                   "type": "string",
                   "enum": [
@@ -95,7 +99,7 @@
                     "TEXT"
                   ]
                 },
-                "description": "What the model may answer with. Leave out for the model's default."
+                "description": "What the model may answer with. It must include IMAGE, or the call is billed and fails. Leave out for the model's default."
               },
               "imageConfig": {
                 "type": "object",

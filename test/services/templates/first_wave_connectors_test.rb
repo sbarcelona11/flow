@@ -119,6 +119,12 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
     end
   end
 
+  test "every package signs in the way its table row says, OAuth unless it names another" do
+    PACKAGES.each do |slug, expected|
+      assert_equal [ expected.fetch(:auth, "oauth2") ], package(slug).api_connectors.pluck("auth_type").uniq, slug
+    end
+  end
+
   test "the Gemini package signs in with an API key in x-goog-api-key, is rate limited and declares its image field" do
     pkg = package("google-gemini-image")
     connector = pkg.api_connectors.sole

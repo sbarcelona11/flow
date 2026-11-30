@@ -1,7 +1,7 @@
 # First-wave connector packages
 
 Seven ready-made REST connector packages for the services the pilots use: Google Analytics 4, Google Search Console,
-Google Drive and Docs, HubSpot CRM, LinkedIn and Slack. Each is a declarative `api` package (connectors, operations and
+Google Drive and Docs, HubSpot CRM, LinkedIn, Slack and Gemini images. Each is a declarative `api` package (connectors, operations and
 one block per operation). Six sign in with OAuth 2.0; `google-gemini-image` signs in with an API key.
 
 **Status: not verified against the live services.** They were written from each provider's public documentation and
@@ -53,7 +53,7 @@ Effects: `read` changes nothing; `write` changes data, and is also what Flow cal
 
 Each operation has a block `aixle-connectors/<service>-<operation>@1` with the same effect, the operation's arguments
 as its settings and one output (`aixle/record@1`, or `list<aixle/record@1>` for a paged list). `linkedin-create-post`
-has no output: LinkedIn answers with an empty body.
+has no output: LinkedIn answers with an empty body. `gemini-generate-image` outputs `image: aixle/file@1`, saved as `image.png`.
 
 Sign-in, per package: Google (`oauth2.googleapis.com` token, `accounts.google.com` consent, `access_type=offline` and
 `prompt=consent` so Google returns a refresh token, read-only scopes except Drive's `drive.file` and Docs' `documents`);
@@ -107,7 +107,7 @@ package's catalog page, `http://localhost:4000/templates/aixle-connectors/<slug>
 Installing needs the `workflow_action_steps` flag on the company.
 
 1. **Templates** → the package → **Install**, into a project. The page lists the hosts, which secret goes to which host
-   and each operation's effect. Type the client ID and secret, or pick existing Config Items. The three Google packages
+   and each operation's effect. Type the client ID and secret (for Gemini, the API key), or pick existing Config Items. The three Google packages
    use the same two items: on the second install, pick the existing ones.
 2. **Install for review** leaves the connector, operations and blocks switched off and waiting until someone approves
    the install's checklist; **Install and enable** approves them as you.
