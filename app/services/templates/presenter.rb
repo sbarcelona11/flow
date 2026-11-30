@@ -184,6 +184,8 @@ module Templates
       when "probe" then "Could not reach #{detail['name']}"
       when "trigger" then "Activate the #{detail['kind']} trigger of #{detail['workflow_name'] || detail['workflow']}"
       when "board" then "Board changes were skipped"
+      when "reviewers" then "Choose reviewers for #{detail['step_name']} (#{detail['label']})"
+      when "connect" then "Connect #{detail['name']}"
       else item.ref
       end
     end

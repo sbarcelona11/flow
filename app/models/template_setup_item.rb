@@ -6,7 +6,7 @@
 # `ref` is stable within an install ("secret:SENTRY_TOKEN", "trigger:3"), so a
 # retry updates its item rather than adding a second one.
 class TemplateSetupItem < ApplicationRecord
-  KINDS = %w[secret integration repository oauth review trigger probe board].freeze
+  KINDS = %w[secret integration repository oauth review trigger probe board reviewers connect].freeze
   STATUSES = %w[pending done failed dismissed].freeze
 
   belongs_to :template_install

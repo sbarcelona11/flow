@@ -87,6 +87,21 @@ describe('Projects/Workflows/ApprovalReviewersField', () => {
     ).toBeInTheDocument();
   });
 
+  it('leaves the email option out when the caller does not own it', () => {
+    renderPage(
+      <ApprovalReviewersField
+        value={[{ type: 'user', id: 5 }]}
+        notify
+        options={options}
+        readOnly={false}
+        showNotify={false}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('checkbox', { name: 'Email them when the approval opens' })).not.toBeInTheDocument();
+  });
+
   it('shows a reviewer who is no longer offered as someone, and keeps it', () => {
     renderPage(<Harness initial={[{ type: 'user', id: 99 }]} onChange={vi.fn()} />);
 

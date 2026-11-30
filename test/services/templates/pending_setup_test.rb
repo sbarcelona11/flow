@@ -19,18 +19,31 @@ class Templates::PendingSetupTest < ActiveSupport::TestCase
                            auth_config: config, template_install_id: install&.id)
   end
 
+  def connect_item(connector)
+    @install.setup_items.create!(kind: "connect", ref: "connect:#{connector.id}", detail: { "connector_id" => connector.id, "name" => connector.name })
+  end
+
   def pending = Templates::PendingSetup.new(@install, user: @user).call
 
   test "an install with nothing left to do has nothing pending" do
     assert_equal [ 0, [] ], [ pending.count, pending.connectors ]
   end
 
-  test "an OAuth 2.0 connector the install made that nobody connected is pending" do
+  test "an unconnected connector counts once" do
     connector = oauth_connector("Crm API", flow: "authorization_code")
-    oauth_connector("Machine API", flow: "client_credentials")
-    oauth_connector("Elsewhere API", flow: "authorization_code", install: nil)
+    connect_item(connector)
 
     assert_equal [ 1, [ connector ] ], [ pending.count, pending.connectors ]
+  end
+
+  test "only the connectors of open connect items are listed" do
+    connector = oauth_connector("Crm API", flow: "authorization_code")
+    elsewhere = oauth_connector("Elsewhere API", flow: "authorization_code", install: nil)
+    connect_item(connector)
+    connect_item(elsewhere).update!(status: "dismissed")
+    @install.setup_items.create!(kind: "secret", ref: "secret:X", detail: { "name" => "X" })
+
+    assert_equal [ 2, [ connector ] ], [ pending.count, pending.connectors ]
   end
 
   test "a connected OAuth 2.0 connector is not pending" do
@@ -40,7 +53,8 @@ class Templates::PendingSetupTest < ActiveSupport::TestCase
     cred.access_token = "at-0"
     cred.refresh_token = "rt-0"
     cred.save!
+    connect_item(connector)
 
-    assert_equal 0, pending.count
+    assert_equal [ 0, [] ], [ pending.count, pending.connectors ]
   end
 end

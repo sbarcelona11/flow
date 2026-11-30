@@ -3,7 +3,7 @@
 # One action on one checklist item. `operation` picks it; the service checks the
 # item belongs to this install and is of the right kind.
 class Web::Company::Projects::SetupItemsController < Web::Company::Projects::ApplicationController
-  OPERATIONS = %w[add_secret attach_repository activate recheck dismiss].freeze
+  OPERATIONS = %w[add_secret attach_repository set_reviewers activate recheck dismiss].freeze
 
   def update
     install = current_project.template_installs.find(params[:template_install_id])
@@ -13,6 +13,7 @@ class Web::Company::Projects::SetupItemsController < Web::Company::Projects::App
     case params[:operation].to_s
     when "add_secret" then checklist.add_secret!(item, params[:value].to_s)
     when "attach_repository" then checklist.attach_repository!(item, params[:repository_id])
+    when "set_reviewers" then checklist.set_reviewers!(item, reviewers_param)
     when "activate" then checklist.activate_trigger!(item)
     when "recheck" then checklist.recheck!(item)
     when "dismiss" then checklist.dismiss!(item)
@@ -24,6 +25,13 @@ class Web::Company::Projects::SetupItemsController < Web::Company::Projects::App
   end
 
   private
+
+  # [{type, id}] as the reviewers field sends it; ids arrive as numbers or digit strings.
+  def reviewers_param
+    Array(params.permit(reviewers: %i[type id])[:reviewers]).map do |entry|
+      { "type" => entry[:type].to_s, "id" => Integer(entry[:id].to_s, exception: false) }
+    end
+  end
 
   def redirect_back_to(install, **flash)
     redirect_to company_project_template_install_path(current_project, install), flash.compact

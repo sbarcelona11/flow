@@ -47,11 +47,13 @@ class Web::Company::Projects::TemplateInstallsController < Web::Company::Project
   def render_show(install, status: :ok, error: nil, uninstall_blockers: nil)
     Templates::SetupChecklist.new(install, user: current_user).refresh!
     template = install.catalog_template
+    may_connect = may_connect_connectors?
 
     render inertia: "Projects/TemplateInstalls/ShowPage", status: status, props: {
       install: { id: install.id, slug: install.slug, version: install.version, installed_at: install.created_at,
                  name: template&.name || install.slug, setup: template&.setup_markdown },
-      items: install.setup_items.map { |item| Templates::Presenter.setup_item(item) },
+      items: install.setup_items.map { |item| setup_item_props(install, item, may_connect) },
+      reviewer_options: Approvals::Deciders.options(current_project),
       repositories: current_project.repositories.order(:full_name).map { |r| { id: r.id, full_name: r.full_name } },
       integrations_path: company_project_integrations_path(current_project),
       mcp_servers_path: company_project_mcp_servers_path(current_project),
@@ -65,6 +67,22 @@ class Web::Company::Projects::TemplateInstallsController < Web::Company::Project
       uninstall: { uninstalled_at: install.uninstalled_at, can_uninstall: policy(policy_method_params).destroy?,
                    blockers: uninstall_blockers || Packages::Uninstaller.new(install: install, user: current_user).blockers }
     }
+  end
+
+  # A connect item carries the button's target only for someone the OAuth controller would let connect it (its
+  # may_connect_connector? rule), and comes back to this checklist.
+  def setup_item_props(install, item, may_connect)
+    row = Templates::Presenter.setup_item(item)
+    return row unless item.kind == "connect" && may_connect
+
+    row.merge(detail: row[:detail].merge(
+      "connect_path" => oauth_api_connector_connect_path(item.detail["connector_id"], return_to: company_project_template_install_path(current_project, install))
+    ))
+  end
+
+  def may_connect_connectors?
+    Web::Company::Projects::ApiConnectorsPolicy.new(policy_context, :api_connector).update? ||
+      Web::Company::Projects::IntegrationsPolicy.new(policy_context, current_project).create?
   end
 
   def revocation(install)

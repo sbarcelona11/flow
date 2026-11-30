@@ -15,6 +15,8 @@ interface Props {
   notify: boolean;
   options: ReviewerOptions | undefined;
   readOnly: boolean;
+  /** False where the email setting is not the person's to change (the template's checklist keeps what the package set). */
+  showNotify?: boolean;
   onChange: (next: { reviewers: Reviewer[]; notify: boolean }) => void;
 }
 
@@ -28,7 +30,7 @@ export function reviewerLabel(reviewer: Reviewer, options: ReviewerOptions | und
   return options?.users.find((u) => u.id === reviewer.id)?.name ?? 'someone';
 }
 
-export function ApprovalReviewersField({ value, notify, options, readOnly, onChange }: Props) {
+export function ApprovalReviewersField({ value, notify, options, readOnly, showNotify = true, onChange }: Props) {
   const data = [
     ...(options?.users ?? []).map((u) => ({ value: `user:${u.id}`, label: u.name })),
     ...(options?.teams ?? []).map((t) => ({ value: `team:${t.id}`, label: `Team: ${t.name}` })),
@@ -59,7 +61,7 @@ export function ApprovalReviewersField({ value, notify, options, readOnly, onCha
         disabled={readOnly}
         placeholder={value.length === 0 ? 'The person who started the run' : undefined}
       />
-      {value.length > 0 && (
+      {showNotify && value.length > 0 && (
         <Checkbox
           mt={8}
           label="Email them when the approval opens"

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { router } from '@inertiajs/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderAuthedPage, screen, userEvent } from 'test/renderPage';
 
@@ -27,7 +27,13 @@ const props = (items: unknown[]) => ({
 
 const itemUrl = (id: number) => `/company/projects/5/template_installs/9/setup_items/${id}`;
 
+const reviewerOptions = { users: [{ id: 12, name: 'Rita Reviewer' }], teams: [{ id: 3, name: 'Accounts' }] };
+
 describe('Projects/TemplateInstalls/ShowPage', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('saves a secret from the checklist', async () => {
     renderAuthedPage(<ShowPage />, { props: props([item()]) });
 
@@ -68,6 +74,54 @@ describe('Projects/TemplateInstalls/ShowPage', () => {
     });
 
     expect(screen.getByRole('link', { name: 'Connect' })).toHaveAttribute('href', '/company/projects/5/integrations');
+  });
+
+  it('lets a person choose reviewers for an approval', async () => {
+    renderAuthedPage(<ShowPage />, {
+      props: {
+        ...props([
+          item({
+            id: 6,
+            kind: 'reviewers',
+            ref: 'reviewers:44',
+            label: 'Choose reviewers for Review (Account manager)',
+            detail: { stepId: 44, stepName: 'Review', label: 'Account manager', required: true },
+          }),
+        ]),
+        reviewerOptions,
+      },
+    });
+
+    expect(screen.getByRole('button', { name: 'Save reviewers' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Who can decide' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Rita Reviewer' }));
+    expect(screen.queryByRole('checkbox', { name: 'Email them when the approval opens' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save reviewers' }));
+
+    expect(router.patch).toHaveBeenCalledWith(
+      itemUrl(6),
+      { operation: 'set_reviewers', reviewers: [{ type: 'user', id: 12 }] },
+      expect.anything(),
+    );
+  });
+
+  it('offers Connect only with a path', async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {});
+    const connect = (id: number, detail: Record<string, unknown>) =>
+      item({ id, kind: 'connect', ref: `connect:${id}`, label: `Connect App ${id}`, detail });
+    renderAuthedPage(<ShowPage />, {
+      props: props([
+        connect(7, { connectorId: 7, name: 'App 7', connectPath: '/oauth/api_connectors/7/connect?return_to=%2Fback' }),
+        connect(8, { connectorId: 8, name: 'App 8' }),
+      ]),
+    });
+
+    expect(screen.getAllByRole('button', { name: 'Connect' })).toHaveLength(1);
+    expect(screen.getAllByText('Ask someone who manages connectors to connect it')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+
+    const form = submit.mock.contexts[0] as HTMLFormElement;
+    expect(form.getAttribute('action')).toBe('/oauth/api_connectors/7/connect?return_to=%2Fback');
   });
 
   it('opens links in the setup notes in a new tab', () => {

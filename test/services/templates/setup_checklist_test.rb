@@ -77,6 +77,15 @@ class Templates::SetupChecklistTest < ActiveSupport::TestCase
     assert_equal "pending", item("trigger:1").status
   end
 
+  test "a v1 install's schedule trigger activates on the first call" do
+    workflow.steps.each { |step| step.update!(allow_non_interactive: true) }
+
+    @checklist.activate_trigger!(item("trigger:1"))
+
+    assert TriggerBinding.find(item("trigger:1").detail["trigger_id"]).enabled
+    assert_equal "done", item("trigger:1").status
+  end
+
   test "an item can be dismissed, and an item of another install cannot be acted on" do
     @checklist.dismiss!(item("integration:github"))
     assert_equal "dismissed", item("integration:github").status
@@ -86,5 +95,122 @@ class Templates::SetupChecklistTest < ActiveSupport::TestCase
     )
     foreign = other.setup_items.create!(kind: "secret", ref: "secret:X", detail: { "name" => "X" })
     assert_raises(Templates::SetupChecklist::Error) { @checklist.add_secret!(foreign, "v") }
+  end
+end
+
+class Templates::SetupChecklistCanvasTest < ActiveSupport::TestCase
+  include CanvasTemplateHelper
+  include PackageHelper
+
+  setup do
+    @scenario = WorkflowCanvasScenario.new.build
+    @user = @scenario.user
+    @company = @scenario.company
+    canvas = build_canvas_workflow(@scenario)
+    make_canvas_connector_oauth(canvas.connector)
+    @target = create(:project, company: @company, owner: @user)
+    resolve_hosts_publicly!
+    @install = install_canvas_template!(@scenario, target: @target, reviewer_labels: { canvas.review.id => "Account manager" }).install
+    @workflow = @target.workflows.sole
+    @workflow.steps.each { |step| step.update!(allow_non_interactive: true) }
+    @review = @workflow.steps.not_deleted.find_by!(kind: "approval")
+    @installed_connector = ApiConnector.for_project(@target).find_by!(name: "Google Analytics 4")
+    @member = create(:user, :employee, :onboarding_completed, company: @company)
+    @target.add_collaborator(@member)
+    @outsider = create(:user, :employee, :onboarding_completed)
+  end
+
+  def checklist = Templates::SetupChecklist.new(@install, user: @user)
+  def item(kind) = @install.setup_items.reload.find_by!(kind: kind)
+
+  def connect!(connector)
+    cred = OauthCredential.new(owner: @target, api_connector: connector, provider: OauthCredential::CONNECTOR_PROVIDER,
+                               grant_type: "authorization_code", resource: "https://api.example.com", status: :active, expires_at: 1.hour.from_now)
+    cred.access_token = "at-0"
+    cred.refresh_token = "rt-0"
+    cred.save!
+  end
+
+  test "an install of a canvas template lists reviewers and connections" do
+    items = @install.setup_items.order(:position)
+
+    assert_equal [ "reviewers:#{@review.id}", "connect:#{@installed_connector.id}" ], items.where(kind: %w[reviewers connect]).pluck(:ref)
+    assert_equal({ "step_id" => @review.id, "workflow_id" => @workflow.id, "step_name" => "Review", "label" => "Account manager", "required" => true },
+                 item("reviewers").detail)
+    assert_operator item("reviewers").position, :>, items.where.not(kind: %w[reviewers connect]).maximum(:position)
+  end
+
+  test "activation waits for reviewers and connections" do
+    trigger = item("trigger")
+    error = assert_raises(Templates::SetupChecklist::Error) { checklist.activate_trigger!(trigger) }
+    assert_equal "Before turning this on: Choose reviewers for Review (Account manager); Connect Google Analytics 4.", error.message
+    assert_equal false, TriggerBinding.find(trigger.detail["trigger_id"]).enabled # rubocop:disable Minitest/RefuteFalse
+
+    checklist.set_reviewers!(item("reviewers"), [ { "type" => "user", "id" => @member.id } ])
+    connect!(@installed_connector)
+    checklist.refresh!.activate_trigger!(trigger.reload)
+
+    assert TriggerBinding.find(trigger.detail["trigger_id"]).enabled
+  end
+
+  test "a connection made elsewhere and reviewers chosen on the canvas resolve their items on refresh" do
+    @review.update!(kind_config: @review.kind_config.merge("reviewers" => [ { "type" => "user", "id" => @member.id } ]))
+    connect!(@installed_connector)
+
+    checklist.refresh!
+
+    assert_equal [ "done", "done" ], [ item("reviewers").status, item("connect").status ]
+  end
+
+  test "activation reads the connection and reviewers as they are now, not as the page last showed them" do
+    @review.update!(kind_config: @review.kind_config.merge("reviewers" => [ { "type" => "user", "id" => @member.id } ]))
+    connect!(@installed_connector)
+
+    checklist.activate_trigger!(item("trigger"))
+
+    assert TriggerBinding.find(item("trigger").detail["trigger_id"]).enabled
+  end
+
+  test "a dismissed reviewers item no longer holds the schedule back, a required one open does" do
+    connect!(@installed_connector)
+    checklist.dismiss!(item("reviewers"))
+
+    checklist.refresh!.activate_trigger!(item("trigger"))
+
+    assert TriggerBinding.find(item("trigger").detail["trigger_id"]).enabled
+  end
+
+  test "reviewers the project can't use are refused with the model's message" do
+    error = assert_raises(Templates::SetupChecklist::Error) { checklist.set_reviewers!(item("reviewers"), [ { "type" => "user", "id" => @outsider.id } ]) }
+
+    assert_match(/can't decide in this project/, error.message)
+    assert_equal "pending", item("reviewers").status
+    assert_nil @review.reload.kind_config["reviewers"]
+  end
+
+  test "an empty choice is refused" do
+    error = assert_raises(Templates::SetupChecklist::Error) { checklist.set_reviewers!(item("reviewers"), []) }
+
+    assert_equal "Choose at least one person or team", error.message
+  end
+
+  test "saved reviewers land on the step as a new version of the workflow" do
+    assert_difference -> { @workflow.entity_versions.count }, 1 do
+      checklist.set_reviewers!(item("reviewers"), [ { "type" => "user", "id" => @member.id } ])
+    end
+
+    assert_equal [ { "type" => "user", "id" => @member.id } ], @review.reload.kind_config["reviewers"]
+    assert_equal "done", item("reviewers").status
+    assert_equal false, @review.kind_config["notify"] # rubocop:disable Minitest/RefuteFalse
+  end
+
+  test "a reviewers item of a step outside this project is not reachable through a forged detail" do
+    other = @scenario.project.workflows.sole.steps.not_deleted.find_by!(kind: "approval")
+    before = other.kind_config
+    forged = @install.setup_items.create!(kind: "reviewers", ref: "reviewers:forged",
+                                          detail: { "step_id" => other.id, "workflow_id" => other.workflow_id, "step_name" => "x", "label" => "x", "required" => true })
+
+    assert_raises(ActiveRecord::RecordNotFound) { checklist.set_reviewers!(forged, [ { "type" => "user", "id" => @member.id } ]) }
+    assert_equal before, other.reload.kind_config
   end
 end

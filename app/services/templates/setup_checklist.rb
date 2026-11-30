@@ -26,6 +26,8 @@ module Templates
         when "oauth" then oauth_connected?(item)
         when "review" then MCPServer.where(scope: @project, id: item.detail["server_id"]).where.not(reviewed_at: nil).exists?
         when "secret" then !item.detail["connector"] && adopt_existing_secret(item)
+        when "reviewers" then Step.find_by(id: item.detail["step_id"])&.kind_config&.dig("reviewers").present?
+        when "connect" then connected?(item)
         else false
         end
         item.update!(status: "done") if done
@@ -65,9 +67,26 @@ module Templates
     # Switches an installed trigger on, restoring the template's own mode. The
     # off-board kinds still have to pass TriggerBinding's auto-run rule, so a
     # workflow with a manual step is refused here with the model's message.
+    def set_reviewers!(item, reviewers)
+      expect_kind!(item, "reviewers")
+      raise Error, "Choose at least one person or team" if reviewers.blank?
+
+      step = Step.joins(:workflow).where(workflows: { scope_type: "Project", scope_id: @project.id }).find(item.detail["step_id"])
+      Versions.save!(step.workflow, actor: Versions::Actor.ui(@user)) do
+        step.update!(kind_config: step.kind_config.merge("reviewers" => reviewers))
+      end
+      item.update!(status: "done")
+    rescue ActiveRecord::RecordInvalid => e
+      raise Error, e.record.errors.full_messages.to_sentence
+    end
+
     def activate_trigger!(item)
       expect_kind!(item, "trigger")
       raise Error, item.detail["missing"] if item.detail["missing"]
+
+      refresh!
+      open = blocking_items.map { |blocking| Presenter.setup_label(blocking) }
+      raise Error, "Before turning this on: #{open.join('; ')}." if open.any?
 
       if item.detail["record"] == "column"
         column_bindings.find(item.detail["trigger_id"]).update!(trigger_mode: item.detail["activate_mode"])
@@ -89,6 +108,18 @@ module Templates
     def dismiss!(item) = item.update!(status: "dismissed")
 
     private
+
+    # What a schedule must not start without: a connection its steps call through, and the reviewers a template asked for.
+    def blocking_items
+      @install.setup_items.where(status: %w[pending failed], kind: %w[connect reviewers]).select do |item|
+        item.kind == "connect" || item.detail["required"]
+      end
+    end
+
+    def connected?(item)
+      connector = ApiConnector.for_project(@project).find_by(id: item.detail["connector_id"])
+      !connector.nil? && !Rest::OauthTokens.needs_connection?(connector)
+    end
 
     def expect_kind!(item, kind)
       raise Error, "Not a #{kind} item" unless item.kind == kind && item.template_install_id == @install.id

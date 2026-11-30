@@ -31,5 +31,22 @@ module CanvasTemplateHelper
     CanvasWorkflow.new(workflow: workflow, ga4: ga4, kpis: kpis, review: review, connector: connector, operation: operation)
   end
 
+  # Makes the canvas workflow's connector an authorization-code OAuth 2.0 one, as the pilot Google Analytics 4 template has.
+  def make_canvas_connector_oauth(connector, name: "Google Analytics 4")
+    connector.update!(name: name, auth_type: "oauth2",
+                      auth_config: { "flow" => "authorization_code", "authorization_url" => "https://auth.example.com/authorize",
+                                     "token_url" => "https://auth.example.com/token", "client_id_item" => "GA_CLIENT_ID",
+                                     "client_secret_item" => "GA_CLIENT_SECRET" })
+  end
+
+  # Exports the scenario's project as a v2 package and installs it into `target`; returns the install result.
+  def install_canvas_template!(scenario, target:, reviewer_labels: {}, key: "k1")
+    exported = Templates::Exporter.new(project: scenario.project, namespace: scenario.company.slug, slug: "monthly-kpis", name: "Monthly KPIs",
+                                       include_board: false, public_catalog: false, reviewer_labels: reviewer_labels).call
+    version = record_version(exported.package, company: scenario.company, publisher: scenario.user)
+    Templates::Installer.new(package_version: version, user: scenario.user, target: { project: target }, idempotency_key: key,
+                             reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: scenario.user))).apply
+  end
+
   def steps_by_name(workflow) = workflow.steps.not_deleted.index_by(&:name)
 end

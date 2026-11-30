@@ -22,6 +22,7 @@ import { AuthLayout } from 'layouts/AuthLayout';
 
 import { unitCostLine } from 'shared/lib/actionCost';
 import { formatCostCents } from 'shared/lib/formatUsage';
+import { postNavigate } from 'shared/lib/postNavigate';
 import { EffectLine, SecretLines } from 'shared/resources/connectors/reviewParts';
 import { plainLine } from 'shared/resources/connectors/reviewText';
 import {
@@ -32,12 +33,24 @@ import {
 import { MarkdownLink } from 'shared/ui/MarkdownLink';
 import { PageHeader } from 'shared/ui/PageHeader';
 
+import { ApprovalReviewersField, type Reviewer, type ReviewerOptions } from '../Workflows/ApprovalReviewersField';
+
 import { RevocationNotice, UninstallCard } from './components/PackageStatus';
 import type { Revocation, UninstallState } from './components/PackageStatus';
 
 interface SetupItem {
   id: number;
-  kind: 'secret' | 'integration' | 'repository' | 'oauth' | 'review' | 'probe' | 'trigger' | 'board';
+  kind:
+    | 'secret'
+    | 'integration'
+    | 'repository'
+    | 'oauth'
+    | 'review'
+    | 'probe'
+    | 'trigger'
+    | 'board'
+    | 'reviewers'
+    | 'connect';
   ref: string;
   status: 'pending' | 'done' | 'failed' | 'dismissed';
   label: string;
@@ -69,6 +82,7 @@ interface Props {
   project: { id: number; name: string };
   install: { id: number; name: string; version: number; setup: string | null };
   items: SetupItem[];
+  reviewerOptions?: ReviewerOptions;
   repositories: { id: number; fullName: string }[];
   integrationsPath: string;
   mcpServersPath: string;
@@ -184,6 +198,7 @@ const STATUS_COLORS: Record<SetupItem['status'], string> = {
 function ItemActions({ item, props }: { item: SetupItem; props: Props }) {
   const [value, setValue] = useState('');
   const [repositoryId, setRepositoryId] = useState<string | null>(null);
+  const [reviewers, setReviewers] = useState<Reviewer[]>([]);
   const url = companyProjectTemplateInstallSetupItemPath(props.project.id, props.install.id, item.id);
   const act = (operation: string, data: Record<string, unknown> = {}) =>
     router.patch(url, { operation, ...data }, { preserveScroll: true });
@@ -250,6 +265,31 @@ function ItemActions({ item, props }: { item: SetupItem; props: Props }) {
           </Button>
         </>
       )}
+      {item.kind === 'reviewers' && (
+        <>
+          <ApprovalReviewersField
+            value={reviewers}
+            notify
+            options={props.reviewerOptions}
+            readOnly={false}
+            showNotify={false}
+            onChange={(next) => setReviewers(next.reviewers)}
+          />
+          <Button size="xs" disabled={reviewers.length === 0} onClick={() => act('set_reviewers', { reviewers })}>
+            Save reviewers
+          </Button>
+        </>
+      )}
+      {item.kind === 'connect' &&
+        (typeof item.detail.connectPath === 'string' ? (
+          <Button size="xs" onClick={() => postNavigate(String(item.detail.connectPath))}>
+            Connect
+          </Button>
+        ) : (
+          <Text size="xs" c="var(--app-text-tertiary)">
+            Ask someone who manages connectors to connect it
+          </Text>
+        ))}
       {item.kind === 'review' && typeof item.detail.review_path === 'string' && (
         <Button size="xs" component="a" href={item.detail.review_path} variant="light">
           Review

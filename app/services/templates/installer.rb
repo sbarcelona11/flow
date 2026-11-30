@@ -713,7 +713,31 @@ module Templates
         install.setup_items.create!(kind: "board", ref: "board", position: @plan.checklist.size,
                                     detail: { "reason" => "You cannot change this project's board." })
       end
+      create_reviewer_items(install)
+      create_connect_items(install)
     end
+
+    # One item per approval of a v2 package that named a reviewer role; the person installing picks the people.
+    def create_reviewer_items(install)
+      reviewer_placeholders.each do |placeholder|
+        install.setup_items.create!(kind: "reviewers", ref: "reviewers:#{placeholder[:step_id]}", position: next_position(install),
+                                    detail: placeholder.stringify_keys)
+      end
+    end
+
+    # A connector with an authorization-code sign-in that this install, its dependency installs or the installs it
+    # reuses own and nobody has connected yet.
+    def create_connect_items(install)
+      install_ids = [ install.id ] + @project.template_installs.where(required_by_id: install.id).pluck(:id) + @plan.reused.values.map(&:id)
+      ApiConnector.for_project(@project).where(template_install_id: install_ids).order(:id).each do |connector|
+        next unless Rest::OauthTokens.needs_connection?(connector)
+
+        install.setup_items.create!(kind: "connect", ref: "connect:#{connector.id}", position: next_position(install),
+                                    detail: { "connector_id" => connector.id, "name" => connector.name })
+      end
+    end
+
+    def next_position(install) = install.setup_items.maximum(:position).to_i + 1
 
     def created_server_ids
       @package.section("mcp_servers")
