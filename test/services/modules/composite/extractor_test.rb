@@ -20,6 +20,14 @@ module Modules
         assert_raises(Extractor::Invalid) { extract(steps, **options) }.message
       end
 
+      test "a Condition and a step on its branch are never extracted without their edges" do
+        @summarise.update_columns(kind: "action", kind_config: { "target" => "condition", "expression" => "a", "arguments" => {} })
+        assert_equal "#{@summarise.name}: Condition steps can't be put in a package or a block yet.", refused([ @summarise ])
+
+        @summarise.update_columns(kind: "agent", kind_config: {}, branch_dependencies: { @fetch.id.to_s => "then" })
+        assert_equal "#{@summarise.name} runs on a branch of a Condition, which a package or a block can't hold yet.", refused([ @summarise ])
+      end
+
       test "a selection that governs itself becomes a manifest that parses, with ports from what crosses the boundary" do
         manifest = extract([ @summarise, @approve, @send ]).manifest
 

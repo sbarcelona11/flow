@@ -19,10 +19,23 @@ module Actions
 
     class OutputNotSaved < StandardError; end
 
+    def condition_verdict(config, payload)
+      return unless config["target"] == "condition"
+
+      case payload.is_a?(Hash) ? payload["result"] : nil
+      when true then "then"
+      when false then "else"
+      else :invalid
+      end
+    end
+
     def complete!(step_run, action_call, config, payload, redact: nil, asset: nil, file: nil)
       action_call.finish!(outcome: "succeeded")
       step_run.with_lock do
         next done(step_run) if terminal?(step_run)
+
+        verdict = condition_verdict(config, payload)
+        next fail!(step_run, :action_failed, "The condition did not give true or false.") if verdict == :invalid
 
         name = config["output_name"].presence || Step::ACTION_DEFAULT_OUTPUT_NAME
         if file && (name_error = MediaAsset.image_name_error(name))
@@ -42,7 +55,7 @@ module Actions
           raise OutputNotSaved
         end
         step_run.update!(step_note: yield(action_call))
-        step_run.branch_verdict = payload["result"] ? "then" : "else" if config["target"] == "condition"
+        step_run.branch_verdict = verdict if verdict
         step_run.mark_completed!
         done(step_run)
       end

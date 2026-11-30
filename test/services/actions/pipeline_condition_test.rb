@@ -44,4 +44,17 @@ class Actions::PipelineConditionTest < ActiveSupport::TestCase
 
     assert_nil run.reload.branch_verdict
   end
+
+  test "complete! gives a verdict only for true or false and fails closed for anything else" do
+    config = { "target" => "condition", "effect" => "read", "output_name" => "condition.json" }
+    outcomes = [ true, false, "yes", 1, nil, [ true ] ].map do |result|
+      run = create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow), state: "running")
+      call = ActionCall.create!(step_run: run, target_type: "condition", effect: "read", arguments: {}, attempted_at: Time.current)
+      Actions::StepRunOutcome.complete!(run, call, config, { "result" => result }) { |_| nil }
+      run.reload
+      [ run.state, run.branch_verdict ]
+    end
+
+    assert_equal [ %w[completed then], %w[completed else] ] + ([ [ "failed", nil ] ] * 4), outcomes
+  end
 end

@@ -2,7 +2,7 @@
 
 module Actions
   module PortableTargets
-    NAMES = { "transform" => "Transform data", "http_request" => "Read a URL" }.freeze
+    NAMES = { "transform" => "Transform data", "http_request" => "Read a URL", "condition" => "Condition" }.freeze
 
     INPUT_READ = /\{\{context:input\./
 
@@ -16,6 +16,10 @@ module Actions
 
     def input_refusal(step, into: "package")
       "steps that read run inputs can't be put in a #{into} yet" if reads_run_inputs?(step)
+    end
+
+    def branch_refusal(step)
+      "runs on a branch of a Condition, which a package or a block can't hold yet" if step.branch_dependencies.present?
     end
 
     def refusal(kind_config)

@@ -129,6 +129,15 @@ class WorkflowBranchDependenciesHttpTest < ActionDispatch::IntegrationTest
     assert_equal({ @c.id.to_s => "else" }, Step.find(payload(created)["id"]).branch_dependencies)
   end
 
+  test "the step tools describe the condition target and branch_dependencies" do
+    [ PersonalTools::CreateWorkflowStep, PersonalTools::UpdateWorkflowStep ].each do |tool|
+      description = tool.tool_definition.input_schema.dig("properties", "kind_config", "description")
+
+      assert_match(/condition \(Condition:/, description)
+      assert_match(/branch_dependencies/, description)
+    end
+  end
+
   test "the step tools declare branch_dependencies" do
     [ PersonalTools::CreateWorkflowStep, PersonalTools::UpdateWorkflowStep ].each do |tool|
       property = tool.tool_definition.input_schema.dig("properties", "branch_dependencies")

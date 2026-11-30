@@ -14,7 +14,14 @@ class Actions::PortableTargetsTest < ActiveSupport::TestCase
   test "the refusal names the target" do
     assert_equal "Transform data steps can't be put in a package or a block yet.", Actions::PortableTargets.refusal(@transform.kind_config)
     assert_equal "Read a URL steps can't be put in a package or a block yet.", Actions::PortableTargets.refusal("target" => "http_request")
+    assert_equal "Condition steps can't be put in a package or a block yet.", Actions::PortableTargets.refusal("target" => "condition")
     assert_nil Actions::PortableTargets.refusal("target" => "rest_operation")
+  end
+
+  test "a step on a branch of a Condition is refused for a block, so its edge is never dropped" do
+    @transform.update_columns(branch_dependencies: { "1" => "then" })
+    assert_match(/runs on a branch of a Condition/, Actions::PortableTargets.branch_refusal(@transform))
+    assert_nil Actions::PortableTargets.branch_refusal(create(:step, workflow: @workflow, name: "Plain", position: 7))
   end
 
   def export = Templates::Exporter.new(project: @project, namespace: "acme", slug: "exported", name: "Exported", include_board: false).call

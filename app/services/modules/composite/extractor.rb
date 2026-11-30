@@ -71,6 +71,9 @@ module Modules
           refusal = step.action? && Actions::PortableTargets.refusal(step.kind_config)
           raise Invalid, "#{step.name}: #{refusal}" if refusal
 
+          branch = Actions::PortableTargets.branch_refusal(step)
+          raise Invalid, "#{step.name} #{branch}." if branch
+
           input_refusal = Actions::PortableTargets.input_refusal(step, into: "block")
           raise Invalid, "#{step.name}: #{input_refusal}" if input_refusal
         end

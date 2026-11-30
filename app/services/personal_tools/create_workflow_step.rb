@@ -71,7 +71,8 @@ module PersonalTools
                          "the one agent step it follows back for another version, reviewers a list of {type: user|team, id} " \
                          "naming who decides it, notify false to not email them) or a wait step " \
                          "(exactly one of delay_seconds or until_context_key). " \
-                         "An action step takes target transform (Transform data) or http_request (Read a URL); both are reads, " \
+                         "An action step takes target transform (Transform data), http_request (Read a URL) or condition (Condition: " \
+                         "expression and arguments give true or false, and steps on its then or else branch say so in branch_dependencies); all are reads, " \
                          "so their effect is read. Replaces the whole object."
       param :skip_policy, type: :string, description: "When to skip this step.", enum: Step.skip_policy.values
       param :config_item_ids, type: :array,

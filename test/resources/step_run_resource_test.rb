@@ -39,6 +39,14 @@ class StepRunResourceTest < ActiveSupport::TestCase
     assert_no_match(/BILLING_KEY|digest|c_42/, call.to_json)
   end
 
+  test "exposes the branch verdict of a condition and null without one" do
+    assert_nil StepRunResource.new(@step_run).to_h["branchVerdict"]
+
+    @step_run.update!(branch_verdict: "else")
+
+    assert_equal "else", StepRunResource.new(@step_run.reload).to_h["branchVerdict"]
+  end
+
   test "an action that has not called yet, and any other step, has no action call" do
     assert_nil StepRunResource.new(@step_run).to_h["actionCall"]
     assert_nil StepRunResource.new(create(:step_run, workflow_run: @run)).to_h["actionCall"]
