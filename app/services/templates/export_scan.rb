@@ -10,31 +10,62 @@ module Templates
       "Search Console site" => %r{\A(sc-domain:|https?://)}
     }.freeze
 
+    KEY_MASK = "(key)"
+
     module_function
 
+    # Every string and key the workflows section writes is compared with the project's secret values, as
+    # Actions::SecretRedactor does: stripped, a `Bearer <token>` credential on its own, and the JSON-escaped form.
     def secret_errors(project, definition)
       secrets = project.config_items.with_item_type(:secret).filter_map do |item|
-        value = item.decrypted_value.to_s
-        [ item.name, value ] if value.length >= Actions::SecretRedactor::LITERAL_SECRET_MIN_LENGTH
+        needles = needles_for(item.decrypted_value.to_s)
+        [ item.name, needles ] if needles.any?
       end
       return [] if secrets.empty?
 
-      each_value(definition, arguments: true) do |path, text|
-        secrets.filter_map do |name, value|
-          "#{path} holds the value of the secret #{name}; reference the secret instead" if text.include?(value)
+      found = []
+      walk(definition["workflows"], "workflows", secrets) do |path, text|
+        secrets.each do |name, needles|
+          found << "#{path} holds the value of the secret #{name}; reference the secret instead" if needles.any? { |needle| text.include?(needle) }
         end
+      end
+      found
+    end
+
+    def needles_for(value)
+      credential = value[Actions::SecretRedactor::AUTH_SCHEME, 1]
+      [ value, credential ].compact.map(&:strip).select { |literal| literal.length >= Actions::SecretRedactor::LITERAL_SECRET_MIN_LENGTH }
+                           .flat_map { |literal| [ literal, literal.to_json[1..-2] ] }.uniq
+    end
+
+    def walk(value, path, secrets, &block)
+      case value
+      when String then block.call(path, value)
+      when Hash
+        value.each do |key, inner|
+          named = segment(key, secrets)
+          block.call("#{path}.#{named}", key.to_s) if named == KEY_MASK
+          walk(inner, "#{path}.#{named}", secrets, &block)
+        end
+      when Array then value.each_with_index { |inner, index| walk(inner, "#{path}.#{index}", secrets, &block) }
       end
     end
 
+    # A key that itself holds a secret must not be echoed in a path.
+    def segment(key, secrets)
+      text = key.to_s
+      secrets.any? { |_, needles| needles.any? { |needle| text.include?(needle) } } ? KEY_MASK : text
+    end
+
     def project_specific_notes(definition)
-      each_value(definition, arguments: false) do |path, text|
+      each_value(definition) do |path, text|
         PROJECT_SPECIFIC.filter_map do |kind, pattern|
           "#{path} looks project-specific (#{kind}); consider an install question ({{inputs.*}})" if text.match?(pattern)
         end
       end
     end
 
-    def each_value(definition, arguments:)
+    def each_value(definition)
       found = []
       Array(definition["workflows"]).each_with_index do |workflow, i|
         Array(workflow["run_inputs"]).each_with_index do |input, k|
@@ -45,20 +76,15 @@ module Templates
           step["port_bindings"].to_h.each do |port, binding|
             strings(binding.to_h["literal"], "#{base}.port_bindings.#{port}.literal") { |path, text| found.concat(yield(path, text)) }
           end
-          next unless arguments
-
-          strings(step.dig("kind_config", "arguments"), "#{base}.kind_config.arguments") { |path, text| found.concat(yield(path, text)) }
         end
       end
       found
     end
 
-    def strings(value, path, &block)
-      case value
-      when String then block.call(path, value)
-      when Hash then value.each { |key, inner| strings(inner, "#{path}.#{key}", &block) }
-      when Array then value.each_with_index { |inner, index| strings(inner, "#{path}.#{index}", &block) }
-      end
+    def strings(value, path)
+      yield(path, value) if value.is_a?(String)
     end
+
+    private_class_method :needles_for, :walk, :segment, :each_value, :strings
   end
 end

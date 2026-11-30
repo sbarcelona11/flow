@@ -26,11 +26,12 @@ class ApprovalReviewersPortabilityTest < ActiveSupport::TestCase
     assert_equal %w[timeout_seconds on_timeout allow_edit max_revisions].sort, dropped.keys.sort
   end
 
-  test "a package export leaves the reviewers out" do
+  test "a package export leaves the reviewers out and keeps a placeholder for them" do
     result = Templates::Exporter.new(project: @source_project, namespace: "acme", slug: "exported", name: "Exported").call
 
     step = result.package.definition["workflows"].first["steps"].first
-    assert_equal %w[timeout_seconds on_timeout allow_edit max_revisions].sort, step["kind_config"].keys.sort
+    assert_equal %w[timeout_seconds on_timeout allow_edit max_revisions notify reviewer_placeholder].sort, step["kind_config"].keys.sort
+    assert_equal({ "label" => "Sign off", "required" => true }, step["kind_config"]["reviewer_placeholder"])
   end
 
   test "a block leaves the reviewers out and says so" do

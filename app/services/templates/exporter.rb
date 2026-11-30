@@ -128,7 +128,7 @@ module Templates
     end
 
     def build_definition
-      @v2 = workflows_scope.any? { |workflow| needs_v2?(workflow, workflow.steps.not_deleted.includes(:sub_steps).to_a) }
+      @v2 = workflows_scope.any? { |workflow| needs_v2?(workflow, workflow.steps.not_deleted.to_a) }
       definition = { "format_version" => @v2 ? 2 : Package::FORMAT_VERSION, "namespace" => @namespace, "slug" => @slug,
                      "version" => @version, "name" => @name }
       definition["summary"] = @summary if @summary.present?

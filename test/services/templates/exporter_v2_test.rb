@@ -114,6 +114,63 @@ class Templates::ExporterV2Test < ActiveSupport::TestCase
     assert_equal [ [ "i1", "write" ], [ "i1", "review" ], [ "i2", "write" ], [ "i2", "review" ] ], composites.map { |c| c.values_at("instance", "node") }
   end
 
+  def seed_secret(value = "s3cr3t-value-123") = @project.config_items.create!(name: "GA4_TOKEN", item_type: "secret", value: value)
+
+  def refused_without_echo(value, expected)
+    error = refusal
+    assert_includes error.errors, "#{expected} holds the value of the secret GA4_TOKEN; reference the secret instead"
+    assert_not_includes error.message, value
+  end
+
+  test "a secret value written into agent text from an unexportable block's literal port stops the export" do
+    seed_secret
+    map = { "metrics" => { "literal" => "plain" }, "context" => { "literal" => "s3cr3t-value-123" } }
+    @workflow.steps.where.not(composite: nil).update_all(port_bindings: map, composite: { "ref" => "local/gone@1", "instance" => "x", "node" => "write" })
+    refused_without_echo("s3cr3t-value-123", "workflows.0.steps.2.instructions")
+  end
+
+  test "a secret value in a sub step's text stops the export" do
+    seed_secret
+    @ga4.sub_steps.create!(name: "Check", instructions: "use s3cr3t-value-123", position: 1)
+    refused_without_echo("s3cr3t-value-123", "workflows.0.steps.0.sub_steps.0.instructions")
+  end
+
+  test "a secret value in a Transform expression stops the export" do
+    seed_secret
+    @kpis.update_columns(kind_config: @kpis.kind_config.merge("expression" => "report || 's3cr3t-value-123'"))
+    refused_without_echo("s3cr3t-value-123", "workflows.0.steps.1.kind_config.expression")
+  end
+
+  test "a secret value used as an argument name stops the export and is not named in the path" do
+    seed_secret
+    @ga4.update_columns(kind_config: @ga4.kind_config.merge("arguments" => { "s3cr3t-value-123" => "x" }))
+    refused_without_echo("s3cr3t-value-123", "workflows.0.steps.0.kind_config.arguments.(key)")
+  end
+
+  test "the credential of a Bearer secret, its JSON-escaped form and a stripped short value are matched like the redactor does" do
+    seed_secret("Bearer abcdefgh12345")
+    @ga4.update_columns(kind_config: @ga4.kind_config.merge("arguments" => { "property" => "tok abcdefgh12345" }))
+    refused_without_echo("abcdefgh12345", "workflows.0.steps.0.kind_config.arguments.property")
+  end
+
+  test "a secret with a quote is matched in its JSON-escaped form" do
+    seed_secret('quo"te-secret-value')
+    @ga4.update_columns(kind_config: @ga4.kind_config.merge("arguments" => { "property" => 'quo\\"te-secret-value' }))
+    refused_without_echo("te-secret-value", "workflows.0.steps.0.kind_config.arguments.property")
+  end
+
+  test "a padded secret is matched without its padding" do
+    seed_secret("  padded-secret-value  ")
+    @ga4.update_columns(kind_config: @ga4.kind_config.merge("arguments" => { "property" => "padded-secret-value" }))
+    refused_without_echo("padded-secret-value", "workflows.0.steps.0.kind_config.arguments.property")
+  end
+
+  test "a secret that is short once stripped is not scanned for" do
+    seed_secret("  abcdefg  ")
+    @ga4.update_columns(kind_config: @ga4.kind_config.merge("arguments" => { "property" => "abcdefg" }))
+    assert_nothing_raised { export }
+  end
+
   test "a secret value in a port literal stops the export" do
     @project.config_items.create!(name: "GA4_TOKEN", item_type: "secret", value: "s3cr3t-value-123")
     write = @workflow.steps.find_by!(name: "Write the KPI narrative")
@@ -129,11 +186,23 @@ class Templates::ExporterV2Test < ActiveSupport::TestCase
   end
 
   test "the exported package carries no id" do
+    definition = export.package.definition
     keys = []
-    walk = ->(node) { node.is_a?(Hash) ? node.each { |k, v| keys << k; walk.(v) } : Array(node).each { |v| walk.(v) if v.is_a?(Hash) || v.is_a?(Array) } }
-    walk.(export.package.definition)
+    leaves = []
+    walk = lambda do |node, key|
+      case node
+      when Hash then node.each { |k, v| keys << k; walk.(v, k) }
+      when Array then node.each { |v| walk.(v, key) }
+      else leaves << [ key, node ]
+      end
+    end
+    walk.(definition, nil)
     assert_empty keys.grep(/_ids?\z/) - ALLOWED_ID_KEYS
-    refute_match(/"(user|team)"/, export.package.definition.to_json)
+    refute_match(/"(user|team)"/, definition.to_json)
+
+    source_ids = @workflow.steps.pluck(:id) + [ @operation.id, @connector.id, @workflow.id, @project.id, @scenario.reviewer.id ]
+    assert_empty(leaves.select { |key, value| %w[step id instance].include?(key) && value.is_a?(Integer) })
+    assert_empty(leaves.select { |_, value| value.is_a?(String) && source_ids.any? { |id| value.match?(/\A#{id}\z|\{\{(output|step):#{id}\b/) } })
   end
 
   test "a Read a URL step with a secret is refused" do
