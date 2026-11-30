@@ -140,6 +140,16 @@ class Templates::SetupChecklistCanvasTest < ActiveSupport::TestCase
     assert_operator item("reviewers").position, :>, items.where.not(kind: %w[reviewers connect]).maximum(:position)
   end
 
+  test "a connector no step of the installed workflow calls gets no connect item" do
+    idle = create(:api_connector, scope: @scenario.project, name: "Google Drive")
+    make_canvas_connector_oauth(idle, name: "Google Drive")
+    other = create(:project, company: @company, owner: @user)
+    install = install_canvas_template!(@scenario, target: other, key: "k2", slug: "monthly-kpis-2", api_connector_ids: [ idle.id ]).install
+
+    assert_equal [ "Google Analytics 4" ], install.setup_items.where(kind: "connect").map { |entry| entry.detail["name"] }
+    assert ApiConnector.for_project(other).exists?(name: "Google Drive")
+  end
+
   test "activation waits for reviewers and connections" do
     trigger = item("trigger")
     error = assert_raises(Templates::SetupChecklist::Error) { checklist.activate_trigger!(trigger) }

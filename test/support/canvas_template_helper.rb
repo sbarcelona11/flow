@@ -40,9 +40,9 @@ module CanvasTemplateHelper
   end
 
   # Exports the scenario's project as a v2 package and installs it into `target`; returns the install result.
-  def install_canvas_template!(scenario, target:, reviewer_labels: {}, key: "k1")
-    exported = Templates::Exporter.new(project: scenario.project, namespace: scenario.company.slug, slug: "monthly-kpis", name: "Monthly KPIs",
-                                       include_board: false, public_catalog: false, reviewer_labels: reviewer_labels).call
+  def install_canvas_template!(scenario, target:, reviewer_labels: {}, key: "k1", slug: "monthly-kpis", **exporter_options)
+    exported = Templates::Exporter.new(project: scenario.project, namespace: scenario.company.slug, slug: slug, name: "Monthly KPIs",
+                                       include_board: false, public_catalog: false, reviewer_labels: reviewer_labels, **exporter_options).call
     version = record_version(exported.package, company: scenario.company, publisher: scenario.user)
     Templates::Installer.new(package_version: version, user: scenario.user, target: { project: target }, idempotency_key: key,
                              reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: scenario.user))).apply

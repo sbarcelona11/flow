@@ -726,15 +726,30 @@ module Templates
     end
 
     # A connector with an authorization-code sign-in that this install, its dependency installs or the installs it
-    # reuses own and nobody has connected yet.
+    # reuses own and nobody has connected yet. When the package installs workflows, only a connector one of their
+    # steps calls: one the package carries but no step calls would hold the triggers off for nothing. A package with
+    # no workflow (a connector package) lists them all.
     def create_connect_items(install)
       install_ids = [ install.id ] + @project.template_installs.where(required_by_id: install.id).pluck(:id) + @plan.reused.values.map(&:id)
-      ApiConnector.for_project(@project).where(template_install_id: install_ids).order(:id).each do |connector|
+      scope = ApiConnector.for_project(@project).where(template_install_id: install_ids)
+      scope = scope.where(id: used_connector_ids) if @ids["workflows"].any?
+      scope.order(:id).each do |connector|
         next unless Rest::OauthTokens.needs_connection?(connector)
 
         install.setup_items.create!(kind: "connect", ref: "connect:#{connector.id}", position: next_position(install),
                                     detail: { "connector_id" => connector.id, "name" => connector.name })
       end
+    end
+
+    # The connectors the installed workflows' steps call: a REST action's operation, or the connection a block step is bound to.
+    def used_connector_ids
+      steps = Step.not_deleted.where(workflow_id: @ids["workflows"].values).to_a
+      operation_ids = steps.filter_map { |step| step.kind_config.to_h["api_operation_id"] if step.kind_config.to_h["target"] == "rest_operation" }
+      ids = ApiOperation.where(id: operation_ids).pluck(:api_connector_id)
+      block_refs = steps.filter_map { |step| step.composite.to_h["ref"] }.uniq
+      ids + ModuleDefinition.for_project(@project).where(kind: "block", bound_connection_type: "ApiConnector").select do |block|
+        block_refs.include?(block.manifest.values_at("namespace", "slug").join("/") + "@#{block.version}")
+      end.map(&:bound_connection_id)
     end
 
     def next_position(install) = install.setup_items.maximum(:position).to_i + 1

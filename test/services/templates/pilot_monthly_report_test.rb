@@ -82,7 +82,7 @@ class Templates::PilotMonthlyReportTest < ActiveSupport::TestCase
   test "installing leaves reviewers, the connections and a disabled schedule" do
     install = install!.install
 
-    assert_equal [ "reviewers", *([ "connect" ] * 5) ], install.setup_items.where(kind: %w[reviewers connect]).order(:position).pluck(:kind)
+    assert_equal [ "reviewers", *([ "connect" ] * 4) ], install.setup_items.where(kind: %w[reviewers connect]).order(:position).pluck(:kind)
     assert_equal "123456789", Workflows::RunInputs.declared(workflow).find { |input| input.name == "ga4_property" }.default
     assert_not workflow.trigger_bindings.sole.enabled
   end
