@@ -41,16 +41,15 @@ module Templates
     end
 
     def provided_keys(workflow)
-      kinds = @package.section("triggers").select { |trigger| trigger["workflow"] == workflow["key"] }.pluck("kind")
       keys = []
-      keys.concat(Triggers::OutputCatalog::SCHEDULE.map(&:first)) if kinds.include?("schedule")
-      keys.concat(Triggers::OutputCatalog::WEBHOOK.map(&:first)) if kinds.include?("webhook")
+      keys.concat(Triggers::OutputCatalog::SCHEDULE.map(&:first)) if trigger?(workflow, "schedule")
+      keys.concat(Triggers::OutputCatalog::WEBHOOK.map(&:first)) if trigger?(workflow, "webhook")
       keys.concat(Array(workflow["run_inputs"]).map { |input| "input.#{input['name']}" })
       keys
     end
 
-    def webhook?(workflow)
-      @package.section("triggers").any? { |trigger| trigger["workflow"] == workflow["key"] && trigger["kind"] == "webhook" }
+    def trigger?(workflow, kind)
+      @package.section("triggers").any? { |trigger| trigger["workflow"] == workflow["key"] && trigger["kind"] == kind }
     end
 
     def run_input_errors(workflow)
@@ -110,7 +109,7 @@ module Templates
         output_errors(label, step_key, port, binding, context)
       elsif binding["context"]
         key = binding["context"]
-        return [] if context.keys.include?(key) || (webhook?(context.workflow) && key.start_with?(WEBHOOK_PREFIX))
+        return [] if context.keys.include?(key) || (trigger?(context.workflow, "webhook") && key.start_with?(WEBHOOK_PREFIX))
 
         [ "#{label} port_bindings: #{port} reads #{key}, which neither a trigger of this workflow nor a run input provides" ]
       else
@@ -147,9 +146,12 @@ module Templates
     def http_request_errors(step, label)
       config = step["kind_config"]
       return [] unless step["kind"] == "action" && config.is_a?(Hash) && config["target"] == "http_request"
-      return [] if Egress::RequestCheck.declared_host(config.dig("arguments", "url"))
 
-      [ "#{label}: #{Actions::PortableTargets::NAMES.fetch('http_request')} in a package must use an https URL with a host" ]
+      shape = Egress::RequestCheck.shape_errors(config) - [ Egress::RequestCheck::URL_MESSAGE ]
+      found = shape.map { |message| "#{label}: #{message}" }
+      return found if Egress::RequestCheck.declared_host(config.dig("arguments", "url"))
+
+      found << "#{label}: #{Actions::PortableTargets::NAMES.fetch('http_request')} in a package must use an https URL with a host"
     end
   end
 end

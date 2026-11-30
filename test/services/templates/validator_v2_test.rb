@@ -112,4 +112,46 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
 
     assert_empty errors(bind("metrics", source, without_depends_on: true))
   end
+
+  test "a Read a URL step takes the egress shape rules a step takes at install" do
+    headers = http_step("arguments" => { "url" => "https://example.com/x", "headers" => { "Authorization" => "Bearer abc" } })
+    query = http_step("arguments" => { "url" => "https://example.com/x", "query" => (1..21).to_h { |n| [ "p#{n}", "v" ] } })
+
+    assert_includes errors(headers), "workflow monthly_report step read: header Authorization can't be set here; use the secret setting for credentials"
+    assert_includes errors(query), "workflow monthly_report step read: #{Egress::RequestCheck::ENTRIES_MESSAGE}"
+  end
+
+  test "a transform expression reads outputs of upstream steps only" do
+    unknown = definition.tap { |d| step(d, "kpis")["kind_config"]["expression"] = "{{output:ghost:x.json}}" }
+    later = definition.tap { |d| step(d, "kpis")["kind_config"]["expression"] = "{{output:review:x.json}}" }
+    undeclared = definition.tap { |d| step(d, "kpis")["kind_config"]["expression"] = "{{output:ga4:other.json}}" }
+
+    assert_includes errors(unknown), "workflow monthly_report step kpis action expression: unknown key ghost"
+    assert_includes errors(later), "workflow monthly_report step kpis action expression read x.json from step review, which does not run before it"
+    assert_includes errors(undeclared), "workflow monthly_report step kpis action expression read other.json, which step ga4 does not declare as an output"
+  end
+
+  test "context bindings read run inputs, and webhook payload fields only with a webhook trigger" do
+    run_input = bind("context", { "context" => "input.client" })
+    payload = bind("context", { "context" => "webhook.payload.client" })
+    with_webhook = payload.deep_dup.tap { |d| d["triggers"] = [ { "kind" => "webhook", "workflow" => "monthly_report" } ] }
+
+    assert_empty errors(run_input)
+    assert_includes errors(payload), "workflow monthly_report step write port_bindings: context reads webhook.payload.client, which neither a trigger of this workflow nor a run input provides"
+    assert_empty errors(with_webhook)
+    assert_empty errors(with_webhook.deep_dup.tap { |d| step(d, "write")["port_bindings"]["context"] = { "context" => "webhook.payload" }; step(d, "review")["port_bindings"] = step(d, "write")["port_bindings"] })
+  end
+
+  test "ports are checked against the manifest of a block the package brings" do
+    fixture = Templates::Package.from_directory(Rails.root.join("test/fixtures/files/templates/acme-api"))
+    entry = fixture.modules.find { |module_entry| module_entry["ref"] == "acme/list-clients@1" }
+    candidate = bind("nope", { "literal" => "x" }).tap do |d|
+      d["modules"] = [ entry ]
+      step(d, "write")["composite"]["ref"] = "acme/list-clients@1"
+    end
+    messages = Templates::Validator.new(Templates::Package.new(definition: candidate, files: fixture.files.slice(entry["path"])), public_catalog: false).errors
+
+    assert_includes messages, "workflow monthly_report step write port_bindings: acme/list-clients@1 has no input port nope"
+    assert_not_includes messages.join, "neither built in"
+  end
 end

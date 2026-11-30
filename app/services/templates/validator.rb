@@ -201,14 +201,16 @@ module Templates
     # The save rule of Actions::OutputReferences, on package keys.
     def check_output_references(step, steps, label)
       graph = DataFlow::Graph.new(steps.transform_values { |entry| Array(entry["depends_on"]) })
-      package_output_references(step.dig("kind_config", "arguments")).each do |key, name|
-        producer = steps[key]
-        if producer.nil?
-          @errors << "#{label} action arguments: unknown key #{key}"
-        elsif !graph.upstream(step["key"]).include?(key)
-          @errors << "#{label} action arguments read #{name} from step #{key}, which does not run before it"
-        elsif !declared_outputs(producer).include?(name)
-          @errors << "#{label} action arguments read #{name}, which step #{key} does not declare as an output"
+      %w[arguments expression].each do |field|
+        package_output_references(step.dig("kind_config", field)).each do |key, name|
+          producer = steps[key]
+          if producer.nil?
+            @errors << "#{label} action #{field}: unknown key #{key}"
+          elsif !graph.upstream(step["key"]).include?(key)
+            @errors << "#{label} action #{field} read #{name} from step #{key}, which does not run before it"
+          elsif !declared_outputs(producer).include?(name)
+            @errors << "#{label} action #{field} read #{name}, which step #{key} does not declare as an output"
+          end
         end
       end
     end
