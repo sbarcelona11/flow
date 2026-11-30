@@ -64,7 +64,7 @@ module Rest
       field = operation.response_file || {}
       path = field["model_argument"]
       model = path.present? ? Rest::AsyncResponse.dig(arguments, path) : nil
-      model = nil unless model.is_a?(String) && model.length.between?(1, MODEL_LIMIT) && !model.match?(/[[:cntrl:]]/)
+      model = nil unless model.is_a?(String) && model.length.between?(1, MODEL_LIMIT) && !model.match?(/[[:cntrl:]\p{Cf}]/)
       { "generated_by" => "#{operation.api_connector.name} / #{operation.name}", "model" => model, "ai_generated" => field["ai_generated"] == true }
     end
 

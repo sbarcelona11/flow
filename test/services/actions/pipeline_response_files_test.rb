@@ -55,12 +55,13 @@ module Actions
 
     def capture_log
       io = StringIO.new
-      original = Rails.logger
-      Rails.logger = ActiveSupport::Logger.new(io)
+      logger = ActiveSupport::Logger.new(io)
+      originals = [ Rails.logger, ActiveRecord::Base.logger ]
+      Rails.logger = ActiveRecord::Base.logger = logger
       yield
       io.string
     ensure
-      Rails.logger = original
+      Rails.logger, ActiveRecord::Base.logger = originals
     end
 
     test "the image is the step's output, with provenance" do
@@ -92,14 +93,28 @@ module Actions
       assert_equal "image/jpeg", @step_run.reload.produced_workflow_run_assets.sole.file.mime_type
     end
 
-    test "no trace of the data in the call, the note, the output text or the log" do
-      log = capture_log { start }
+    test "no trace of the data in the call, the note, the output text or the log, whichever way the step ends" do
+      hostile = Errno::ECONNRESET.new(PNG)
+      scenarios = {
+        "success" => -> { stub_caller(answer) },
+        "charged failure" => -> { stub_caller(charged_failure("Gemini sent a file that looks like image/gif, not PNG, JPEG or WebP")) },
+        "storage failure" => -> { MediaAsset.stubs(:write!).raises(Errno::ECONNRESET) },
+        "unknown" => -> { Rest::OperationCaller.stubs(:call).raises(hostile) },
+        "json name" => -> { stub_caller(answer) }
+      }
+      scenarios.each do |name, arrange|
+        step_run = create_step_run
+        arrange.call
+        step_config = name == "json name" ? config.merge("output_name" => "result.json") : config
 
-      call = ActionCall.sole
-      texts = [ call.attributes.to_json, @step_run.reload.step_note.to_s, @step_run.error_message.to_s, log,
-                @step_run.produced_workflow_run_assets.map { |asset| asset.attributes.except("provenance").to_json }.join ]
-      texts.each { |text| assert_not_includes text, PNG[0, 40] }
-      assert_equal 1, @step_run.produced_workflow_run_assets.count
+        log = capture_log { start(step_config, step_run: step_run) }
+
+        call = ActionCall.find_by!(step_run: step_run)
+        texts = [ call.attributes.to_json, step_run.reload.attributes.except("updated_at").to_json, log,
+                  step_run.produced_workflow_run_assets.map { |asset| asset.attributes.except("provenance").to_json }.join ]
+        texts.each { |text| assert_not_includes text, PNG[0, 40], name }
+        assert_not_nil call.finished_at, name
+      end
     end
 
     test "a refused image fails the step but counts as a made call" do
@@ -173,6 +188,20 @@ module Actions
     end
 
     test "a retried start after a crash before the answer ends unknown and does not send again" do
+      killed = Class.new(Exception) # rubocop:disable Lint/InheritException
+      Rest::OperationCaller.stubs(:call).raises(killed)
+      assert_raises(killed) { start }
+      assert_nil ActionCall.sole.outcome
+
+      Rest::OperationCaller.expects(:call).never
+      start
+
+      call = ActionCall.sole
+      assert_equal [ 1, 0, "unknown", "action_outcome_unknown" ], [ ActionCall.count, WorkflowRunAsset.count, call.outcome, @step_run.reload.error_category ]
+      assert_match(/may already have run, so it was not sent again/, call.error)
+    end
+
+    test "a retried start after the answer was lost closes nothing twice and does not send again" do
       Rest::OperationCaller.stubs(:call).raises(Errno::ECONNRESET)
       start
       assert_equal "unknown", ActionCall.sole.outcome
@@ -190,7 +219,8 @@ module Actions
 
       start
 
-      assert_equal [ "failed", 0, 0 ], [ @step_run.reload.state, ActionCall.count, WorkflowRunAsset.count ]
+      assert_equal [ "failed", "budget_exceeded", 0, 0 ],
+                   [ @step_run.reload.state, @step_run.error_category, ActionCall.count, WorkflowRunAsset.count ]
     end
 
     test "a queued image call that outlives the poll deadline ends unknown and is not resent" do
@@ -206,8 +236,11 @@ module Actions
       call = ActionCall.where(step_run: @step_run).sole
       assert_equal [ "unknown", 4 ], [ call.outcome, call.estimated_cost_cents ]
       assert_match(/did not answer within 20 seconds\. This action may have run\./, call.error)
+      assert_equal [ "failed", true ], [ ActionJob.find_by!(step_run: @step_run).state, ActionJob.find_by!(step_run: @step_run).outcome_unknown ]
       Rest::OperationCaller.expects(:call).never
+      assert_equal "failed", Pipeline.status(handle: { "tool_result_id" => queued["tool_result_id"] })["state"]
       start
+      assert_equal 1, ActionCall.where(step_run: @step_run).count
     end
   end
 end

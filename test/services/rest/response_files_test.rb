@@ -394,7 +394,8 @@ module Rest
       connector = build_stubbed(:api_connector, name: "Gemini")
       operation = build_stubbed(:api_operation, api_connector: connector, name: "generate_image", response_files: [ GEMINI ])
       [ {}, { "path" => {} }, { "path" => { "model" => 5 } }, { "path" => { "model" => { "a" => 1 } } }, { "path" => { "model" => "" } },
-        { "path" => { "model" => "m" * 101 } }, { "path" => { "model" => "gem\r\nini" } }, { "path" => "x" }, nil ].each do |arguments|
+        { "path" => { "model" => "m" * 101 } }, { "path" => { "model" => "gem\r\nini" } },
+        { "path" => { "model" => "gem\u202Eini" } }, { "path" => { "model" => "gem\u200Bini" } }, { "path" => "x" }, nil ].each do |arguments|
         assert_nil ResponseFiles.provenance(operation, arguments)["model"], arguments.inspect
       end
       assert_equal "m" * 100, ResponseFiles.provenance(operation, { "path" => { "model" => "m" * 100 } })["model"]
