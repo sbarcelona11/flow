@@ -21,10 +21,48 @@ module Actions
         step.action? && Effect.needs_approval?(step.kind_config["effect"]) &&
           step.depends_on_step_ids.none? { |id| approvals.include?(id) }
       end
-      return nil unless offender
+      if offender
+        offender.errors.add(:base, message(offender.kind_config["effect"]))
+        raise ActiveRecord::RecordInvalid, offender
+      end
 
-      offender.errors.add(:base, message(offender.kind_config["effect"]))
-      raise ActiveRecord::RecordInvalid, offender
+      verify_branches!(steps, approvals)
+    end
+
+    # A condition's branch that was not taken skips its steps, so an approval that sits on the other branch is skipped
+    # too and would not stand between the condition and the action. A step after both branches (a join) runs on either
+    # verdict, and there is no one approval to hold it, so the action goes on one branch after its own approval.
+    def verify_branches!(steps, approvals)
+      via = Workflows::BranchPaths.static(steps)
+      upstream = Workflows::BranchPaths.upstream(steps)
+      by_id = steps.index_by(&:id)
+      steps.each do |step|
+        next unless step.action? && Effect.needs_approval?(step.kind_config["effect"])
+
+        problem = branch_problem(step, via, upstream, approvals, by_id)
+        next unless problem
+
+        step.errors.add(:base, problem.first, message: problem.last)
+        raise ActiveRecord::RecordInvalid, step
+      end
+      nil
+    end
+
+    def branch_problem(step, via, upstream, approvals, by_id)
+      named = NAMED.fetch(step.kind_config["effect"])
+      paths = via.fetch(step.id, Set.new)
+      joined = paths.map(&:first).find { |id| paths.include?([ id, "then" ]) && paths.include?([ id, "else" ]) }
+      if joined
+        return [ :send_on_join, "#{named} can't run after both branches of #{condition_name(by_id, joined)}: put it on one branch, after its own approval." ]
+      end
+
+      guards = step.depends_on_step_ids.select { |id| approvals.include?(id) }
+      uncovered = paths.find do |id, branch|
+        guards.none? { |guard| via.fetch(guard, Set.new).include?([ id, branch ]) || upstream.fetch(id, Set.new).include?(guard) }
+      end
+      return nil unless uncovered
+
+      [ :send_approval_branch, "#{named} and its approval must be on the same branch of #{condition_name(by_id, uncovered.first)}, or the approval must come before it." ]
     end
 
     # A skipped step counts as done for the steps after it, so an approval that
@@ -32,6 +70,8 @@ module Actions
     def blocking_approval?(step)
       step.kind_approval? && step.kind_config["on_timeout"] == "fail" && step.on_failure.to_s == "fail"
     end
+
+    def condition_name(by_id, id) = by_id[id]&.name || "a condition"
 
     def message(effect) = "#{NAMED.fetch(effect)} must run after an approval step that stops the run when no one approves."
   end

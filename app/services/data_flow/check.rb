@@ -15,9 +15,11 @@ module DataFlow
     # `budget_cents` and `runtime` are an agent step's cap and pinned runtime (`required_agent_runtime`), nil on any other.
     # `target` is an action step's kind_config.
     # `port_bindings` and `composite` are a block instance's stored port map (nil for a legacy step) and its `{ref, instance, node}`.
+    # `branches` is a step's `branch_dependencies` (dependency key => "then" or "else"), nil for a step on no branch.
     Node = Data.define(:key, :name, :instructions, :depends_on, :asset_ids, :attached, :inputs, :outputs, :block, :arguments,
-                       :budget_cents, :runtime, :target, :port_bindings, :composite) do
-      def initialize(block: nil, arguments: nil, budget_cents: nil, runtime: nil, target: nil, port_bindings: nil, composite: nil, **attributes) = super
+                       :budget_cents, :runtime, :target, :port_bindings, :composite, :branches) do
+      def initialize(block: nil, arguments: nil, budget_cents: nil, runtime: nil, target: nil, port_bindings: nil, composite: nil,
+                     branches: nil, **attributes) = super
     end
 
     # A reference to a resource a session is entitled to the way
@@ -68,7 +70,7 @@ module DataFlow
                  block: (block_of(step.kind_config) if step.action?), arguments: (arguments_of(step.kind_config) if step.action?),
                  budget_cents: (step.budget_cents if step.kind_agent?), runtime: (step.required_agent_runtime.presence if step.kind_agent?),
                  target: (step.kind_config.to_h.stringify_keys if step.action?),
-                 port_bindings: step.port_bindings, composite: step.composite)
+                 port_bindings: step.port_bindings, composite: step.composite, branches: step.branch_dependencies)
       end
       new(project: project, nodes: nodes, config: workflow.linked_config, run_input_asset_ids: run_input_asset_ids,
           context_keys: context_keys, context_types: context_types)
@@ -89,7 +91,7 @@ module DataFlow
                  budget_cents: (step["budget_cents"] if step["kind"].blank? || step["kind"] == "agent"),
                  runtime: (step["required_agent_runtime"].presence if step["kind"].blank? || step["kind"] == "agent"),
                  target: (step["kind_config"].to_h.stringify_keys if step["kind"] == "action"),
-                 port_bindings: step["port_bindings"], composite: step["composite"])
+                 port_bindings: step["port_bindings"], composite: step["composite"], branches: step["branch_dependencies"])
       end
       new(project: project, nodes: nodes, config: workflow.linked_config.merge(payload["config"].to_h),
           context_keys: context_keys, context_types: context_types)
@@ -126,6 +128,10 @@ module DataFlow
       @nodes = nodes
       @by_key = nodes.index_by(&:key)
       @graph = Graph.new(nodes.to_h { |node| [ node.key, node.depends_on ] })
+      @branch_paths = Workflows::BranchPaths.compute(nodes.to_h do |node|
+        [ branch_key(node.key), { deps: node.depends_on.map { |key| branch_key(key) },
+                                  branches: Hash(node.branches).to_h { |key, branch| [ branch_key(key), branch.to_s ] } } ]
+      end)
       @base_asset_ids = self.class.integers(config["base_asset_ids"])
       @base_ids = RESOURCES.transform_values { |r| self.class.integers(config[r.base_key]) }
       @optional_inputs = Workflows::RunInputs.declared(config).reject { |input| input.required || !input.default.nil? }.to_set(&:name)
@@ -139,7 +145,7 @@ module DataFlow
         reference_issues(node, upstream) + argument_reference_issues(node, upstream) + brace_issues(node) + spec_issues(node) +
           input_issues(node, upstream) + collision_issues(node, upstream) + type_issues(node) + budget_issues(node) + credential_issues(node) +
           awaiting_review_issues(node) + revocation_issues(node) + binding_issues(node, upstream) + binding_type_issues(node) +
-          block_unavailable_issues(node) + unbound_port_issues(node) + optional_input_issues(node)
+          block_unavailable_issues(node) + unbound_port_issues(node) + optional_input_issues(node) + maybe_dead_issues(node)
       end
     end
 
@@ -290,6 +296,35 @@ module DataFlow
     end
 
     def port_token?(node, braces) = node.port_bindings.is_a?(Hash) && braces.match?(Modules::Composite::WHOLE_PORT)
+
+    # ---- branches -----------------------------------------------------------------
+
+    # A step on the other branch of a condition (or on one branch while this step also runs on the other) is skipped when
+    # that branch is not taken, and the file it would have written is not there.
+    def maybe_dead_issues(node)
+      reader_paths = @branch_paths.fetch(branch_key(node.key), Set.new)
+      producers_read(node).filter_map do |producer|
+        paths = @branch_paths.fetch(branch_key(producer.key), Set.new)
+        id, branch = paths.sort_by(&:to_s).find { |pair| !reader_paths.include?(pair) || reader_paths.include?([ pair.first, opposite(pair.last) ]) }
+        next unless id
+
+        issue(node, "warning", "output_maybe_dead", "arguments",
+              "#{producer.name} runs only on the #{branch} branch of #{@by_key[id.to_s]&.name || 'a condition'}; this step may find its output missing.")
+      end
+    end
+
+    def opposite(branch) = branch == "then" ? "else" : "then"
+
+    # Ids compare as integers where they are ids; a builder key such as `new-2` stays a string.
+    def branch_key(key) = Integer(key.to_s, 10, exception: false)&.to_s || key.to_s
+
+    def producers_read(node)
+      refs = InstructionReferences.scan(node.instructions).select { |ref| ref.valid? && ref.type == "output" }
+      refs += Actions::OutputInputs.references(node.arguments).select(&:valid?) if node.arguments
+      keys = refs.map(&:id).map(&:to_s)
+      keys += consumed_bindings(node).values.filter_map { |source| source.dig("output", "step").to_s if source["output"].is_a?(Hash) }
+      keys.uniq.filter_map { |key| @by_key[key] unless key == node.key }
+    end
 
     # ---- block port bindings ----------------------------------------------------
 
