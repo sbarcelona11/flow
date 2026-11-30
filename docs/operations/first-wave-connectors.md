@@ -49,7 +49,7 @@ Effects: `read` changes nothing; `write` changes data, and is also what Flow cal
 | | | `list_channels` | `GET /conversations.list` | read | `cursor` / `response_metadata.next_cursor`, list `channels`, 10 pages |
 | | | `list_users` | `GET /users.list` | read | same, list `members`, 10 pages |
 | | | `get_channel_history` | `GET /conversations.history` | read | same, list `messages`, 5 pages |
-| `google-gemini-image` | Gemini (`generativelanguage.googleapis.com`) | `generate_image` | `POST /v1beta/models/{model}:generateContent` | write | none; the answer's base64 image is kept as the step's file `image.png` (4 cents per call, 10 calls per minute) |
+| `google-gemini-image` | Gemini (`generativelanguage.googleapis.com`) | `generate_image` | `POST /v1beta/models/{model}:generateContent` | write | none; the answer's base64 image is kept as the step's file `image.png` (4 cents per call for `gemini-2.5-flash-image` only, another model may cost more and the budget cap then undercounts it; 10 calls per minute) |
 
 Each operation has a block `aixle-connectors/<service>-<operation>@1` with the same effect, the operation's arguments
 as its settings and one output (`aixle/record@1`, or `list<aixle/record@1>` for a paged list). `linkedin-create-post`
@@ -126,6 +126,13 @@ Each SETUP.md says how to create the OAuth app or client at the provider and whi
   package version with a newer value before it is retired (LinkedIn answers 426 then).
 - **No file content.** Drive upload and download use other addresses; `create_file` makes metadata-only files.
 - **Slack public channels only** (no `groups:*` scopes).
+- **Gemini images: the endpoint and the answer shape are not confirmed.** The package calls `generateContent` and its
+  fixtures use an assumed answer shape; Google's current image docs describe `/v1beta/interactions` instead. One live call
+  with a real key settles it (a 404, or a 400 about an unknown field, means the package needs a new version). The default
+  model `gemini-2.5-flash-image` is deprecated and shuts down on 2027-03-15: review the package version and the model id
+  before then. The 4 cent estimate holds only for that model. Image calls that wait for a free rate-limit slot can end
+  "outcome unknown" if Google is slow (see "Image files from REST responses (P14a)" in
+  [architecture/workflows.md](../architecture/workflows.md)).
 - **Posting as a LinkedIn company page** (Community Management API) is not included. Instagram is out of scope.
 
 ## Verify a package
@@ -144,6 +151,8 @@ For each package, with a test account at the provider:
      refresh after the 30-minute token.
    - LinkedIn: that `202610` is an active version, PKCE on the authorization request, 60-day tokens without refresh.
    - Slack: the bot token at the top of the `oauth.v2.access` answer, PKCE, comma scopes.
+   - Gemini images: the `generateContent` endpoint against `/v1beta/interactions`, the answer's `inlineData` shape, the refusal
+     values, the aspect ratios and the price of any model other than `gemini-2.5-flash-image`.
 3. Run the matching sections of [rest-connector-acceptance.md](./rest-connector-acceptance.md): connect, refresh, the
    401 retry on a read, no token in outputs or logs (section 5), and a contract fixture of a paged answer (section 7).
 4. Fix what differs, and mark it verified: remove the "Not verified" notes from README.md, SETUP.md, the summary and the

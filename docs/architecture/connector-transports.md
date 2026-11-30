@@ -125,6 +125,9 @@ docker compose exec -T web bin/rails test test/services/connectors/transports/gr
   header vetted https and same-origin); `Packages::PaginationRules` is the one place its rules live, shared by the model
   and the package validator. The declared output shape is unchanged: the items replace the array at `items_path`, and a
   truncation note goes in `Result#notes`. A POST is always a write, so it neither paginates nor retries.
+- **Image answers:** an operation with `response_files` (POST, never async or paginated) is read up to its own cap and its base64
+  image field is decoded into `Result#file` before the answer is redacted; see "Image files from REST responses (P14a)" in
+  `docs/architecture/workflows.md`, which holds the rules (`Packages::ResponseFileRules`).
 
 Follow the same shape: resolve the connection, build one request, bound the answer,
 classify, return a `Result` with a redactor.

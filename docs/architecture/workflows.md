@@ -423,7 +423,7 @@ with `UrlSafetyValidator` and the connection pinned through `SafeHttp` on every 
 Redirects are never followed: a 3xx is a known failure for `GET` and `unknown` for the
 other methods. Requests send `Accept-Encoding: identity`, set after the auth headers so
 nothing overrides it; the response is streamed with
-a 10 MB cap (redirect bodies included), 10 s open and 120 s read timeouts, and
+a 10 MB cap (20 MB by default and at most 40 MB for an operation that declares `response_files`; redirect bodies included), 10 s open and 120 s read timeouts, and
 `max_retries` 0. Outcomes: 2xx succeeded; 4xx known failure; 5xx, read timeout, reset or
 EOF after sending, TLS error after connect `unknown`; DNS, refused, open timeout, TLS
 connect known failure. Secrets are redacted with `Actions::SecretRedactor`, shared with
@@ -435,7 +435,8 @@ time. Template export carries REST actions (see above), and duplicating a workfl
 project is refused.
 
 An operation can also be asynchronous, carry a unit price and sit on a rate-limited connector (see "Asynchronous
-REST operations" below); only packages declare those.
+REST operations" below), or declare that a field of its answer is an image (see "Image files from REST responses
+(P14a)" below); only packages declare those.
 
 **Import** (`Rest::OpenapiImporter`, `Rest::CurlImporter`, behind the connector's **Import operations**
 dialog). OpenAPI 3.0 and 3.1, JSON or YAML: at most 2 MB, parsed with `Psych.safe_load`
@@ -580,9 +581,11 @@ submit with a job handle and finishes later. The section is validated by `Packag
 - `deadline_seconds` (required, 60 to 86,400), an optional `poll_hint_seconds` (1 to 3,600) and an optional
   `idempotency_header` (sent as `aixle-step-run-<step run id>`, so a retried submit is the same request to the provider).
 
-`async`, `unit_cost_cents`, `quantity_path` and `rate_limit` are written by packages and the model; the REST wizard,
-the Builder tools and the OpenAPI import do not declare them. `async_config`, `unit_cost_cents` and `quantity_path`
-are part of the operation's review content (`digest_for`), `rate_limit` is not: a rate limit can only slow calls down.
+`async`, `unit_cost_cents`, `quantity_path`, `rate_limit` and `response_files` are written by packages and the model; the
+REST wizard, the Builder tools, the OpenAPI import and the controller params do not declare them. `async_config`,
+`unit_cost_cents`, `quantity_path` and `response_files` are part of the operation's review content (`digest_for`),
+`rate_limit` is not: a rate limit can only slow calls down. Adding `response_files` to the digest changed the digest of
+every existing operation once (as `pagination_config` did).
 
 **The job.** The pipeline stays the one place that checks, marks and records the attempt. For an operation where
 `Rest#async_for?` is true the call is the submit: it sends the request once, reads the handle and the pipeline creates
@@ -664,9 +667,10 @@ connector `rate_limit` of 5 per minute with concurrency 2 and a price of 10 cent
 
 **Deferred.**
 
-- Block ports: a block can't declare a file-typed out port. `BlockCheck` forces a block step's output to be
-  `<first out port>.json`, so the image and video blocks use an empty out ports map and the step names its own file.
-  Fixing it is a platform change.
+- Block ports: a block over an operation that does not declare `response_files` can't output a file. `BlockCheck`
+  forces such a block step's output to be `<first out port>.json`, so the image and video blocks of the P7 examples use
+  an empty out ports map and the step names its own file. A block over a file operation outputs `<port>.png` (see
+  "Image files from REST responses (P14a)").
 - `{{asset:<id>}}` links are refused in packages (an asset id means nothing in another project): link a step's output.
 - The outbox-relay limitation for the impersonation flag (see "File links in action steps").
 - Proxy and CDN access logs outside the app still see `/l/<token>` paths; only the app's own logs are redacted.
@@ -674,6 +678,101 @@ connector `rate_limit` of 5 per minute with concurrency 2 and a price of 10 cent
 - No `async` declaration in the REST wizard, the Builder tools or the OpenAPI import; packages only.
 - Authenticated result downloads (the result file is fetched without the connector's credentials), and settling the
   ledger with the provider's reported cost.
+
+##### Image files from REST responses (P14a)
+
+A synchronous REST operation can declare that one field of its JSON answer is a base64 image (`api_operations.response_files`,
+jsonb), for an API such as Gemini that answers with the picture inline. The step stores the decoded image as its output
+file and the base64 never becomes text in a JSON output. The rules live in `Packages::ResponseFileRules` (plain values, like
+`Packages::AsyncRules`), which the model and the package validator both call.
+
+**The declaration.** Package-only, like `async`: no controller params, no wizard, no OpenAPI import. A list of exactly one
+entry; POST only (a stored row on another method is refused); never together with `async` or `pagination`.
+
+- `data_path` (required): a dot path to the base64 string. One `*` at most, never last: it means "the first array element
+  where the rest of the path is a non-empty string" (Gemini puts a text part before the image). `mime_path` (optional) is
+  the same prefix up to the `*`, and both paths use the `*` or neither does.
+- `content_types`: a non-empty subset of `image/png`, `image/jpeg` and `image/webp`; the first fixes the output file's
+  extension. SVG and GIF are refused.
+- `max_bytes` (optional, 1 to 40 MB, default 20 MB), `ai_generated` (default false), `model_argument` (a dot path into the
+  call's resolved arguments, for the label) and `reason_paths` (at most 3 dot paths, read to explain an answer without an
+  image). A declared file is always required.
+
+**The read cap.** `max_bytes` bounds the HTTP body while it streams, so the decoded image (3/4 of its base64) can never
+pass it. It replaces the 10 MB `Rest::OperationCaller::MAX_BYTES` only for a declared file operation (20 MB default, 40 MB at
+most; a stored row that holds more is clamped to 40 MB). Every other operation keeps 10 MB. A stored row that bypassed
+validation (an invalid declaration, or `response_files` beside `async`/`pagination`) is refused before anything is sent and
+is not charged.
+
+**The decode.** `Rest::ResponseFiles.extract` takes the field out of the parsed JSON before the answer is redacted, stored or
+logged:
+
+- Strict base64 (no line breaks, padding only at the end), decoded in 64 KB chunks into a `Tempfile` (mode 0600) that is
+  closed on every path, so no second full-size copy exists. Parsing refuses duplicate JSON keys and nesting deeper than 20.
+- The stored content type is what Marcel sniffs from the bytes, never the declared `mimeType`; a sniffed type outside the
+  declaration's allow-list (including `application/octet-stream`) is refused, and so is a declared `mimeType` outside it.
+- The structure keeps a placeholder, `{"file" => "kept" | "dropped", "bytes" => n}`: the first image is kept and any other
+  match is dropped. A sweep also removes other long (1,024+ characters) unbroken base64-like strings and keys over 256
+  characters. Limit: MIME-wrapped base64 (line breaks), `data:` URIs and a payload split across array items are not
+  recognised and can survive in the remaining structure, up to 10 MB of text; the remaining structure is not stored (a
+  step writes one output and here it is the file).
+
+**Charged failures.** A 2xx answer that has no usable image (none, a refused type, bad base64, over the cap, not JSON, duplicate
+JSON keys) is recorded as a `succeeded` `ActionCall` with the error, with the estimate counted, and the step fails as
+`action_failed` ("the provider did the work and may have charged"). An exception after a 2xx is a charged failure too
+(`Result#charged`). A 4xx or 5xx is classified as for any REST call and is not charged. The text of a refusal comes from
+the first text part, then `reason_paths`; base64 runs are scrubbed from it.
+
+**Storing it.** `Actions::Pipeline` stores the file through `Actions::MediaAsset` inside `StepRunOutcome.complete!`, in the
+same transaction as the step's completion, under the step's own `output_name` with the sniffed content type. A name that
+is not an image name (`.png`, `.jpg`, `.jpeg`, `.webp`) fails the step before anything is stored; the accepted names come
+from `ResponseFileRules.accepted_extensions`.
+
+**Naming and typing.** A block over a file operation saves `<port>.png` (the extension of the first declared type; `.jpg`
+for JPEG) from every place that creates a block step (canvas, Builder, MCP and personal tools: `Modules::BlockOutput`). It is
+typed `aixle/file@1` whatever the manifest's port says, so it can feed a file input but `DataFlow` and the canvas port check
+refuse binding it to a text input (on save with the `PortTypes` reason, and a whole-argument binding as `type_mismatch`).
+A plain REST step over a file operation must name an image file (`.png`, `.jpg`, `.jpeg`, `.webp`): `TargetCheck` refuses a
+`.json` name on save, including a stale one on a later save, and the run refuses it before storing. The saved name is the
+step's own and never changes. The typing rule for a plain step is limited to `rest_operation` targets, so the P13a data
+steps (`transform`, `http_request`) keep their typing.
+
+**Provenance.** `workflow_run_assets.provenance` (jsonb, nullable) is `{generated_by, model, ai_generated}`: `generated_by` is
+"<connector> / <operation>", `model` comes from `model_argument` (nil unless a string of at most 100 characters without
+control or format characters) and `ai_generated` from the declaration. P7 async downloads keep it nil: their `async.result`
+section has no way to say "AI-generated" yet. Promoting a run file copies it to `asset_versions.provenance`
+(`AssetExportService#create_version`), one value per version, so a promoted image keeps its label; versions promoted before
+this release have none and there is no backfill. `WorkflowRunAssetResource` and `AssetVersionResource` camelize it
+(`generatedBy`, `model`, `aiGenerated`).
+
+**The badge.** The run page's Assets tab and an action step's output row, and the project Assets list, show an
+**AI-generated** badge (`shared/resources/assets/AiGeneratedBadge`) with the maker and model as plain text (control and
+format characters dropped, 100 characters) when `aiGenerated === true`, and a bounded preview (240x160, lazy, PNG, JPEG or
+WebP only, with a fallback when the image fails to load; the CSP `img-src` allows `https:`). Nothing is added to what a
+workflow publishes. Known limits: the public share pages and `/l/` asset links serve the raw file with no badge, and
+agents (`get_workflow_run`, `read_asset`) do not see the label.
+
+**Queued image calls.** A step that waits for a rate-limit slot is sent from the status activity with the 20 s
+`Pipeline::QUEUED_SUBMIT_DEADLINE_SECONDS`. Image generation can take longer: the step then ends "outcome unknown", the
+estimate stays counted and the call is never resent. At 10 calls per minute (the Gemini package) queueing is rare. A real
+fix (sending queued calls from a Solid Queue job) is outside P14a. Two related limits: storing the image after a queued call
+runs under the step's row lock without its own deadline, and a failed Shrine promotion to permanent storage after the commit
+reaches the pipeline's generic rescue (existing behaviour for every run asset).
+
+**Migrations.** Three, all nullable columns: `api_operations.response_files`, `workflow_run_assets.provenance` and
+`asset_versions.provenance`. Operators run `bin/rails db:migrate`.
+
+**The Gemini package.** `catalog/templates/aixle-connectors/google-gemini-image` (package-only, API key in `x-goog-api-key`,
+rate limit 10 per 60 s) declares `generate_image` (POST, effect `write`, `cost_cents` 4) with a Gemini `response_files`
+entry and a Media block with an `image` out port and no in port (a canvas in-port binds a top-level argument and the prompt
+is nested in `body.contents.0.parts.0.text`, so the prompt is a setting that accepts `{{output:…}}`). The model id is a
+required typed setting (`path.model`), the default `gemini-2.5-flash-image` only appears as the example. The 4 cent
+estimate holds only for that model: a pricier one undercounts the P3 estimate. The secret's description carries the billing
+note (free-tier requests may be used to improve Google's products; use a billing-enabled key for client work).
+**Unverified against Google:** the `generateContent` endpoint (Google's current image docs describe `/v1beta/interactions`),
+the fixtures (written in an assumed shape, not captured), the refusal values and the aspect ratios. The default model id is
+deprecated and shuts down on 2027-03-15, so a package version and model review is due before then; one live call with a
+real key settles the endpoint. `docs/operations/first-wave-connectors.md` and the package's `SETUP.md` list what to check.
 
 ##### Blocks and typed ports
 
@@ -852,7 +951,7 @@ need the flag on the company.
   a public media link) and the workflow `marketing-media-post` (agent, async image, approval, wait until `publish_at`,
   publish with a `$link` to the image output). Their result file host `files.example.com` is the only host besides
   `api.example.com`. The media blocks declare no out port, because a block step's output name must be its out port's
-  `<port>.json` and the image step names its file `image.png`.
+  `<port>.json` (these operations are not declared with `response_files`) and the image step names its file `image.png`.
   They are fixtures, not published: the real vendors (CRM, company data, invoicing, Slack or Teams) are the product
   owner's choice. `Templates::ExamplePackagesTest` runs them through the repository CI, the installer, the review gate and
   the action pipeline.
@@ -1831,12 +1930,14 @@ class WorkflowRunAsset < ApplicationRecord
   # name: string (relative path under /workspace/assets, see SafeRelativePath)
   # file_data: jsonb (Shrine attachment metadata)
   # content_type: string, file_size: integer, s3_key: string (written at collection)
+  # provenance: jsonb, nullable ({generated_by, model, ai_generated}; see "Image files from REST responses (P14a)")
 end
 ```
 
 The blob is a Shrine `file` attachment (`WorkflowRunAssetUploader`). Output collection
 also writes `content_type`, `file_size` and `s3_key` as columns; `OutputValidator`
-reads `file_size` and `content_type`.
+reads `file_size` and `content_type`. `provenance` is written only for a file a provider's declared image field produced
+(`asset_versions.provenance` carries it on promotion).
 
 **Lifecycle:**
 1. Step completes → files from `/workspace/outputs/` uploaded as Shrine attachments → WorkflowRunAsset records created

@@ -92,6 +92,43 @@ async:
 The complete working example is `test/fixtures/files/templates/video-provider/` in the Flow
 repository.
 
+## Image answers
+
+An operation that answers with a base64 image inside its JSON (an image model such as Gemini) declares `response_files`.
+Flow saves the decoded image as the step's output file, `image.png` for a block, and never as text:
+
+```yaml
+operations:
+  - name: "generate_image"
+    http_method: "POST"
+    path: "/v1beta/models/{model}:generateContent"
+    effect: "write"
+    cost_cents: 4
+    response_files:
+      - data_path: "candidates.0.content.parts.*.inlineData.data"
+        mime_path: "candidates.0.content.parts.*.inlineData.mimeType"
+        content_types: ["image/png", "image/jpeg", "image/webp"]
+        ai_generated: true
+        model_argument: "path.model"
+        reason_paths: ["promptFeedback.blockReason", "candidates.0.finishReason"]
+```
+
+- One entry, `POST` only, and never together with `async` or `pagination`.
+- `data_path` is a dotted path to the base64 string. It may hold one `*` (not last): the first array item where the rest of
+  the path is a string. `mime_path`, if given, uses the same prefix.
+- `content_types` is any of `image/png`, `image/jpeg` and `image/webp`; the first fixes the file extension. The saved type
+  is what Flow sniffs from the bytes, not what the answer claims.
+- `max_bytes` (optional) is the answer size cap, up to 40 MB; the default is 20 MB. Other operations stay at 10 MB.
+- `ai_generated: true` marks the file with an **AI-generated** badge on the run page. `model_argument` is a dotted path into
+  the call's arguments whose text value is shown as the model. `reason_paths` (at most 3) are read to explain an answer that
+  has no image.
+- An answer with no usable image fails the step but counts as a call made: the provider may have billed it.
+- Flow shows the image declaration at install and to the administrator reviewing the version, and a change to it asks for a
+  new review.
+
+The rules are in `docs/architecture/workflows.md` ("Image files from REST responses (P14a)"). The Gemini example is
+`catalog/templates/aixle-connectors/google-gemini-image/`.
+
 ## OAuth 2.0 and pagination for REST connectors
 
 A connector with `auth_type: oauth2` signs in with OAuth 2.0. Its `auth_config` takes these keys and no others:

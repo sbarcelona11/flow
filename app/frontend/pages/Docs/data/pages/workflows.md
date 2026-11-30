@@ -239,7 +239,9 @@ on. Add one with **Add an action**.
 - **Effect** says what the call does outside Aixle Flow: **read**, **write**,
   **send** or **irreversible**. It starts at what the tool declares and can only be
   raised.
-- **Output file** is where the result is saved (default `result.json`, up to 10 MB).
+- **Output file** is where the result is saved (default `result.json`, up to 10 MB). An operation that returns an image
+  saves an image file instead (the builder proposes `result.png`; the answer can be up to 20 MB). See "Image answers and the
+  AI-generated label" below.
 
 **REST APIs.** Under **Connectors → REST APIs**, add a connector with the API's
 `https` base URL (including its base path, without credentials) and how it
@@ -267,7 +269,7 @@ block** instead of **Add an action**, pick a block, and fill in its settings (th
 use `{{context:key}}` and `{{output:<step>:<file>}}`). The step is an ordinary action:
 the tool is fixed by the block, and the step remembers which block it came from. A
 block can raise the effect of its tool, never lower it, so the approval rules above
-apply unchanged. The output file is named after the block's result port, as `<port>.json`. A block that is invalid, or needs something your project doesn't have
+apply unchanged. The output file is named after the block's result port, as `<port>.json` (`<port>.png` for a block that returns an image). A block that is invalid, or needs something your project doesn't have
 yet, is shown with the reason and can't be used. A block's settings are a guide, not a
 hard limit: a value that comes from a reference is only checked when the step runs,
 against the tool itself. Blocks are made in **Connectors → Blocks**, from a REST service or by saving steps on the canvas (see "Adding REST services and blocks").
@@ -663,6 +665,29 @@ link is never stored in the run's history, outputs or errors. It can't be create
 started from an impersonated session, and a package can only link to a step's output, not to a
 project file.
 
+**Image answers and the AI-generated label.** Some operations answer with a picture inside their reply (an image model
+such as Gemini). The action saves it as the step's output file, a PNG, JPEG or WebP of up to 20 MB, never as text in a
+JSON output. A block over such an operation saves `image.png` (named after its result port); on a plain action over the
+operation, name the output file with an image ending: `.png`, `.jpg`, `.jpeg` or `.webp`. The name is yours and
+doesn't change when the file is saved, and a `.json` name is refused when you save and when the step runs. Only file
+inputs can read the image: it can't be put into a text input (the builder and the canvas refuse the connection), and an
+agent that reads it gets the file, not its content as text.
+
+When the package says an operation is AI-made, the file carries an **AI-generated** badge with the provider and model, on
+the run page (the Assets tab and the step's output) and in the project's Assets after you promote it. An image preview
+(at most 240 by 160 pixels, loaded only when shown) appears next to it. The badge stays in the app: nothing is added to a
+post or anything else the workflow publishes, and the public share page and file links show the raw file without it.
+Files promoted before this release have no badge. Assistants don't see the badge.
+
+The Gemini package needs an API key from Google AI Studio. Use a key from a billing-enabled project for client work: Google
+may use free-tier requests to improve its products. The model name is a setting you type for each step. The estimate of 4
+cents per image holds for `gemini-2.5-flash-image` only, a pricier model costs more than the budget cap counts, and that
+model name is deprecated and shuts down on 2027-03-15. Aixle Flow has not yet confirmed the package against Google's live
+service: if your first call fails, see the package's SETUP notes. A reply without an image (a refused prompt, or text only)
+fails the step and still counts as a call made, because Google may have billed it. An image call that waits for a free
+slot at a rate-limited provider can end as "outcome unknown" if Google is slow to answer: check the provider before you
+retry; Flow never sends it twice.
+
 ## Budget caps
 
 A cap limits what a step, or a whole run, may spend. Leave it empty for no cap.
@@ -719,6 +744,9 @@ Files attached to a board card are **not** mounted; the agent fetches them with 
 Everything lands under `/workspace/assets/`. Agents write outputs to
 `/workspace/outputs/` — those files become `WorkflowRunAssets` you can
 download from the UI or via `GET /api/v1/projects/:id/workflow_runs/:run_id/workflow_run_assets`.
+
+A file an AI provider made (see "Image answers and the AI-generated label") is marked **AI-generated** here and keeps the
+mark when you promote it to the project's Assets.
 
 ## References and the data-flow check
 
