@@ -1,0 +1,7 @@
+{
+  "_note": "Shape from the vendor's documentation, not captured from the live service.",
+  "ok": true,
+  "channel": "C0123456789",
+  "ts": "1700000000.000100",
+  "message": { "type": "message", "text": "The Beta monthly report is ready." }
+}

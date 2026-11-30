@@ -10,6 +10,8 @@ module Catalog
 
     def slugs = PACKAGES.children.select(&:directory?).map { |dir| dir.basename.to_s }.sort
 
+    def pilot_slugs = Rails.root.join("catalog/templates/aixle-pilots").children.select(&:directory?).map { |dir| dir.basename.to_s }.sort
+
     test "refuses to run outside development and test, before writing anything" do
       error = assert_raises(LocalFirstWave::Refused) { LocalFirstWave.load!(env: ActiveSupport::EnvironmentInquirer.new("production")) }
 
@@ -20,7 +22,7 @@ module Catalog
     test "lists every first-wave package in the public catalog through the catalog sync, approved and installable" do
       result = LocalFirstWave.load!
 
-      assert_equal [ slugs.size, [] ], [ result.upserted, result.skipped ]
+      assert_equal [ slugs.size + pilot_slugs.size, [] ], [ result.upserted, result.skipped ]
       assert_equal slugs, CatalogTemplate.listed.where(namespace: NAMESPACE).order(:slug).pluck(:slug)
       slugs.each do |slug|
         row = CatalogTemplate.find_by!(namespace: NAMESPACE, slug: slug)
@@ -28,6 +30,18 @@ module Catalog
         assert row.current_version&.installable_now?, slug
       end
       assert_equal [ "Aixle connectors", [ "AixleHQ" ] ], CatalogNamespace.find_by!(name: NAMESPACE).then { |row| [ row.display_name, row.owners ] }
+    end
+
+    test "both local namespaces are listed with their publishers" do
+      result = LocalFirstWave.load!
+
+      assert_equal [], result.skipped
+      assert_equal %w[aixle-connectors aixle-pilots], LocalFirstWave::NAMESPACES
+      assert_equal [ "monthly-report" ], pilot_slugs
+      assert_equal pilot_slugs, CatalogTemplate.listed.where(namespace: "aixle-pilots").order(:slug).pluck(:slug)
+      assert_equal slugs.size, CatalogTemplate.listed.where(namespace: NAMESPACE).count
+      assert_equal [ [ "Aixle connectors", [ "AixleHQ" ], true ], [ "Aixle pilots", [ "AixleHQ" ], true ] ],
+                   CatalogNamespace.where(name: LocalFirstWave::NAMESPACES).order(:name).map { |row| [ row.display_name, row.owners, row.verified ] }
     end
 
     test "loading again changes nothing" do

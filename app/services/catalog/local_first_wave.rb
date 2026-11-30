@@ -18,9 +18,12 @@ module Catalog
     Refused = Class.new(StandardError)
 
     ROOT = Rails.root.join("catalog")
-    NAMESPACE = "aixle-connectors"
-    PUBLISHER = { "name" => NAMESPACE, "display_name" => "Aixle connectors", "url" => "https://github.com/AixleHQ/flow-templates",
-                  "verified" => true, "owners" => [ "AixleHQ" ] }.freeze
+    NAMESPACES = %w[aixle-connectors aixle-pilots].freeze
+    PUBLISHER_NAMES = { "aixle-connectors" => "Aixle connectors", "aixle-pilots" => "Aixle pilots" }.freeze
+    PUBLISHERS = NAMESPACES.map do |namespace|
+      { "name" => namespace, "display_name" => PUBLISHER_NAMES.fetch(namespace), "url" => "https://github.com/AixleHQ/flow-templates",
+        "verified" => true, "owners" => [ "AixleHQ" ] }.freeze
+    end.freeze
 
     def self.load!(env: Rails.env, root: ROOT, now: Time.current)
       raise Refused, "catalog:load_first_wave only runs in development and test, not in #{env}" unless env.local?
@@ -53,14 +56,14 @@ module Catalog
     def source_namespaces = @source_namespaces ||= CatalogSource.pluck(:namespace)
 
     def registry
-      publishers = CatalogNamespace.where.not(name: source_namespaces + [ NAMESPACE ]).order(:name).map do |row|
+      publishers = CatalogNamespace.where.not(name: source_namespaces + NAMESPACES).order(:name).map do |row|
         { "name" => row.name, "display_name" => row.display_name, "url" => row.url, "verified" => row.verified, "owners" => row.owners }.compact
       end
-      publishers + [ PUBLISHER.dup ]
+      publishers + PUBLISHERS.map(&:dup)
     end
 
     def mirrored
-      CatalogTemplate.listed.where.not(namespace: source_namespaces + [ NAMESPACE ]).order(:namespace, :slug).each_with_object({}) do |row, files|
+      CatalogTemplate.listed.where.not(namespace: source_namespaces + NAMESPACES).order(:namespace, :slug).each_with_object({}) do |row, files|
         package = row.to_package
         prefix = "#{Templates::CatalogSync::TEMPLATES_DIR}/#{row.namespace}/#{row.slug}"
         files["#{prefix}/#{Templates::Package::DEFINITION_FILE}"] = package.definition.to_yaml
@@ -69,10 +72,12 @@ module Catalog
     end
 
     def local
-      base = @root.join(Templates::CatalogSync::TEMPLATES_DIR, NAMESPACE)
-      Dir.glob("*/**/*", base: base).each_with_object({}) do |relative, files|
-        path = base.join(relative)
-        files["#{Templates::CatalogSync::TEMPLATES_DIR}/#{NAMESPACE}/#{relative}"] = path.binread if path.file? && !path.symlink?
+      NAMESPACES.each_with_object({}) do |namespace, files|
+        base = @root.join(Templates::CatalogSync::TEMPLATES_DIR, namespace)
+        Dir.glob("*/**/*", base: base).each do |relative|
+          path = base.join(relative)
+          files["#{Templates::CatalogSync::TEMPLATES_DIR}/#{namespace}/#{relative}"] = path.binread if path.file? && !path.symlink?
+        end
       end
     end
   end

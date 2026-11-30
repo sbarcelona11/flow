@@ -1,0 +1,8 @@
+{
+  "_note": "Shape from the vendor's documentation, not captured from the live service.",
+  "rows": [
+    { "keys": [ "acme widgets" ], "clicks": 30, "impressions": 400, "ctr": 0.075, "position": 3.2 },
+    { "keys": [ "acme pricing" ], "clicks": 12, "impressions": 150, "ctr": 0.08, "position": 4.1 }
+  ],
+  "responseAggregationType": "byProperty"
+}

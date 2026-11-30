@@ -68,12 +68,15 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
   def operations(slug) = package(slug).api_connectors.flat_map { |connector| connector["operations"] }
 
   test "the catalog directory holds exactly the first-wave packages" do
-    assert_equal [ NAMESPACE ], ROOT.join("templates").children.select(&:directory?).map { |dir| dir.basename.to_s }
+    assert_equal [ NAMESPACE, "aixle-pilots" ], ROOT.join("templates").children.select(&:directory?).map { |dir| dir.basename.to_s }.sort
     assert_equal PACKAGES.keys.sort, ROOT.join("templates", NAMESPACE).children.select(&:directory?).map { |dir| dir.basename.to_s }.sort
   end
 
   test "every package passes the templates repository's CI and the sync's checks" do
-    assert_empty Templates::RepositoryValidator.call(root: ROOT, namespace: NAMESPACE)
+    root = Pathname(Dir.mktmpdir)
+    FileUtils.mkdir_p(root.join("templates"))
+    FileUtils.cp_r(ROOT.join("templates", NAMESPACE), root.join("templates", NAMESPACE))
+    assert_empty Templates::RepositoryValidator.call(root: root, namespace: NAMESPACE)
 
     PACKAGES.each_key do |slug|
       pkg = package(slug)
@@ -81,6 +84,8 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
       assert_empty Templates::Validator.new(pkg).errors, slug
       assert_empty Templates::DeclarativeCheck.errors(pkg), slug
     end
+  ensure
+    FileUtils.rm_rf(root)
   end
 
   test "every package passes the repository's CI with the namespace registered" do

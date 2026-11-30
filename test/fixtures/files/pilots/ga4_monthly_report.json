@@ -1,0 +1,18 @@
+{
+  "_note": "Shape from the vendor's documentation, not captured from the live service.",
+  "dimensionHeaders": [ { "name": "pagePath" }, { "name": "dateRange" } ],
+  "metricHeaders": [
+    { "name": "sessions", "type": "TYPE_INTEGER" },
+    { "name": "totalUsers", "type": "TYPE_INTEGER" },
+    { "name": "conversions", "type": "TYPE_INTEGER" }
+  ],
+  "rows": [
+    { "dimensionValues": [ { "value": "/" }, { "value": "last_month" } ], "metricValues": [ { "value": "100" }, { "value": "70" }, { "value": "5" } ] },
+    { "dimensionValues": [ { "value": "/pricing" }, { "value": "last_month" } ], "metricValues": [ { "value": "50" }, { "value": "40" }, { "value": "2" } ] },
+    { "dimensionValues": [ { "value": "/" }, { "value": "prior_month" } ], "metricValues": [ { "value": "80" }, { "value": "60" }, { "value": "4" } ] },
+    { "dimensionValues": [ { "value": "/pricing" }, { "value": "prior_month" } ], "metricValues": [ { "value": "40" }, { "value": "30" }, { "value": "1" } ] }
+  ],
+  "rowCount": 4,
+  "metadata": { "currencyCode": "USD", "timeZone": "America/Los_Angeles" },
+  "kind": "analyticsData#runReport"
+}
