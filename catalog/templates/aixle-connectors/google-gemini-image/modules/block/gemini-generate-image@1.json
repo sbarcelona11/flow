@@ -1,0 +1,129 @@
+{
+  "kind": "block",
+  "format_version": 1,
+  "namespace": "aixle-connectors",
+  "slug": "gemini-generate-image",
+  "version": 1,
+  "label": "Generate an image",
+  "description": "Generates one image from a text prompt with a Gemini image model and keeps it as this step's file, image.png. Type the model id (for example gemini-2.5-flash-image) and the prompt in the settings; the prompt accepts {{output:<step id>:<file>}}. Each call is billed by Google. Only file inputs can read the image.",
+  "executor": "action",
+  "ports": {
+    "in": {},
+    "out": {
+      "image": "aixle/file@1"
+    }
+  },
+  "effect": "write",
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$",
+            "default": "gemini-2.5-flash-image",
+            "examples": [
+              "gemini-2.5-flash-image"
+            ],
+            "description": "The Gemini image model id, such as gemini-2.5-flash-image. Google renames and retires models: check ai.google.dev for the current id."
+          }
+        },
+        "required": [
+          "model"
+        ]
+      },
+      "body": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contents": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "description": "One user turn holding the prompt.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "user"
+                  ]
+                },
+                "parts": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 8000,
+                        "description": "What to draw. Accepts {{output:<step id>:<file>}} to use an earlier step's text."
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "parts"
+              ]
+            }
+          },
+          "generationConfig": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "responseModalities": {
+                "type": "array",
+                "maxItems": 2,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "IMAGE",
+                    "TEXT"
+                  ]
+                },
+                "description": "What the model may answer with. Leave out for the model's default."
+              },
+              "imageConfig": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "aspectRatio": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,2}:[0-9]{1,2}$",
+                    "description": "The picture's shape, such as 1:1 or 16:9. Which ratios a model accepts is not verified."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "contents"
+        ]
+      }
+    },
+    "required": [
+      "path",
+      "body"
+    ]
+  },
+  "uses": {
+    "transport": "rest",
+    "connection": "Gemini",
+    "operation": "generate_image"
+  }
+}

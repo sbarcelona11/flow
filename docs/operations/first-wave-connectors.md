@@ -1,8 +1,8 @@
 # First-wave connector packages
 
-Six ready-made REST connector packages for the services the pilots use: Google Analytics 4, Google Search Console,
+Seven ready-made REST connector packages for the services the pilots use: Google Analytics 4, Google Search Console,
 Google Drive and Docs, HubSpot CRM, LinkedIn and Slack. Each is a declarative `api` package (connectors, operations and
-one block per operation) that signs in with OAuth 2.0.
+one block per operation). Six sign in with OAuth 2.0; `google-gemini-image` signs in with an API key.
 
 **Status: not verified against the live services.** They were written from each provider's public documentation and
 pass every check the catalog sync and the templates repository's CI apply, but nobody has called the real APIs with
@@ -49,6 +49,7 @@ Effects: `read` changes nothing; `write` changes data, and is also what Flow cal
 | | | `list_channels` | `GET /conversations.list` | read | `cursor` / `response_metadata.next_cursor`, list `channels`, 10 pages |
 | | | `list_users` | `GET /users.list` | read | same, list `members`, 10 pages |
 | | | `get_channel_history` | `GET /conversations.history` | read | same, list `messages`, 5 pages |
+| `google-gemini-image` | Gemini (`generativelanguage.googleapis.com`) | `generate_image` | `POST /v1beta/models/{model}:generateContent` | write | none; the answer's base64 image is kept as the step's file `image.png` (4 cents per call, 10 calls per minute) |
 
 Each operation has a block `aixle-connectors/<service>-<operation>@1` with the same effect, the operation's arguments
 as its settings and one output (`aixle/record@1`, or `list<aixle/record@1>` for a paged list). `linkedin-create-post`
@@ -58,7 +59,11 @@ Sign-in, per package: Google (`oauth2.googleapis.com` token, `accounts.google.co
 `prompt=consent` so Google returns a refresh token, read-only scopes except Drive's `drive.file` and Docs' `documents`);
 HubSpot (`api.hubapi.com/oauth/v1/token`, `app.hubspot.com`); LinkedIn (`www.linkedin.com/oauth/v2`, with the
 connector headers `LinkedIn-Version: 202610` and `X-Restli-Protocol-Version: 2.0.0`); Slack (`slack.com`,
-comma-separated scopes, a bot token). The client ID and secret are Config Items named in `requires.secrets`
+comma-separated scopes, a bot token). Gemini has no OAuth: an AI Studio API key (`GEMINI_API_KEY`) is sent in the
+`x-goog-api-key` header, so its connector needs no **Connect** step. For client work use a key from a billing-enabled
+Google Cloud project: on the free tier Google may use prompts and images to improve its products (the install page shows
+this under **Settings**). Its block `aixle-connectors/gemini-generate-image@1` has no input ports: the model id and the
+prompt are typed in its settings. For the OAuth packages the client ID and secret are Config Items named in `requires.secrets`
 (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `HUBSPOT_…`, `LINKEDIN_…`, `SLACK_…`); the packages hold no value.
 
 ## A read made with POST is a write
@@ -87,14 +92,14 @@ docker compose exec -T web bin/rails catalog:load_first_wave
 ```
 
 `Catalog::LocalFirstWave` gives the real `Templates::CatalogSync` a local tree in place of the GitHub repository: the
-six packages, a `namespaces.yaml` entry for `aixle-connectors` (Aixle connectors, owner `AixleHQ`), and every package
+seven packages, a `namespaces.yaml` entry for `aixle-connectors` (Aixle connectors, owner `AixleHQ`), and every package
 and publisher the catalog already lists, rebuilt from their mirrored rows so the sync doesn't withdraw them. Every
 package goes through the sync's validation; one that fails is skipped and the task exits non-zero. It prints each
 package's catalog page, `http://localhost:4000/templates/aixle-connectors/<slug>`; they also show on **Templates**.
 
 - Development and test only: it refuses to run in production.
 - Loading the same files again changes nothing. A changed package must have a higher `version`, as in the repository.
-- The next hourly sync from the real repository replaces the local commit and withdraws the six again (they are not
+- The next hourly sync from the real repository replaces the local commit and withdraws the seven again (they are not
   in the repository yet). Run the task again to bring them back.
 
 ## Install and connect
@@ -108,7 +113,7 @@ Installing needs the `workflow_action_steps` flag on the company.
    the install's checklist; **Install and enable** approves them as you.
 3. Under **Connectors → REST APIs**, open the connector, copy the redirect URI it shows
    (`https://<your Flow address>/oauth/callback`, the same for every connector) into the OAuth app at the provider, and
-   press **Connect**. Drive and Docs are two connectors: connect both. Until then the connector is **not connected**,
+   press **Connect** (not for Gemini, which uses its API key). Drive and Docs are two connectors: connect both. Until then the connector is **not connected**,
    a workflow that uses it publishes with a warning, and its actions fail with "connect this service".
 
 Each SETUP.md says how to create the OAuth app or client at the provider and which scopes to add.

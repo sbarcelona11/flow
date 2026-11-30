@@ -1,0 +1,130 @@
+format_version: 1
+namespace: "aixle-connectors"
+slug: "google-gemini-image"
+version: 1
+name: "Gemini images"
+summary: "Generate an image from a text prompt with Google's Gemini image model and keep it as the step's file. Not verified against the live service yet."
+categories:
+  - "integrations"
+authors:
+  - github: "AixleHQ"
+    name: "Aixle"
+requires:
+  secrets:
+    - name: "GEMINI_API_KEY"
+      description: "A Gemini API key from Google AI Studio. For client work, use a key from a billing-enabled Google Cloud project: on the free tier Google may use your prompts and images to improve its products."
+      prompt_at_install: true
+api_connectors:
+  - key: "gemini"
+    name: "Gemini"
+    description: "The Gemini API, signed in with an AI Studio API key sent in the x-goog-api-key header. Not verified against the live service."
+    base_url: "https://generativelanguage.googleapis.com"
+    auth_type: "api_key_header"
+    auth_config:
+      config_item_name: "GEMINI_API_KEY"
+      header_name: "x-goog-api-key"
+    rate_limit:
+      requests: 10
+      per_seconds: 60
+    operations:
+      - name: "generate_image"
+        http_method: "POST"
+        path: "/v1beta/models/{model}:generateContent"
+        summary: "Generate an image from a text prompt."
+        description: "Asks a Gemini image model for one picture and saves it as the step's file (PNG, JPEG or WebP, up to 20 MB). The base64 image never enters the step's JSON. Each call is billed by Google, about 4 cents for gemini-2.5-flash-image at the time of writing (not verified). Google may answer with text only or refuse a prompt; the step then fails and says why."
+        effect: "write"
+        cost_cents: 4
+        response_files:
+          - data_path: "candidates.0.content.parts.*.inlineData.data"
+            mime_path: "candidates.0.content.parts.*.inlineData.mimeType"
+            content_types:
+              - "image/png"
+              - "image/jpeg"
+              - "image/webp"
+            ai_generated: true
+            model_argument: "path.model"
+            reason_paths:
+              - "promptFeedback.blockReason"
+              - "candidates.0.finishReason"
+        input_schema:
+          type: "object"
+          additionalProperties: false
+          properties:
+            path:
+              type: "object"
+              additionalProperties: false
+              properties:
+                model:
+                  type: "string"
+                  pattern: "^[a-z0-9][a-z0-9.-]{0,63}$"
+                  default: "gemini-2.5-flash-image"
+                  examples:
+                    - "gemini-2.5-flash-image"
+                  description: "The Gemini image model id, such as gemini-2.5-flash-image. Google renames and retires models: check ai.google.dev for the current id."
+              required:
+                - "model"
+            body:
+              type: "object"
+              additionalProperties: false
+              properties:
+                contents:
+                  type: "array"
+                  minItems: 1
+                  maxItems: 1
+                  description: "One user turn holding the prompt."
+                  items:
+                    type: "object"
+                    additionalProperties: false
+                    properties:
+                      role:
+                        type: "string"
+                        enum:
+                          - "user"
+                      parts:
+                        type: "array"
+                        minItems: 1
+                        maxItems: 1
+                        items:
+                          type: "object"
+                          additionalProperties: false
+                          properties:
+                            text:
+                              type: "string"
+                              minLength: 1
+                              maxLength: 8000
+                              description: "What to draw. Accepts {{output:<step id>:<file>}} to use an earlier step's text."
+                          required:
+                            - "text"
+                    required:
+                      - "parts"
+                generationConfig:
+                  type: "object"
+                  additionalProperties: false
+                  properties:
+                    responseModalities:
+                      type: "array"
+                      maxItems: 2
+                      items:
+                        type: "string"
+                        enum:
+                          - "IMAGE"
+                          - "TEXT"
+                      description: "What the model may answer with. Leave out for the model's default."
+                    imageConfig:
+                      type: "object"
+                      additionalProperties: false
+                      properties:
+                        aspectRatio:
+                          type: "string"
+                          pattern: "^[0-9]{1,2}:[0-9]{1,2}$"
+                          description: "The picture's shape, such as 1:1 or 16:9. Which ratios a model accepts is not verified."
+              required:
+                - "contents"
+          required:
+            - "path"
+            - "body"
+modules:
+  - kind: "block"
+    ref: "aixle-connectors/gemini-generate-image@1"
+    path: "modules/block/gemini-generate-image@1.json"
+    sha256: "90d73323e15cbaac6020c6a3f4102efb6e5bc13b550e8838632d15ab62c1edef"

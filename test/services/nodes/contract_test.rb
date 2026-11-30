@@ -28,6 +28,7 @@ class Nodes::ContractTest < ActiveSupport::TestCase
     assert_equal "Review", Nodes::Contract.category_for_block("aixle/draft-review-approve@1", effect: nil)
     assert_equal "AI", Nodes::Contract.category_for_block("aixle/summarize-text@1", effect: nil)
     assert_equal "Delivery", Nodes::Contract.category_for_block("acme/post-message@1", effect: "send")
+    assert_equal "Media", Nodes::Contract.category_for_block("aixle-connectors/gemini-generate-image@1", effect: "write")
     assert_equal "Apps", Nodes::Contract.category_for_block("acme/read-sheet@2", effect: "read")
   end
 

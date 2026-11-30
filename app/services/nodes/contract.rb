@@ -10,7 +10,8 @@ module Nodes
     BLOCK_CATEGORY = {
       "aixle/draft-review-approve" => "Review",
       "aixle/wait-then-continue" => "Review",
-      "aixle/*" => "AI"
+      "aixle/*" => "AI",
+      "aixle-connectors/gemini-generate-image" => "Media"
     }.freeze
 
     OBJECT = { "type" => "object", "additionalProperties" => false }.freeze

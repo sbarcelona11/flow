@@ -45,8 +45,15 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
       connectors: { "slack" => { host: "slack.com", token: "slack.com", authorize: "slack.com" } },
       effects: { "post_message" => "send", "list_channels" => "read", "list_users" => "read", "get_channel_history" => "read" },
       paginated: %w[list_channels list_users get_channel_history]
+    },
+    "google-gemini-image" => {
+      connectors: { "gemini" => { host: "generativelanguage.googleapis.com" } },
+      effects: { "generate_image" => "write" },
+      paginated: [],
+      auth: "api_key_header"
     }
   }.freeze
+  OAUTH_PACKAGES = PACKAGES.reject { |_slug, expected| expected[:auth] }.freeze
 
   setup do
     @user = create(:user, :employee, :onboarding_completed)
@@ -87,8 +94,8 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
     FileUtils.rm_rf(root)
   end
 
-  test "each connector calls only its provider's hosts and signs in with OAuth 2.0 through declared secrets" do
-    PACKAGES.each do |slug, expected|
+  test "each OAuth connector calls only its provider's hosts and signs in with OAuth 2.0 through declared secrets" do
+    OAUTH_PACKAGES.each do |slug, expected|
       pkg = package(slug)
       declared = pkg.secrets.pluck("name")
       found = pkg.api_connectors.to_h do |connector|
@@ -105,11 +112,26 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
   end
 
   test "Google packages ask for offline access so the connection can refresh" do
-    PACKAGES.keys.grep(/\Agoogle-/).each do |slug|
+    OAUTH_PACKAGES.keys.grep(/\Agoogle-/).each do |slug|
       package(slug).api_connectors.each do |connector|
         assert_equal({ "access_type" => "offline", "prompt" => "consent" }, connector.dig("auth_config", "extra_authorize_params"), slug)
       end
     end
+  end
+
+  test "the Gemini package signs in with an API key in x-goog-api-key, is rate limited and declares its image field" do
+    pkg = package("google-gemini-image")
+    connector = pkg.api_connectors.sole
+    operation = connector["operations"].sole
+
+    assert_equal PACKAGES.dig("google-gemini-image", :connectors, "gemini", :host), URI(connector["base_url"]).host
+    assert_equal [ "api_key_header", { "config_item_name" => "GEMINI_API_KEY", "header_name" => "x-goog-api-key" } ], [ connector["auth_type"], connector["auth_config"] ]
+    assert_equal [ "GEMINI_API_KEY" ], pkg.secrets.pluck("name")
+    assert_includes pkg.secrets.sole["description"], "billing-enabled"
+    assert_equal({ "requests" => 10, "per_seconds" => 60 }, connector["rate_limit"])
+    assert_empty Packages::ResponseFileRules.errors(operation["response_files"])
+    assert_equal [ %w[path body], %w[model] ], [ operation.dig("input_schema", "required"), operation.dig("input_schema", "properties", "path", "required") ]
+    assert_equal [ "POST", "write", 4 ], operation.values_at("http_method", "effect", "cost_cents")
   end
 
   test "each provider's own conventions: LinkedIn's versioned headers, Slack's comma scopes and every API's cursor" do
@@ -164,7 +186,7 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
     end
   end
 
-  test "each package installs for review: proposed, switched off and its OAuth connector not connected" do
+  test "each package installs for review: proposed, switched off and its OAuth connector (if any) not connected" do
     PACKAGES.each_key do |slug|
       project = create(:project, company: @company, owner: @user)
       version = record_version(package(slug))
@@ -176,7 +198,7 @@ class Templates::FirstWaveConnectorsTest < ActiveSupport::TestCase
       assert_equal [ [ "package" ], [ false ], [ nil ] ], [ rows.map(&:origin).uniq, rows.map(&:enabled).uniq, rows.map(&:reviewed_at).uniq ], slug
       assert_equal operations(slug).size, ModuleDefinition.for_project(project).where(kind: "block").count, slug
       assert_empty OauthCredential.where(api_connector: connectors), slug
-      assert_equal connectors.sort_by(&:name), Templates::PendingSetup.new(result.install, user: @user).call.connectors, slug
+      assert_equal PACKAGES.dig(slug, :auth) ? [] : connectors.sort_by(&:name), Templates::PendingSetup.new(result.install, user: @user).call.connectors, slug
     end
     assert_equal 0, Audit.where(action: "authoring.approved").count
   end
