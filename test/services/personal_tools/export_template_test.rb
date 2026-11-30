@@ -33,6 +33,17 @@ module PersonalTools
       assert_equal "acme", JSON.parse(body["files"].sole["content"])["namespace"]
     end
 
+    test "the tool passes reviewer labels" do
+      workflow = create(:workflow, scope: @project, name: "Sign-off")
+      approval = create(:step, workflow: workflow, name: "Sign off", position: 1, kind: "approval", agent: nil,
+                               kind_config: { "reviewers" => [ { "type" => "user", "id" => @user.id } ] })
+
+      body = assert_ok(export(workflow_ids: [ workflow.id ], reviewer_labels: { approval.id.to_s => " Account manager " }))
+
+      assert_match(/label: Account manager/, body["template_yaml"])
+      assert_no_match(/reviewers:/, body["template_yaml"])
+    end
+
     test "a connector waiting for review is refused with the reason, and another project's is not found" do
       waiting = propose_connector!(name: "draft")
       other = create(:project, company: @company, owner: @user)

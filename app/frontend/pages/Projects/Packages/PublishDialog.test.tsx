@@ -37,6 +37,43 @@ describe('Projects/Packages/PublishDialog', () => {
     expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
   });
 
+  it('asks for the reviewer role of each approval with reviewers', async () => {
+    const fetchSpy = answerFetch({
+      [NEW]: {
+        ...candidates,
+        workflows: [
+          { id: 31, name: 'Invoices' },
+          { id: 32, name: 'Refunds' },
+        ],
+        reviewer_steps: [
+          { workflow_id: 31, step_id: 501, step_name: 'Sign off' },
+          { workflow_id: 32, step_id: 502, step_name: 'Approve refund' },
+        ],
+      },
+      [CREATE]: jsonResponse(
+        { ref: 'acme-corp/invoices@1', version: 1, name: 'Invoices', path: '/company/packages/invoices' },
+        201,
+      ),
+    });
+    open();
+
+    expect(screen.queryByRole('textbox', { name: /Reviewer role for/ })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Invoices/ }));
+
+    const role = screen.getByRole('textbox', { name: 'Reviewer role for Sign off' });
+    expect(role).toHaveValue('Sign off');
+    expect(role).toHaveAttribute('maxlength', '80');
+    expect(screen.queryByRole('textbox', { name: 'Reviewer role for Approve refund' })).not.toBeInTheDocument();
+
+    await userEvent.clear(role);
+    await userEvent.type(role, 'Account manager');
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Invoices');
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }));
+
+    await screen.findByText('Published');
+    expect(body(fetchSpy)).toMatchObject({ workflowIds: [31], reviewerLabels: { '501': 'Account manager' } });
+  });
+
   it('says plainly when nothing can be published yet', async () => {
     answerFetch({ [NEW]: { ...candidates, connectors: [], blocks: [], workflows: [] } });
     open();
@@ -74,6 +111,7 @@ describe('Projects/Packages/PublishDialog', () => {
       apiConnectorIds: [11],
       moduleDefinitionIds: [21],
       workflowIds: [],
+      reviewerLabels: {},
     });
   });
 

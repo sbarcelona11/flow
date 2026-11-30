@@ -26,6 +26,8 @@ interface Candidates {
   blocks: { id: number; label: string; ref: string }[];
   workflows: { id: number; name: string }[];
   published: { slug: string; latestVersion: number }[];
+  /** Approvals with reviewers, by workflow: the package asks the installer for them again, under a role name. */
+  reviewer_steps?: { workflow_id: number; step_id: number; step_name: string }[];
 }
 
 interface Published {
@@ -93,6 +95,7 @@ function droppedFrom(
   ];
 }
 
+const ROLE_MAX = 80;
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const toggle = (list: number[], id: number, on: boolean) => (on ? [...list, id] : list.filter((item) => item !== id));
@@ -115,6 +118,7 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Published | null>(null);
   const [dropAccepted, setDropAccepted] = useState(false);
+  const [roles, setRoles] = useState<Record<number, string>>({});
   const previous = preselected?.previous;
   const initial = useRef(preselected);
 
@@ -155,6 +159,8 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
   const duplicatesPackage = preselected?.shared === false && existing !== undefined;
   const suggested = latest + 1;
   const shownVersion = versionEdited ? version : suggested;
+  const reviewerSteps = (candidates?.reviewer_steps ?? []).filter((step) => workflowIds.includes(step.workflow_id));
+  const roleOf = (step: { step_id: number; step_name: string }) => roles[step.step_id] ?? step.step_name;
   const chosen = connectorIds.length + blockIds.length + workflowIds.length;
   const slugProblem = slug !== '' && !SLUG.test(slug) ? 'Use lowercase words joined by dashes.' : null;
   const dropped =
@@ -184,6 +190,9 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
           apiConnectorIds: connectorIds,
           moduleDefinitionIds: blockIds,
           workflowIds,
+          reviewerLabels: Object.fromEntries(
+            reviewerSteps.map((step) => [step.step_id, roleOf(step).trim()]).filter(([, label]) => label !== ''),
+          ),
         }),
       });
       setDone(published);
@@ -279,6 +288,29 @@ export function PublishDialog({ projectId, opened, onClose, preselected }: Publi
                 selected={workflowIds}
                 onChange={(id, on) => setWorkflowIds((ids) => toggle(ids, id, on))}
               />
+              {reviewerSteps.length > 0 && (
+                <Stack gap={6}>
+                  <Text size="sm" fw={600}>
+                    Reviewers
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    The package never names the people who review an approval. Whoever installs it is asked to choose
+                    them, under the role you name here.
+                  </Text>
+                  {reviewerSteps.map((step) => (
+                    <TextInput
+                      key={step.step_id}
+                      label={`Reviewer role for ${plainLine(step.step_name, 120)}`}
+                      value={roleOf(step)}
+                      maxLength={ROLE_MAX}
+                      onChange={(event) => {
+                        const role = event.currentTarget.value;
+                        setRoles((current) => ({ ...current, [step.step_id]: role }));
+                      }}
+                    />
+                  ))}
+                </Stack>
+              )}
               <Text size="xs" c="dimmed">
                 What these use comes along: the connectors behind a block, the types its ports name, and the agents and
                 skills a workflow needs.

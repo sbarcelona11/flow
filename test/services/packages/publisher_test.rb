@@ -53,6 +53,17 @@ class Packages::PublisherTest < ActiveSupport::TestCase
     assert_no_match(/_id\b/, everything)
   end
 
+  test "the reviewer role reaches the package" do
+    approval = create(:step, workflow: @workflow, name: "Sign off", position: 1, kind: "approval", agent: nil,
+                             kind_config: { "reviewers" => [ { "type" => "user", "id" => @user.id } ] })
+
+    row = publish(workflow_ids: [ @workflow.id ], reviewer_labels: { approval.id.to_s => "  Account manager\n" })
+
+    placeholder = row.definition["workflows"].sole["steps"].sole.dig("kind_config", "reviewer_placeholder")
+    assert_equal({ "label" => "Account manager", "required" => true }, placeholder)
+    assert_no_match(/"id":\s*#{@user.id}\b/, row.definition.to_json)
+  end
+
   test "writes a package.published audit with the ref, digest and trust" do
     row = publish
 

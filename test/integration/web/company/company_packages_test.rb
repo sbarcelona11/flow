@@ -48,6 +48,39 @@ class Web::Company::CompanyPackagesTest < ActionDispatch::IntegrationTest
     create(:user, :employee, :onboarding_completed, company: company, password: AuthHelper::TEST_PASSWORD)
   end
 
+  def approval_with_reviewers
+    create(:step, workflow: @workflow, name: "Sign off", position: 1, kind: "approval", agent: nil,
+                  kind_config: { "reviewers" => [ { "type" => "user", "id" => @user.id } ] })
+  end
+
+  test "the dialog's list names the approvals that have reviewers" do
+    approval = approval_with_reviewers
+    create(:step, workflow: @workflow, name: "Plain approval", position: 2, kind: "approval", agent: nil, kind_config: {})
+    create(:step, workflow: @workflow, name: "Gone", position: 3, kind: "approval", agent: nil, deleted_at: Time.current,
+                  kind_config: { "reviewers" => [ { "type" => "user", "id" => @user.id } ] })
+    foreign = create(:workflow, scope: create(:project, company: @company, owner: @user), name: "Elsewhere")
+    create(:step, workflow: foreign, name: "Foreign sign off", position: 1, kind: "approval", agent: nil,
+                  kind_config: { "reviewers" => [ { "type" => "user", "id" => @user.id } ] })
+    sign_in_as(@user)
+
+    get new_company_project_package_publication_path(@project), as: :json
+
+    assert_equal [ { "workflow_id" => @workflow.id, "step_id" => approval.id, "step_name" => "Sign off" } ], response.parsed_body["reviewer_steps"]
+    assert_not_includes response.body, %("id":#{@user.id})
+  end
+
+  test "reviewer labels sent as the dialog sends them are kept" do
+    approval = approval_with_reviewers
+    sign_in_as(@user)
+
+    post publish_path, params: { slug: "signoff", name: "Sign off", version: 1, workflowIds: [ @workflow.id ],
+                                 reviewerLabels: { approval.id.to_s => "Account manager" } }, as: :json
+
+    assert_response :created
+    package = PackageVersion.for_company(@company).find_by!(slug: "signoff")
+    assert_equal "Account manager", package.definition["workflows"].sole["steps"].sole.dig("kind_config", "reviewer_placeholder", "label")
+  end
+
   test "the dialog's list offers only reviewed, enabled connectors and blocks made in the project" do
     waiting = create(:api_connector, :proposed, scope: @project, name: "waiting")
     pending_block = create(:module_definition, scope: @project, kind: "block", namespace: "local", slug: "later", version: 1,

@@ -28,7 +28,8 @@ class Web::Company::Projects::PackagePublicationsController < Web::Company::Proj
       namespace: current_project.company.slug,
       connectors: connectors.map { |connector| connector_props(connector) },
       blocks: blocks.map { |block| { id: block.id, label: block.manifest["label"].presence || block.slug, ref: block_ref(block) } },
-      workflows: current_project.workflows.active.order(:name).limit(LIST_LIMIT).map { |workflow| { id: workflow.id, name: workflow.name } },
+      workflows: workflows.map { |workflow| { id: workflow.id, name: workflow.name } },
+      reviewer_steps: reviewer_steps(workflows),
       published: published_props
     }
   end
@@ -37,7 +38,7 @@ class Web::Company::Projects::PackagePublicationsController < Web::Company::Proj
     row = Packages::Publisher.publish!(
       project: current_project, user_session: current_user_session, slug: params[:slug], name: params[:name], summary: params[:summary],
       version: params[:version], api_connector_ids: ids(:api_connector_ids), module_definition_ids: ids(:module_definition_ids),
-      workflow_ids: ids(:workflow_ids)
+      workflow_ids: ids(:workflow_ids), reviewer_labels: params[:reviewer_labels]
     )
     render json: { ref: row.ref, version: row.version, name: row.name, path: company_company_package_path(row.slug) }, status: :created
   end
@@ -45,6 +46,15 @@ class Web::Company::Projects::PackagePublicationsController < Web::Company::Proj
   private
 
   def ids(key) = Array(params[key]).first(LIST_LIMIT).filter_map { |value| Integer(value.to_s, 10, exception: false) }
+
+  def workflows = @workflows ||= current_project.workflows.active.order(:name).limit(LIST_LIMIT).to_a
+
+  # The approvals whose reviewers the package will ask for again, so the dialog can ask for the role to call them.
+  def reviewer_steps(listed)
+    Step.not_deleted.where(workflow_id: listed.map(&:id), kind: "approval").order(:workflow_id, :position, :id).select do |step|
+      step.kind_config.to_h["reviewers"].present?
+    end.map { |step| { workflow_id: step.workflow_id, step_id: step.id, step_name: step.name } }
+  end
 
   def connectors
     reviewed(ApiConnector.for_project(current_project)).includes(:api_operations).order(:name).limit(LIST_LIMIT)

@@ -50,7 +50,7 @@ module Templates
                    include_assets: false, summary: nil, api_connector_ids: [], module_definition_ids: [], public_catalog: true,
                    version: 1, reviewer_labels: {})
       @project = project
-      @reviewer_labels = reviewer_labels.to_h
+      @reviewer_labels = ReviewerLabels.clean(reviewer_labels)
       @version = version
       @namespace = namespace
       @slug = slug
@@ -282,7 +282,7 @@ module Templates
       config = Approvals::Deciders.portable(step.kind_config, keep_notify: true)
       return config if step.kind_config["reviewers"].blank?
 
-      label = @reviewer_labels[step.id].presence&.strip&.first(80) || step.name.first(80)
+      label = @reviewer_labels[step.id] || step.name.first(80)
       config.merge("reviewer_placeholder" => { "label" => label, "required" => true })
     end
 

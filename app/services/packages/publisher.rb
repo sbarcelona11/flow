@@ -20,7 +20,7 @@ module Packages
     def self.publish!(**) = new(**).call
 
     def initialize(project:, user_session:, slug:, name:, version:, summary: nil, api_connector_ids: [], module_definition_ids: [],
-                   workflow_ids: [])
+                   workflow_ids: [], reviewer_labels: {})
       @project = project
       @user_session = user_session
       @slug = slug.to_s.strip
@@ -30,6 +30,7 @@ module Packages
       @api_connector_ids = Array(api_connector_ids)
       @module_definition_ids = Array(module_definition_ids)
       @workflow_ids = Array(workflow_ids)
+      @reviewer_labels = reviewer_labels
     end
 
     def call
@@ -93,7 +94,7 @@ module Packages
       Templates::Exporter.new(
         project: @project, namespace: namespace, slug: @slug, name: @name, summary: @summary, version: number,
         workflow_ids: @workflow_ids, api_connector_ids: @api_connector_ids, module_definition_ids: @module_definition_ids,
-        include_board: false, include_assets: false, public_catalog: false
+        include_board: false, include_assets: false, public_catalog: false, reviewer_labels: @reviewer_labels
       ).call.package
     rescue Templates::Exporter::ExportError => e
       raise Refused, e.errors

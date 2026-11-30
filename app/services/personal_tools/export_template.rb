@@ -41,6 +41,10 @@ module PersonalTools
                                 description: "REST connectors to export on their own (the ones workflows and blocks use come along)."
       param :module_definition_ids, type: :array, items: { type: "integer" },
                                     description: "Types, capabilities and blocks (composites too) to export on their own."
+      param :reviewer_labels, type: :object,
+                              description: "The role to ask for at each approval that has reviewers, keyed by the approval step's id: " \
+                                           '{ "123": "Account manager" }. At most 80 characters; the step name is used when omitted. ' \
+                                           "Reviewers themselves are never exported."
       param :include_board, type: :boolean, description: "Export the board and its column triggers (default true)."
       param :include_assets, type: :boolean, description: "Export the project assets the workflows use (default false)."
     end
@@ -56,7 +60,8 @@ module PersonalTools
         agent_ids: Array(params[:agent_ids]), skill_ids: Array(params[:skill_ids]),
         api_connector_ids: Array(params[:api_connector_ids]), module_definition_ids: Array(params[:module_definition_ids]),
         include_board: params[:include_board] != false,
-        include_assets: params[:include_assets] == true
+        include_assets: params[:include_assets] == true,
+        reviewer_labels: params[:reviewer_labels]
       ).call
       directory = "templates/#{params[:namespace]}/#{params[:slug]}"
       success(directory: directory, template_yaml: result.template_yaml,
