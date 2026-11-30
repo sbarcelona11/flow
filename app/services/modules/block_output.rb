@@ -5,7 +5,7 @@ module Modules
   # operation that returns an image writes `<port>.png` (the first declared type decides the extension), any other
   # block `<port>.json`.
   module BlockOutput
-    IMAGE_EXTENSIONS = %w[.png .jpg .jpeg .webp].freeze
+    IMAGE_EXTENSIONS = Packages::ResponseFileRules::IMAGE_EXTENSIONS
     PORT_EXTENSIONS = ([ ".json" ] + IMAGE_EXTENSIONS).freeze
 
     module_function

@@ -41,4 +41,17 @@ class Api::V1::Projects::ActionTargetsTest < ActionDispatch::IntegrationTest
 
     assert_response :not_found
   end
+
+  test "an image operation lists its response file in camelCase" do
+    create(:api_operation, api_connector: create(:api_connector, scope: @project, name: "Gemini"), name: "generate_image",
+                           http_method: "POST", path: "/g", effect: "write",
+                           response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/png image/jpeg], "max_bytes" => 1_000_000,
+                                               "ai_generated" => true } ])
+
+    with_feature(:workflow_action_steps, true, company: @company) { get api_v1_project_action_targets_path(@project), as: :json }
+
+    assert_response :success
+    target = response.parsed_body.find { |entry| entry["name"] == "generate_image" || entry["name"] == "POST /g" }
+    assert_equal({ "contentTypes" => %w[image/png image/jpeg], "maxBytes" => 1_000_000, "aiGenerated" => true }, target["responseFile"])
+  end
 end

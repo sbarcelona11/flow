@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Step, Workflow } from '@/types/generated';
+import type { ActionTarget, Step, Workflow } from '@/types/generated';
 import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
 import { buildStep } from 'test/factories/step';
 
@@ -604,6 +604,17 @@ describe('the output name an action proposes', () => {
     expect(defaultOutputName(target({ responseFile: responseFile('image/png') }))).toBe('result.png');
     expect(defaultOutputName(target({ responseFile: responseFile('image/jpeg') }))).toBe('result.jpg');
     expect(defaultOutputName(target({ responseFile: responseFile('image/webp') }))).toBe('result.webp');
+  });
+
+  it('reads the response file the server sends and proposes result.json only without one', () => {
+    const sent: NonNullable<ActionTarget['responseFile']> = {
+      contentTypes: ['image/png', 'image/jpeg'],
+      maxBytes: 1_000_000,
+      aiGenerated: true,
+    };
+
+    expect(defaultOutputName(target({ responseFile: sent }))).toBe('result.png');
+    expect(defaultOutputName(target({ responseFile: null }))).toBe('result.json');
   });
 
   it('keeps result.json for a plain operation', () => {

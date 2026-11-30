@@ -653,9 +653,11 @@ module DataFlow
 
     def produced_type(ref)
       producer = @by_key[ref.id]
-      return Modules::PortTypes::FILE if producer&.block && Modules::BlockOutput.image_file?(ref.name)
+      return nil unless producer
+      return Nodes::Contract.output_type(producer.target, ref.name) if producer.block.nil? && producer.target
+      return Modules::PortTypes::FILE if producer.block && Modules::BlockOutput.image_file?(ref.name)
 
-      ports = producer&.block && block_entry(producer.block["ref"])&.ports
+      ports = producer.block && block_entry(producer.block["ref"])&.ports
       ports&.dig("out", Modules::BlockOutput.port_of(ref.name))
     end
 

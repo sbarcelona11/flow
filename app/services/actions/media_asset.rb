@@ -3,12 +3,10 @@
 module Actions
   # Stores a downloaded file as the step's output asset. Not OutputWriter: that one stays at 10 MB and Hash/Array/String.
   module MediaAsset
-    IMAGE_EXTENSIONS = (Packages::ResponseFileRules::CONTENT_TYPES.values + %w[.jpeg]).freeze
-
     module_function
 
     def image_name_error(name)
-      return if IMAGE_EXTENSIONS.include?(File.extname(name.to_s).downcase)
+      return if Packages::ResponseFileRules::IMAGE_EXTENSIONS.include?(File.extname(name.to_s).downcase)
 
       "This step would save its image as #{name}. Rename the output to end in .png, .jpg or .webp."
     end

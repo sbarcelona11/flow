@@ -117,6 +117,24 @@ class DataFlow::CheckImageOutputsTest < ActiveSupport::TestCase
     assert_equal 1, type_mismatches.size
   end
 
+  test "a plain image step used as a whole text argument of a block is a type mismatch" do
+    plain = create(:step, workflow: @workflow, name: "Plain", kind: "action", agent: nil, position: 9,
+                          kind_config: { "target" => "rest_operation", "api_operation_id" => @image_operation.id, "effect" => "write",
+                                         "arguments" => ARGS, "output_name" => "result.png" })
+    insert("acme/use-text@1", { "query" => "{{output:#{plain.id}:result.png}}" })
+
+    assert_equal 1, type_mismatches.size
+  end
+
+  test "a plain step over a plain operation keeps its old typing as a whole text argument" do
+    plain = create(:step, workflow: @workflow, name: "Plain", kind: "action", agent: nil, position: 9,
+                          kind_config: { "target" => "rest_operation", "api_operation_id" => @text_operation.id, "effect" => "write",
+                                         "arguments" => { "query" => {} }, "output_name" => "result.json" })
+    insert("acme/use-text@1", { "query" => "{{output:#{plain.id}:result.json}}" })
+
+    assert_empty type_mismatches
+  end
+
   test "a plain step must name an image" do
     config = { "target" => "rest_operation", "api_operation_id" => @image_operation.id, "effect" => "write", "arguments" => ARGS }
     assert_includes Actions::TargetCheck.errors(@project, config.merge("output_name" => "result.json")),

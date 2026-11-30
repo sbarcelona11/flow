@@ -58,4 +58,31 @@ class Actions::TargetCheckTest < ActiveSupport::TestCase
 
     assert_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => "result.json"))
   end
+
+  test "every image extension of a declared type is accepted on save, anything else is refused" do
+    connector = create(:api_connector, scope: @project, name: "Gemini")
+    operation = create(:api_operation, api_connector: connector, name: "generate_image", http_method: "POST", path: "/g", effect: "write",
+                                       response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/png image/jpeg image/webp] } ])
+    config = { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "write", "arguments" => {} }
+
+    %w[photo.png photo.jpg photo.jpeg photo.webp PHOTO.JPEG].each do |name|
+      assert_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => name)), name
+      assert_nil Actions::MediaAsset.image_name_error(name), name
+    end
+    %w[photo.gif photo.svg photo.json photo].each do |name|
+      assert_not_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => name)), name
+      assert Actions::MediaAsset.image_name_error(name), name
+    end
+  end
+
+  test "a jpeg-only operation accepts photo.jpeg and photo.jpg, not photo.png" do
+    connector = create(:api_connector, scope: @project, name: "Cam")
+    operation = create(:api_operation, api_connector: connector, name: "snap", http_method: "POST", path: "/s", effect: "write",
+                                       response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/jpeg] } ])
+    config = { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "write", "arguments" => {} }
+
+    assert_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => "photo.jpeg"))
+    assert_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => "photo.jpg"))
+    assert_not_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => "photo.png"))
+  end
 end

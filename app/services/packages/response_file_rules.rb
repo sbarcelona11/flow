@@ -6,6 +6,7 @@ module Packages
   # clamp, because a row written around validation can hold anything.
   module ResponseFileRules
     CONTENT_TYPES = { "image/png" => ".png", "image/jpeg" => ".jpg", "image/webp" => ".webp" }.freeze
+    IMAGE_EXTENSIONS = (CONTENT_TYPES.values + %w[.jpeg]).freeze
     DEFAULT_MAX_BYTES = 20.megabytes
     MAX_MAX_BYTES = 40.megabytes
     MAX_REASON_PATHS = 3
@@ -52,7 +53,8 @@ module Packages
 
     def output_name_error(value, name)
       extensions = content_types(value).filter_map { |type| CONTENT_TYPES[type] }.uniq
-      return if extensions.empty? || extensions.any? { |extension| name.to_s.downcase.end_with?(extension) }
+      accepted = extensions.flat_map { |extension| extension == ".jpg" ? %w[.jpg .jpeg] : [ extension ] }
+      return if extensions.empty? || accepted.any? { |extension| name.to_s.downcase.end_with?(extension) }
 
       "output_name must end in #{extensions.join(', ')} for an operation that returns an image"
     end

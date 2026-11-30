@@ -124,4 +124,16 @@ class Api::V1::Projects::BlocksTest < ActionDispatch::IntegrationTest
     assert_equal [ "image.png", { "in" => {}, "out" => { "image" => "aixle/file@1" } } ], blocks.fetch("acme/make-image@1").values_at("outputFile", "ports")
     assert_equal "hit_list.json", blocks.fetch("acme/lookup@1")["outputFile"]
   end
+
+  test "only the first out port of a block over an image operation is the file" do
+    connector = create(:api_connector, scope: @project, name: "Gemini")
+    create(:api_operation, api_connector: connector, name: "generate_image", http_method: "POST", path: "/g", effect: "write",
+                           response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/png] } ])
+    define_block("make-image", "uses" => { "transport" => "rest", "connection" => "Gemini", "operation" => "generate_image" },
+                               "ports" => { "in" => {}, "out" => { "image" => "aixle/string@1", "zmeta" => "aixle/record@1" } })
+
+    blocks = list
+
+    assert_equal({ "in" => {}, "out" => { "image" => "aixle/file@1", "zmeta" => "aixle/record@1" } }, blocks.fetch("acme/make-image@1")["ports"])
+  end
 end
