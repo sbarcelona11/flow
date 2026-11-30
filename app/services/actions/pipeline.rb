@@ -161,6 +161,11 @@ module Actions
       end
       return outcome.done(@step_run) if outcome.terminal?(@step_run)
 
+      if (branch_reason = Workflows::BranchGuard.reason(@step_run))
+        @queued_job&.fail!(branch_reason)
+        return outcome.skip!(@step_run, branch_reason)
+      end
+
       open_queued = @queued_job.nil? && ActionJob.find_by(step_run: @step_run, state: "queued")
       return job_handle(open_queued) if open_queued
       return already_attempted if @step_run.action_attempted_at && effect != "read"

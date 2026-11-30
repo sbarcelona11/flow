@@ -5,6 +5,9 @@ module Activities
     class StartWaitActivity < ::Activities::Base
       def execute(input)
         step_run = StepRun.find(input["step_run_id"])
+        branch_reason = ::Workflows::BranchGuard.reason(step_run)
+        return refuse_dead_branch(step_run, branch_reason) if branch_reason
+
         config = input["kind_config"] || step_run.step.kind_config
 
         step_run.with_lock do
@@ -42,6 +45,13 @@ module Activities
       def fail_wait(step_run, message)
         step_run.mark_failed!(message, error_category: :wait_invalid_time)
         { "error" => message }
+      end
+
+      def refuse_dead_branch(step_run, reason)
+        step_run.with_lock do
+          step_run.mark_failed!(reason, error_category: :branch_not_taken) if step_run.pending? || step_run.running?
+        end
+        { "error" => reason }
       end
 
       def already_ended(step_run)

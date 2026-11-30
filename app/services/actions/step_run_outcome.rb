@@ -17,6 +17,11 @@ module Actions
       done(step_run)
     end
 
+    def skip!(step_run, reason)
+      step_run.mark_skipped!(reason) unless terminal?(step_run)
+      done(step_run)
+    end
+
     class OutputNotSaved < StandardError; end
 
     def condition_verdict(config, payload)

@@ -5,6 +5,9 @@ module Activities
     class LaunchStepSessionActivity < ::Activities::Base
       def execute(input)
         step_run = StepRun.find(input["step_run_id"])
+        branch_reason = ::Workflows::BranchGuard.reason(step_run)
+        return refuse_dead_branch(step_run, branch_reason) if branch_reason
+
         session = SessionService.create_for_workflow_step(step_run: step_run)
 
         { "terminal_session_id" => session.id, "step_run_id" => step_run.id }
@@ -22,6 +25,17 @@ module Activities
         # The run was cancelled, or its company stopped, before this step launched;
         # a retry finds the same thing.
         raise TemporalExceptions.non_retryable(e, benign: true)
+      end
+
+      private
+
+      # A retry finds the same dead branch, so the step is failed and the activity does not run again.
+      def refuse_dead_branch(step_run, reason)
+        step_run.with_lock do
+          step_run.mark_failed!(reason, error_category: :branch_not_taken) if step_run.pending? || step_run.running?
+        end
+        raise Temporalio::Error::ApplicationError.new(reason, type: "BranchNotTaken", non_retryable: true,
+                                                      category: TemporalExceptions::BENIGN)
       end
     end
   end

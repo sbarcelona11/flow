@@ -5,6 +5,9 @@ module Activities
     class OpenApprovalActivity < ::Activities::Base
       def execute(input)
         step_run = StepRun.find(input["step_run_id"])
+        branch_reason = ::Workflows::BranchGuard.reason(step_run)
+        return refuse_dead_branch(step_run, branch_reason) if branch_reason
+
         config = input["kind_config"] || step_run.step.kind_config
         timeout = config["timeout_seconds"]
         return invalid_timeout(step_run) unless timeout.is_a?(Integer) && timeout.positive?
@@ -35,6 +38,13 @@ module Activities
           step_run.update!(reviewer_user_ids: Approvals::Deciders.resolve(step_run.workflow_run.project, config["reviewers"]))
         end
         true
+      end
+
+      def refuse_dead_branch(step_run, reason)
+        step_run.with_lock do
+          step_run.mark_failed!(reason, error_category: :branch_not_taken) if step_run.pending? || step_run.waiting_input?
+        end
+        { "error" => reason }
       end
 
       def invalid_timeout(step_run)

@@ -6,6 +6,9 @@ module Activities
       def execute(input)
         step_run = StepRun.find(input["step_run_id"])
 
+        branch_reason = ::Workflows::BranchGuard.reason(step_run)
+        return fail_step(step_run, nil, [ branch_reason ], message: branch_reason, error_category: :branch_not_taken) if branch_reason
+
         verdict = Budgets::Ledger.new(step_run).verdict(starting: true)
         return refuse_for_budget(step_run, verdict) if verdict
 
