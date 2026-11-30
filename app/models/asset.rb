@@ -110,6 +110,7 @@ class Asset < ApplicationRecord
   # serving whichever version is newest.
   def shared_file = latest_version&.file
   def shared_content_type = latest_version&.content_type
+  def shared_provenance = latest_version&.provenance
 
   # A deleted file's links stay dead: restoring the file does not bring them back.
   def soft_delete!

@@ -15,6 +15,7 @@ module Web
       @asset = PubliclyShareable.find_shared(params[:token].to_s)
       return head(:not_found) unless @asset
 
+      @ai_generated = @asset.shared_ai_generated?
       @raw_url = public_asset_raw_path(token: @asset.public_token)
       # Allow the share link to be embedded in third-party iframes; the raw
       # content it frames is sandboxed separately.

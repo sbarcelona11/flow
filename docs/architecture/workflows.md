@@ -749,7 +749,8 @@ this release have none and there is no backfill. `WorkflowRunAssetResource` and 
 **AI-generated** badge (`shared/resources/assets/AiGeneratedBadge`) with the maker and model as plain text (control and
 format characters dropped, 100 characters) when `aiGenerated === true`, and a bounded preview (240x160, lazy, PNG, JPEG or
 WebP only, with a fallback when the image fails to load; the CSP `img-src` allows `https:`). Nothing is added to what a
-workflow publishes. Known limits: the public share pages and `/l/` asset links serve the raw file with no badge, and
+workflow publishes. The public share page (`/share/:token`) shows a fixed **AI-generated** label above the file (never the maker or model); moved
+or duplicated project assets keep it. Known limits: `/l/` asset links serve the raw file with no badge, and
 agents (`get_workflow_run`, `read_asset`) do not see the label.
 
 **Queued image calls.** A step that waits for a rate-limit slot is sent from the status activity with the 20 s

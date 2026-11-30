@@ -56,6 +56,12 @@ module PubliclyShareable
     update!(unshare_attributes)
   end
 
+  def shared_provenance = nil
+
+  def shared_ai_generated?
+    shared_provenance.is_a?(Hash) && shared_provenance["ai_generated"] == true
+  end
+
   def shared?
     public_token.present?
   end

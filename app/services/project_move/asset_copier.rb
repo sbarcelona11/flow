@@ -56,7 +56,7 @@ module ProjectMove
       return copy if latest.nil?
 
       version = copy.versions.build(source: latest.source, content_type: latest.content_type,
-                                    file_size: latest.file_size, uploaded_by: latest.uploaded_by)
+                                    file_size: latest.file_size, uploaded_by: latest.uploaded_by, provenance: latest.provenance)
       # An object of its own, not the source's stored file: deleting either asset
       # would otherwise delete the other's bytes.
       version.file_attacher.attach(latest.file) if latest.file.present?

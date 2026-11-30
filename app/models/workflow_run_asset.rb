@@ -23,6 +23,7 @@ class WorkflowRunAsset < ApplicationRecord
 
   def shared_file = file
   def shared_content_type = content_type.presence || file&.mime_type
+  def shared_provenance = provenance
 
   private
 

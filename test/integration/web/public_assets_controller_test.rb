@@ -92,4 +92,49 @@ class Web::PublicAssetsControllerTest < ActionDispatch::IntegrationTest
     get public_asset_raw_path(token: token)
     assert_response :not_found
   end
+
+  test "a shared AI asset shows the label, a plain one does not, and a hostile model never appears" do
+    @asset.latest_version.update!(provenance: { "generated_by" => "<b>gen</b>", "ai_generated" => true,
+                                                "model" => "<img src=x onerror=alert(1)>" })
+
+    get public_asset_path(token: @token)
+
+    assert_equal 1, response.body.scan("AI-generated").size
+    assert_not_includes response.body, "onerror"
+    assert_not_includes response.body, "<b>gen"
+    assert_includes response.headers["Content-Security-Policy"], "frame-ancestors"
+    assert_nil response.headers["X-Frame-Options"]
+    assert_includes response.body, "sandbox"
+  end
+
+  test "a shared asset that is not AI-generated shows no label" do
+    @asset.latest_version.update!(provenance: { "generated_by" => "x", "ai_generated" => "true" })
+    get public_asset_path(token: @token)
+    assert_not_includes response.body, "AI-generated"
+
+    @asset.latest_version.update!(provenance: nil)
+    get public_asset_path(token: @token)
+    assert_not_includes response.body, "AI-generated"
+  end
+
+  test "a shared AI run output shows the label" do
+    run = create(:workflow_run, workflow: create(:workflow, scope: @project), project: @project, user: @user)
+    output = create(:workflow_run_asset, workflow_run: run, name: "image.png", content_type: "image/png",
+                                         provenance: { "generated_by" => "g", "ai_generated" => true },
+                                         file: WorkflowRunAssetUploader.upload(StringIO.new("png"), :store))
+
+    get public_asset_path(token: output.share!)
+
+    assert_equal 1, response.body.scan("AI-generated").size
+  end
+
+  test "the raw page keeps its sandbox headers for an AI asset" do
+    @asset.latest_version.update!(provenance: { "generated_by" => "g", "ai_generated" => true })
+
+    get public_asset_raw_path(token: @token)
+
+    assert_equal "sandbox", response.headers["Content-Security-Policy"]
+    assert_equal "nosniff", response.headers["X-Content-Type-Options"]
+    assert_not_includes response.body, "AI-generated"
+  end
 end

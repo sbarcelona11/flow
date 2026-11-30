@@ -77,6 +77,21 @@ class ProjectMove::MoverTest < ActiveSupport::TestCase
     assert_equal @s.source.id, @s.company_asset.reload.company_id, "the original stays with its company"
   end
 
+  test "the copy of an AI-generated company asset keeps the label, and a plain one stays unlabelled" do
+    label = { "generated_by" => "gemini/generate_image", "model" => "gemini-x", "ai_generated" => true }
+    @s.company_asset.latest_version.update!(provenance: label)
+    move(member_policy: "add")
+
+    copy = Asset.find_by!(scope: @s.project, folder: "handbook", name: "style.md")
+    assert_equal label, copy.latest_version.provenance
+  end
+
+  test "the copy of a plain company asset has no provenance" do
+    move(member_policy: "add")
+
+    assert_nil Asset.find_by!(scope: @s.project, folder: "handbook", name: "style.md").latest_version.provenance
+  end
+
   test "detaches what stays with the source and cancels the run that had not started" do
     report = move(member_policy: "add")
 
