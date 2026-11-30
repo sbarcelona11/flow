@@ -52,6 +52,8 @@ import {
 import { persistentProjectLayoutNoPadding, setPageLayout } from '../ProjectLayout';
 
 import { ActionStepPanel } from './ActionStepPanel';
+import { AiGeneratedBadge } from './AiGeneratedBadge';
+import { AssetImagePreview } from './AssetImagePreview';
 import { ApprovalPanel, type EditableAsset } from './ControlStepPanels';
 import classes from './ShowPage.module.css';
 import { SkippedSessions } from './SkippedSessions';
@@ -461,7 +463,10 @@ const WorkflowRunShowPage = () => {
           <div className={classes.assetRow} key={asset.id}>
             <IconFile size={17} color="var(--app-text-tertiary)" />
             <div className={classes.assetMeta}>
-              <div className={classes.assetName}>{asset.name}</div>
+              <div className={classes.assetName}>
+                {asset.name} <AiGeneratedBadge provenance={asset.provenance} />
+              </div>
+              <AssetImagePreview asset={asset} />
               <div className={classes.assetSub}>
                 {asset.contentType ?? 'unknown type'}
                 {asset.fileSize ? ` · ${formatFileSize(asset.fileSize)}` : ''}

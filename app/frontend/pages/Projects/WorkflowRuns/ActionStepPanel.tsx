@@ -6,6 +6,9 @@ import type WorkflowRunAsset from 'types/generated/WorkflowRunAsset';
 import { formatCapCents } from 'shared/lib/budgetCap';
 import { formatClockTime } from 'shared/lib/formatDate';
 
+import { AiGeneratedBadge } from './AiGeneratedBadge';
+import { AssetImagePreview } from './AssetImagePreview';
+
 const FAILURE_COPY: Record<string, (server: string | null, rest: boolean) => string> = {
   action_outcome_unknown: () => 'May already have run — not sent again',
   action_auth_required: (server) => `Needs ${server ?? 'the server'} to be connected`,
@@ -102,16 +105,20 @@ export function ActionStepPanel({ step, assets }: ActionStepPanelProps) {
           </>
         )}
         {output.map((asset) => (
-          <Group gap="xs" key={asset.id}>
-            <Text size="sm">Output</Text>
-            {asset.downloadUrl ? (
-              <Anchor size="sm" href={asset.downloadUrl} target="_blank">
-                {asset.name}
-              </Anchor>
-            ) : (
-              <Text size="sm">{asset.name}</Text>
-            )}
-          </Group>
+          <Stack gap={4} key={asset.id}>
+            <Group gap="xs">
+              <Text size="sm">Output</Text>
+              {asset.downloadUrl ? (
+                <Anchor size="sm" href={asset.downloadUrl} target="_blank">
+                  {asset.name}
+                </Anchor>
+              ) : (
+                <Text size="sm">{asset.name}</Text>
+              )}
+              <AiGeneratedBadge provenance={asset.provenance} />
+            </Group>
+            <AssetImagePreview asset={asset} />
+          </Stack>
         ))}
       </Stack>
     </Paper>

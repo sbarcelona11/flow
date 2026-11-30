@@ -21,6 +21,23 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     assert_redirected_to company_project_sessions_path(@project, type: "run")
   end
 
+  test "show hands the run page each file's provenance" do
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user)
+    create(:workflow_run_asset, workflow_run: run, name: "image.png", content_type: "image/png",
+                                provenance: { "generated_by" => "gemini/generate_image", "model" => "gemini-x",
+                                              "ai_generated" => true })
+    create(:workflow_run_asset, workflow_run: run, name: "notes.md")
+
+    get company_project_workflow_run_path(@project, run)
+
+    assert_inertia_props do |props|
+      assets = props[:assets].index_by { |a| a[:name] }
+      assets["image.png"][:provenance] ==
+        { "generatedBy" => "gemini/generate_image", "model" => "gemini-x", "aiGenerated" => true } &&
+        assets["notes.md"][:provenance].nil?
+    end
+  end
+
   test "show renders workflow run page" do
     run = create(:workflow_run, workflow: @workflow, project: @project, user: @user)
 

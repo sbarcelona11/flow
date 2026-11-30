@@ -1232,6 +1232,68 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
     expect(screen.getByRole('button', { name: /promote all to project/i })).toBeInTheDocument();
   });
 
+  describe('AI-generated files', () => {
+    const provenance = { generatedBy: 'Gemini / generate_image', model: 'gemini-2.5-flash-image', aiGenerated: true };
+
+    it('marks an AI-generated file on the Assets tab with a bounded preview, and not its plain neighbour', async () => {
+      const assets = [
+        buildWorkflowRunAsset({
+          id: 11,
+          name: 'image.png',
+          contentType: 'image/png',
+          downloadUrl: '/files/image.png',
+          provenance,
+        }),
+        buildWorkflowRunAsset({ id: 12, name: 'notes.pdf' }),
+      ];
+      renderAuthedPage(<ShowPage />, { props: seed({ run: makeRun({ state: 'completed' }), assets }) });
+
+      await userEvent.click(screen.getByRole('tab', { name: /^Assets/ }));
+
+      expect(screen.getAllByText('AI-generated')).toHaveLength(1);
+      expect(screen.getAllByRole('img')).toHaveLength(1);
+      expect(screen.getByRole('img', { name: 'image.png' })).toHaveAttribute('loading', 'lazy');
+      await userEvent.hover(screen.getByText('AI-generated'));
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        'Made by Gemini / generate_image with gemini-2.5-flash-image',
+      );
+    });
+
+    it('marks the step output of an action step', () => {
+      const action = buildStepRun({
+        id: 401,
+        stepName: 'Draw',
+        stepKind: 'action',
+        state: 'completed',
+        actionCall: null,
+      });
+      const output = buildWorkflowRunAsset({
+        id: 6,
+        name: 'image.png',
+        contentType: 'image/png',
+        producedByStepRunId: 401,
+        downloadUrl: '/files/image.png',
+        provenance,
+      });
+      renderAuthedPage(<ShowPage />, {
+        props: seed({ run: makeRun({ state: 'completed', stepRuns: [action] }), assets: [output] }),
+      });
+
+      expect(screen.getAllByText('AI-generated')).toHaveLength(1);
+      expect(screen.getByRole('link', { name: 'image.png' })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'image.png' })).toHaveAttribute('src', '/files/image.png');
+    });
+
+    it('shows no badge for a file a person or a tool made', async () => {
+      const assets = [buildWorkflowRunAsset({ id: 13, provenance: { ...provenance, aiGenerated: false } })];
+      renderAuthedPage(<ShowPage />, { props: seed({ run: makeRun({ state: 'completed' }), assets }) });
+
+      await userEvent.click(screen.getByRole('tab', { name: /^Assets/ }));
+
+      expect(screen.queryByText('AI-generated')).not.toBeInTheDocument();
+    });
+  });
+
   it('links a shared output to its public page and stops sharing it', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')

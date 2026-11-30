@@ -17,6 +17,11 @@ class WorkflowRunAssetResource < ApplicationResource
     wra.produced_by_step_run&.step&.name
   end
 
+  typelize "{ generatedBy: string; model: string | null; aiGenerated: boolean } | null"
+  attribute :provenance do |wra|
+    wra.provenance.presence
+  end
+
   typelize "string | null", optional: true
   attribute :share_url do |wra|
     wra.share_url

@@ -9,6 +9,7 @@ export const buildWorkflowRunAsset = (overrides: Partial<WorkflowRunAsset> = {})
   producedByStepRunId: null,
   s3Key: null,
   createdAt: '2026-01-01T00:00:00Z',
+  provenance: null,
   contentType: 'application/pdf',
   fileSize: 2048,
   // optional (?) computed attributes — realistic values, no compile-time guarantee
