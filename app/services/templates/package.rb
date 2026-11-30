@@ -6,7 +6,11 @@ module Templates
   # (Templates::Exporter); read by the validator and the installer.
   class Package
     FORMAT_VERSION = 1
-    SCHEMA_PATH = Rails.root.join("config/templates/template.v1.json")
+    FORMAT_VERSIONS = [ 1, 2 ].freeze
+    SCHEMA_PATHS = {
+      1 => Rails.root.join("config/templates/template.v1.json"),
+      2 => Rails.root.join("config/templates/template.v2.json")
+    }.freeze
 
     KINDS = %w[project workflow board agent skill api module connector].freeze
     DEFINITION_FILE = "template.yaml"
@@ -22,9 +26,14 @@ module Templates
       @files = files.transform_keys(&:to_s)
     end
 
-    def self.schema
-      @schema ||= JSONSchemer.schema(JSON.parse(SCHEMA_PATH.read))
+    # An unknown version gets v1's schema, whose `format_version` const then refuses it.
+    def self.schema_for(version)
+      @schemas ||= {}
+      key = SCHEMA_PATHS.key?(version) ? version : FORMAT_VERSION
+      @schemas[key] ||= JSONSchemer.schema(JSON.parse(SCHEMA_PATHS.fetch(key).read))
     end
+
+    def self.installable_format?(value) = FORMAT_VERSIONS.include?(value)
 
     # @param yaml [String] the template.yaml text
     # @raise [Psych::Exception] on malformed YAML; aliases and non-plain types are refused
@@ -56,6 +65,11 @@ module Templates
     def identifier = "#{namespace}/#{slug}"
     def version = definition["version"]
     def name = definition["name"]
+
+    def format_version
+      value = definition["format_version"]
+      value.is_a?(Integer) ? value : nil
+    end
 
     def section(key) = Array(definition[key])
 

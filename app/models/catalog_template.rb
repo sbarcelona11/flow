@@ -47,7 +47,7 @@ class CatalogTemplate < ApplicationRecord
       definition: package.definition, files: self.class.serialize_files(package),
       readme: package.readme, setup_markdown: package.setup_markdown,
       commit_sha: commit_sha, package_digest: package.digest,
-      installable: package.definition["format_version"] == Templates::Package::FORMAT_VERSION,
+      installable: Templates::Package.installable_format?(package.definition["format_version"]),
       synced_at: synced_at
     )
     self

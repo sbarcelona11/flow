@@ -1,0 +1,115 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class Templates::ValidatorV2Test < ActiveSupport::TestCase
+  BINDINGS = {
+    "metrics" => { "output" => { "step" => "kpis", "file" => "kpis.txt" } },
+    "context" => { "context" => "period.last_month_start" }
+  }.freeze
+
+  V2 = {
+    "format_version" => 2, "namespace" => "acme", "slug" => "monthly-report", "version" => 1, "name" => "Monthly report",
+    "workflows" => [ {
+      "key" => "monthly_report", "name" => "Monthly report",
+      "run_inputs" => [ { "name" => "client", "label" => "Client", "type" => "aixle/string@1", "required" => true } ],
+      "steps" => [
+        { "key" => "ga4", "name" => "Fetch GA4", "kind" => "action",
+          "kind_config" => { "target" => "http_request", "effect" => "read", "output_name" => "report.json",
+                             "arguments" => { "url" => "https://example.com/report" } } },
+        { "key" => "kpis", "name" => "Compute KPIs", "kind" => "action", "depends_on" => [ "ga4" ],
+          "kind_config" => { "target" => "transform", "effect" => "read", "output_name" => "kpis.txt", "output_format" => "text",
+                             "expression" => "{{output:ga4:report.json}}" } },
+        { "key" => "write", "name" => "Write the KPI narrative", "kind" => "agent", "instructions" => "Write it.",
+          "depends_on" => [ "kpis" ], "port_bindings" => BINDINGS,
+          "composite" => { "ref" => "aixle/kpi-narrative@1", "instance" => "i1", "node" => "write" } },
+        { "key" => "review", "name" => "Review the KPI narrative", "kind" => "approval", "depends_on" => [ "write" ],
+          "port_bindings" => BINDINGS,
+          "kind_config" => { "reviewer_placeholder" => { "label" => "Account manager", "required" => true } },
+          "composite" => { "ref" => "aixle/kpi-narrative@1", "instance" => "i1", "node" => "review" } }
+      ]
+    } ],
+    "triggers" => [ { "kind" => "schedule", "workflow" => "monthly_report", "cron" => "0 9 1 * *", "timezone" => "UTC" } ]
+  }.freeze
+
+  def definition = V2.deep_dup
+  def steps(definition) = definition["workflows"][0]["steps"]
+  def step(definition, key) = steps(definition).find { |entry| entry["key"] == key }
+  def package(definition) = Templates::Package.new(definition: definition)
+  def errors(definition) = Templates::Validator.new(package(definition), public_catalog: false).errors
+
+  def bind(port, source, without_depends_on: false)
+    definition.tap do |d|
+      map = BINDINGS.deep_dup.merge(port => source)
+      %w[write review].each { |key| step(d, key)["port_bindings"] = map }
+      step(d, "write")["depends_on"] = [] if without_depends_on
+    end
+  end
+
+  def drop_trigger = ->(d) { d.tap { d["triggers"] = [] } }
+
+  def differ_on(key) = definition.tap { |d| step(d, key)["port_bindings"] = BINDINGS.merge("context" => { "literal" => "x" }) }
+
+  def approval(kind_config:) = definition.tap { |d| step(d, "review")["kind_config"] = kind_config }
+
+  def composite_ref(ref) = definition.tap { |d| step(d, "write")["composite"]["ref"] = ref }
+
+  def placeholder_on(key) = definition.tap { |d| step(d, key)["kind_config"] = { "reviewer_placeholder" => { "label" => "x", "required" => true } } }
+
+  def http_step(extra)
+    definition.tap do |d|
+      config = { "target" => "http_request", "effect" => "read", "arguments" => { "url" => "https://example.com/x" } }
+      steps(d) << { "key" => "read", "name" => "Read", "kind" => "action", "kind_config" => config.merge(extra) }
+    end
+  end
+
+  def run_inputs(list) = definition.tap { |d| d["workflows"][0]["run_inputs"] = list }
+
+  def v1_with_reviewers
+    Templates::Package.new(definition: {
+      "format_version" => 1, "namespace" => "acme", "slug" => "x", "version" => 1, "name" => "X",
+      "workflows" => [ { "key" => "w", "name" => "W", "steps" => [
+        { "key" => "review", "name" => "Review", "kind" => "approval",
+          "kind_config" => { "reviewers" => [ { "type" => "user", "id" => 1 } ] } }
+      ] } ]
+    })
+  end
+
+  test "a valid v2 package passes" do
+    assert_empty errors(definition)
+  end
+
+  test "hostile v2 packages are refused" do
+    {
+      "reviewers" => [ approval(kind_config: { "reviewers" => [ { "type" => "user", "id" => 1 } ] }), "workflow monthly_report step review: a package can't name reviewers; use reviewer_placeholder" ],
+      "foreign output" => [ bind("metrics", { "output" => { "step" => "other_wf_step", "file" => "x.txt" } }), "workflow monthly_report step write port_bindings: metrics reads step other_wf_step, which is not a step of this workflow" ],
+      "context outside catalog" => [ bind("context", { "context" => "secrets.token" }), "workflow monthly_report step write port_bindings: context reads secrets.token, which neither a trigger of this workflow nor a run input provides" ],
+      "period without schedule" => [ drop_trigger.(bind("context", { "context" => "period.last_month_start" })), "workflow monthly_report step write port_bindings: context reads period.last_month_start, which neither a trigger of this workflow nor a run input provides" ],
+      "instance maps differ" => [ differ_on("review"), "workflow monthly_report instance i1: steps of one block must share the same port bindings" ],
+      "unknown port" => [ bind("nope", { "literal" => "x" }), "workflow monthly_report step write port_bindings: aixle/kpi-narrative@1 has no input port nope" ],
+      "unknown block" => [ composite_ref("acme/x@1"), "workflow monthly_report step write composite: block acme/x@1 is neither built in nor in this package" ],
+      "placeholder off approval" => [ placeholder_on("write"), "workflow monthly_report step write: reviewer_placeholder belongs to an approval" ],
+      "placeholder label" => [ approval(kind_config: { "reviewer_placeholder" => { "label" => "x" * 81, "required" => true } }), "workflow monthly_report step review: reviewer_placeholder label must be 1 to 80 characters" ],
+      "secret on read a url" => [ http_step("secret_id" => 3), "/workflows/0/steps/4/kind_config/secret_id: object property at `/workflows/0/steps/4/kind_config/secret_id` is a disallowed additional property" ],
+      "http url" => [ http_step("arguments" => { "url" => "http://example.com/x" }), "workflow monthly_report step read: Read a URL in a package must use an https URL with a host" ],
+      "bad run input" => [ run_inputs([ { "name" => "Client", "label" => "C", "type" => "aixle/string@1", "required" => true } ]), "workflow monthly_report run_inputs: Client: the name must be lowercase like region" ]
+    }.each do |label, (candidate, message)|
+      assert_includes errors(candidate), message, label
+    end
+  end
+
+  test "a v1 package with reviewers is refused too" do
+    assert_includes Templates::Validator.new(v1_with_reviewers).errors, "workflow w step review: a package can't name reviewers; use reviewer_placeholder"
+  end
+
+  test "an output binding without creates_dependency still needs depends_on or is refused" do
+    assert_includes errors(bind("metrics", { "output" => { "step" => "kpis", "file" => "kpis.txt" } }, without_depends_on: true)),
+                    "workflow monthly_report step write port_bindings: metrics reads step kpis, which does not run before it"
+  end
+
+  test "an output binding that creates its dependency needs no depends_on" do
+    source = { "output" => { "step" => "kpis", "file" => "kpis.txt" }, "creates_dependency" => true }
+
+    assert_empty errors(bind("metrics", source, without_depends_on: true))
+  end
+end

@@ -45,7 +45,7 @@ module Templates
     end
 
     def errors
-      refused = port_bindings_refusals
+      refused = v1? ? port_bindings_refusals : []
       return @errors = refused if refused.any?
 
       @errors = schema_errors
@@ -70,13 +70,16 @@ module Templates
       check_authored_skills
       check_connector_targets
       @errors.concat(@sections.errors)
+      @errors.concat(V2Checks.errors(@package)) if @package.format_version == 2
       @errors
     end
 
     private
 
+    def v1? = @package.format_version != 2
+
     def schema_errors
-      Package.schema.validate(@definition).map do |error|
+      Package.schema_for(@package.format_version).validate(@definition).map do |error|
         pointer = error["data_pointer"].presence || "/"
         "#{pointer}: #{error['error']}"
       end
@@ -156,7 +159,7 @@ module Templates
           config = step["kind_config"]
           case config["target"]
           when "mcp_tool" then unknown_refs([ config["mcp_server"] ], keys("mcp_servers"), "#{label} action server")
-          when "rest_operation" then nil
+          when "rest_operation", "transform", "http_request" then nil
           else unknown_refs([ config["tool"] ], keys("tools"), "#{label} action tool")
           end
           @errors.concat(@sections.action_step_errors(config, label))
@@ -177,6 +180,7 @@ module Templates
 
           config = step["kind_config"].to_h
           label = "workflow #{workflow['key']} step #{step['key']}"
+          @errors << "#{label}: a package can't name reviewers; use reviewer_placeholder" if config.key?("reviewers")
           @errors << "#{label}: allow_edit must be true or false" if config.key?("allow_edit") && ![ true, false ].include?(config["allow_edit"])
           check_revisions(steps, step, config["max_revisions"], label) if config.key?("max_revisions")
         end

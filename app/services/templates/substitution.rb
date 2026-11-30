@@ -16,6 +16,7 @@ module Templates
       %w[board columns * purpose],
       %w[agents * persona], %w[agents * principles], %w[agents * communication_style],
       %w[workflows * description],
+      %w[workflows * run_inputs * default],
       %w[workflows * steps * instructions],
       %w[workflows * steps * sub_steps * instructions],
       %w[mcp_servers * custom url], %w[mcp_servers * custom args *],

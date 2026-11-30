@@ -45,4 +45,24 @@ class Templates::PackageTest < ActiveSupport::TestCase
     assert_equal "acme/list-clients@1", api.module_manifest(block).key
     assert_raises(Modules::Manifest::Invalid) { api.module_manifest(block.merge("path" => "modules/block/missing@1.json")) }
   end
+
+  test "the schema follows format_version" do
+    definition = { "format_version" => 2, "namespace" => "acme", "slug" => "x", "version" => 1, "name" => "X",
+                   "workflows" => [ { "key" => "w", "name" => "W", "run_inputs" => [], "steps" => [ { "key" => "a", "name" => "A" } ] } ] }
+
+    assert_empty Templates::Package.schema_for(2).validate(definition).to_a
+    assert_includes Templates::Package.schema_for(1).validate(definition).map { |error| error["data_pointer"] }, "/format_version"
+    assert_same Templates::Package.schema_for(2), Templates::Package.schema_for(2)
+  end
+
+  test "both formats are installable" do
+    assert Templates::Package.installable_format?(1)
+    assert Templates::Package.installable_format?(2)
+    assert_not Templates::Package.installable_format?(3)
+  end
+
+  test "format_version is the integer the definition declares" do
+    assert_equal 2, Templates::Package.new(definition: { "format_version" => 2 }).format_version
+    assert_nil Templates::Package.new(definition: { "format_version" => "2" }).format_version
+  end
 end

@@ -66,7 +66,7 @@ class PackageVersion < ApplicationRecord
 
   def installable_now? = !revoked? && approved? && installable?
 
-  def installable? = definition["format_version"] == Templates::Package::FORMAT_VERSION
+  def installable? = Templates::Package.installable_format?(definition["format_version"])
 
   def to_package
     Templates::Package.new(

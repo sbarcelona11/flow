@@ -27,6 +27,23 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
     assert_predicate bad, :any?
   end
 
+  test "a v1 package with port_bindings is still refused" do
+    errors = errors_for { |d| d["workflows"][0]["steps"][0]["port_bindings"] = { "a" => { "literal" => "x" } } }
+
+    assert_includes errors, "workflow #{package.definition['workflows'][0]['key']} step #{package.definition['workflows'][0]['steps'][0]['key']} port_bindings: a package can't carry port bindings; write the value into the step's text instead"
+  end
+
+  test "run input defaults take install questions" do
+    declare = lambda do |d|
+      d["inputs"] = (d["inputs"] || []) + [ { "key" => "ga4_property", "type" => "string", "label" => "GA4 property" } ]
+      d["workflows"][0]["run_inputs"] = [ { "name" => "p", "label" => "P", "type" => "aixle/string@1", "required" => false, "default" => "x" } ]
+    end
+
+    assert_empty errors_for { |d| declare.(d); d["format_version"] = 2; d["workflows"][0]["run_inputs"][0]["default"] = "{{inputs.ga4_property}}" }
+    assert_includes errors_for { |d| declare.(d); d["format_version"] = 2; d["workflows"][0]["run_inputs"][0]["label"] = "{{inputs.ga4_property}}" },
+                    "workflows.0.run_inputs.0.label: {{inputs.*}} is not substituted in this field"
+  end
+
   test "a step's composite provenance is an optional bounded object" do
     good = { "ref" => "local/flow@1", "instance" => "0b6f5a52-3c1e-4c5e-9d3b-6f1c2a7e8d90", "node" => "build" }
     assert_empty errors_for { |d| d["workflows"][0]["steps"][0]["composite"] = good }
@@ -324,11 +341,12 @@ class Templates::ValidatorTest < ActiveSupport::TestCase
   # Steps take their runtimes from config/agent_runtimes.json; a runtime missing here
   # makes a workflow exported with it fail validation.
   test "the template schema's runtimes are the registry's" do
-    schema = JSON.parse(Templates::Package::SCHEMA_PATH.read)
-    runtimes = schema.dig("properties", "workflows", "items", "properties", "steps", "items", "properties",
-                          "required_agent_runtime", "enum")
+    Templates::Package::SCHEMA_PATHS.each_value do |path|
+      runtimes = JSON.parse(path.read).dig("properties", "workflows", "items", "properties", "steps", "items", "properties",
+                                           "required_agent_runtime", "enum")
 
-    assert_equal AgentRuntime.ids.sort, runtimes.sort
+      assert_equal AgentRuntime.ids.sort, runtimes.sort, path.basename.to_s
+    end
   end
 
   test "a step's reasoning effort needs its preferred model and runtime" do

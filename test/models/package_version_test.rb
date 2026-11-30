@@ -201,6 +201,12 @@ class PackageVersionTest < ActiveSupport::TestCase
     assert_not build(:package_version, definition: definition, review_state: "rejected").installable_now?
   end
 
+  test "a version is installable in format 1 and 2, not in an unknown format" do
+    installable = [ 1, 2, 3 ].map { |format| build(:package_version, definition: { "format_version" => format }).installable? }
+
+    assert_equal [ true, true, false ], installable
+  end
+
   test "record_public! can insert a version held for review" do
     assert_equal :inserted, PackageVersion.record_public!(package, "abc123", review_state: "held")
 
