@@ -127,7 +127,13 @@ describe('Projects/TemplateInstalls/ShowPage', () => {
   it('links a review item to its page by the camel-cased reviewPath the page receives', () => {
     renderAuthedPage(<ShowPage />, {
       props: props([
-        item({ id: 9, kind: 'review', ref: 'review:9', label: 'Review the server', detail: { reviewPath: '/company/acme/mcp_servers?review=9' } }),
+        item({
+          id: 9,
+          kind: 'review',
+          ref: 'review:9',
+          label: 'Review the server',
+          detail: { reviewPath: '/company/acme/mcp_servers?review=9' },
+        }),
       ]),
     });
 

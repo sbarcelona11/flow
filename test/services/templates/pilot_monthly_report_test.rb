@@ -154,7 +154,7 @@ class Templates::PilotMonthlyReportTest < ActiveSupport::TestCase
     assert_equal({ "sessions" => 200, "users" => 110, "conversions" => 7 }, kpis.dig("ga4", "last_month"))
     assert_equal({ "sessions" => 160, "users" => 90, "conversions" => 0 }, kpis.dig("ga4", "prior_month"))
     assert_in_delta 25.0, kpis.dig("ga4", "pct_change", "sessions")
-    assert_equal 22.2, kpis.dig("ga4", "pct_change", "users")
+    assert_in_delta 22.2, kpis.dig("ga4", "pct_change", "users")
     assert_nil kpis.dig("ga4", "pct_change", "conversions")
     assert_equal [ [ "/", 100 ], [ "/pricing", 50 ], [ "/blog", 30 ] ], kpis["top_pages"].map { |page| page.values_at("page", "sessions") }
     assert_equal [ [ "acme widgets", 30, 400 ], [ "acme pricing", 12, 150 ] ], kpis["top_queries"].map { |query| query.values_at("query", "clicks", "impressions") }
