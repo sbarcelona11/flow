@@ -14,6 +14,9 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- **Workflows**: An action on a REST operation that returns an image (declared by its package) saves the image as the step's file, PNG, JPEG or WebP up to 20 MB, never as text in a JSON output; only file inputs can read it, and a block over such an operation saves `image.png`. A plain action over it must name an image file.
+- **Connectors**: A Gemini image package (`google-gemini-image`) generates an image from a prompt with a Google AI Studio API key. It is not yet confirmed against Google's live service, and its default model `gemini-2.5-flash-image` is deprecated and shuts down on 2027-03-15.
+- **Workflows**: Files an AI provider made carry an **AI-generated** badge and a small preview on the run page, with the provider and model, and keep the badge when promoted to the project's Assets. Nothing is added to what a workflow publishes.
 - **Workflows**: A **Transform data** step shapes data without an agent: a JMESPath expression over named inputs (with sum, avg, min, max, round, diff, pct_change and format_date) writes a JSON or text file. Behind the `workflow_action_steps` flag.
 - **Workflows**: A **Read a URL** step fetches a public https page or API with GET and saves the answer as a file; private addresses and redirects are refused, and a secret is sent only to a host listed in Project settings under **Hosts that may receive secrets**. Behind the `workflow_action_steps` flag.
 - **Workflows**: An approval can name who decides (people or a team of the project); only they or a company admin can approve, and they get an email when it opens and a reminder halfway to its timeout. The run page shows who it is waiting for.
@@ -59,6 +62,7 @@ governance, community health — carry none.
 - **Workflows**: Drag a block from the library onto the canvas to insert it where you drop it.
 
 ### Changed
+- **Workflows**: Operators: this release adds three migrations (`api_operations.response_files`, `workflow_run_assets.provenance` and `asset_versions.provenance`); run `bin/rails db:migrate` when you deploy it. The review digest of every connector operation changes once, so a review screen open across the deploy asks to be opened again.
 - **Workflows**: Operators: this release adds two migrations (`step_runs.reviewer_user_ids` and `step_runs.approval_snapshot`); run `bin/rails db:migrate` when you deploy it.
 - **Workflows**: Operators: outbound requests opened through `SafeHttp` (OAuth token calls, MCP discovery, REST actions, tracker and YouTrack calls, Teams files, skill and OpenAPI fetches) no longer use `HTTP_PROXY`/`HTTPS_PROXY`; they connect directly to the address the platform vetted. An installation that relied on an egress proxy for these calls must allow them directly.
 - **Tasks**: the task drawer shows the ticket title in its top bar on every tab, truncated with the full title on hover.
