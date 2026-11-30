@@ -6,6 +6,8 @@ module WorkflowListProps
   extend ActiveSupport::Concern
   include RunnerOptions
 
+  WORKFLOW_TEMPLATE_LIMIT = 50
+
   private
 
   def workflow_list_props
@@ -45,8 +47,29 @@ module WorkflowListProps
       agent_models: InertiaRails.defer(group: "resources") {
         current_project_membership&.agent_models_for_props || []
       },
-      runners: InertiaRails.defer(group: "resources") { runner_options }
+      runners: InertiaRails.defer(group: "resources") { runner_options },
+      workflow_templates: -> { workflow_template_options }
     }
+  end
+
+  def workflow_template_options
+    return [] unless Web::Company::TemplateInstallsPolicy.new(ProjectContext.new(current_user, {}, project: current_project), nil).install_into_project?
+
+    catalog = CatalogTemplate.listed.where(kind: "workflow").order(:name).limit(WORKFLOW_TEMPLATE_LIMIT).map do |template|
+      workflow_template_option(template, "catalog", template.version,
+                               new_company_template_install_path(namespace: template.namespace, slug: template.slug, project_id: current_project.id))
+    end
+    own = PackageVersion.newest_installable(current_company.id).where(kind: "workflow").order(:name).limit(WORKFLOW_TEMPLATE_LIMIT).map do |version|
+      workflow_template_option(version, "company", version.version,
+                               new_company_template_install_path(namespace: version.namespace, slug: version.slug, project_id: current_project.id,
+                                                                 source: "company", version: version.version))
+    end
+    (catalog + own).sort_by { |option| option[:name] }.first(WORKFLOW_TEMPLATE_LIMIT)
+  end
+
+  def workflow_template_option(template, source, version, install_path)
+    { name: template.name, summary: template.summary, namespace: template.namespace, slug: template.slug,
+      source: source, version: version, install_path: install_path }
   end
 
   def aws_oidc_role_options

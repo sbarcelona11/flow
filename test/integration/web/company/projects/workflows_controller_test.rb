@@ -3,6 +3,8 @@
 require "test_helper"
 
 class Web::Company::Projects::WorkflowsControllerTest < ActionDispatch::IntegrationTest
+  include PackageHelper
+
   setup do
     @company = create(:company)
     @user = create(:user, :admin, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
@@ -21,6 +23,36 @@ class Web::Company::Projects::WorkflowsControllerTest < ActionDispatch::Integrat
   # sub-steps of every step, were fetched one query at a time. The preload makes it two
   # queries whatever the workflow count, so the assertion is on the shape of the load,
   # not on a total that any unrelated change would move.
+  test "the workflow list offers workflow templates with an install path for this project" do
+    listed = create_catalog_template("lead-search")
+    listed.update_columns(kind: "workflow", name: "Zeta flow", summary: "Finds leads")
+    not_a_workflow = create_catalog_template("dev-team-sdlc")
+    not_a_workflow.update_columns(kind: "project", name: "Aaa project")
+    revoked = create_catalog_template("monthly-invoicing")
+    revoked.update_columns(kind: "workflow", name: "Revoked flow", revoked_at: Time.current)
+    own = company_package("own-flow", version: 2)
+    own.update_columns(kind: "workflow", name: "Mine")
+    older = company_package("own-flow", version: 1)
+    older.update_columns(kind: "workflow", name: "Mine old")
+    company_package("an-agent", version: 1).update_columns(kind: "agent", name: "Aaa agent")
+    withdrawn = company_package("gone-flow", version: 1)
+    withdrawn.update_columns(kind: "workflow", name: "Gone", revoked_at: Time.current, revocation_kind: "withdrawn")
+
+    get company_project_workflows_path(@project)
+
+    assert_inertia_props do |props|
+      templates = props[:workflowTemplates]
+      assert_equal [ "Mine", "Zeta flow" ], templates.map { |t| t[:name] }
+      catalog, company = templates.sort_by { |t| t[:source] }
+      assert_equal "Finds leads", catalog[:summary]
+      assert_equal new_company_template_install_path(namespace: listed.namespace, slug: listed.slug, project_id: @project.id),
+                   catalog[:installPath]
+      assert_equal 2, company[:version]
+      assert_equal new_company_template_install_path(namespace: own.namespace, slug: own.slug, project_id: @project.id,
+                                                     source: "company", version: 2), company[:installPath]
+    end
+  end
+
   test "index loads steps and sub steps in a fixed number of queries" do
     create_list(:workflow, 3, scope: @project).each do |workflow|
       create_list(:step, 2, workflow: workflow).each { |step| create(:sub_step, step: step) }

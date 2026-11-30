@@ -554,4 +554,49 @@ describe('Projects/Workflows/WorkflowsPage', () => {
     const reopened = await screen.findByRole('dialog', { name: 'New Workflow' });
     expect(within(reopened).getByRole('textbox', { name: /name/i })).toHaveValue('Release Flow');
   });
+
+  describe('workflow templates', () => {
+    const workflowTemplates = [
+      {
+        name: 'Weekly report',
+        summary: 'Sends the weekly report',
+        namespace: 'acme',
+        slug: 'weekly-report',
+        source: 'catalog',
+        version: 1,
+        installPath: '/company/template_installs/new?namespace=acme&slug=weekly-report&project_id=7',
+      },
+    ];
+
+    it('lists workflow templates and links each to its install page', async () => {
+      renderAuthedPage(<WorkflowsPage />, { props: { ...baseProps([]), workflowTemplates } });
+
+      await userEvent.click(screen.getByRole('button', { name: 'From a template' }));
+      const dialog = await screen.findByRole('dialog', { name: 'From a template' });
+
+      expect(within(dialog).getByText('Weekly report')).toBeInTheDocument();
+      expect(within(dialog).getByText('Sends the weekly report')).toBeInTheDocument();
+      expect(within(dialog).getByRole('link', { name: 'Install' })).toHaveAttribute(
+        'href',
+        workflowTemplates[0].installPath,
+      );
+    });
+
+    it('says so when there are no workflow templates', async () => {
+      renderAuthedPage(<WorkflowsPage />, { props: { ...baseProps([]), workflowTemplates: [] } });
+
+      await userEvent.click(screen.getByRole('button', { name: 'From a template' }));
+      const dialog = await screen.findByRole('dialog', { name: 'From a template' });
+
+      expect(within(dialog).getByText('No workflow templates yet.')).toBeInTheDocument();
+    });
+
+    it('hides the button from a user who cannot create workflows', () => {
+      renderAuthedPage(<WorkflowsPage />, {
+        props: { ...baseProps([]), workflowTemplates, projectPermissions: { canExecute: false } },
+      });
+
+      expect(screen.queryByRole('button', { name: 'From a template' })).not.toBeInTheDocument();
+    });
+  });
 });

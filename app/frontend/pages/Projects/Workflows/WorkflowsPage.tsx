@@ -45,6 +45,16 @@ interface AgentModelsEntry {
   models: { modelId: string; displayName: string }[];
 }
 
+interface WorkflowTemplateOption {
+  name: string;
+  summary: string | null;
+  namespace: string;
+  slug: string;
+  source: 'catalog' | 'company';
+  version: number;
+  installPath: string;
+}
+
 interface Props {
   project: Project;
   workflows: WorkflowWithSteps[];
@@ -56,6 +66,7 @@ interface Props {
   agentModels?: AgentModelsEntry[];
   runners?: RunnerSummary[];
   surface?: 'workflows' | 'automations';
+  workflowTemplates?: WorkflowTemplateOption[];
 }
 
 const workflowSchema = z.object({
@@ -77,6 +88,7 @@ const WorkflowsPage = () => {
     agentModels,
     runners,
     surface = 'workflows',
+    workflowTemplates = [],
   } = usePage<{ props: Props }>().props as unknown as Props;
   const { canExecute } = useProjectPermissions();
   const assets = rawAssets ?? [];
@@ -98,6 +110,7 @@ const WorkflowsPage = () => {
   const [search, setSearch] = useState('');
   const [debouncedSearch] = useDebouncedValue(search, 300);
   const [createOpen, setCreateOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [editWorkflow, setEditWorkflow] = useState<WorkflowWithSteps | null>(null);
   const [deleteWorkflow, setDeleteWorkflow] = useState<WorkflowWithSteps | null>(null);
   const [runWorkflow, setRunWorkflow] = useState<WorkflowWithSteps | null>(null);
@@ -305,6 +318,11 @@ const WorkflowsPage = () => {
           <button type="button" className="wf-btn" onClick={() => router.visit(companyWorkflowCatalogIndexPath())}>
             Catalog
           </button>
+          {canExecute && (
+            <button type="button" className="wf-btn" onClick={() => setTemplatesOpen(true)}>
+              From a template
+            </button>
+          )}
           {canExecute && (
             <button
               type="button"
@@ -516,6 +534,34 @@ const WorkflowsPage = () => {
           })}
         </div>
       )}
+
+      <Modal opened={templatesOpen} onClose={() => setTemplatesOpen(false)} title="From a template" centered>
+        {workflowTemplates.length === 0 ? (
+          <Text c="dimmed">No workflow templates yet.</Text>
+        ) : (
+          <Stack gap="sm">
+            {workflowTemplates.map((template) => (
+              <Group
+                key={`${template.source}:${template.namespace}/${template.slug}`}
+                justify="space-between"
+                wrap="nowrap"
+              >
+                <Box>
+                  <Text fw={600}>{template.name}</Text>
+                  {template.summary && (
+                    <Text size="sm" c="dimmed">
+                      {template.summary}
+                    </Text>
+                  )}
+                </Box>
+                <Button component="a" href={template.installPath} variant="light" size="xs">
+                  Install
+                </Button>
+              </Group>
+            ))}
+          </Stack>
+        )}
+      </Modal>
 
       {/* Create Modal */}
       <Modal opened={createOpen} onClose={() => setCreateOpen(false)} title="New Workflow" centered>
