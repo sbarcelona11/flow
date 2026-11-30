@@ -1,4 +1,4 @@
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { Box, Button, Group, Modal, Stack, Text, TextInput, Textarea, Tooltip } from '@mantine/core';
 import { useForm } from '@mantine/form';
 import { useDebouncedValue } from '@mantine/hooks';
@@ -554,7 +554,7 @@ const WorkflowsPage = () => {
                     </Text>
                   )}
                 </Box>
-                <Button component="a" href={template.installPath} variant="light" size="xs">
+                <Button component={Link} href={template.installPath} variant="light" size="xs">
                   Install
                 </Button>
               </Group>

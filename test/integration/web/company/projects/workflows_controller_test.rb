@@ -19,10 +19,6 @@ class Web::Company::Projects::WorkflowsControllerTest < ActionDispatch::Integrat
     assert_inertia_page "Projects/Workflows/WorkflowsPage"
   end
 
-  # This page reported an N+1 from production: the steps of every workflow, plus the
-  # sub-steps of every step, were fetched one query at a time. The preload makes it two
-  # queries whatever the workflow count, so the assertion is on the shape of the load,
-  # not on a total that any unrelated change would move.
   test "the workflow list offers workflow templates with an install path for this project" do
     listed = create_catalog_template("lead-search")
     listed.update_columns(kind: "workflow", name: "Zeta flow", summary: "Finds leads")
@@ -53,6 +49,32 @@ class Web::Company::Projects::WorkflowsControllerTest < ActionDispatch::Integrat
     end
   end
 
+  test "a viewer gets no workflow templates in the workflow list" do
+    create_catalog_template("lead-search").update_columns(kind: "workflow", name: "Zeta flow")
+    viewer = create(:user, :onboarding_completed, company: @company, membership_role: :viewer, password: AuthHelper::TEST_PASSWORD)
+    @project.add_collaborator(viewer)
+    sign_in_as(viewer)
+
+    get company_project_workflows_path(@project)
+
+    assert_response :success
+    assert_inertia_props { |props| assert_equal [], props[:workflowTemplates] }
+  end
+
+  test "workflow templates are listed by name regardless of case" do
+    create_catalog_template("lead-search").update_columns(kind: "workflow", name: "beta flow")
+    create_catalog_template("monthly-invoicing").update_columns(kind: "workflow", name: "alpha flow")
+    company_package("own-flow", version: 1).update_columns(kind: "workflow", name: "Carrot flow")
+
+    get company_project_workflows_path(@project)
+
+    assert_inertia_props { |props| assert_equal [ "alpha flow", "beta flow", "Carrot flow" ], props[:workflowTemplates].map { |t| t[:name] } }
+  end
+
+  # This page reported an N+1 from production: the steps of every workflow, plus the
+  # sub-steps of every step, were fetched one query at a time. The preload makes it two
+  # queries whatever the workflow count, so the assertion is on the shape of the load,
+  # not on a total that any unrelated change would move.
   test "index loads steps and sub steps in a fixed number of queries" do
     create_list(:workflow, 3, scope: @project).each do |workflow|
       create_list(:step, 2, workflow: workflow).each { |step| create(:sub_step, step: step) }
