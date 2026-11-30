@@ -176,7 +176,9 @@ worked out when the approval opens (a team by the members it has at that moment)
   approval before it has opened, because nobody has been asked yet.
 - Approvals with no one named keep the old rule (the person who started the run or
   a company admin).
-- Each listed person gets an email when the approval opens, with a link to the run.
+- Each listed person gets an email when the approval opens, with a link to the run. A person who linked their Slack
+  account (see [Connecting Slack](/docs/slack)) also gets a Slack message with the same news, when your company has Slack
+  connected; the email is the one that always goes, and approving is done in Aixle, not in Slack.
   A reminder goes halfway to the timeout, to those who can still decide and only
   while nobody has decided. There is no reminder when **If no one decides** is
   **Skip**. Untick **Email them when the approval opens** to send nothing. If the
@@ -506,7 +508,7 @@ and every check runs on **Save** as for any other step.
 - A group is a **copy**. A newer version of the block, or archiving it, never changes the steps already in your
   workflow; the group only tells you a newer version exists. Inputs can only be connected at insertion or from the
   group, not rebound later.
-- A workflow with blocks or REST actions exports as a template with the connectors and blocks it uses, but a group's "inserted from" mark is not carried.
+- A workflow with blocks or REST actions exports as a template with the connectors and blocks it uses, and the template keeps the group and its connections (see "Templates keep the canvas").
 
 ### The block library
 
@@ -841,6 +843,9 @@ and Run, so a change made in one view shows in the other.
   checked when you press **Save**, which refuses and keeps your changes.
 - Positions are saved with the workflow's versions, so moving steps and saving creates a
   version, and History shows "Canvas position". Duplicating a workflow keeps its layout.
+- A block that calls an app (a REST API) says on its node whether the app is **Connected**, **Needs connecting**,
+  **Needs a secret** or is **Waiting for review**. When it needs connecting and you may connect it, a **Connect** button
+  starts the sign-in and brings you back to the canvas.
 
 Keyboard: Tab moves between steps, Enter or Space selects one, the arrow keys move the
 selected step, and Delete removes the selected connection or, after a confirmation, the step.
@@ -881,8 +886,14 @@ Things to know:
 
 - **Inputs fixed when inserted.** A block added before this feature had its values pasted in, so they can't be
   reconnected; the group says "Inputs fixed when inserted". Insert the block again to connect its inputs.
-- **Manual runs have no schedule values.** A run you start by hand still has no `fired_at` and no `period.*` dates, but
-  run inputs (see "Run inputs") let you type such values in by hand. A step that reads one fails before it starts ("Context check failed" for an agent step, "the run's
+- **A manual run of a scheduled workflow uses the current period.** When a workflow has exactly one schedule, a run you
+  start by hand (**Run** on the page or the board card, or the `trigger_workflow` tool) gets that schedule's `fired_at` and
+  `period.*` dates (including `period.prior_month_start` and `period.prior_month_end`, the month before last) for today, in
+  the schedule's time zone, so a step that reads "last month" works the same by hand. The Start node's "When the schedule
+  fired" also describes the moment a manual run starts. A **retry** keeps the dates the run had. A run started from a
+  chat message action (the Slack or Teams message action that runs a workflow) gets none, and neither does a workflow with
+  no schedule or with several: there the values stay missing, but run inputs (see "Run inputs") let you type them in by hand.
+  A step that reads a missing value fails before it starts ("Context check failed" for an agent step, "the run's
   context has no value for ..." for an action). Saving warns only when none of the workflow's triggers provides the value.
 - **Unconnected inputs.** If you disconnect an input, or delete the step it read from, the step still runs: an agent
   sees the input's name where the value was, and an action gets an empty value. The builder warns about each unconnected
@@ -892,7 +903,34 @@ Things to know:
 - If the check can't be reached, or you made many connections in a minute, the connection isn't made and you are told to try again.
 - **Drag a block from the library** (the **Aixle**, **This project** or **Your company** list) onto the canvas to add
   it where you drop it. Adding it from the list still works.
-- Templates and packages never keep connections: when you export a workflow the connected values are written into the steps.
+- A template keeps connections (see "Templates keep the canvas"). Only when a block can't travel with the template are its connected values written into the steps.
+
+## Templates keep the canvas
+
+A workflow you export as a template keeps its canvas: the blocks and how they are wired, the run inputs, the Transform
+data and Read a URL steps, and, for each approval, the role of whoever reviews it. Older templates install as before.
+Never the people: a template carries no reviewer, no secret value and no account.
+
+- **From a template.** **From a template**, on the workflow list, shows the workflow templates you can install and
+  opens the usual install page into the project. When it is done you land on the install's checklist.
+- **Choose reviewers.** An approval whose template named a reviewer role (for example "Account manager") installs with
+  nobody chosen, so the person who started the run or a company admin decides until you pick. The checklist has a
+  **Choose reviewers for ...** item: pick people or teams of the project.
+- **Connect each app.** For each app the template uses that signs in with OAuth, the checklist has a **Connect ...**
+  item; it is done when the app is connected.
+- **The schedule stays off.** Installing never turns a schedule on. It can't be turned on, from the checklist, the
+  workflow page, the API or a board column, while a **Connect** item or a required **Choose reviewers** item is open, and
+  those items can't be dismissed. A reviewers item the template marked optional can be.
+- **Publishing.** When you publish a workflow whose approvals have reviewers, the dialog asks for each one's role
+  name (up to 80 characters, "Reviewer role for ..."); the `export_template` tool takes them as `reviewer_labels`. The
+  export stops, naming the step, when a secret value of the project is typed into a step, an argument or a default.
+  A secret kept in a header with a custom name, or in a URL's query, can't be detected: keep secrets in Config Items.
+- **Copying to another project** keeps a block's wiring when the block exists there. An approval's reviewers are
+  dropped (the copy says "Choose reviewers for ..."). An action on a REST operation still can't be copied to another project.
+- **Reviewers can't travel.** A package that carries named reviewers is refused, whichever format it uses.
+- **The Monthly report.** Your catalog can include a **Monthly report** template (one client per run: Google Analytics 4,
+  Search Console, a review, a Google Doc and Slack). It is in the local catalog only, and has not been checked against
+  the live services yet. See [Templates](/docs/templates).
 
 ## Changing a workflow that is in use: drafts
 

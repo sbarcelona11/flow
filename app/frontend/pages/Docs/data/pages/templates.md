@@ -24,7 +24,8 @@ repositories never travel in a template.
 ## Installing
 
 Press **Install** on the template page (you are asked to sign in first if you
-are not). Then:
+are not), or, for a workflow template, press **From a template** on a project's
+workflow list and choose one. Then:
 
 - **Where it goes.** A whole-project template always installs as a new project
   that you own. Any other kind — an agent, a skill, a connector, a board, a
@@ -109,13 +110,40 @@ own:
 - **Approvals** — the connectors, operations and blocks of a package installed for
   review are approved here, in one click; an MCP server is approved on the MCP
   servers page.
+- **Reviewers** — a template whose approval names a reviewer role (for example
+  "Account manager") installs it with nobody chosen. **Choose reviewers for ...**
+  lets you pick people or teams of the project; until you do, the person who started
+  the run or a company admin decides. It is done when the step has a reviewer.
+- **Connect an app** — **Connect ...** appears for each app the template installs
+  that signs in with OAuth (Google, Slack and the like) and is not connected yet.
+  Connect it from the connector's page; the item resolves by itself.
 - **Triggers** — every trigger is installed **inactive**, so nothing fires
   before the setup is done. Press **Activate** when you are ready. A trigger that
   runs unattended (schedule, Slack, webhook) still needs auto-run enabled on
-  every step, and the checklist tells you which steps are missing it.
+  every step, and the checklist tells you which steps are missing it. A trigger
+  can't be turned on, from the checklist, the workflow page, the API or a board
+  column, while a **Connect** item or a required **Choose reviewers** item is open,
+  and those two can't be dismissed.
 
 You can come back to the checklist at any time; items completed elsewhere are
 ticked off the next time you open it.
+
+## Workflow templates keep their canvas
+
+A workflow template carries the workflow as drawn: its blocks and how they are
+wired, its run inputs, its Transform data and Read a URL steps, and the role of
+whoever reviews each approval (never the people). A package with such a workflow
+uses template format 2; every other package stays on format 1, and both install.
+A package that names reviewers is refused in either format.
+
+When you publish, the dialog asks for each approval's reviewer role. The export
+stops, naming the field, if a secret value of the project is typed into a step, an
+argument or a default. A secret kept in a header with a custom name or in a URL's
+query can't be found by the check, so keep secrets in Config Items.
+
+The **Monthly report** template (one client per run: Google Analytics 4, Search
+Console, a review by your account manager, a Google Doc and a Slack note) is in the
+local catalog only, and has not been checked against the live services yet.
 
 ## Publishing your own
 
@@ -129,6 +157,10 @@ The easiest way is to let your own agent do it: connect it to Flow's
 project that works. It exports the project, helps you turn project-specific
 values into install settings, and opens the pull request. Flow never stores
 your template or holds access to the repository.
+
+A format 2 package can't be published to the public repository yet: its checks know
+only format 1. Until they learn format 2, such packages live in local and company
+catalogs.
 
 Anything that cannot be carried safely stops the export with a reason — for
 example a literal value in an MCP header, which has to become a

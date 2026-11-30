@@ -189,7 +189,7 @@ class Step < ApplicationRecord
   #   canvas). Versioned with the step, carried by duplicate and template export; run execution never reads it.
   # composite: jsonb, nullable (`{ref, instance, node}`: the composite block a step was inserted from, the insert's UUID and the
   #   graph key; exactly these keys, validated). Provenance for the canvas only; versioned like canvas_position, carried by
-  #   a duplicate within the project and dropped by a duplicate into another project and by template export. Run execution never reads it.
+  #   a duplicate within the project, by a duplicate into another project whose block exists there (a fresh instance; otherwise dropped) and by a format 2 template export. Run execution never reads it.
   # budget_cents: integer, nullable (spend cap in US cents, 1..Budgets::MAX_CENTS, across every attempt of the step in a run;
   #   null = no cap; cleared on approval and wait steps). Versioned with the step, carried by duplicate and templates.
   # depends_on_step_ids: jsonb (DAG — ids of sibling steps this step depends on)
@@ -281,9 +281,10 @@ back only on truly legacy rows. `reviewer_user_ids` is written later, when the a
   included: nobody has been asked. A pending approval with no reviewers is still skippable.
 - `awaited_names` is the list "Waiting for" shows (`awaited_reviewers` on `StepRunResource`, visible to
   everyone who can see the run); a user without a name is shown by email. `refusal` builds the
-  message; `portable` drops `reviewers` and `notify` from the stored config on template and package
-  export, block extraction and a copy to another project, and an imported template that still has
-  them is filtered at open.
+  message; `portable` drops `reviewers` from the stored config on template and package
+  export, block extraction and a copy to another project (and `notify` too, unless `keep_notify: true`,
+  which a format 2 export and a copy to another project pass), and the package validator refuses an approval
+  that carries `reviewers`, in a version 1 package as well as a version 2 one.
 
 Decision paths (each passes `user:` and reaches `Deciders`; `test/lib/approval_decision_callers_test.rb`
 pins it): the web controller's approve, reject, revise, edit output and skip, `skip_step_run`
@@ -297,7 +298,7 @@ it was opened by this call, so an activity retry sends nothing twice, and only w
 false, which silences the reminder too): it mails each reviewer (`ApprovalMailer.requested`, `deliver_later`) and schedules
 `Approvals::ReminderJob` (Solid Queue, default queue) at half the timeout, unless `on_timeout` is
 `skip`. The reminder mails only listed people who can still decide, and only while the step run is
-`waiting_input` with no decision. No workflow or Temporal change. Email is the only channel.
+`waiting_input` with no decision. No workflow or Temporal change. Email is the guaranteed channel; each mailed reviewer who linked a Slack account also gets a direct message from `Approvals::SlackNoticeJob`, on opening and with the reminder, best effort and never retried (see "Template format version 2", Slack review notice). Approving stays on the web.
 
 If every named reviewer has left the project by the time the approval opens, `reviewer_user_ids` is `[]`: nobody is
 emailed, and the approval waits for a company admin or the timeout.
@@ -310,7 +311,7 @@ reviewer or host that has since left does not block them.
 Known limits: emails are at-most-once if the notifier raises after the approval opened; a few seconds
 between enqueue and `PrepareStepListActivity` in which reviewers added to a step are not in the
 snapshot (they are still frozen at open); `approval_allow_edit?` and `max_revisions` still read the live
-step (fail closed); imported templates keep `reviewers` until open; the run page has an N+1 on
+step (fail closed); a package with `reviewers` is refused at validation, so none reaches an install; the run page has an N+1 on
 `can_decide`/`editable_assets_props`. Pre-existing, not from this feature: `approve_step`'s refusals for wait
 and action steps read the live kind, so a workflow editor can switch a waiting wait or action step to
 `approval` and complete it as the starter. Follow up.
@@ -522,10 +523,12 @@ transport reads them through `Connectors::Context#kind_config`, a member added t
 named inputs and a request's `url`/`query`/`headers` are stored in the existing `arguments`, so
 `{{output:…}}`, `{{context:…}}` and `DataFlow` work as they do for any
 action. A key of another target's settings (`expression`, `secret_id`, ...) on the wrong target is refused at save.
-Packages, `Modules::Composite::Extractor` (save as block) and the exporter also refuse any step that reads a run input
+`Modules::Composite::Extractor` (save as block) and the exporter in **version 1** mode refuse any step that reads a run input
 (`{{context:input.*}}`, `Actions::PortableTargets.input_refusal`: "steps that read run inputs can't be put in a
-package yet"), because a package does not carry `workflows.config["inputs"]`. They refuse the data targets through
-`Actions::PortableTargets.refusal` ("... steps can't be put in a package or a block yet.").
+package yet"), because a version 1 package does not carry `workflows.config["inputs"]`, and refuse the data targets through
+`Actions::PortableTargets.refusal` ("... steps can't be put in a package or a block yet."). The Extractor still refuses both.
+A **format version 2** package carries run inputs (`run_inputs`), Transform and Read a URL steps (see "Template format version 2"
+below), so the exporter in v2 mode skips both refusals.
 
 *Transform* (`Transforms::{Expression,Evaluator,Functions,Size,Meter}`): a JMESPath expression over the
 `arguments` as the search root, via the `jmespath` gem (a direct dependency, `~> 1.6`). `sum`, `avg`, `min` and
@@ -853,7 +856,7 @@ need the flag on the company.
   method, path, effect and `input_schema`), `modules[]` (type, capability and block manifests as files under
   `modules/<kind>/<slug>@<N>.json`, each with its `sha256`, so the package digest covers them byte for byte) and
   `requires.packages[]` (`{ref, digest, source?}`, pinned: no ranges, no "latest"). A package with connectors and no
-  workflow is kind `api`; one with only modules is `module`. `format_version` stays 1. A package carries Config Item
+  workflow is kind `api`; one with only modules is `module`. `format_version` stays 1 unless the package needs the canvas keys of "Template format version 2" below. A package carries Config Item
   **names** only, declared in `requires.secrets`, never a value. Every module's namespace must be the package's; `aixle`
   is reserved for built-ins. A composite names agents, tools, REST operations and the rest by package key
   (`Modules::Composite::PackageKeys`), never by id. `Templates::Validator` (with `Packages::SectionCheck` and
@@ -975,6 +978,86 @@ need the flag on the company.
     and "File links in action steps".
   - Immutable version directories in the templates repository (older versions are kept in each mirror only), automatic
     upgrades, and MCP servers awaiting review for packages (P5).
+
+##### Template format version 2 (canvas templates, P16)
+
+Built 2026-11-30 (local, no PR). A package keeps the canvas of the workflow it came from: its blocks and their wiring, run
+inputs, Transform data and Read a URL steps, and the role of an approval's reviewers. `config/templates/template.v2.json` is
+the version 1 schema plus the keys below, every one optional; `Templates::Package::FORMAT_VERSIONS` and `schema_for` pick the
+schema by `format_version`, and a version 1 package validates, installs and exports exactly as before (the version 1 schema file
+is unchanged and `test/fixtures/files/templates/exports/plain_v1.yaml` pins the exporter's bytes).
+
+- **Keys.** Workflow `run_inputs` (the rows of `workflows.config["inputs"]`; `workflows * run_inputs * default` is an install
+  setting path, so an install question can become a run input's default); step `composite` `{ref, instance, node}` (a built-in
+  `aixle/…` block, or a block in the package's `modules`; `instance` is a package-local name such as `i1`); step `port_bindings`
+  (the P12 map with step *keys* in `output.step`, one identical map on every step of an instance); approval `kind_config`
+  `notify` and `reviewer_placeholder: {label, required}` (label up to 80 characters); action `target` `transform` and
+  `http_request` (the Read a URL step).
+- **When the exporter writes it.** `Templates::Exporter#needs_v2?` is true when a workflow has run inputs, a stored port map, an
+  exportable block instance, a Transform or Read a URL step, or an approval whose `notify` is off or that has reviewers. One such
+  workflow makes **every workflow of the package** version 2 (all or nothing); any other package stays version 1 byte for byte. An
+  instance whose block cannot be exported falls back to the version 1 text materialisation, with a note.
+- **Reviewers are never exported.** `reviewers` is refused by the validator in a version 1 package as well as a version 2 one
+  (before this it would have installed as raw user ids). An approval that had reviewers is exported with
+  `reviewer_placeholder: {label, required: true}`; the label defaults to the step name and the person publishing edits it in the publish
+  dialog (`reviewer_steps` in the dialog's data, `reviewerLabels` in the request) or through the MCP `export_template` tool's
+  `reviewer_labels` (`Templates::ReviewerLabels.clean`: step id to label, control and invisible characters removed, 80 characters).
+- **Validator.** For version 2 `Templates::V2Checks` adds: an `output` source names a step key of the same workflow and its
+  file is one the producer declares; a `context` source is a key of a trigger the package declares for that workflow (schedule or
+  webhook outputs) or `input.<name>` of its `run_inputs`; every step of an instance carries the same map, and the bound ports exist
+  in the block's manifest; the block is built in or in the package; `reviewer_placeholder` is only on approvals; a Read a URL step
+  uses an https URL with a host, no `secret_id` and the request shape limits (`Egress::RequestCheck.shape_errors`); output references
+  in a Transform `expression` are checked like arguments. `port_bindings_refusals` runs for version 1 only. Two limits: a secret in
+  a custom-named header or a query value cannot be found statically (only the usual credential names and shapes are refused), and a
+  block step's `output_name` is only checked when the step is saved, so the validator accepts a wrong name and the install then fails.
+  Port types need installed manifests, so they are checked at install by the save.
+- **Export scan.** `Templates::ExportScan` compares every string and hash key under `workflows` with the project's secret values
+  (stripped, Bearer credential and JSON-escaped forms; at least 8 characters) and stops the export naming the field, never the
+  value; it also lists project-specific values (Slack channel ids, Google property ids) as notes. It covers only `workflows`, not agent
+  prompts, skills, modules, board cards or connectors.
+- **Installer.** `run_inputs` become `config["inputs"]`; `composite` gets one fresh UUID per package instance per workflow;
+  `port_bindings` are remapped from step keys to the installed step ids in the second pass where `depends_on` is rewritten, and a
+  Transform `expression` has `{{output:key:file}}` rewritten like arguments. Everything is saved through `Versions.save!`, so
+  Governance, RevisionRule, `DataFlow::Check` and port types run, and a failure rolls the whole install back. Approvals install with
+  `reviewers: []` and the placeholder is **not** stored on the step: it lives in the package and in the checklist item, so re-exporting
+  an installed workflow before reviewers are chosen writes no placeholder. A stray `composite` in a version 1 package is still ignored.
+  `Installer#reviewer_placeholders` is read only after a fresh apply.
+- **Checklist.** `Templates::SetupChecklist` has two more item kinds. `reviewers` (`ref` `reviewers:<step id>`, detail `step_id`,
+  `step_name`, `label`, `required`; "Choose reviewers for <step> (<label>)") is done when the step has a reviewer; `set_reviewers!`
+  takes user and team ids. `connect` (`ref` `connect:<connector id>`, detail `connector_id`, `name`; "Connect <name>") exists for each
+  authorization-code OAuth connector that this install, its dependency installs or an install it reuses owns and nobody has
+  connected; `requires.connections` is not written in the package, it is derived from the connectors the package installs. Both
+  resolve in `refresh!` and neither can be dismissed (`dismiss!` refuses them; an optional `reviewers` item can be). An item whose
+  step was deleted or whose connector was archived resolves as dismissed with a `reason`. `PendingSetup` counts the open items and no
+  longer scans connectors by install, so an install made before connect items existed does not count its unconnected connectors.
+- **The activation rule.** Installing never activates a trigger. `SetupChecklist.blockers_for(record, project_id)` returns the open
+  `connect` items and required `reviewers` items of the install that owns a trigger; `TriggerBinding` (enabled turning true) and
+  `ColumnWorkflowBinding` (mode turning auto) validate against it, so the checklist, the workflow page, API v1, MCP
+  `update_workflow_trigger` and column bindings are all refused alike, and a trigger no install owns is unaffected.
+  `Workflow#unarchive!` with `enable_trigger_ids` raises `RecordInvalid` on an unfinished template trigger.
+- **Duplicator.** `WorkflowDuplicator` into another project keeps the block and its wiring (a fresh instance per source instance)
+  when the ref is a built-in block or a valid block of the target project; otherwise the version 1 text fallback stays. Approvals keep
+  `notify` and lose `reviewers`, and the summary's `needs_setup` says "Choose reviewers for …" because the duplicator has no checklist.
+  A REST-operation action step still cannot be copied to another project (its tool is not available there).
+- **From a template.** The workflow list's **From a template** button (`workflow_templates` in `WorkflowListProps`, at most 50
+  catalog workflow templates plus the company's newest installable workflow package versions, by name; empty for a viewer) opens
+  the existing install flow into the project. After installing, the checklist page opens, not the canvas.
+- **Slack review notice.** `Approvals::Notifier.opened` and `Approvals::ReminderJob` also enqueue `Approvals::SlackNoticeJob`, which
+  calls `Approvals::SlackNotice.deliver` for the reviewers who are mailed: a direct message to each one's linked Slack identity
+  through the company's Slack install for that workspace (`Slack::InstallResolver`), one DM per user. The text is fixed ("<workflow>
+  is waiting for your review at <step>" and the run link; "Reminder: …" for the reminder), with only the two names, escaped, and no run
+  data. It is best effort: email always goes, a failed or skipped DM is logged and not retried, and a cache claim per step run, event
+  and user (a day) keeps a repeated job from sending twice. Approving stays on the web.
+- **Node connection.** `Nodes::Connection.for(project, manifest, user:)` gives a REST block's node `connection`: `{connector_id,
+  connector_name, state, connect_path}` with `state` one of `waiting_review`, `needs_secret`, `needs_connection`, `connected` and
+  `connect_path` only for `needs_connection` and a person `ApiConnectors::ConnectPermission` allows. `Nodes::Contract.for_project`
+  takes `user:`; the wire key is `connection` (camelCase `connectorName`, `connectPath`). The canvas node shows "<connector>: <label>"
+  ("Connected", "Needs connecting", "Needs a secret", "Waiting for review") and a **Connect** button that posts to the connector's
+  OAuth start with `return_to` the current page.
+- **Pilot.** `catalog/templates/aixle-pilots/monthly-report` (`aixle-pilots/monthly-report@1`, `Catalog::LocalFirstWave` loads both
+  namespaces) is the reference package: its README and SETUP are the source of its chain. It exists only in the local catalog; the
+  templates repository's own CI has no `template.v2.json` yet, so adding the version 2 schema there is a follow-up that has to land
+  before any version 2 package is published to it.
 
 ##### Known limitations of upstream outputs
 
@@ -1413,8 +1496,9 @@ and the block's step key).
 - **Ports and cap.** Instruction ports are bound at insert time (or from the collapsed group) and **cannot be rebound
   later**. "Caps up to $X" on a group is the sum of its steps' caps, shown, not enforced: there is no group budget
   cap.
-- **Duplicating** a workflow within its project keeps provenance, into another project drops it. **Template export** drops
-  `composite`, and the template installer ignores it. A workflow with REST or block steps is exported with the
+- **Duplicating** a workflow within its project keeps provenance; into another project it keeps the block, with its wiring, when
+  the block exists there (see "Template format version 2"), and drops it otherwise. A **version 1 template export** drops
+  `composite` and the installer ignores it in a version 1 package; version 2 carries it. A workflow with REST or block steps is exported with the
   connectors and blocks it uses (P6 E19).
 
 ##### Builder and MCP tools
@@ -1591,7 +1675,7 @@ P12 makes the inputs of an inserted block *connections* rather than pasted text,
 - **Invariant**: every step of one instance stores the *same* map. It is checked at version save (`Modules::PortBindings.verify!`, in `Versions.verify!` after `Governance`, before `OutputReferences` and `RevisionRule`), not per row, because `WorkflowStepSync` saves step by step. A map on a step that has no `composite` (an orphan) is refused there too. The Alba resource exposes it as `portBindings`.
 - **Leaving the instance.** A step that leaves its block instance (Ungroup, "Save as block" re-marking it as another instance, a step update that clears `composite`, a snapshot restore or an aggregate save that does either, or a copy into another project) has its bound ports written into its text, sub-steps and action arguments, as the exporter and the Extractor do (`Step#materialize_left_ports`, `WorkflowStepSync#carried_sub_steps`, `WorkflowDuplicator#dropped_ports`): an `output` becomes `{{output:…}}`, a literal its text, a `context` in an action argument `{{context:…}}`. A `context` binding in **agent** text cannot be written (agent text never resolves it), so the save or copy is refused with the key named. The map is cleared with the `composite`. A port the same instance merely stopped listing is *not* written: it stays a `{{port:x}}` token and is reported as unbound (see below). A map on a step that never had a composite is still refused as an orphan.
 - **Where ids are remapped**: the builder's draft keys (`new-<n>`) in `output.step` become saved ids in the aggregate save (`WorkflowStepSync`); duplicating a workflow or a draft maps them to the copies and *unbinds* a source whose step is not part of the copy; applying a draft maps them back. A snapshot taken before P12 restores to `NULL` (a legacy instance).
-- **Packages never carry bindings.** The exporter materialises each binding into the text (`{{output:…}}`, `{{context:…}}` or the literal) like the block Extractor, and the package validator refuses a `port_bindings` key; the installer drops one as defence in depth. Agent text that reads a `context` binding cannot be exported (the exporter refuses it, naming the step and key, like the Extractor); an action argument exports `{{context:key}}`. Installed steps are ordinary steps, never instances.
+- **Version 1 packages never carry bindings; version 2 packages do.** A version 1 export materialises each binding into the text (`{{output:…}}`, `{{context:…}}` or the literal) like the block Extractor, and the version 1 validator refuses a `port_bindings` key. A version 2 package keeps the instance (`composite`) and its map, with step keys in place of step ids, and the installer recreates it (see "Template format version 2"). When the block of an instance cannot be exported (a project block that cannot travel), that instance is materialised as in version 1, with a note, and the rest of the package stays version 2. Agent text that reads a `context` binding cannot be materialised (the exporter refuses it, naming the step and key, like the Extractor); an action argument exports `{{context:key}}`.
 - **Insertion.** `Modules::Composite::Expander` and `BlockInsertion` take `stored: true` (default `false`, which is the old pasting). The builder's `POST …/blocks/expand` sends `storeBindings: true` with a `workflow_id`; MCP `AddBlockStep` uses stored mode too: each in port takes plain text without `{{` (a literal), a whole `{{output:<step id>:<file>}}` or a whole `{{context:<key>}}`; text that mixes a reference with other words, or a `{{step:id}}`, is refused (a literal may not hold `{{`). In stored mode the instruction text keeps `{{port:name}}`, every step gets the map, and a port a step *waits on* (`depends_on: ["port:x"]` in the block) must be bound to an output source. A binding may name a saved step, never a step the instance itself creates. Built-in blocks insert through the expander directly (`BlockInsertion` refuses them).
 
 **Resolution at run time.** A stored `{{port:name}}` is resolved when the step runs, never copied into the version:
@@ -1610,7 +1694,7 @@ P12 makes the inputs of an inserted block *connections* rather than pasted text,
 
 **Known limits.**
 
-- Manual runs and schedule values: a manual run still carries no `period.*` and no `fired_at`, so an agent step reading one fails at prepare ("Context check failed") and an action step fails with "the run's context has no value for …"; run inputs (see "Run inputs") let the person type such a value in by hand. The save warns only when *no* trigger of the workflow provides the key (the workflow stays savable because a schedule may start it).
+- Manual runs and schedule values: a manual run of a workflow with exactly one schedule trigger carries `fired_at` and `period.*` computed for now in that schedule's zone (see "Start outputs and the schedule run context"). A manual run of a workflow with no schedule or more than one still carries none, so an agent step reading one fails at prepare ("Context check failed") and an action step fails with "the run's context has no value for …"; run inputs (see "Run inputs") let the person type such a value in by hand. The save warns only when *no* trigger of the workflow provides the key (the workflow stays savable because a schedule may start it).
 - Agent outputs are `string` or `file` only; a record or other structured output waits for P13/P14. The 24 built-in blocks are **not** retyped in this phase (inputs `aixle/string@1`, output a `.md` file); `builtin_blocks_ports_test.rb` is a generated check over them, not a retyping. A plain agent step's output cannot be connected unless it declares exactly one file (or is picked from the menu).
 - Webhook Start outputs expose `webhook.payload` as one record, fields unknown in advance. The Start node ships with schedule and webhook only.
 - The nominal fire time comes from the schedule's workflow id suffix (a `-<RFC3339>Z` tail) and has been tested with fakes, not against a real Temporal schedule: verify it once on a dev Temporal. `fired_at` in `schedule.fired` event data is now this nominal time, not the wall clock.
@@ -1621,9 +1705,9 @@ P12 makes the inputs of an inserted block *connections* rather than pasted text,
 
 ### Start outputs and the schedule run context
 
-A run started by a schedule trigger carries, in `shared_context` (`Schedules::RunContext`, merged by `TriggerEngine`): `fired_at` (ISO 8601 with the zone's offset) and `period.day`, `period.week_start`/`week_end`, `period.last_week_start`/`last_week_end`, `period.month_start`/`month_end`, `period.last_month_start`/`last_month_end`. Weeks are ISO (Monday first), ranges are inclusive `YYYY-MM-DD` dates, all in the trigger's `schedule_config["timezone"]` (UTC when blank or unknown). The time is the tick's nominal time (the schedule appends it to the tick's workflow id, `FireScheduleTriggerActivity`), so a late execution does not move the period; the wall clock is only the fallback. Runs from other triggers have none of these keys, and a run started by hand has none unless its person types them into a run input: a `context` binding to a missing key fails its step at prepare ("run's context has no value for ...").
+A run started by a schedule trigger carries, in `shared_context` (`Schedules::RunContext`, merged by `TriggerEngine`): `fired_at` (ISO 8601 with the zone's offset) and `period.day`, `period.week_start`/`week_end`, `period.last_week_start`/`last_week_end`, `period.month_start`/`month_end`, `period.last_month_start`/`last_month_end`, `period.prior_month_start`/`prior_month_end` (the month before last). Weeks are ISO (Monday first), ranges are inclusive `YYYY-MM-DD` dates, all in the trigger's `schedule_config["timezone"]` (UTC when blank or unknown). The time is the tick's nominal time (the schedule appends it to the tick's workflow id, `FireScheduleTriggerActivity`), so a late execution does not move the period; the wall clock is only the fallback. Runs from other triggers have none of these keys. A **manual run** of a workflow with exactly one schedule binding (`Schedules::RunContext.manual`, the one lookup `manual_schedule` shared with the Start node catalog; the binding may be disabled) gets the same keys computed for now, in that schedule's zone: `WorkflowService.enqueue` merges them for the `web` and `mcp` sources, and `TriggerEngine.fire_workflow` for a board card's **Run** button (the manual event), both under any other context. `Chat::RunStarter` (the messenger catalog action) calls `fire_workflow` with another event type and gets none. A retry keeps the run's stored context, so the period and `fired_at` it had stay; a retry of a run that had none gains none. A workflow with no schedule or more than one gets nothing, and a `context` binding to a missing key fails its step at prepare ("run's context has no value for ..."). Example: at 2026-12-01 00:30 in Europe/Madrid, `period.month_start` is 2026-12-01, `period.last_month_start` is 2026-11-01 and `period.prior_month_start` is 2026-10-01. The change is additive in `shared_context` and replay-neutral (nothing under `app/temporal/workflows` changed).
 
-`Triggers::OutputCatalog` declares, per trigger kind, the typed outputs the canvas Start node offers (`GET /api/v1/projects/:project_id/workflows/:workflow_id/triggers/outputs`): schedule gives `fired_at` (`aixle/datetime@1`) and the `period.*` keys (`aixle/date@1`); webhook gives `webhook.payload` (`aixle/record@1`, fields inside it are untyped). Only enabled triggers count, and a draft reads its live workflow's triggers. The declared run inputs add one row each, `input.<name>` with the input's type and label (`aixle/string@1` ... `aixle/datetime@1`; `triggers: ["manual"]`), read from the workflow's config (`OutputCatalog` takes `config:` so a draft's unsaved inputs count). `DataFlow::Check` gets the catalog through `OutputCatalog.check_options`: a `context` binding to a key no trigger provides is a warning (the workflow can still run by hand), and key types are static, so a mistyped binding is refused at save whichever triggers exist.
+`Triggers::OutputCatalog` declares, per trigger kind, the typed outputs the canvas Start node offers (`GET /api/v1/projects/:project_id/workflows/:workflow_id/triggers/outputs`): schedule gives `fired_at` (`aixle/datetime@1`) and eleven `period.*` keys (`aixle/date@1`), the last two `period.prior_month_start`/`prior_month_end`; for a workflow with exactly one schedule binding the rows list `manual` among their triggers (the label stays "When the schedule fired" and now also describes a manual run's start); webhook gives `webhook.payload` (`aixle/record@1`, fields inside it are untyped). Only enabled triggers count (except that the single schedule is listed with `manual` whether enabled or not), and a draft reads its live workflow's triggers. The declared run inputs add one row each, `input.<name>` with the input's type and label (`aixle/string@1` ... `aixle/datetime@1`; `triggers: ["manual"]`), read from the workflow's config (`OutputCatalog` takes `config:` so a draft's unsaved inputs count). `DataFlow::Check` gets the catalog through `OutputCatalog.check_options`: a `context` binding to a key no trigger provides is a warning (the workflow can still run by hand), and key types are static, so a mistyped binding is refused at save whichever triggers exist.
 
 ### Run inputs
 

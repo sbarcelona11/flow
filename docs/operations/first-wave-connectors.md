@@ -92,7 +92,9 @@ docker compose exec -T web bin/rails catalog:load_first_wave
 ```
 
 `Catalog::LocalFirstWave` gives the real `Templates::CatalogSync` a local tree in place of the GitHub repository: the
-seven packages, a `namespaces.yaml` entry for `aixle-connectors` (Aixle connectors, owner `AixleHQ`), and every package
+seven packages, the pilot templates under `catalog/templates/aixle-pilots/` (today the **Monthly report**; see its README.md
+and SETUP.md), a `namespaces.yaml` entry for `aixle-connectors` (Aixle connectors, owner `AixleHQ`) and one for `aixle-pilots`
+(Aixle pilots, same owner; local catalog only, not for the repository), and every package
 and publisher the catalog already lists, rebuilt from their mirrored rows so the sync doesn't withdraw them. Every
 package goes through the sync's validation; one that fails is skipped and the task exits non-zero. It prints each
 package's catalog page, `http://localhost:4000/templates/aixle-connectors/<slug>`; they also show on **Templates**.
@@ -117,6 +119,24 @@ Installing needs the `workflow_action_steps` flag on the company.
    a workflow that uses it publishes with a warning, and its actions fail with "connect this service".
 
 Each SETUP.md says how to create the OAuth app or client at the provider and which scopes to add.
+
+## Live verification still pending (P16a)
+
+Nothing below has been run against a real account; each row stays **pending** until the person who owns the account runs the
+package's SETUP.md "To verify" list and the matching sections of [rest-connector-acceptance.md](./rest-connector-acceptance.md).
+Record each outcome in the package README ("verified on <date>" for what was observed; the rest stays listed). A package bug
+found live is fixed as a new package version, never by editing a published one. The templates that use a pending package say so.
+
+| Package | Needed | Used by | Known risk |
+|---|---|---|---|
+| google-analytics-4 | Google Cloud project, OAuth client, GA4 property | Monthly report | consent screen for an External app |
+| google-search-console | same project, a verified site | Monthly report | none known |
+| google-drive-docs | same project | Monthly report | `drive.readonly` is restricted (Google verification for External apps) |
+| slack | Slack app in a sandbox workspace | Monthly report (post), reviewer notices | none known |
+| google-gemini-image | billing-enabled Gemini key | Social Content Pipeline (not built) | endpoint may have moved (`/v1beta/interactions` suspected); default model shuts down 2027-03-15 |
+| linkedin | LinkedIn app with "Share on LinkedIn" | Social Content Pipeline (not built) | product access can take days |
+| hubspot-crm | HubSpot developer test account | Use Case Pipeline (not built) | none known |
+| platform Slack chat integration | same sandbox workspace and a linked account | approval review notice | to verify: a DM to a user id; check whether `conversations.open` / `im:write` is needed first |
 
 ## Known limits
 

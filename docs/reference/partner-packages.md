@@ -38,8 +38,12 @@ templates/
 ## `template.yaml`
 
 The format is the one every package uses (`format_version: 1`, schema in
-`config/templates/template.v1.json` of the Flow repository). The points that decide
-whether a package is accepted:
+`config/templates/template.v1.json` of the Flow repository). Flow also reads format 2
+(`config/templates/template.v2.json`: workflows that keep their canvas, with block wiring,
+run inputs, Transform and Read a URL steps and reviewer roles; `reviewers` themselves are refused
+in both formats), but keep to format 1 for now: the CI of the public templates repository
+(AixleHQ/flow-templates) validates format 1 only, so a format 2 package is not published there yet.
+The points that decide whether a package is accepted:
 
 - `namespace` and `slug` must equal the directory path (`templates/acme/acme-api` means
   `namespace: acme`, `slug: acme-api`).

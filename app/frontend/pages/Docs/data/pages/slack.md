@@ -13,7 +13,9 @@ project alone. From then on:
   **Run workflow** message action or the slash command (see
   [Starting a workflow yourself](#starting-a-workflow-yourself-run-workflow-and-the-slash-command)).
 
-Approvals and gates are answered in Flow, not in Slack.
+Approvals and gates are answered in Flow, not in Slack. A reviewer who linked their
+Aixle account to Slack does get a message there when an approval is waiting for them
+(see [the review notice](#the-review-notice)).
 
 A company admin connects Slack for the whole company, which is the default.
 Any other member who can change a project connects it for that project only;
@@ -291,6 +293,18 @@ A run started again by hand from a Slack-started run reports nothing, because
 no trigger asked for it.
 
 ---
+
+## The review notice
+
+When an approval opens, and again at its reminder, each reviewer named on it who linked their Aixle account to Slack gets
+a direct message from the app: "*workflow* is waiting for your review at *step*", with a link to the run. It needs the
+company's Slack connected for the reviewer's workspace. The message is fixed text with the two names and no run data.
+
+- Approving, rejecting and editing stay on the web; the link opens the run in Aixle.
+- The email is the one that always goes. The Slack message is best effort: if Slack is down or the person's workspace
+  isn't connected, nothing is retried and the email still reaches them.
+- A person linked in several connected workspaces gets one message.
+- An approval with **Email them when the approval opens** unticked sends neither.
 
 ## Tools
 
