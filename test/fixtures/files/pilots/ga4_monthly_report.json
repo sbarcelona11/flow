@@ -9,14 +9,6 @@
     {
       "name": "sessions",
       "type": "TYPE_INTEGER"
-    },
-    {
-      "name": "totalUsers",
-      "type": "TYPE_INTEGER"
-    },
-    {
-      "name": "conversions",
-      "type": "TYPE_INTEGER"
     }
   ],
   "metadata": {
@@ -34,12 +26,6 @@
       "metricValues": [
         {
           "value": "100"
-        },
-        {
-          "value": "70"
-        },
-        {
-          "value": "5"
         }
       ]
     },
@@ -52,12 +38,6 @@
       "metricValues": [
         {
           "value": "50"
-        },
-        {
-          "value": "40"
-        },
-        {
-          "value": "2"
         }
       ]
     },
@@ -70,15 +50,9 @@
       "metricValues": [
         {
           "value": "30"
-        },
-        {
-          "value": "25"
-        },
-        {
-          "value": "0"
         }
       ]
     }
   ],
-  "rowCount": 5
+  "rowCount": 3
 }

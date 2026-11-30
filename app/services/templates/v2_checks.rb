@@ -76,7 +76,8 @@ module Templates
     # A block an installed package brought: the exporter keeps its ref and requires that package, and the installer
     # resolves it from the install's dependencies. Its manifest isn't here, so its ports can't be checked.
     def required_package_block?(ref)
-      Modules::Manifest.split_ref(ref) && @package.dependencies.any? && !in_this_package?(ref)
+      namespace = Modules::Manifest.split_ref(ref)&.first
+      namespace && namespace != Modules::Registry::BUILTIN_NAMESPACE && @package.dependencies.any? && !in_this_package?(ref)
     end
 
     def in_this_package?(ref) = @package.modules.any? { |entry| entry["ref"] == ref }

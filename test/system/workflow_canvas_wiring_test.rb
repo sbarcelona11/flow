@@ -28,7 +28,7 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
       assert_text "Region"
     end
     page.document.synchronize do
-      covered = all("[data-testid^='handle:start:out:ctx:']", count: 11).select(&:obscured?)
+      covered = all("[data-testid^='handle:start:out:ctx:']", count: 13).select(&:obscured?)
       raise Capybara::ExpectationNotMet, "#{covered.map { |h| h['data-testid'] }.join(', ')} covered at the default viewport" if covered.any?
     end
 

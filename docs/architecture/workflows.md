@@ -1029,7 +1029,7 @@ is unchanged and `test/fixtures/files/templates/exports/plain_v1.yaml` pins the 
   takes user and team ids. `connect` (`ref` `connect:<connector id>`, detail `connector_id`, `name`; "Connect <name>") exists for each
   authorization-code OAuth connector that this install, its dependency installs or an install it reuses owns, that a step of the
   installed workflows calls (a REST action's operation, or the connection a block step is bound to) and that nobody has connected;
-  a package with no workflow lists them all. Slack stays required in the Monthly report though its note is optional: archive the
+  an install that created no workflow lists them all. Slack stays required in the Monthly report though its note is optional: archive the
   connector to drop the item; `requires.connections` is not written in the package, it is derived from the connectors the package installs. Both
   resolve in `refresh!` and neither can be dismissed (`dismiss!` refuses them; an optional `reviewers` item can be). An item whose
   step was deleted or whose connector was archived resolves as dismissed with a `reason`. `PendingSetup` counts the open items and no

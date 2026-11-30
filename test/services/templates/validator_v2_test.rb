@@ -168,4 +168,11 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
     assert_not_includes messages.join, "neither built in"
     assert_not_includes messages.join, "has no input port"
   end
+
+  test "a made-up built-in block is refused even when the package requires another package" do
+    candidate = composite_ref("aixle/bogus@1")
+    candidate["requires"] = { "packages" => [ { "ref" => "partner/blocks@1", "digest" => "a" * 64 } ] }
+
+    assert_includes errors(candidate), "workflow monthly_report step write composite: block aixle/bogus@1 is neither built in nor in this package"
+  end
 end
