@@ -67,6 +67,25 @@ class Web::Company::Projects::SetupItemsControllerTest < ActionDispatch::Integra
                  connect[:detail][:connectPath]
   end
 
+  test "a read-only member is refused set_reviewers" do
+    viewer = create(:user, :viewer, :onboarding_completed, company: @scenario.company, password: AuthHelper::TEST_PASSWORD)
+    @project.add_collaborator(viewer)
+    sign_in_as(viewer)
+
+    patch item_path(item("reviewers")), params: { operation: "set_reviewers", reviewers: [ { type: "user", id: @member.id } ] }, as: :json
+
+    assert_equal "You are not authorized to perform this action.", flash[:alert]
+    assert_nil @review.reload.kind_config["reviewers"]
+    assert_equal "pending", item("reviewers").status
+  end
+
+  test "dismissing a connection is refused with the reason" do
+    patch item_path(item("connect")), params: { operation: "dismiss" }, as: :json
+
+    assert_match(/can't be skipped/, flash[:alert])
+    assert_equal "pending", item("connect").status
+  end
+
   test "a member who may not edit connectors sees no connect path" do
     viewer = create(:user, :viewer, :onboarding_completed, company: @scenario.company, password: AuthHelper::TEST_PASSWORD)
     @project.add_collaborator(viewer)

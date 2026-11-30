@@ -16,6 +16,7 @@ class ColumnWorkflowBinding < ApplicationRecord
   validates :cooldown_seconds, numericality: { greater_than_or_equal_to: 0 }
   validate :workflow_accessible_from_project
   validate :workflow_supports_auto_run, if: :auto?
+  validate :template_setup_done, if: -> { auto? && will_save_change_to_trigger_mode? }
 
   after_commit :touch_board
 
@@ -33,6 +34,13 @@ class ColumnWorkflowBinding < ApplicationRecord
     errors.add(:workflow,
       "can't start on its own when a card enters the column — turn on auto-run for these steps " \
       "or make the trigger manual: #{manual_steps.map(&:name).join(', ')}")
+  end
+
+  # A trigger a template installed stays off until its install's reviewers and connections are done.
+  def template_setup_done
+    project_id = board_column&.board&.project_id
+    open = project_id ? Templates::SetupChecklist.blockers_for(self, project_id) : []
+    errors.add(:base, "Before turning this on: #{open.join('; ')}.") if open.any?
   end
 
   def touch_board

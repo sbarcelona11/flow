@@ -61,6 +61,7 @@ class TriggerBinding < ApplicationRecord
                                 if: -> { subject_column_id.present? && project }
   validate :schedule_requires_cron
   validate :workflow_supports_auto_run
+  validate :template_setup_done, if: -> { enabled? && will_save_change_to_enabled? }
   validate :chat_command_not_reserved
   validate :chat_provider_named, if: -> { event_type == Chat::EVENT_TYPE }
   validates :status_reporting, inclusion: { in: %w[none failures], message: "lifecycle is for chat triggers" },
@@ -453,6 +454,13 @@ class TriggerBinding < ApplicationRecord
 
     errors.add(:workflow,
       "can't run unattended — enable auto-run on these steps first: #{manual_steps.map(&:name).join(', ')}")
+  end
+
+  # A trigger a template installed stays off until its install's reviewers and connections are done, whichever
+  # way it is switched on (checklist, workflow page, API, MCP tool).
+  def template_setup_done
+    open = Templates::SetupChecklist.blockers_for(self, project_id)
+    errors.add(:base, "Before turning this on: #{open.join('; ')}.") if open.any?
   end
 
   def reconcile_schedule?

@@ -204,6 +204,7 @@ function ItemActions({ item, props }: { item: SetupItem; props: Props }) {
     router.patch(url, { operation, ...data }, { preserveScroll: true });
 
   if (item.status === 'done' || item.status === 'dismissed') return null;
+  const mustBeDone = item.kind === 'connect' || (item.kind === 'reviewers' && item.detail.required === true);
 
   return (
     <Group gap="xs" wrap="wrap">
@@ -300,9 +301,11 @@ function ItemActions({ item, props }: { item: SetupItem; props: Props }) {
           Activate
         </Button>
       )}
-      <Button size="xs" variant="subtle" color="gray" onClick={() => act('dismiss')}>
-        Dismiss
-      </Button>
+      {!mustBeDone && (
+        <Button size="xs" variant="subtle" color="gray" onClick={() => act('dismiss')}>
+          Dismiss
+        </Button>
+      )}
     </Group>
   );
 }

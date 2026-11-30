@@ -16,6 +16,39 @@ module Templates
       @user = user
     end
 
+    # What stops a template-installed trigger from being turned on: the labels of its install's open connect items and
+    # required reviewers items. One answer for every way to switch a trigger on: the checklist, the workflow page,
+    # the API and the MCP tool all save the record, and the record asks here. A trigger no install owns has none.
+    def self.blockers_for(record, project_id)
+      kind = record.is_a?(ColumnWorkflowBinding) ? "column" : "binding"
+      TemplateSetupItem.joins(:template_install)
+                       .where(kind: "trigger", template_installs: { project_id: project_id })
+                       .where("template_setup_items.detail ->> 'trigger_id' = ? AND template_setup_items.detail ->> 'record' = ?", record.id.to_s, kind)
+                       .flat_map { |item| blockers(item.template_install) }.uniq
+    end
+
+    def self.blockers(install)
+      install.setup_items.where(status: %w[pending failed], kind: %w[connect reviewers]).select do |item|
+        (item.kind == "connect" || item.detail["required"]) && state(item, install.project) == :open
+      end.map { |item| Presenter.setup_label(item) }
+    end
+
+    # :done when the person's work is in, :gone when what it was about no longer exists, else :open.
+    def self.state(item, project)
+      case item.kind
+      when "reviewers"
+        step = Step.not_deleted.joins(:workflow).where(workflows: { scope_type: "Project", scope_id: project.id }).find_by(id: item.detail["step_id"])
+        return :gone unless step
+
+        step.kind_config["reviewers"].present? ? :done : :open
+      when "connect"
+        connector = ApiConnector.for_project(project).find_by(id: item.detail["connector_id"])
+        return :gone unless connector
+
+        Rest::OauthTokens.needs_connection?(connector) ? :open : :done
+      end
+    end
+
     def items = @install.setup_items.reload
 
     def refresh!
@@ -26,8 +59,7 @@ module Templates
         when "oauth" then oauth_connected?(item)
         when "review" then MCPServer.where(scope: @project, id: item.detail["server_id"]).where.not(reviewed_at: nil).exists?
         when "secret" then !item.detail["connector"] && adopt_existing_secret(item)
-        when "reviewers" then Step.find_by(id: item.detail["step_id"])&.kind_config&.dig("reviewers").present?
-        when "connect" then connected?(item)
+        when "reviewers", "connect" then next resolve_by_state!(item)
         else false
         end
         item.update!(status: "done") if done
@@ -64,14 +96,11 @@ module Templates
       end
     end
 
-    # Switches an installed trigger on, restoring the template's own mode. The
-    # off-board kinds still have to pass TriggerBinding's auto-run rule, so a
-    # workflow with a manual step is refused here with the model's message.
     def set_reviewers!(item, reviewers)
       expect_kind!(item, "reviewers")
       raise Error, "Choose at least one person or team" if reviewers.blank?
 
-      step = Step.joins(:workflow).where(workflows: { scope_type: "Project", scope_id: @project.id }).find(item.detail["step_id"])
+      step = Step.not_deleted.joins(:workflow).where(workflows: { scope_type: "Project", scope_id: @project.id }).find(item.detail["step_id"])
       Versions.save!(step.workflow, actor: Versions::Actor.ui(@user)) do
         step.update!(kind_config: step.kind_config.merge("reviewers" => reviewers))
       end
@@ -80,12 +109,15 @@ module Templates
       raise Error, e.record.errors.full_messages.to_sentence
     end
 
+    # Switches an installed trigger on, restoring the template's own mode. The
+    # off-board kinds still have to pass TriggerBinding's auto-run rule, so a
+    # workflow with a manual step is refused here with the model's message.
     def activate_trigger!(item)
       expect_kind!(item, "trigger")
       raise Error, item.detail["missing"] if item.detail["missing"]
 
       refresh!
-      open = blocking_items.map { |blocking| Presenter.setup_label(blocking) }
+      open = self.class.blockers(@install)
       raise Error, "Before turning this on: #{open.join('; ')}." if open.any?
 
       if item.detail["record"] == "column"
@@ -105,20 +137,23 @@ module Templates
       ProbeServersJob.perform_later(@install.id, [ item.detail["server_id"] ])
     end
 
-    def dismiss!(item) = item.update!(status: "dismissed")
+    def dismiss!(item)
+      if item.kind == "connect" || (item.kind == "reviewers" && item.detail["required"])
+        raise Error, "This can't be skipped: the trigger stays off until it is done"
+      end
+
+      item.update!(status: "dismissed")
+    end
 
     private
 
-    # What a schedule must not start without: a connection its steps call through, and the reviewers a template asked for.
-    def blocking_items
-      @install.setup_items.where(status: %w[pending failed], kind: %w[connect reviewers]).select do |item|
-        item.kind == "connect" || item.detail["required"]
+    # A reviewers or connect item settles itself: done when the work is in, dismissed with a reason when its step was
+    # deleted or its connector archived, so it cannot hold a trigger off for good.
+    def resolve_by_state!(item)
+      case self.class.state(item, @project)
+      when :done then item.update!(status: "done")
+      when :gone then item.update!(status: "dismissed", detail: item.detail.merge("reason" => "No longer in this project"))
       end
-    end
-
-    def connected?(item)
-      connector = ApiConnector.for_project(@project).find_by(id: item.detail["connector_id"])
-      !connector.nil? && !Rest::OauthTokens.needs_connection?(connector)
     end
 
     def expect_kind!(item, kind)

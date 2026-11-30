@@ -171,13 +171,50 @@ class Templates::SetupChecklistCanvasTest < ActiveSupport::TestCase
     assert TriggerBinding.find(item("trigger").detail["trigger_id"]).enabled
   end
 
-  test "a dismissed reviewers item no longer holds the schedule back, a required one open does" do
-    connect!(@installed_connector)
-    checklist.dismiss!(item("reviewers"))
+  test "a connection and a required reviewers item can't be dismissed, and the schedule stays off" do
+    [ item("reviewers"), item("connect") ].each do |blocking|
+      error = assert_raises(Templates::SetupChecklist::Error) { checklist.dismiss!(blocking) }
+      assert_equal "This can't be skipped: the trigger stays off until it is done", error.message
+      assert_equal "pending", blocking.reload.status
+    end
+
+    assert_raises(Templates::SetupChecklist::Error) { checklist.activate_trigger!(item("trigger")) }
+  end
+
+  test "a reviewers item that is not required can be dismissed" do
+    optional = item("reviewers")
+    optional.update!(detail: optional.detail.merge("required" => false))
+
+    checklist.dismiss!(optional)
+
+    assert_equal "dismissed", optional.reload.status
+  end
+
+  test "an item whose approval step was deleted or whose connector was archived resolves and stops blocking" do
+    @review.update_columns(deleted_at: Time.current)
+    @installed_connector.update!(archived_at: Time.current)
 
     checklist.refresh!.activate_trigger!(item("trigger"))
 
+    assert_equal [ "dismissed", "dismissed" ], [ item("reviewers").status, item("connect").status ]
+    assert_equal "No longer in this project", item("connect").detail["reason"]
     assert TriggerBinding.find(item("trigger").detail["trigger_id"]).enabled
+  end
+
+  test "reviewers are not saved on a deleted step" do
+    @review.update_columns(deleted_at: Time.current)
+
+    assert_raises(ActiveRecord::RecordNotFound) { checklist.set_reviewers!(item("reviewers"), [ { "type" => "user", "id" => @member.id } ]) }
+  end
+
+  test "a column trigger of the install waits on the same items" do
+    column = create(:board_column, board: create(:board, project: @target))
+    binding = ColumnWorkflowBinding.create!(board_column: column, workflow: @workflow, trigger_mode: :manual)
+    @install.setup_items.create!(kind: "trigger", ref: "trigger:column", detail: { "record" => "column", "trigger_id" => binding.id, "activate_mode" => "auto" })
+
+    assert_raises(ActiveRecord::RecordInvalid) { binding.update!(trigger_mode: :auto) }
+    assert_match(/Before turning this on: Choose reviewers for Review/, binding.errors.full_messages.to_sentence)
+    assert_predicate ColumnWorkflowBinding.create!(board_column: create(:board_column, board: column.board), workflow: @workflow, trigger_mode: :auto), :persisted?
   end
 
   test "reviewers the project can't use are refused with the model's message" do

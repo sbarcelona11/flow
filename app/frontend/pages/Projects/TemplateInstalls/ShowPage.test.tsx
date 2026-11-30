@@ -124,6 +124,29 @@ describe('Projects/TemplateInstalls/ShowPage', () => {
     expect(form.getAttribute('action')).toBe('/oauth/api_connectors/7/connect?return_to=%2Fback');
   });
 
+  it('offers no Dismiss on a connection or a required reviewers item, only on an optional one', () => {
+    const reviewers = (id: number, required: boolean) =>
+      item({
+        id,
+        kind: 'reviewers',
+        ref: `reviewers:${id}`,
+        label: `Choose reviewers ${id}`,
+        detail: { stepName: 'Review', label: 'Account manager', required },
+      });
+    renderAuthedPage(<ShowPage />, {
+      props: {
+        ...props([
+          item({ id: 10, kind: 'connect', ref: 'connect:1', label: 'Connect App', detail: { connectorId: 1 } }),
+          reviewers(11, true),
+          reviewers(12, false),
+        ]),
+        reviewerOptions,
+      },
+    });
+
+    expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(1);
+  });
+
   it('opens links in the setup notes in a new tab', () => {
     const base = props([]);
     renderAuthedPage(<ShowPage />, {
