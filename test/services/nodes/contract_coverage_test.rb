@@ -12,16 +12,18 @@ class Nodes::ContractCoverageTest < ActiveSupport::TestCase
   Nodes::Contract::DATA_TARGETS.each do |target|
     test "#{target} is a registered, read-only action target whose default config saves" do
       with_feature(:workflow_action_steps, true, company: @company) do
+        with_feature(:workflow_control_nodes, true, company: @company) do
         node = Nodes::Contract.for_project(@project).find { |n| n.id == "action:#{target}" }
         assert_includes Step::ACTION_TARGETS, target
         assert_includes Connectors::Registry.targets, target
         arguments = target == "http_request" ? { "url" => "https://api.example.com/" } : { "rows" => "[]" }
         config = { "target" => target, "effect" => "write", "arguments" => arguments }
-        config["expression"] = "rows" if target == "transform"
+        config["expression"] = target == "condition" ? "length(rows) > `0`" : "rows" if %w[transform condition].include?(target)
         step = create(:step, workflow: @workflow, kind: "action", agent: nil, kind_config: config)
 
         assert_equal "read", step.kind_config["effect"]
         assert_equal node.effect, step.kind_config["effect"]
+        end
       end
     end
   end

@@ -179,6 +179,11 @@ class StepRunResource < ApplicationResource
     { state: job.state, deadline_at: job.deadline_at, polls: job.polls, queued: job.state == "queued" }
   end
 
+  typelize "'then' | 'else' | null"
+  attribute :branch_verdict do |sr|
+    sr.branch_verdict
+  end
+
   typelize "number | null"
   attribute :budget_cents do |sr|
     sr.budget_cents

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_28_140200) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -2136,6 +2136,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_140200) do
     t.bigint "revision_of_step_run_id"
     t.jsonb "reviewer_user_ids"
     t.jsonb "approval_snapshot"
+    t.string "branch_verdict"
     t.index ["revision_of_step_run_id"], name: "index_step_runs_on_revision_of_step_run_id"
     t.index ["step_id"], name: "index_step_runs_on_step_id"
     t.index ["terminal_session_id"], name: "index_step_runs_on_terminal_session_id"
@@ -2171,6 +2172,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_140200) do
     t.bigint "workflow_id", null: false
     t.bigint "origin_step_id"
     t.jsonb "port_bindings"
+    t.jsonb "branch_dependencies"
     t.index ["agent_id"], name: "index_steps_on_agent_id"
     t.index ["deleted_at"], name: "index_steps_on_deleted_at"
     t.index ["origin_step_id"], name: "index_steps_on_origin_step_id", where: "(origin_step_id IS NOT NULL)"
@@ -2805,6 +2807,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_140200) do
     t.bigint "team_id"
     t.integer "budget_cents"
     t.boolean "impersonated", default: false, null: false
+    t.jsonb "step_graph"
     t.index ["board_task_id"], name: "index_workflow_runs_on_board_task_id"
     t.index ["failed_agent_credential_id"], name: "index_workflow_runs_on_failed_agent_credential_id"
     t.index ["project_id"], name: "index_workflow_runs_on_project_id"

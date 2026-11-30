@@ -124,4 +124,12 @@ class StepRunTest < ActiveSupport::TestCase
 
     assert_equal %w[completed skipped].map { |s| steps[s].id }.sort, run.step_runs.done.pluck(:id).sort
   end
+
+  test "a branch verdict is then, else or nothing" do
+    step_run = create(:step_run)
+
+    %w[then else].each { |verdict| assert step_run.update(branch_verdict: verdict), verdict }
+    assert step_run.update(branch_verdict: nil)
+    assert_not step_run.update(branch_verdict: "maybe")
+  end
 end

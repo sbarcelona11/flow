@@ -19,6 +19,8 @@ class StepRun < ApplicationRecord
 
   broadcasts_to :workflow_run, on: :update
 
+  validates :branch_verdict, inclusion: { in: Step::BRANCHES }, allow_nil: true
+
   before_create :copy_budget_cap
 
   scope :ordered, -> { joins(:step).order("steps.position ASC") }

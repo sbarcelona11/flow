@@ -24,6 +24,15 @@ class Nodes::ContractTest < ActiveSupport::TestCase
     assert_equal %w[read read], nodes.select { |n| n.category == "Data" }.map(&:effect)
   end
 
+  test "the Logic category lists Condition" do
+    assert_equal %w[Start AI Apps Data Logic], Nodes::Contract::CATEGORIES.first(5)
+    node = nodes.find { |candidate| candidate.id == "action:condition" }
+
+    assert_equal [ "Condition", "Logic", "read", { "result" => Modules::PortTypes::BOOLEAN } ], [ node.name, node.category, node.effect, node.out_ports ]
+    assert_equal %w[action:condition], nodes.select { |n| n.category == "Logic" }.map(&:id)
+    assert_equal 4096, node.settings.dig("properties", "expression", "maxLength")
+  end
+
   test "categories come from the table, then the effect, then Apps" do
     assert_equal "Review", Nodes::Contract.category_for_block("aixle/draft-review-approve@1", effect: nil)
     assert_equal "AI", Nodes::Contract.category_for_block("aixle/summarize-text@1", effect: nil)

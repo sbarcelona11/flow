@@ -5,8 +5,8 @@ module Nodes
   module Contract
     Descriptor = Data.define(:id, :name, :category, :origin, :in_ports, :out_ports, :settings, :effect, :connection)
 
-    CATEGORIES = %w[Start AI Apps Data Review Delivery Media].freeze
-    DATA_TARGETS = %w[transform http_request].freeze
+    CATEGORIES = %w[Start AI Apps Data Logic Review Delivery Media].freeze
+    DATA_TARGETS = %w[transform http_request condition].freeze
     BLOCK_CATEGORY = {
       "aixle/draft-review-approve" => "Review",
       "aixle/wait-then-continue" => "Review",
@@ -39,6 +39,11 @@ module Nodes
         "expression" => { "type" => "string", "maxLength" => 4096 },
         "arguments" => { "type" => "object" },
         "output_format" => { "type" => "string", "enum" => %w[json text] },
+        "output_name" => { "type" => "string" }
+      }),
+      "action:condition" => OBJECT.merge("properties" => {
+        "expression" => { "type" => "string", "maxLength" => 4096 },
+        "arguments" => { "type" => "object" },
         "output_name" => { "type" => "string" }
       }),
       "action:http_request" => OBJECT.merge("properties" => {
@@ -98,7 +103,8 @@ module Nodes
     def targets
       [
         node("action:transform", "Transform data", "Data", out: { "result" => Modules::PortTypes::RECORD }, effect: "read"),
-        node("action:http_request", "Read a URL", "Data", out: { "response" => Modules::PortTypes::FILE }, effect: "read")
+        node("action:http_request", "Read a URL", "Data", out: { "response" => Modules::PortTypes::FILE }, effect: "read"),
+        node("action:condition", "Condition", "Logic", out: { "result" => Modules::PortTypes::BOOLEAN }, effect: "read")
       ]
     end
 

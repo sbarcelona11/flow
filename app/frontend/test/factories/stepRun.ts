@@ -43,5 +43,6 @@ export const buildStepRun = (overrides: Partial<StepRun> = {}): StepRun => ({
   budgetCents: null,
   budgetSpentCents: null,
   budgetStop: null,
+  branchVerdict: null,
   ...overrides,
 });

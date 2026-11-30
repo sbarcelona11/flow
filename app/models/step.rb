@@ -28,7 +28,8 @@ class Step < ApplicationRecord
   APPROVAL_REVIEWER_TYPES = %w[user team].freeze
   WAIT_DELAY_SECONDS = 1..CONTROL_STEP_MAX_SECONDS
   ACTION_EFFECTS = %w[read write send irreversible].freeze
-  ACTION_TARGETS = %w[mcp_tool wrapper rest_operation transform http_request].freeze
+  ACTION_TARGETS = %w[mcp_tool wrapper rest_operation transform http_request condition].freeze
+  BRANCHES = %w[then else].freeze
   ACTION_CONFIG_KEYS = %w[target mcp_server_id tool tool_id api_operation_id arguments effect output_name block
                           expression output_format method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
   APPROVAL_CONFIG_KEYS = %w[timeout_seconds on_timeout allow_edit max_revisions reviewers notify].freeze
@@ -41,8 +42,10 @@ class Step < ApplicationRecord
   HTTP_REQUEST_DEFAULT_MAX_BYTES = 1_048_576
   TRANSFORM_FORMATS = %w[json text].freeze
   TRANSFORM_INPUTS_MAX = 20
+  CONDITION_EXPRESSION_MAX_BYTES = 4096
   TRANSFORM_INPUT_NAME = /\A[a-z][a-z0-9_]{0,63}\z/
   ACTION_DEFAULT_OUTPUT_NAME = "result.json"
+  CONDITION_DEFAULT_OUTPUT_NAME = "condition.json"
   ACTION_ARGUMENTS_MAX_BYTES = 64.kilobytes
   ACTION_BLOCK_MAX_LENGTH = 128
   ACTION_OUTPUT_MAX_BYTES = 10 * 1024 * 1024
@@ -86,6 +89,7 @@ class Step < ApplicationRecord
   validate :kind_config_valid
   validate :control_step_fields, if: :control?
   validate :action_steps_enabled, if: :action_target_changed?
+  validate :logic_nodes_enabled, if: :condition_target_changed?
   validate :action_target_valid, if: :action_target_changed?
   validate :canvas_position_valid
   validate :composite_valid
@@ -316,6 +320,7 @@ class Step < ApplicationRecord
 
   def default_output_name(config)
     return "response.json" if config["target"] == "http_request"
+    return CONDITION_DEFAULT_OUTPUT_NAME if config["target"] == "condition"
     return ACTION_DEFAULT_OUTPUT_NAME unless config["target"] == "transform"
 
     config["output_format"] == "text" ? "result.txt" : ACTION_DEFAULT_OUTPUT_NAME
@@ -341,13 +346,15 @@ class Step < ApplicationRecord
       errors.add(:kind_config, "api_operation_id must be an integer") unless config["api_operation_id"].is_a?(Integer)
     when "transform"
       validate_transform_config(config)
+    when "condition"
+      validate_condition_config(config)
     when "http_request"
       Egress::RequestCheck.shape_errors(config).each { |message| errors.add(:kind_config, message) }
     else
       errors.add(:kind_config, "target must be one of: #{ACTION_TARGETS.join(', ')}")
     end
     errors.add(:kind_config, "effect must be one of: #{ACTION_EFFECTS.join(', ')}") unless ACTION_EFFECTS.include?(config["effect"])
-    errors.add(:kind_config, "expression is only for a transform") if config["target"] != "transform" && config.key?("expression")
+    errors.add(:kind_config, "expression is only for a transform") if !%w[transform condition].include?(config["target"]) && config.key?("expression")
     errors.add(:kind_config, "output_format is only for a transform") if config["target"] != "transform" && config.key?("output_format")
     if config["target"] != "http_request"
       HTTP_REQUEST_KEYS.each { |key| errors.add(:kind_config, "#{key} is only for a Read a URL step") if config.key?(key) }
@@ -380,9 +387,26 @@ class Step < ApplicationRecord
     elsif format == "text" && !config["output_name"].to_s.end_with?(".txt", ".md")
       errors.add(:kind_config, "output_name must end in .txt or .md for a text result")
     end
-    names = config["arguments"].is_a?(Hash) ? config["arguments"].keys.map(&:to_s) : []
-    errors.add(:kind_config, "a transform takes at most #{TRANSFORM_INPUTS_MAX} inputs") if names.size > TRANSFORM_INPUTS_MAX
+    validate_transform_inputs(config["arguments"], "a transform")
+  end
+
+  def validate_transform_inputs(arguments, subject)
+    names = arguments.is_a?(Hash) ? arguments.keys.map(&:to_s) : []
+    errors.add(:kind_config, "#{subject} takes at most #{TRANSFORM_INPUTS_MAX} inputs") if names.size > TRANSFORM_INPUTS_MAX
     errors.add(:kind_config, "input names must be lowercase words like rows or region") unless names.all? { |name| TRANSFORM_INPUT_NAME.match?(name) }
+  end
+
+  def validate_condition_config(config)
+    expression = config["expression"].to_s
+    if expression.strip.empty?
+      errors.add(:kind_config, "expression is required")
+    elsif expression.bytesize > CONDITION_EXPRESSION_MAX_BYTES
+      errors.add(:kind_config, "expression must be at most #{CONDITION_EXPRESSION_MAX_BYTES} bytes")
+    else
+      Transforms::Expression.errors(expression).each { |message| errors.add(:kind_config, message) }
+    end
+    errors.add(:kind_config, "output_name must end in .json for a condition") unless config["output_name"].to_s.end_with?(".json")
+    validate_transform_inputs(config["arguments"], "a condition")
   end
 
   def validate_action_file_links(target, arguments)
@@ -401,6 +425,16 @@ class Step < ApplicationRecord
     return if Feature.enabled?(:workflow_action_steps, company: Company.find_by(id: workflow&.company_id))
 
     errors.add(:kind, "Action steps are not enabled for this company.")
+  end
+
+  def logic_nodes_enabled
+    return if Feature.enabled?(:workflow_control_nodes, company: Company.find_by(id: workflow&.company_id))
+
+    errors.add(:kind, "Logic nodes are not enabled for this company.")
+  end
+
+  def condition_target_changed?
+    action_target_changed? && kind_config.to_h["target"] == "condition"
   end
 
   def action_target_changed?

@@ -39,6 +39,16 @@ external_runners:
   introduced: 2026-10-26
   remove_by: 2027-06-30    # a review checkpoint, not a planned removal date (docs/design/agent-runtimes/DESIGN.md §12.1)
 
+workflow_control_nodes:
+  description: Logic nodes in workflows — a Condition that sends the run down a then or else branch.
+  owner: "@AixleHQ/platform"
+  kind: release
+  scope: company
+  default: false
+  client: true
+  introduced: 2026-11-30
+  remove_by: 2027-06-30
+
 workflow_action_steps:
   description: Action steps in workflows — call an MCP tool or a Wrapper without an agent session.
   owner: "@AixleHQ/platform"

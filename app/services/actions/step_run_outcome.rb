@@ -42,6 +42,7 @@ module Actions
           raise OutputNotSaved
         end
         step_run.update!(step_note: yield(action_call))
+        step_run.branch_verdict = payload["result"] ? "then" : "else" if config["target"] == "condition"
         step_run.mark_completed!
         done(step_run)
       end
