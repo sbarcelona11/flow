@@ -23,6 +23,30 @@ class Actions::MediaAssetTest < ActiveSupport::TestCase
     assert_equal "workflow_runs/#{@step_run.workflow_run.id}/steps/#{@step_run.id}/image.png", asset.s3_key
   end
 
+  test "provenance is stored" do
+    provenance = { "generated_by" => "Gemini / generate_image", "model" => "m", "ai_generated" => true }
+    io = file_result(PNG_BYTES, "image/png").io
+    result = Connectors::FileResult.new(io: io, content_type: "image/png", bytes: PNG_BYTES.bytesize, provenance: provenance)
+
+    asset = Actions::MediaAsset.write!(step_run: @step_run, name: "image.png", file_result: result)
+
+    assert_equal provenance, asset.reload.provenance
+  end
+
+  test "a download without provenance stores none" do
+    asset = Actions::MediaAsset.write!(step_run: @step_run, name: "a.png", file_result: file_result(PNG_BYTES, "image/png"))
+
+    assert_nil asset.provenance
+  end
+
+  test "image names" do
+    %w[image.png x.JPEG a.webp b.jpg].each { |name| assert_nil Actions::MediaAsset.image_name_error(name), name }
+    %w[result.json image.svg image image.gif].each do |name|
+      assert_equal "This step would save its image as #{name}. Rename the output to end in .png, .jpg or .webp.",
+                   Actions::MediaAsset.image_name_error(name)
+    end
+  end
+
   test "a file over the 10 MB output limit is stored, since media has its own cap" do
     bytes = "x" * (Step::ACTION_OUTPUT_MAX_BYTES + 1)
 

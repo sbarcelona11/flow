@@ -425,9 +425,10 @@ module Actions
       result = scrubbed(make_call(attempt))
       attempt.action_call.update!(config_item_names: Array(result.config_item_names))
       return unknown(attempt, "#{result.error.to_s.chomp('.')}. #{outcome.unknown_advice(label)}") if result.unknown?
-      return close(attempt, "failed", :action_failed, result.error.to_s) unless result.ok?
+      return close(attempt, result.charged ? "succeeded" : "failed", :action_failed, result.error.to_s) unless result.ok?
 
-      completed = outcome.complete!(@step_run, attempt.action_call, @config, payload(result), redact: result.redactor) do |call|
+      completed = outcome.complete!(@step_run, attempt.action_call, @config, payload(result), redact: result.redactor,
+                                                                                           file: result.file) do |call|
         [ "Called #{label} (#{effect}) in #{call.duration_ms} ms", *Array(result.notes) ].join(". ")
       end
       attempt.job&.complete!
@@ -440,6 +441,8 @@ module Actions
       close(attempt, "failed", :action_failed, "#{attempt.transport.owner(attempt.connection)} needs #{e.message}.")
     rescue StandardError => e
       unknown(attempt, "#{e.class.name} while calling #{label}. #{outcome.unknown_advice(label)}")
+    ensure
+      result&.file&.io.then { |io| io.close! if io.respond_to?(:close!) }
     end
 
     def call_async(attempt)

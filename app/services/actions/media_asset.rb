@@ -3,7 +3,15 @@
 module Actions
   # Stores a downloaded file as the step's output asset. Not OutputWriter: that one stays at 10 MB and Hash/Array/String.
   module MediaAsset
+    IMAGE_EXTENSIONS = (Packages::ResponseFileRules::CONTENT_TYPES.values + %w[.jpeg]).freeze
+
     module_function
+
+    def image_name_error(name)
+      return if IMAGE_EXTENSIONS.include?(File.extname(name.to_s).downcase)
+
+      "This step would save its image as #{name}. Rename the output to end in .png, .jpg or .webp."
+    end
 
     def write!(step_run:, name:, file_result:)
       workflow_run = step_run.workflow_run
@@ -13,6 +21,7 @@ module Actions
         produced_by_step_run: step_run,
         content_type: file_result.content_type,
         file_size: file_result.bytes,
+        provenance: file_result.provenance,
         s3_key: "workflow_runs/#{workflow_run.id}/steps/#{step_run.id}/#{name}",
         file: file_result.io
       )

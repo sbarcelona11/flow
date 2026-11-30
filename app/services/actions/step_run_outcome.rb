@@ -19,15 +19,21 @@ module Actions
 
     class OutputNotSaved < StandardError; end
 
-    def complete!(step_run, action_call, config, payload, redact: nil, asset: nil)
+    def complete!(step_run, action_call, config, payload, redact: nil, asset: nil, file: nil)
       action_call.finish!(outcome: "succeeded")
       step_run.with_lock do
         next done(step_run) if terminal?(step_run)
 
+        name = config["output_name"].presence || Step::ACTION_DEFAULT_OUTPUT_NAME
+        if file && (name_error = MediaAsset.image_name_error(name))
+          next fail!(step_run, :action_failed, name_error)
+        end
+
         begin
-          unless asset
-            OutputWriter.write!(step_run: step_run, name: config["output_name"].presence || Step::ACTION_DEFAULT_OUTPUT_NAME,
-                                payload: payload)
+          if file
+            MediaAsset.write!(step_run: step_run, name: name, file_result: file)
+          elsif !asset
+            OutputWriter.write!(step_run: step_run, name: name, payload: payload)
           end
         rescue OutputWriter::TooLarge => e
           next fail!(step_run, :action_output_too_large, "The tool's output is too large to keep: #{e.message}.")
