@@ -1,0 +1,7 @@
+{
+  "rows": [
+    { "metric": "sessions", "value": 120 },
+    { "metric": "users", "value": 80 },
+    { "metric": "conversions", "value": 7 }
+  ]
+}

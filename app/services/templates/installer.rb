@@ -64,7 +64,9 @@ module Templates
 
     attr_reader :idempotency_key
 
-    # Approvals whose package named a reviewer role instead of people, filled in by create_steps (apply installs once).
+    # Approvals of a v2 package that named a reviewer role instead of people. Filled by a fresh `apply` and emptied when
+    # it rolls back; an idempotent replay (`Result#created` false) installs nothing and leaves it empty, so read it only
+    # after an `apply` that created the install.
     def reviewer_placeholders = (@reviewer_placeholders ||= [])
 
     def plan(require_inputs: true, lock: false)
@@ -79,15 +81,23 @@ module Templates
       previous = TemplateInstall.find_by(installed_by: @user, idempotency_key: @idempotency_key)
       return Result.new(install: previous, project: previous.project, created: false) if previous
 
+      reviewer_placeholders.clear
       result = ActiveRecord::Base.transaction { install!(plan(lock: true)).tap { |installed| yield installed if block_given? } }
       probe_servers(result)
       result
     rescue ActiveRecord::RecordNotUnique
+      reviewer_placeholders.clear
       previous = TemplateInstall.find_by!(installed_by: @user, idempotency_key: @idempotency_key)
       Result.new(install: previous, project: previous.project, created: false)
+    rescue StandardError
+      reviewer_placeholders.clear
+      raise
     end
 
     private
+
+    # The validator checks a package's shape by format_version; the installer reads the canvas keys of a v2 package only.
+    def canvas_package? = @package.format_version == 2
 
     def probe_servers(result)
       return if result.server_ids.blank? || @proposal
@@ -511,7 +521,7 @@ module Templates
     # A v2 package carries a block instance as a string and its wiring by step key; a v1 package has neither, and a
     # stray composite in one is ignored.
     def create_steps(workflow, entries)
-      canvas = @package.format_version.to_i >= 2
+      canvas = canvas_package?
       instances = Hash.new { |hash, name| hash[name] = SecureRandom.uuid }
       steps = entries.each_with_index.to_h do |entry, index|
         settings = entry.slice(*STEP_SETTINGS)
@@ -534,7 +544,7 @@ module Templates
           step.sub_steps.create!(name: sub["name"], instructions: substitute(sub["instructions"]),
                                  required: sub.fetch("required", true), position: sub_index + 1)
         end
-        collect_reviewer_placeholder(workflow, step, entry)
+        collect_reviewer_placeholder(workflow, step, entry) if canvas
         [ entry["key"], step ]
       end
       step_ids = steps.transform_values(&:id)

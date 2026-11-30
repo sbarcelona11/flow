@@ -7,14 +7,16 @@ class Templates::CanvasRoundTripTest < ActiveSupport::TestCase
   include CanvasTemplateHelper
   include PackageHelper
 
-  REPORT = { "rows" => [ { "metric" => "sessions", "value" => 120 } ] }.freeze
+  REPORT = JSON.parse(Rails.root.join("test/fixtures/files/pilots/ga4_run_report.json").read).freeze
 
   setup do
     @scenario = WorkflowCanvasScenario.new.build
     @user = @scenario.user
     @source = @scenario.project
     @company = @scenario.company
-    @workflow = build_canvas_workflow(@scenario).workflow
+    canvas = build_canvas_workflow(@scenario)
+    @workflow = canvas.workflow
+    canvas.kpis.update_columns(kind_config: canvas.kpis.kind_config.merge("expression" => "join(', ', report.rows[?value > `10`].metric)"))
     @target = create(:project, company: @company, owner: @user)
     resolve_hosts_publicly!
   end
@@ -37,13 +39,21 @@ class Templates::CanvasRoundTripTest < ActiveSupport::TestCase
 
   def installed_workflow(result = install!) = result.project.workflows.sole
 
-  def start_transform(workflow, step)
-    run = create(:workflow_run, :running, project: workflow.scope, workflow: workflow, user: @user)
-    upstream = workflow.steps.not_deleted.find_by!(name: "GA4")
-    Actions::OutputWriter.write!(step_run: create(:step_run, workflow_run: run, step: upstream, state: :completed), name: "ga4.json", payload: REPORT)
-    step_run = create(:step_run, workflow_run: run, step: step)
-    Actions::Pipeline.start(step_run: step_run, kind_config: step.kind_config, depends_on_step_ids: step.depends_on_step_ids)
-    [ step_run.reload, run ]
+  def approve_installed_connector
+    connector = ApiConnector.for_project(@target)
+    [ connector, ApiOperation.where(api_connector: connector) ].each { |rows| rows.update_all(enabled: true, reviewed_at: Time.current) }
+  end
+
+  # Runs GA4 (the REST operation, its caller stubbed with the recorded report) and then the Transform, as a run would.
+  def run_kpis(workflow)
+    steps = steps_by_name(workflow)
+    run = create(:workflow_run, :running, project: workflow.scope, workflow: workflow, user: @user,
+                 shared_context: { "input" => { "client" => "Acme", "ga4_property" => "123" } })
+    [ steps["GA4"], steps["KPIs"] ].map do |step|
+      step_run = create(:step_run, workflow_run: run, step: step)
+      Actions::Pipeline.start(step_run: step_run, kind_config: step.kind_config, depends_on_step_ids: step.depends_on_step_ids)
+      step_run.reload
+    end.push(run)
   end
 
   test "the exported package validates" do
@@ -109,9 +119,7 @@ class Templates::CanvasRoundTripTest < ActiveSupport::TestCase
   test "a re-export of the installed workflow equals the package except for the placeholder" do
     first = export.package.definition
     install!(first)
-    [ ApiConnector.for_project(@target), ApiOperation.where(api_connector: ApiConnector.for_project(@target)) ].each do |rows|
-      rows.update_all(enabled: true, reviewed_at: Time.current)
-    end
+    approve_installed_connector
     @source = @target
     again = export(slug: "monthly-kpis-again").package.definition
 
@@ -129,7 +137,6 @@ class Templates::CanvasRoundTripTest < ActiveSupport::TestCase
     definition["workflows"][0]["steps"] << { "key" => "send", "name" => "Send", "kind" => "action", "depends_on" => [ "kpis" ],
                                              "kind_config" => { "target" => "http_request", "effect" => "send", "output_name" => "sent.json",
                                                                 "arguments" => { "url" => "https://example.com/send" } } }
-    @workflow.reload
 
     assert_raises(ActiveRecord::RecordInvalid, Templates::Planner::NotInstallable) { install!(definition) }
 
@@ -137,12 +144,58 @@ class Templates::CanvasRoundTripTest < ActiveSupport::TestCase
   end
 
   test "running the installed copy gives the source's Transform output" do
-    source_run, source_workflow_run = start_transform(@workflow, steps_by_name(@workflow)["KPIs"])
+    Rest::OperationCaller.stubs(:call).returns(Rest::OperationCaller::Result.new(ok: true, structured: REPORT, status: 200, config_item_names: []))
     installed = installed_workflow
-    copy_run, copy_workflow_run = start_transform(installed, steps_by_name(installed)["KPIs"])
+    approve_installed_connector
 
-    assert_equal [ "completed", "completed" ], [ source_run.state, copy_run.state ]
-    assert_equal source_workflow_run.workflow_run_assets.find_by!(name: "kpis.txt").file.read,
-                 copy_workflow_run.workflow_run_assets.find_by!(name: "kpis.txt").file.read
+    source_ga4, source_kpis, source_run = run_kpis(@workflow)
+    copy_ga4, copy_kpis, copy_run = run_kpis(installed)
+
+    assert_equal [ "completed" ] * 4, [ source_ga4, source_kpis, copy_ga4, copy_kpis ].map(&:state)
+    expected = "sessions, users"
+    assert_equal [ expected, expected ], [ source_run, copy_run ].map { |run| run.workflow_run_assets.find_by!(name: "kpis.txt").file.read }
+  end
+
+  test "a v1 package's stray composite and reviewer placeholder are ignored" do
+    package = Templates::Package.new(definition: {
+      "format_version" => 1, "namespace" => @company.slug, "slug" => "gated", "version" => 1, "name" => "Gated",
+      "workflows" => [ { "key" => "flow", "name" => "Flow", "steps" => [
+        { "key" => "gate", "name" => "Sign off", "kind" => "approval",
+          "kind_config" => { "timeout_seconds" => 3600, "on_timeout" => "skip", "reviewer_placeholder" => { "label" => 7, "required" => "yes" } },
+          "composite" => { "ref" => "aixle/kpi-narrative@1", "instance" => "i1", "node" => "review" } }
+      ] } ]
+    })
+    version = record_version(package, company: @company, publisher: @user)
+    subject = Templates::Installer.new(package_version: version, user: @user, target: { project: @target }, idempotency_key: "k5", reviewer: web_reviewer)
+
+    gate = subject.apply.project.workflows.sole.steps.sole
+
+    assert_equal [ nil, [] ], [ gate.composite, subject.reviewer_placeholders ]
+  end
+
+  test "a step that fails to save rolls the whole install back and clears the placeholders" do
+    definition = export.package.definition
+    definition["workflows"][0]["steps"] << { "key" => "fetch", "name" => "Fetch", "kind" => "action", "depends_on" => [ "kpis" ],
+                                             "kind_config" => { "target" => "http_request", "effect" => "read", "output_name" => "page.json",
+                                                                "arguments" => { "url" => "https://example.com/data", "q" => "not an argument" } } }
+    assert_empty Templates::Validator.new(Templates::Package.new(definition: definition), public_catalog: false).errors
+    version = record_version(Templates::Package.new(definition: definition), company: @company, publisher: @user)
+    subject = Templates::Installer.new(package_version: version, user: @user, target: { project: @target }, idempotency_key: "k8", reviewer: web_reviewer)
+
+    assert_raises(ActiveRecord::RecordInvalid) { subject.apply }
+
+    assert_equal [ 0, 0, 0, [] ], [ @target.workflows.count, @target.template_installs.count, TriggerBinding.where(project: @target).count,
+                                    subject.reviewer_placeholders ]
+  end
+
+  test "a Read a URL step installs with its output reference remapped" do
+    definition = export.package.definition
+    definition["workflows"][0]["steps"] << { "key" => "fetch", "name" => "Fetch", "kind" => "action", "depends_on" => [ "kpis" ],
+                                             "kind_config" => { "target" => "http_request", "effect" => "read", "output_name" => "page.json",
+                                                                "arguments" => { "url" => "https://example.com/data", "query" => { "q" => "{{output:kpis:kpis.txt}}" } } } }
+
+    steps = steps_by_name(installed_workflow(install!(definition)))
+
+    assert_equal "{{output:#{steps['KPIs'].id}:kpis.txt}}", steps["Fetch"].kind_config.dig("arguments", "query", "q")
   end
 end
