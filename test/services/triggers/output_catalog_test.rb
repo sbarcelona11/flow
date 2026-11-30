@@ -69,6 +69,21 @@ class Triggers::OutputCatalogTest < ActiveSupport::TestCase
     assert_equal [ %w[manual schedule] ], Triggers::OutputCatalog.for_workflow(@workflow).map(&:triggers).uniq
   end
 
+  test "the Start node lists the period for manual runs exactly when a manual run gets one" do
+    assert_equal [], Triggers::OutputCatalog.for_workflow(@workflow).select { |o| o.triggers.include?("manual") }
+    assert_equal({}, Schedules::RunContext.manual(@workflow))
+
+    bind("schedule.fired", schedule_config: { "cron" => "0 9 * * 1" }, enabled: false)
+    @workflow.reload
+    assert_predicate Schedules::RunContext.manual(@workflow), :any?
+    assert_includes Triggers::OutputCatalog.keys_for(@workflow), "period.day"
+
+    bind("schedule.fired", schedule_config: { "cron" => "0 9 * * 2" })
+    @workflow.reload
+    assert_equal({}, Schedules::RunContext.manual(@workflow))
+    assert_not(Triggers::OutputCatalog.for_workflow(@workflow).any? { |o| o.triggers.include?("manual") })
+  end
+
   test "two schedules list the period for the schedule only" do
     2.times { |n| bind("schedule.fired", schedule_config: { "cron" => "0 9 * * #{n + 1}" }) }
 

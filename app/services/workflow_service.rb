@@ -511,11 +511,11 @@ class WorkflowService
       { ok: true, run: new_run }
     end
 
-    # The values the person gave, checked again against what the workflow declares now.
     def manual_period(workflow, source)
       %w[web mcp].include?(source.to_s) ? Schedules::RunContext.manual(workflow) : {}
     end
 
+    # The values the person gave, checked again against what the workflow declares now.
     def retry_inputs(run)
       return {} if Workflows::RunInputs.declared(run.workflow).empty?
 

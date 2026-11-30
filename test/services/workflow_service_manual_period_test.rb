@@ -35,6 +35,21 @@ class WorkflowServiceManualPeriodTest < ActiveSupport::TestCase
     end
   end
 
+  test "a board card's Run button gets the period" do
+    board = create(:board, project: @project)
+    column = create(:board_column, board: board)
+    column_binding = ColumnWorkflowBinding.create!(board_column: column, workflow: @workflow, trigger_mode: :manual, cooldown_seconds: 0)
+    task = create(:board_task, board: board, board_column: column)
+
+    travel_to Time.utc(2026, 12, 15, 10) do
+      run = TaskService.trigger_workflow(task: task, binding: column_binding, actor: @user)
+
+      assert_predicate run, :persisted?
+      assert_equal "2026-11-01", run.shared_context.dig("period", "last_month_start")
+      assert_equal "2026-12-15T11:00:00+01:00", run.shared_context["fired_at"]
+    end
+  end
+
   test "a workflow without a schedule gets no period on a web run" do
     @schedule.destroy!
 

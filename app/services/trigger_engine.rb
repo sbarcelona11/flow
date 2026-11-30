@@ -239,7 +239,7 @@ class TriggerEngine
             workflow: workflow, project: project, user: actor, source: :trigger,
             task: subject, mode: :non_interactive, runner_id: runner_id, team: team,
             input_asset_ids: input_asset_ids_for(event, project),
-            shared_context: Chat.run_context(event).merge(
+            shared_context: manual_period(event, workflow).merge(Chat.run_context(event)).merge(
               Trackers::TriggerSupport.run_context(event), PullRequests::TriggerSupport.run_context(event),
               Webhooks::TriggerSupport.run_context(event), Schedules::RunContext.call(event, trigger_binding)
             )
@@ -262,6 +262,12 @@ class TriggerEngine
     end
 
     private
+
+    # A launch from a board card's Run button carries the period a scheduled workflow would have now, like a
+    # web or MCP start (Schedules::RunContext.manual). Fires from a binding bring their own context.
+    def manual_period(event, workflow)
+      event.event_type == MANUAL_EVENT_TYPE ? Schedules::RunContext.manual(workflow) : {}
+    end
 
     # Route a pending event to its dispatch target by type. Column/manual events
     # carry the launch intent (workflow_id + actor) and are fired directly; every

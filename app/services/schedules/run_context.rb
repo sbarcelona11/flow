@@ -18,11 +18,18 @@ module Schedules
     # A person starting a scheduled workflow by hand gets the period it would have if it fired now, so a
     # report reads the same keys either way. Nothing when the schedule is ambiguous (none or several).
     def manual(workflow, now: Time.current)
-      schedules = (workflow.draft_of || workflow).trigger_bindings.select(&:schedule?)
-      return {} unless schedules.one?
+      schedule = manual_schedule(workflow)
+      return {} unless schedule
 
-      fired = now.in_time_zone(zone_for(schedules.first))
+      fired = now.in_time_zone(zone_for(schedule))
       { "fired_at" => fired.iso8601, "period" => period(fired.to_date) }
+    end
+
+    # The one schedule a manual run takes its zone from, enabled or not; nil when there are none or several.
+    # The Start node's listing (Triggers::OutputCatalog) asks the same question, so they cannot disagree.
+    def manual_schedule(workflow)
+      schedules = (workflow.draft_of || workflow).trigger_bindings.select(&:schedule?)
+      schedules.first if schedules.one?
     end
 
     def period(day)

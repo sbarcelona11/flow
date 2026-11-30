@@ -35,7 +35,7 @@ module Triggers
     module_function
 
     # A draft has no triggers of its own: the live workflow it was copied from keeps running them. Only enabled
-    # triggers provide anything, since a disabled one never starts a run.
+    # triggers provide anything when they fire; a single schedule, enabled or not, also gives a manual run its period.
     def for_workflow(workflow, config: nil)
       trigger_outputs(workflow) + input_outputs(workflow, config)
     end
@@ -46,7 +46,7 @@ module Triggers
       kinds = { "schedule" => bindings.any?(&:schedule?), "webhook" => bindings.any?(&:webhook?) }
       declarations = { "schedule" => SCHEDULE, "webhook" => WEBHOOK }
       rows = declarations.select { |kind, _| kinds[kind] }.flat_map { |kind, list| list.map { |row| [ kind, *row ] } }
-      rows += SCHEDULE.map { |row| [ "manual", *row ] } if all.count(&:schedule?) == 1
+      rows += SCHEDULE.map { |row| [ "manual", *row ] } if Schedules::RunContext.manual_schedule(workflow)
       rows.group_by { |_, key, type, label| [ key, type, label ] }.map do |(key, type, label), group|
         Output.new(key: key, type: type, label: label, triggers: group.map(&:first).uniq.sort)
       end
