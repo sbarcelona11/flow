@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "benchmark"
 
 module Rest
   class ResponseFilesTest < ActiveSupport::TestCase
@@ -119,6 +120,52 @@ module Rest
         assert_equal [ 1 ], blob.except("[omitted key 0]", "[omitted key 1]").values
         assert_not_includes extracted.structured.to_json, PNG[0, 30]
         assert(blob.keys.all? { |key| key.length < 40 })
+      end
+    end
+
+    test "thousands of long keys in one object are renamed in linear time and without collisions" do
+      document = answer(image_part)
+      keys = Array.new(20_000) { |index| "k#{index}".ljust(300, "x") }
+      blob = keys.to_h { |key| [ key, key.length ] }
+      blob["[omitted key 0]"] = "real"
+      blob["[omitted key 7]"] = "also real"
+      document["blob"] = blob
+      extracted = nil
+      elapsed = Benchmark.realtime { extracted = extract(document) }
+      with_file(extracted) do |_|
+        swept = extracted.structured["blob"]
+        assert_equal 20_002, swept.size
+        assert_equal [ "real", "also real" ], swept.values_at("[omitted key 0]", "[omitted key 7]")
+        assert_equal [ 300 ], swept.except("[omitted key 0]", "[omitted key 7]").values.uniq
+        assert_operator elapsed, :<, 3.0
+      end
+    end
+
+    test "many keys, omitted strings and parts are swept in linear time" do
+      text = "word " * 300
+      document = answer(*Array.new(5_000) { image_part })
+      document["items"] = Array.new(20_000) { |index| { "id#{index}" => 1, "p" => PNG * 12 } } + Array.new(2_000) { text }
+      document["flat"] = Array.new(100_000) { |index| [ "k#{index}", index ] }.to_h
+      extracted = nil
+      elapsed = Benchmark.realtime { extracted = extract(document) }
+      with_file(extracted) do |file|
+        assert_equal 70, file.bytes
+        assert_equal 100_000, extracted.structured["flat"].size
+        assert_equal({ "omitted" => "data" }, extracted.structured.dig("items", 0, "p"))
+        assert_operator elapsed, :<, 5.0
+      end
+    end
+
+    test "scrubbing an invalid key never merges it with another key" do
+      document = answer(image_part)
+      document["blob"] = { "a\xFF".dup.force_encoding("UTF-8") => 1, "a\uFFFD" => 2, "b\xFF".dup.force_encoding("UTF-8") => 3, "a\xFE".dup.force_encoding("UTF-8") => 4 }
+      extracted = extract(document)
+      with_file(extracted) do |_|
+        swept = extracted.structured["blob"]
+        assert_equal 4, swept.size
+        assert_equal 2, swept["a\uFFFD"]
+        assert_equal [ 1, 2, 3, 4 ], swept.values.sort
+        assert(swept.keys.all?(&:valid_encoding?))
       end
     end
 

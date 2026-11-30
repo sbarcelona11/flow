@@ -160,24 +160,45 @@ module Rest
     end
 
     def sweep_hash(hash, depth, label, &tally)
-      used = hash.keys.to_set
+      names = KeyNames.new(hash.keys)
       hash.each_with_object({}) do |(key, item), swept|
-        swept[sweep_key(key, used, &tally)] = sweep_value(item, depth + 1, label, &tally)
+        swept[sweep_key(key, names, &tally)] = sweep_value(item, depth + 1, label, &tally)
       end
     end
 
-    def sweep_key(key, used, &tally)
+    def sweep_key(key, names, &tally)
       return key unless key.is_a?(String)
 
-      key = key.scrub unless key.valid_encoding?
-      if key.length > LONG_KEY
-        number = 0
-        number += 1 while used.include?("[omitted key #{number}]")
-        key = "[omitted key #{number}]"
-        used << key
-      end
+      key = names.name(key)
       tally.call(key.bytesize)
       key
+    end
+
+    # Keeps a key as it is unless it is long or its scrubbed form is already taken; a renamed key takes the next free
+    # `[omitted key N]`, the counter running once across the whole object.
+    class KeyNames
+      def initialize(keys)
+        @taken = keys.select { |key| key.is_a?(String) && key.valid_encoding? && key.length <= LONG_KEY }.to_set
+        @counter = 0
+      end
+
+      def name(key)
+        return key if key.valid_encoding? && key.length <= LONG_KEY
+
+        scrubbed = key.scrub
+        if scrubbed.length <= LONG_KEY && @taken.add?(scrubbed)
+          scrubbed
+        else
+          next_free
+        end
+      end
+
+      private
+
+      def next_free
+        @counter += 1 while @taken.include?("[omitted key #{@counter}]")
+        "[omitted key #{@counter}]".tap { |name| @taken << name }
+      end
     end
 
     def without_image(label, document, field, locator)
