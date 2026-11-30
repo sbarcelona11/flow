@@ -64,10 +64,13 @@ governance, community health — carry none.
 - **Connectors**: A block remembers the REST connector or MCP server it was reviewed against. If another connector later takes its name, the block shows as invalid and agents and the builder can't add it until you review a new version.
 - **Templates**: Revoke a package version, from your company's catalog or the public repository's revocation list, and everything installed from it — REST connectors, operations, blocks and MCP servers — is switched off; runs and pending actions that use them stop with the publisher's reason before anything is sent. A version that is only withdrawn keeps working. Uninstall a package from its install's checklist page to archive what it created; it is refused, with the list, while a workflow step still uses any of it. Behind the `workflow_action_steps` flag.
 - **Workflows**: Connect blocks on the canvas by dragging from an output port to an input port, or with an input's **Bind to…** menu; a connection that doesn't fit is refused with the reason. A connected value reaches the step's prompt as data to work on, never as instructions.
-- **Workflows**: A Start node shows what a workflow's triggers provide, and scheduled runs now carry the fire time and the current and last week, month and day in the trigger's time zone, ready to connect to a block's input. A step that reads one of them fails on a run started by hand, which has no schedule values.
+- **Workflows**: A Start node shows what a workflow's triggers provide, and scheduled runs now carry the fire time and the current and last week, month and day in the trigger's time zone, ready to connect to a block's input. A run started by hand gets them when the workflow has exactly one schedule (see Changed); otherwise a step that reads one fails.
 - **Workflows**: Drag a block from the library onto the canvas to insert it where you drop it.
 
 ### Changed
+- **Templates**: Publishing a template stops when a secret value of the project appears anywhere in the package (an agent's text, a skill or a block's definition as well as the steps), not only in the workflows.
+- **Templates**: Installing a template lists **Connect ...** only for the apps a step of its workflow calls; an app the package merely ships no longer keeps the schedule off.
+- **Templates**: The **Monthly report** schedule runs on the 3rd of the month at 07:00 (it was the 1st), once GA4 and Search Console have the month's last days; its top pages are the 10 busiest pages of last month, and a client with no GA4 data in a month reports zero instead of failing.
 - **Workflows**: A run you start by hand on a workflow with one schedule gets that schedule's dates (`period.*`, `fired_at`) for today, in the schedule's time zone. Schedules also offer the month before last (`period.prior_month_start`, `period.prior_month_end`).
 - **Workflows**: Copying a workflow to another project keeps its block wiring when the block exists there.
 - **Workflows**: Operators: this release adds three migrations (`api_operations.response_files`, `workflow_run_assets.provenance` and `asset_versions.provenance`); run `bin/rails db:migrate` when you deploy it. The review digest of every connector operation changes once, so a review screen open across the deploy asks to be opened again.
@@ -85,6 +88,9 @@ governance, community health — carry none.
 - **Tasks**: the **Upload new** button in a card's Assets tab. The drop zone remains: drop files on it, or click it to select several files.
 
 ### Fixed
+- **Templates**: A workflow that uses a block brought by an installed package can be published as a template again.
+- **Integrations**: A Slack approval notice is not sent for an approval that was decided while it waited in the queue.
+- **Templates**: The **Review** button on an install's checklist item for a server waiting for review shows up.
 - **Triggers & gates**: A webhook trigger's condition on a field with capital letters in its name, such as `eventType`, is saved as typed. It was saved in lower case with underscores, so the trigger never fired.
 - **Assets**: the file drop zone, in the Assets upload dialog and on a card's Assets tab, can be reached with Tab and opens the file picker with Enter or Space.
 - **Tasks**: pressing `n` or `/` while a task's drawer is open, with the cursor outside a field, no longer opens Create task over it or jumps to the board search.

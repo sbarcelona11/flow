@@ -135,8 +135,10 @@ GET /api/v1/projects/:project_id/nodes
 It lists every node a workflow can place: one per step kind (`step:<kind>`), one per data target
 (`action:transform`, `action:http_request`) and one per block (`block:<key>`). Each has `id`, `name`, `origin` (`core`, `builtin` or `project`), `category`
 (`Start`, `AI`, `Apps`, `Data`, `Review`, `Delivery` or `Media`), `in_ports`, `out_ports` (typed), `effect` and a JSON-schema
-`settings`. The category is derived by Flow, not stored in a block manifest; a built-in block is a composite and
-has no `effect` (null). The endpoint answers 404 unless the company has `workflow_action_steps`.
+`settings`, and `connection`. The category is derived by Flow, not stored in a block manifest; a built-in block is a composite and
+has no `effect` (null). `connection` is null unless the block calls a REST connector; then it is
+`{connector_id, connector_name, state, connect_path}`, where `state` is `connected`, `needs_connection`, `needs_secret` or
+`waiting_review`, and `connect_path` is set only when the state is `needs_connection` and the caller may connect it. The endpoint answers 404 unless the company has `workflow_action_steps`.
 
 Asset endpoints for a workflow run are in `/api/v1`:
 

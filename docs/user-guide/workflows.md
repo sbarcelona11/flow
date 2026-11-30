@@ -257,7 +257,7 @@ method, a path such as `/items/{id}`, the inputs it takes and an effect: **read*
 higher for `GET`, **write** or higher for the other methods. Calls go only to the
 connector's host, don't follow redirects, and accept responses up to 10 MB. A
 disabled or archived connector or operation makes the action fail as missing.
-A workflow with REST actions exports as a template together with its connectors and operations (see [Templates](/docs/templates)).
+A workflow with REST actions exports as a template together with its connectors and operations (see Templates).
 
 **Why an approval comes first.** A **send** or **irreversible** action must depend
 directly on an approval step that fails when it expires or is rejected. The builder
@@ -883,7 +883,10 @@ When you add a block, a dialog lets you do this for each input right away; you c
 The **Start** node on the left shows what the workflow's triggers give every run. A schedule trigger provides
 the time it fired (`fired_at`) and these dates, all in the trigger's time zone with weeks that start on Monday:
 `period.day`, `period.week_start` and `period.week_end`, `period.last_week_start` and `period.last_week_end`,
-`period.month_start` and `period.month_end`, `period.last_month_start` and `period.last_month_end`. A webhook
+`period.month_start` and `period.month_end`, `period.last_month_start` and `period.last_month_end`, and
+`period.prior_month_start` and `period.prior_month_end` (the month before last). A run you start by hand on a workflow
+with exactly one schedule gets the same values for today (see "A manual run of a scheduled workflow uses the current
+period" below). A webhook
 trigger provides `webhook.payload`, the request body. Without a trigger, the Start node asks you to add one.
 Connect a Start value to an input, for example "last week's start" to a report block.
 
@@ -924,21 +927,25 @@ Never the people: a template carries no reviewer, no secret value and no account
 - **Choose reviewers.** An approval whose template named a reviewer role (for example "Account manager") installs with
   nobody chosen, so the person who started the run or a company admin decides until you pick. The checklist has a
   **Choose reviewers for ...** item: pick people or teams of the project.
-- **Connect each app.** For each app the template uses that signs in with OAuth, the checklist has a **Connect ...**
-  item; it is done when the app is connected.
+- **Connect each app.** For each app that signs in with OAuth and that a step of the installed workflow calls, the
+  checklist has a **Connect ...** item; it is done when the app is connected. An app the template brings but no step
+  calls (the Monthly report's Google Drive) has no item. An app the template calls only optionally (its Slack note) still
+  has one: connect it, or archive that connector in Connectors > REST APIs and the item goes away.
 - **The schedule stays off.** Installing never turns a schedule on. It can't be turned on, from the checklist, the
   workflow page, the API or a board column, while a **Connect** item or a required **Choose reviewers** item is open, and
-  those items can't be dismissed. A reviewers item the template marked optional can be.
+  those items can't be dismissed. A reviewers item the template marked optional can be. This holds for the triggers the
+  template installed; a trigger you add to the workflow later is not held back by the checklist.
 - **Publishing.** When you publish a workflow whose approvals have reviewers, the dialog asks for each one's role
   name (up to 80 characters, "Reviewer role for ..."); the `export_template` tool takes them as `reviewer_labels`. The
-  export stops, naming the step, when a secret value of the project is typed into a step, an argument or a default.
-  A secret kept in a header with a custom name, or in a URL's query, can't be detected: keep secrets in Config Items.
+  export stops, naming the field, when a secret value of the project appears anywhere in what the package would carry:
+  a step, an argument, a default, an agent's text, a skill or a block's definition. A secret kept in a header with a
+  custom name, or in a URL's query, can't be detected: keep secrets in Config Items.
 - **Copying to another project** keeps a block's wiring when the block exists there. An approval's reviewers are
   dropped (the copy says "Choose reviewers for ..."). An action on a REST operation still can't be copied to another project.
 - **Reviewers can't travel.** A package that carries named reviewers is refused, whichever format it uses.
 - **The Monthly report.** Your catalog can include a **Monthly report** template (one client per run: Google Analytics 4,
-  Search Console, a review, a Google Doc and Slack). It is in the local catalog only, and has not been checked against
-  the live services yet. See [Templates](/docs/templates).
+  Search Console, a review, a Google Doc and Slack). It runs on the 3rd of each month, once the data for the month's last days is in. It is in the local catalog only, and has not been checked against
+  the live services yet. See Templates.
 
 ## Changing a workflow that is in use: drafts
 

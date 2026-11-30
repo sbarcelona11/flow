@@ -114,16 +114,20 @@ own:
   "Account manager") installs it with nobody chosen. **Choose reviewers for ...**
   lets you pick people or teams of the project; until you do, the person who started
   the run or a company admin decides. It is done when the step has a reviewer.
-- **Connect an app** — **Connect ...** appears for each app the template installs
-  that signs in with OAuth (Google, Slack and the like) and is not connected yet.
-  Connect it from the connector's page; the item resolves by itself.
+- **Connect an app** — **Connect ...** appears for each app that signs in with OAuth
+  (Google, Slack and the like), is not connected yet and is called by a step of the
+  installed workflow. An app the package brings but no step calls has no item; one a
+  step calls only optionally (the Monthly report's Slack note) still has one, so
+  connect it or archive that connector. Connect it from the connector's page; the
+  item resolves by itself.
 - **Triggers** — every trigger is installed **inactive**, so nothing fires
   before the setup is done. Press **Activate** when you are ready. A trigger that
   runs unattended (schedule, Slack, webhook) still needs auto-run enabled on
   every step, and the checklist tells you which steps are missing it. A trigger
   can't be turned on, from the checklist, the workflow page, the API or a board
   column, while a **Connect** item or a required **Choose reviewers** item is open,
-  and those two can't be dismissed.
+  and those two can't be dismissed. This covers the triggers the template installed;
+  a trigger you add later to the workflow is not held back.
 
 You can come back to the checklist at any time; items completed elsewhere are
 ticked off the next time you open it.
@@ -137,13 +141,14 @@ uses template format 2; every other package stays on format 1, and both install.
 A package that names reviewers is refused in either format.
 
 When you publish, the dialog asks for each approval's reviewer role. The export
-stops, naming the field, if a secret value of the project is typed into a step, an
-argument or a default. A secret kept in a header with a custom name or in a URL's
+stops, naming the field, if a secret value of the project appears anywhere in the
+package: a step, an argument, a default, an agent's text, a skill or a block's definition. A secret kept in a header with a custom name or in a URL's
 query can't be found by the check, so keep secrets in Config Items.
 
 The **Monthly report** template (one client per run: Google Analytics 4, Search
 Console, a review by your account manager, a Google Doc and a Slack note) is in the
-local catalog only, and has not been checked against the live services yet.
+local catalog only, and has not been checked against the live services yet. It runs
+on the 3rd of each month, when GA4 and Search Console have the last days of the month.
 
 ## Publishing your own
 

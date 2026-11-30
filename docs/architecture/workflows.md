@@ -999,13 +999,14 @@ is unchanged and `test/fixtures/files/templates/exports/plain_v1.yaml` pins the 
   instance whose block cannot be exported falls back to the version 1 text materialisation, with a note.
 - **Reviewers are never exported.** `reviewers` is refused by the validator in a version 1 package as well as a version 2 one
   (before this it would have installed as raw user ids). An approval that had reviewers is exported with
-  `reviewer_placeholder: {label, required: true}`; the label defaults to the step name and the person publishing edits it in the publish
+  `reviewer_placeholder: {label, required: true}`; the label defaults to the step name (cleaned like a typed label, "Reviewer" when nothing is left), install cleans a package's label the same way, and the person publishing edits it in the publish
   dialog (`reviewer_steps` in the dialog's data, `reviewerLabels` in the request) or through the MCP `export_template` tool's
   `reviewer_labels` (`Templates::ReviewerLabels.clean`: step id to label, control and invisible characters removed, 80 characters).
-- **Validator.** For version 2 `Templates::V2Checks` adds: an `output` source names a step key of the same workflow and its
-  file is one the producer declares; a `context` source is a key of a trigger the package declares for that workflow (schedule or
+- **Validator.** For version 2 `Templates::V2Checks` adds: an `output` source names a step key of the same workflow that runs before the step
+  (the file name is not checked, so a binding to an undeclared file passes and the install fails at save); a `context` source is a key of a trigger the package declares for that workflow (schedule or
   webhook outputs) or `input.<name>` of its `run_inputs`; every step of an instance carries the same map, and the bound ports exist
-  in the block's manifest; the block is built in or in the package; `reviewer_placeholder` is only on approvals; a Read a URL step
+  in the block's manifest; the block is built in, in the package, or (its ports then unchecked) the package requires another package, whose installed block the
+  installer resolves; `reviewer_placeholder` is only on approvals; a Read a URL step
   uses an https URL with a host, no `secret_id` and the request shape limits (`Egress::RequestCheck.shape_errors`); output references
   in a Transform `expression` are checked like arguments. `port_bindings_refusals` runs for version 1 only. Two limits: a secret in
   a custom-named header or a query value cannot be found statically (only the usual credential names and shapes are refused), and a
@@ -1013,8 +1014,9 @@ is unchanged and `test/fixtures/files/templates/exports/plain_v1.yaml` pins the 
   Port types need installed manifests, so they are checked at install by the save.
 - **Export scan.** `Templates::ExportScan` compares every string and hash key under `workflows` with the project's secret values
   (stripped, Bearer credential and JSON-escaped forms; at least 8 characters) and stops the export naming the field, never the
-  value; it also lists project-specific values (Slack channel ids, Google property ids) as notes. It covers only `workflows`, not agent
-  prompts, skills, modules, board cards or connectors.
+  value; it also lists project-specific values (Slack channel ids, Google property ids) as notes. It runs on every export (version 1 and 2) over the whole definition (workflows, agents, board, modules, connectors, variables) and
+  over every file the package carries (block manifests, skill files, snapshots), so a field of any of them is named as
+  `agents.0.persona` or `files.modules/block/x@1.json`.
 - **Installer.** `run_inputs` become `config["inputs"]`; `composite` gets one fresh UUID per package instance per workflow;
   `port_bindings` are remapped from step keys to the installed step ids in the second pass where `depends_on` is rewritten, and a
   Transform `expression` has `{{output:key:file}}` rewritten like arguments. Everything is saved through `Versions.save!`, so
@@ -1025,14 +1027,17 @@ is unchanged and `test/fixtures/files/templates/exports/plain_v1.yaml` pins the 
 - **Checklist.** `Templates::SetupChecklist` has two more item kinds. `reviewers` (`ref` `reviewers:<step id>`, detail `step_id`,
   `step_name`, `label`, `required`; "Choose reviewers for <step> (<label>)") is done when the step has a reviewer; `set_reviewers!`
   takes user and team ids. `connect` (`ref` `connect:<connector id>`, detail `connector_id`, `name`; "Connect <name>") exists for each
-  authorization-code OAuth connector that this install, its dependency installs or an install it reuses owns and nobody has
-  connected; `requires.connections` is not written in the package, it is derived from the connectors the package installs. Both
+  authorization-code OAuth connector that this install, its dependency installs or an install it reuses owns, that a step of the
+  installed workflows calls (a REST action's operation, or the connection a block step is bound to) and that nobody has connected;
+  a package with no workflow lists them all. Slack stays required in the Monthly report though its note is optional: archive the
+  connector to drop the item; `requires.connections` is not written in the package, it is derived from the connectors the package installs. Both
   resolve in `refresh!` and neither can be dismissed (`dismiss!` refuses them; an optional `reviewers` item can be). An item whose
   step was deleted or whose connector was archived resolves as dismissed with a `reason`. `PendingSetup` counts the open items and no
   longer scans connectors by install, so an install made before connect items existed does not count its unconnected connectors.
 - **The activation rule.** Installing never activates a trigger. `SetupChecklist.blockers_for(record, project_id)` returns the open
   `connect` items and required `reviewers` items of the install that owns a trigger; `TriggerBinding` (enabled turning true) and
-  `ColumnWorkflowBinding` (mode turning auto) validate against it, so the checklist, the workflow page, API v1, MCP
+  `ColumnWorkflowBinding` (mode turning auto) validate against it (only the triggers the install created are gated; one added
+  to the workflow later is not), so the checklist, the workflow page, API v1, MCP
   `update_workflow_trigger` and column bindings are all refused alike, and a trigger no install owns is unaffected.
   `Workflow#unarchive!` with `enable_trigger_ids` raises `RecordInvalid` on an unfinished template trigger.
 - **Duplicator.** `WorkflowDuplicator` into another project keeps the block and its wiring (a fresh instance per source instance)
