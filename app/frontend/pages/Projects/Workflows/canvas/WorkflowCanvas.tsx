@@ -106,6 +106,8 @@ import { usePortCheck } from './usePortCheck';
 import type { StartOutput } from './useStartOutputs';
 import classes from './WorkflowCanvas.module.css';
 
+const NO_NODES: Node[] = [];
+
 const nodeTypes: NodeTypes = { step: StepNodeComponent, composite: CompositeNodeComponent, start: StartNodeComponent };
 const NO_START: StartOutput[] = [];
 const edgeTypes: EdgeTypes = { dependency: DependencyEdge, data: DataEdge };
@@ -216,7 +218,7 @@ function Canvas({
   blocks,
   blocksStatus = 'idle',
   library,
-  dataNodes = [],
+  dataNodes = NO_NODES,
   onInstallBlock,
   actionsEnabled = false,
   onWantBlocks = noop,
@@ -275,6 +277,7 @@ function Canvas({
         steps,
         issues,
         blocks,
+        contractNodes: dataNodes,
         selectedId,
         readOnly: !editable,
         expanded,
@@ -282,7 +285,7 @@ function Canvas({
         startOutputs,
         startError,
       }),
-    [steps, issues, blocks, selectedId, editable, expanded, positions, startOutputs, startError],
+    [steps, issues, blocks, dataNodes, selectedId, editable, expanded, positions, startOutputs, startError],
   );
 
   // Event handlers read the latest values here, so the context and callbacks below keep their identity.

@@ -15,6 +15,7 @@ const node: Node = {
   outPorts: {},
   settings: {},
   effect: 'read',
+  connection: null,
 };
 
 describe('Projects/Workflows/useNodes', () => {

@@ -329,9 +329,7 @@ class Web::OauthController < Web::ApplicationController
   end
 
   def may_connect_connector?(connector, project)
-    context = ProjectContext.new(current_user, {}, project: project)
-    Web::Company::Projects::ApiConnectorsPolicy.new(context, connector).update? ||
-      Web::Company::Projects::IntegrationsPolicy.new(context, project).create?
+    ApiConnectors::ConnectPermission.allowed?(current_user, project, connector)
   end
 
   def connector_issuer_matches?(settings, iss)

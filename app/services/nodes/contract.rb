@@ -3,7 +3,7 @@
 module Nodes
   # One description of every node the builder can place: the step kinds, the data targets and the blocks.
   module Contract
-    Descriptor = Data.define(:id, :name, :category, :origin, :in_ports, :out_ports, :settings, :effect)
+    Descriptor = Data.define(:id, :name, :category, :origin, :in_ports, :out_ports, :settings, :effect, :connection)
 
     CATEGORIES = %w[Start AI Apps Data Review Delivery Media].freeze
     DATA_TARGETS = %w[transform http_request].freeze
@@ -55,19 +55,19 @@ module Nodes
 
     module_function
 
-    def for_project(project)
+    def for_project(project, user: nil)
       nodes = kinds + targets
       entries = Modules::Registry.new(project).blocks
       effects = entries.to_h { |entry| [ entry.key, entry.effect ] }
       Modules::BuiltinBlocks.loadable.blocks.each do |manifest|
-        nodes << block_node(manifest, origin: "builtin", effect: effects[manifest.key])
+        nodes << block_node(manifest, origin: "builtin", effect: effects[manifest.key], project: project, user: user)
       end
       listed = nodes.map(&:id)
       entries.each do |entry|
         next unless entry.status == "valid" && entry.manifest
         next if listed.include?("block:#{entry.key}")
 
-        nodes << block_node(entry.manifest, origin: "project", effect: entry.effect)
+        nodes << block_node(entry.manifest, origin: "project", effect: entry.effect, project: project, user: user)
       end
       nodes
     end
@@ -104,14 +104,15 @@ module Nodes
 
     def node(id, name, category, in_ports: {}, out: {}, effect: nil)
       Descriptor.new(id: id, name: name, category: category, origin: "core", in_ports: in_ports, out_ports: out,
-                     settings: SETTINGS.fetch(id), effect: effect)
+                     settings: SETTINGS.fetch(id), effect: effect, connection: nil)
     end
 
-    def block_node(manifest, origin:, effect:)
+    def block_node(manifest, origin:, effect:, project: nil, user: nil)
       ports = manifest.ports || {}
       Descriptor.new(id: "block:#{manifest.key}", name: manifest.label, category: category_for_block(manifest.key, effect: effect),
                      origin: origin, in_ports: port_types(ports["in"]), out_ports: port_types(ports["out"]),
-                     settings: manifest.config || {}, effect: effect)
+                     settings: manifest.config || {}, effect: effect,
+                     connection: project && Connection.for(project, manifest, user: user))
     end
 
     def port_types(side)

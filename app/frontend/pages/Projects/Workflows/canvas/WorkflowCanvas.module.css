@@ -115,6 +115,14 @@
   overflow-wrap: anywhere;
 }
 
+.connection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+}
+
 .ports {
   display: flex;
   flex-direction: column;

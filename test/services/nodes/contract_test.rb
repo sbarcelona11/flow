@@ -71,6 +71,23 @@ class Nodes::ContractTest < ActiveSupport::TestCase
     assert_equal manifest["config"], node.settings
   end
 
+  test "a REST block carries its connection and a built-in block none" do
+    create(:api_connector, :bearer, scope: @project, name: "CRM")
+    manifest = Modules::Manifest.from_hash("kind" => "block", "namespace" => "acme", "slug" => "crm-read", "version" => 1, "label" => "CRM read",
+                                           "executor" => "action", "uses" => { "transport" => "rest", "connection" => "CRM", "operation" => "list" },
+                                           "ports" => { "in" => {}, "out" => {} })
+    entry = Modules::Registry::Entry.new(kind: "block", key: manifest.key, manifest: manifest, builtin: false, status: "valid",
+                                         reason: nil, operation: Struct.new(:base_effect, :key).new("read", "list"))
+    Modules::Registry.stubs(:new).returns(stub(blocks: [ entry ]))
+
+    by_id = Nodes::Contract.for_project(@project, user: @project.owner).index_by(&:id)
+
+    assert_equal [ "CRM", "needs_secret" ], by_id.fetch("block:acme/crm-read@1").connection.values_at(:connector_name, :state)
+    assert_nil by_id.fetch("step:agent").connection
+    assert_nil by_id.fetch("action:transform").connection
+    Modules::BuiltinBlocks.all.each { |built_in| assert_nil by_id.fetch("block:#{built_in.key}").connection, built_in.key }
+  end
+
   test "the settings schemas agree with what a save accepts" do
     approval = nodes.find { |n| n.id == "step:approval" }.settings["properties"]
     wait = nodes.find { |n| n.id == "step:wait" }.settings["properties"]

@@ -1,0 +1,86 @@
+import '@testing-library/jest-dom/vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { Node, Step } from '@/types/generated';
+import { buildBlock } from 'test/factories/moduleBlock';
+import { renderPage, screen, userEvent } from 'test/renderPage';
+
+import { draftBlockStep } from '../builderDraft';
+
+import WorkflowCanvas from './WorkflowCanvas';
+
+const postNavigate = vi.hoisted(() => vi.fn());
+vi.mock('shared/lib/postNavigate', () => ({ postNavigate }));
+
+const block = buildBlock({ key: 'acme/crm-read@1', label: 'CRM read' });
+const blockStep: Step = { ...draftBlockStep([], block), id: 1, position: 1, name: 'Read the CRM' };
+
+const crm = (connection: Node['connection']): Node => ({
+  id: 'block:acme/crm-read@1',
+  name: 'CRM read',
+  category: 'Apps',
+  origin: 'project',
+  inPorts: {},
+  outPorts: {},
+  settings: {},
+  effect: 'read',
+  connection,
+});
+
+const show = (connection: Node['connection']) =>
+  renderPage(
+    <div style={{ width: 1200, height: 600 }}>
+      <WorkflowCanvas
+        steps={[blockStep]}
+        issues={[]}
+        blocks={[block]}
+        dataNodes={[crm(connection)]}
+        selection={null}
+        readOnly
+        onSelect={vi.fn()}
+      />
+    </div>,
+  );
+
+describe('Projects/Workflows/canvas/StepNode', () => {
+  beforeEach(() => postNavigate.mockClear());
+
+  it('says an app needs connecting and offers Connect', async () => {
+    window.history.replaceState({}, '', '/company/projects/7/workflows/3?tab=builder');
+    show({
+      connectorId: 5,
+      connectorName: 'CRM',
+      state: 'needs_connection',
+      connectPath: '/oauth/api_connectors/5/connect',
+    });
+
+    expect(screen.getByText('CRM: Needs connecting')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Connect CRM' }));
+
+    expect(postNavigate).toHaveBeenCalledWith('/oauth/api_connectors/5/connect', {
+      return_to: '/company/projects/7/workflows/3?tab=builder',
+    });
+  });
+
+  it('hides Connect without a path', () => {
+    show({ connectorId: 5, connectorName: 'CRM', state: 'waiting_review', connectPath: null });
+
+    expect(screen.getByText('CRM: Waiting for review')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Connect/ })).not.toBeInTheDocument();
+  });
+
+  it('says a connected app is connected and shows nothing for a block with no connection', () => {
+    const { unmount } = show({ connectorId: 5, connectorName: 'CRM', state: 'connected', connectPath: null });
+    expect(screen.getByText('CRM: Connected')).toBeInTheDocument();
+    unmount();
+
+    show(null);
+    expect(screen.queryByText(/CRM:/)).not.toBeInTheDocument();
+  });
+
+  it('names a missing secret', () => {
+    show({ connectorId: 5, connectorName: 'CRM', state: 'needs_secret', connectPath: null });
+
+    expect(screen.getByText('CRM: Needs a secret')).toBeInTheDocument();
+  });
+});

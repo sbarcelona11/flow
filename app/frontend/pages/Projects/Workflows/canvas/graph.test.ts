@@ -534,4 +534,29 @@ describe('toCanvasGraph start node', () => {
     expect(start?.data).toMatchObject({ outputs: [], error: true });
     expect(start?.ariaLabel).toBe('Start, the trigger outputs could not be loaded');
   });
+
+  it("follows a block step's connection when the nodes change under the same step", () => {
+    const step = withId(draftBlockStep([], fetchBlock), 1);
+    const contract = (connectPath: string | null) => [
+      {
+        id: 'block:fetch',
+        name: 'fetch',
+        category: 'Apps' as const,
+        origin: 'project' as const,
+        inPorts: {},
+        outPorts: {},
+        settings: {},
+        effect: 'read' as const,
+        connection: { connectorId: 5, connectorName: 'CRM', state: 'needs_connection' as const, connectPath },
+      },
+    ];
+
+    const before = toCanvasGraph(input([step], { contractNodes: contract(null) })).nodes[0].data.connection;
+    const after = toCanvasGraph(input([step], { contractNodes: contract('/oauth/api_connectors/5/connect') })).nodes[0]
+      .data.connection;
+
+    expect(before?.connectPath).toBeNull();
+    expect(after?.connectPath).toBe('/oauth/api_connectors/5/connect');
+    expect(toCanvasGraph(input([step])).nodes[0].data.connection).toBeNull();
+  });
 });

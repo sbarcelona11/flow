@@ -8,7 +8,7 @@ module Api
 
         # @summary Every node the builder can place in this project
         def index
-          render json: { nodes: Nodes::Contract.for_project(current_project).map { |node| NodeResource.new(node).to_h } }
+          render json: { nodes: Nodes::Contract.for_project(current_project, user: current_user).map { |node| NodeResource.new(node).to_h } }
         end
       end
     end

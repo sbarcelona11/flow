@@ -1,4 +1,4 @@
-import { ActionIcon, Menu } from '@mantine/core';
+import { ActionIcon, Button, Menu } from '@mantine/core';
 import {
   IconClockHour4,
   IconHandStop,
@@ -14,11 +14,12 @@ import type { Step } from '@/types/generated';
 
 import { EFFECT_LABELS } from 'shared/lib/actionEffects';
 import { formatCapCents } from 'shared/lib/budgetCap';
+import { postNavigate } from 'shared/lib/postNavigate';
 
 import { reviewerLabel, type ReviewerOptions } from '../ApprovalReviewersField';
 
 import { useCanvasActions } from './CanvasActions';
-import type { PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
+import type { NodeConnection, PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
 import { NodeProblems } from './NodeProblems';
 import { useRemeasureHandles } from './useRemeasureHandles';
@@ -95,6 +96,35 @@ const keepKeys = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 // The dropdown is a portal, but its clicks still bubble through React to the node, which would re-select this step after a menu action selected another.
 const keepClicks = (event: MouseEvent<HTMLElement>) => event.stopPropagation();
 
+const CONNECTION_LABELS: Record<NodeConnection['state'], string> = {
+  connected: 'Connected',
+  needs_connection: 'Needs connecting',
+  needs_secret: 'Needs a secret',
+  waiting_review: 'Waiting for review',
+};
+
+/** The state of the app behind a REST block, in words, with Connect for the people who may connect it. */
+function ConnectionLine({ connection }: { connection: NodeConnection }) {
+  const { connectPath } = connection;
+  return (
+    <div className={`${classes.connection} nodrag nopan`} onKeyDown={keepKeys} onClick={keepClicks}>
+      <span>{`${connection.connectorName}: ${CONNECTION_LABELS[connection.state]}`}</span>
+      {connectPath && (
+        <Button
+          size="compact-xs"
+          variant="light"
+          aria-label={`Connect ${connection.connectorName}`}
+          onClick={() =>
+            postNavigate(connectPath, { return_to: `${window.location.pathname}${window.location.search}` })
+          }
+        >
+          Connect
+        </Button>
+      )}
+    </div>
+  );
+}
+
 const typeText = (port: PortChip) => port.type || 'any';
 
 function BindMenu({ step, port, bound }: { step: Step; port: PortChip; bound: boolean }) {
@@ -169,7 +199,7 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
 
 function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   const { editable, addApprovalBefore, reviewerOptions } = useCanvasActions();
-  const { step, kindLabel, problems, ports, binding } = data;
+  const { step, kindLabel, problems, ports, binding, connection } = data;
   useRemeasureHandles(id, ports ? [...ports.in, ...ports.out].map((port) => port.name).join('|') : '');
   const effect = step.kind === 'action' ? step.kindConfig.effect : undefined;
   const risky = effect === 'send' || effect === 'irreversible';
@@ -236,6 +266,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
       </div>
       <div className={classes.nodeName}>{step.name}</div>
       <div className={classes.nodeSummary}>{summary(data, reviewerOptions)}</div>
+      {connection && <ConnectionLine connection={connection} />}
       {ports && (
         <div className={classes.ports}>
           {ports.in.map((port) => (

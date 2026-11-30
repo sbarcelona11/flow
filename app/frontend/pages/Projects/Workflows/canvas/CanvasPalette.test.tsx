@@ -53,6 +53,7 @@ const node = (id: string, name: string, category: Node['category']): Node => ({
   outPorts: {},
   settings: {},
   effect: 'read',
+  connection: null,
 });
 
 function show(overrides: Partial<Parameters<typeof CanvasPalette>[0]> = {}) {

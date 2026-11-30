@@ -1,6 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
 
-import type { ModuleBlock, Step } from '@/types/generated';
+import type { ModuleBlock, Node as ContractNode, Step } from '@/types/generated';
 
 import { scanReferences } from 'shared/lib/references';
 
@@ -18,6 +18,9 @@ export interface PortChip {
   invalid: boolean;
 }
 
+/** Whether a REST block's app is ready, as the nodes API reports it for this project. */
+export type NodeConnection = NonNullable<ContractNode['connection']>;
+
 export interface StepNodeData extends Record<string, unknown> {
   step: Step;
   kindLabel: string;
@@ -26,6 +29,7 @@ export interface StepNodeData extends Record<string, unknown> {
   /** Null unless the step is a block. `bound`: in ports fed by another step's output. `bindable`: false for a Wrapper target, which cannot read step outputs. */
   binding: { bound: string[]; bindable: boolean } | null;
   blockLabel: string | null;
+  connection: NodeConnection | null;
 }
 
 export type StepNode = Node<StepNodeData, 'step'>;
@@ -74,6 +78,8 @@ export interface CanvasGraphInput {
   steps: (Step & Pick<LayoutStep, 'canvasPosition'>)[];
   issues: WorkflowIssue[];
   blocks: ModuleBlock[];
+  /** The nodes the builder can place; a REST block's node says whether its app is connected. */
+  contractNodes?: ContractNode[];
   selectedId: number | null;
   readOnly: boolean;
   /** Instances shown with their steps. The rest of the composite blocks are collapsed to one node. */
@@ -101,6 +107,9 @@ const sameData = (a: StepNodeData, b: StepNodeData) =>
       a.binding.bound.join() === b.binding.bound.join()) &&
   a.kindLabel === b.kindLabel &&
   a.blockLabel === b.blockLabel &&
+  a.connection?.state === b.connection?.state &&
+  a.connection?.connectPath === b.connection?.connectPath &&
+  a.connection?.connectorName === b.connection?.connectorName &&
   a.problems.length === b.problems.length &&
   a.problems.every((p, i) => p === b.problems[i]) &&
   (a.ports === null
@@ -134,6 +143,7 @@ export function toCanvasGraph({
   steps,
   issues,
   blocks,
+  contractNodes = [],
   selectedId,
   readOnly,
   expanded = new Set<string>(),
@@ -152,6 +162,7 @@ export function toCanvasGraph({
   const blockByKey = new Map(blocks.map((b) => [b.key, b]));
   const blockOf = (step: Step) =>
     step.kind === 'action' && step.kindConfig.block ? blockByKey.get(step.kindConfig.block) : undefined;
+  const connectionByBlock = new Map(contractNodes.map((node) => [node.id, node.connection]));
   const stepByKey = new Map(steps.map((s) => [stepKey(s.id), s]));
 
   const problemsByKey = new Map<string, WorkflowIssue[]>();
@@ -206,6 +217,7 @@ export function toCanvasGraph({
       kindLabel,
       problems,
       blockLabel: block?.label ?? null,
+      connection: connectionByBlock.get(`block:${step.kindConfig.block}`) ?? null,
       ports: block
         ? {
             in: portChips(block.ports.in, invalidArgs.get(key) ?? new Set()),
