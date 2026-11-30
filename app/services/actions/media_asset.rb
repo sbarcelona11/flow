@@ -8,7 +8,7 @@ module Actions
     def image_name_error(name)
       return if Packages::ResponseFileRules::IMAGE_EXTENSIONS.include?(File.extname(name.to_s).downcase)
 
-      *first, last = Packages::ResponseFileRules.accepted_extensions([ { "content_types" => Packages::ResponseFileRules::CONTENT_TYPES.keys } ])
+      *first, last = Packages::ResponseFileRules::IMAGE_EXTENSIONS
       "This step would save its image as #{name}. Rename the output to end in #{first.join(', ')} or #{last}."
     end
 

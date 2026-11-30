@@ -6,7 +6,7 @@ module Packages
   # clamp, because a row written around validation can hold anything.
   module ResponseFileRules
     CONTENT_TYPES = { "image/png" => ".png", "image/jpeg" => ".jpg", "image/webp" => ".webp" }.freeze
-    IMAGE_EXTENSIONS = (CONTENT_TYPES.values + %w[.jpeg]).freeze
+    IMAGE_EXTENSIONS = CONTENT_TYPES.values.flat_map { |extension| extension == ".jpg" ? %w[.jpg .jpeg] : [ extension ] }.freeze
     DEFAULT_MAX_BYTES = 20.megabytes
     MAX_MAX_BYTES = 40.megabytes
     MAX_REASON_PATHS = 3
