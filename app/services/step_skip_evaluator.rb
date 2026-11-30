@@ -7,6 +7,8 @@ class StepSkipEvaluator
   end
 
   def should_skip?
+    return true if branch_reason
+
     case @step.skip_policy.to_s
     when "never"
       false
@@ -20,12 +22,19 @@ class StepSkipEvaluator
   end
 
   def skip_reason
+    return branch_reason if branch_reason
     return nil unless should_skip?
 
     "All required outputs already exist from previous steps"
   end
 
   private
+
+  def branch_reason
+    return @branch_reason if defined?(@branch_reason)
+
+    @branch_reason = Workflows::Branches.for_run(@workflow_run).reason(@step.id)
+  end
 
   # Nothing required to look for is not "everything already exists": a step
   # whose outputs are all optional runs.

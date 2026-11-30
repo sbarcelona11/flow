@@ -115,4 +115,40 @@ class StepSkipEvaluatorTest < ActiveSupport::TestCase
 
     assert_not StepSkipEvaluator.new(step, @workflow_run).should_skip?
   end
+
+  def branch_run(verdict:, skip_policy:, **step_attrs)
+    workflow = create(:workflow, scope: @project)
+    create(:agent_credential, user: @user, company: @company)
+    with_feature(:workflow_action_steps, true, company: @company) do
+      with_feature(:workflow_control_nodes, true, company: @company) do
+        condition = workflow.steps.create!(name: "Is LinkedIn on", kind: "action", agent: nil,
+          kind_config: { "target" => "condition", "expression" => "a", "arguments" => { "a" => "{{context:a}}" } })
+        post = workflow.steps.create!(name: "Post", kind: "agent", position: 2, depends_on_step_ids: [ condition.id ],
+          branch_dependencies: { condition.id.to_s => "then" }, skip_policy:, **step_attrs)
+        run = WorkflowService.enqueue(workflow:, project: @project, user: @user, source: :web)
+        create(:step_run, workflow_run: run, step: condition, state: "completed", branch_verdict: verdict)
+        [ post, run ]
+      end
+    end
+  end
+
+  test "a step on the branch not taken is skipped with the reason" do
+    post, run = branch_run(verdict: "else", skip_policy: :never)
+    evaluator = StepSkipEvaluator.new(post, run)
+
+    assert evaluator.should_skip?
+    assert_equal "Branch not taken (Is LinkedIn on)", evaluator.skip_reason
+  end
+
+  test "a live step falls through to skip_policy" do
+    post, run = branch_run(verdict: "then", skip_policy: :if_outputs_exist,
+      output_asset_specs: [ { "name" => "post.md", "required" => true } ])
+
+    assert_not StepSkipEvaluator.new(post, run).should_skip?
+
+    create(:workflow_run_asset, workflow_run: run, name: "post.md")
+    evaluator = StepSkipEvaluator.new(post, run)
+    assert evaluator.should_skip?
+    assert_equal "All required outputs already exist from previous steps", evaluator.skip_reason
+  end
 end
