@@ -14,9 +14,10 @@ module Templates
 
     module_function
 
-    # Every string and key the workflows section writes is compared with the project's secret values, as
+    # Every string and key the package carries is compared with the project's secret values: the whole definition
+    # (workflows, agents, modules, connectors, ...) and every file (block manifests, skill text), as
     # Actions::SecretRedactor does: stripped, a `Bearer <token>` credential on its own, and the JSON-escaped form.
-    def secret_errors(project, definition)
+    def secret_errors(project, definition, files = {})
       secrets = project.config_items.with_item_type(:secret).filter_map do |item|
         needles = needles_for(item.decrypted_value.to_s)
         [ item.name, needles ] if needles.any?
@@ -24,10 +25,14 @@ module Templates
       return [] if secrets.empty?
 
       found = []
-      walk(definition["workflows"], "workflows", secrets) do |path, text|
+      report = lambda do |path, text|
         secrets.each do |name, needles|
           found << "#{path} holds the value of the secret #{name}; reference the secret instead" if needles.any? { |needle| text.include?(needle) }
         end
+      end
+      definition.each { |key, value| walk(value, key, secrets, &report) }
+      files.each do |path, contents|
+        report.call("files.#{path}", contents.to_s.dup.force_encoding(Encoding::UTF_8).scrub)
       end
       found
     end

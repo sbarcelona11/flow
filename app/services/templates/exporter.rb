@@ -79,6 +79,7 @@ module Templates
 
     def call
       definition = build_definition
+      @errors.concat(ExportScan.secret_errors(@project, definition, @files))
       scan_v2(definition) if @v2
       raise ExportError, @errors if @errors.any?
 
@@ -97,7 +98,6 @@ module Templates
     private
 
     def scan_v2(definition)
-      @errors.concat(ExportScan.secret_errors(@project, definition))
       @notes.concat(ExportScan.project_specific_notes(definition))
     end
 

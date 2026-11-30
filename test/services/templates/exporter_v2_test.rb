@@ -130,6 +130,21 @@ class Templates::ExporterV2Test < ActiveSupport::TestCase
     refused_without_echo("s3cr3t-value-123", "workflows.0.steps.1.kind_config.expression")
   end
 
+  test "a secret value in an agent's text, a skill file or a block manifest stops the export" do
+    seed_secret
+    agent = create(:agent, scope: @project, persona: "call with s3cr3t-value-123")
+    skill = create(:skill, scope: @project, name: "report-skill", content: "---\nname: report-skill\ndescription: Reports\n---\ntoken s3cr3t-value-123", origin: :manual, package: nil, source: nil)
+    type = create(:module_definition, scope: @project, kind: "type", namespace: "local", slug: "client", version: 1,
+                                      manifest: { "kind" => "type", "namespace" => "local", "slug" => "client", "version" => 1,
+                                                  "label" => "key s3cr3t-value-123", "schema" => { "type" => "object" } })
+    error = refusal(agent_ids: [ agent.id ], skill_ids: [ skill.id ], module_definition_ids: [ type.id ])
+
+    assert_includes error.errors, "agents.0.persona holds the value of the secret GA4_TOKEN; reference the secret instead"
+    assert_includes error.errors, "files.skills/report_skill/SKILL.md holds the value of the secret GA4_TOKEN; reference the secret instead"
+    assert_includes error.errors, "files.modules/type/client@1.json holds the value of the secret GA4_TOKEN; reference the secret instead"
+    assert_not_includes error.message, "s3cr3t-value-123"
+  end
+
   test "a secret value used as an argument name stops the export and is not named in the path" do
     seed_secret
     @ga4.update_columns(kind_config: @ga4.kind_config.merge("arguments" => { "s3cr3t-value-123" => "x" }))
