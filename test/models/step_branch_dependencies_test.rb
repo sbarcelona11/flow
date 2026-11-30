@@ -73,6 +73,19 @@ class StepBranchDependenciesTest < ActiveSupport::TestCase
     assert_equal({ @condition.id.to_s => "then" }, keyed.branch_dependencies)
   end
 
+  test "a key with leading zeros is stored as the step id" do
+    step = dependent(depends_on: [ @condition.id ], branches: { "0#{@condition.id}" => "then" })
+
+    assert_empty messages(step)
+    assert_equal({ @condition.id.to_s => "then" }, step.branch_dependencies)
+  end
+
+  test "two keys naming one condition are refused" do
+    step = dependent(depends_on: [ @condition.id ], branches: { @condition.id.to_s => "then", "0#{@condition.id}" => "else" })
+
+    assert_includes messages(step), "A step has one branch edge from each Condition."
+  end
+
   test "a branch edge needs the logic flag" do
     step = dependent(depends_on: [ @condition.id ], branches: { @condition.id.to_s => "then" })
 

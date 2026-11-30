@@ -30,12 +30,16 @@ module Actions
     end
 
     def complete!(step_run, action_call, config, payload, redact: nil, asset: nil, file: nil)
+      verdict = condition_verdict(config, payload)
+      if verdict == :invalid
+        message = "The condition did not give true or false."
+        action_call.finish!(outcome: "failed", error: message)
+        return step_run.with_lock { fail!(step_run, :action_failed, message) }
+      end
+
       action_call.finish!(outcome: "succeeded")
       step_run.with_lock do
         next done(step_run) if terminal?(step_run)
-
-        verdict = condition_verdict(config, payload)
-        next fail!(step_run, :action_failed, "The condition did not give true or false.") if verdict == :invalid
 
         name = config["output_name"].presence || Step::ACTION_DEFAULT_OUTPUT_NAME
         if file && (name_error = MediaAsset.image_name_error(name))

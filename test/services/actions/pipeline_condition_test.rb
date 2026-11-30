@@ -57,4 +57,15 @@ class Actions::PipelineConditionTest < ActiveSupport::TestCase
 
     assert_equal [ %w[completed then], %w[completed else] ] + ([ [ "failed", nil ] ] * 4), outcomes
   end
+
+  test "a non-boolean verdict leaves no succeeded action call" do
+    config = { "target" => "condition", "effect" => "read", "output_name" => "condition.json" }
+    run = create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow), state: "running")
+    call = ActionCall.create!(step_run: run, target_type: "condition", effect: "read", arguments: {}, attempted_at: Time.current)
+
+    Actions::StepRunOutcome.complete!(run, call, config, { "result" => "yes" }) { |_| nil }
+
+    assert_equal "failed", run.reload.state
+    assert_equal "failed", call.reload.outcome
+  end
 end

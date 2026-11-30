@@ -479,7 +479,7 @@ export function withDependency(steps: Step[], stepId: number, dependencyId: numb
 /** The branch edges without the one from `dependencyId`; `null` once none is left, as the server stores it. */
 function withoutBranchFrom(branches: Step['branchDependencies'], dependencyId: number): Step['branchDependencies'] {
   if (branches == null) return null;
-  const kept = Object.entries(branches).filter(([dep]) => dep !== String(dependencyId));
+  const kept = Object.entries(branches).filter(([dep]) => Number(dep) !== dependencyId);
   return kept.length > 0 ? Object.fromEntries(kept) : null;
 }
 

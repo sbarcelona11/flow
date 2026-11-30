@@ -16,7 +16,7 @@ module Workflows
     end
 
     def for(workflow_run)
-      workflow_run.step_graph.presence || snapshot(workflow_run.workflow)
+      workflow_run.step_graph || snapshot(workflow_run.workflow)
     end
   end
 end

@@ -25,7 +25,10 @@ class WorkflowAggregateSave
     @steps.each do |step|
       unknown = Array(step["depends_on_step_ids"]).map(&:to_s) - keys
       raise Invalid, "#{step['name']} depends on a step that is not in the workflow" if unknown.any?
-      loose = Hash(step["branch_dependencies"]).keys.map(&:to_s) - keys
+      branches = step["branch_dependencies"]
+      raise Invalid, "#{step['name']} has branch edges that are not an object of step id to then or else" unless branches.nil? || branches.is_a?(Hash)
+
+      loose = Hash(branches).keys.map(&:to_s) - keys
       raise Invalid, "#{step['name']} has a branch edge from a step that is not in the workflow" if loose.any?
       unbound = Modules::PortBindings.output_step_refs(step["port_bindings"]).map(&:to_s) - keys
       raise Invalid, "#{step['name']} binds a port to a step that is not in the workflow" if unbound.any?

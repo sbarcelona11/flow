@@ -50,10 +50,23 @@ class Workflows::RunGraphTest < ActiveSupport::TestCase
   end
 
   test "a run without a snapshot reads the live steps" do
-    run = WorkflowService.enqueue(workflow: @workflow, project: @project, user: @user, source: :web)
-    run.update_columns(step_graph: nil)
+    run = create(:workflow_run, project: @project, workflow: @workflow, user: @user)
+    assert_nil run.step_graph
     @post.update_columns(branch_dependencies: { @condition.id.to_s => "else" })
 
     assert_equal({ @condition.id.to_s => "else" }, Workflows::RunGraph.for(run.reload)[@post.id.to_s]["branches"])
+  end
+
+  test "a recorded empty graph is not replaced by the live steps" do
+    run = create(:workflow_run, project: @project, workflow: @workflow, user: @user, step_graph: {})
+
+    assert_equal({}, Workflows::RunGraph.for(run.reload))
+  end
+
+  test "a run's graph cannot be changed after it starts" do
+    run = WorkflowService.enqueue(workflow: @workflow, project: @project, user: @user, source: :web)
+
+    assert_raises(ActiveRecord::ReadonlyAttributeError) { run.update!(step_graph: {}) }
+    assert_equal expected_edge, run.reload.step_graph[@post.id.to_s]
   end
 end

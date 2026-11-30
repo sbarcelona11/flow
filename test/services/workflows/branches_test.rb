@@ -221,14 +221,14 @@ class Workflows::BranchesForRunTest < ActiveSupport::TestCase
     condition_run(state: "completed", verdict: "else")
     create(:step_run, workflow_run: @run, step: @post, state: "pending")
     after = @workflow.steps.create!(name: "After", kind: "agent", position: 4, depends_on_step_ids: [ @post.id ])
-    @run.update_columns(step_graph: Workflows::RunGraph.snapshot(@workflow))
+    WorkflowRun.where(id: @run.id).update_all(step_graph: Workflows::RunGraph.snapshot(@workflow))
 
     assert_equal @condition.id, Workflows::Branches.for_run(@run.reload).dead_cause(after.id)
   end
 
   test "a run without a frozen graph has no branch logic" do
     condition_run(state: "completed", verdict: "else")
-    @run.update_columns(step_graph: nil)
+    WorkflowRun.where(id: @run.id).update_all(step_graph: nil)
 
     assert_nil Workflows::Branches.for_run(@run.reload).dead_cause(@post.id)
   end
@@ -261,5 +261,36 @@ class Workflows::BranchesForRunTest < ActiveSupport::TestCase
     create(:step_run, workflow_run: other, step: @condition, state: "completed", branch_verdict: "then")
 
     assert_equal @condition.id, Workflows::Branches.for_run(@run).dead_cause(@post.id)
+  end
+
+  def raw(entries, verdicts)
+    graph = entries.to_h { |key, (deps, branches, condition)| [ key, { "deps" => deps, "branches" => branches, "condition" => condition, "name" => key } ] }
+    Workflows::Branches.new(graph: graph, verdicts: verdicts)
+  end
+
+  test "a branch key with leading zeros is read as the step id" do
+    b = raw({ "7" => [ [], {}, true ], "8" => [ [ 7 ], { "07" => "then" }, false ], "9" => [ [ 7 ], { "07" => "else" }, false ] }, { 7 => "then" })
+
+    assert_nil b.dead_cause(8)
+    assert_equal 7, b.dead_cause(9)
+  end
+
+  test "a branch key with no matching dependency still gates the step" do
+    b = raw({ "7" => [ [], {}, true ], "8" => [ [], { "7" => "then" }, false ] }, { 7 => "else" })
+
+    assert_equal 7, b.dead_cause(8)
+    assert_nil raw({ "7" => [ [], {}, true ], "8" => [ [], { "7" => "then" }, false ] }, { 7 => "then" }).dead_cause(8)
+  end
+
+  test "two keys for one condition that disagree fail closed" do
+    entries = { "7" => [ [], {}, true ], "8" => [ [ 7 ], { "7" => "then", "07" => "else" }, false ] }
+
+    assert_equal [ 7, 7 ], %w[then else].map { |verdict| raw(entries, { 7 => verdict }).dead_cause(8) }
+  end
+
+  test "an empty recorded graph is a graph, so every step is dead" do
+    run = create(:workflow_run, project: @project, user: @user, workflow: @workflow, step_graph: {})
+
+    assert_equal @post.id, Workflows::Branches.for_run(run).dead_cause(@post.id)
   end
 end

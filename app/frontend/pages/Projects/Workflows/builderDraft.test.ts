@@ -200,6 +200,14 @@ describe('branch edges in the draft', () => {
     expect(withoutDependency(withoutDependency(steps, 3, 1), 3, 2)[2].branchDependencies).toBeNull();
   });
 
+  it('removes an edge whose key has leading zeros', () => {
+    const steps = [
+      buildStep({ id: 1 }),
+      buildStep({ id: 3, position: 3, dependsOnStepIds: [1], branchDependencies: { '01': 'then' } }),
+    ];
+    expect(withoutDependency(steps, 3, 1)[1].branchDependencies).toBeNull();
+  });
+
   it('removing a step removes the branch edges from it', () => {
     const next = withoutStep(branching(), 1);
     expect(next.map((s) => s.branchDependencies)).toEqual([null, null]);

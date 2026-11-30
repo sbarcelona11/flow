@@ -42,6 +42,7 @@ class WorkflowRun < ApplicationRecord
   extend Enumerize
 
   belongs_to :workflow
+  attr_readonly :step_graph
   belongs_to :project
   # Optional so a permanently-deleted user's runs survive with user_id nullified
   # (FK is ON DELETE :nullify). A run still requires a user at creation time.

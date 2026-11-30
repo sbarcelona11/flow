@@ -79,6 +79,23 @@ class WorkflowBranchDependenciesHttpTest < ActionDispatch::IntegrationTest
     assert_nil @a.reload.branch_dependencies
   end
 
+  test "a branch map that is not an object is refused with a message, not a 500" do
+    sign_in_as(@owner)
+    [ [ "then" ], "then" ].each do |bad|
+      enabled { save([ { id: @c.id, name: "C", kind: "action", kind_config: @c.kind_config }, { id: @a.id, name: "A", branchDependencies: bad } ]) }
+
+      assert_response :unprocessable_entity
+      assert_match(/not an object of step id to then or else/, response.body)
+    end
+
+    enabled do
+      post api_v1_project_workflow_steps_path(@project, @workflow),
+           params: { base_version: @workflow.reload.current_version_number, step: { name: "Odd", branch_dependencies: [ "then" ] } }, as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_match(/Branch edges must be an object/, response.body)
+  end
+
   test "the single step API takes and returns branch edges" do
     sign_in_as(@owner)
     enabled do

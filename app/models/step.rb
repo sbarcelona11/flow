@@ -673,10 +673,17 @@ class Step < ApplicationRecord
   end
 
   def normalize_branch_dependencies
+    @branch_key_collision = false
     self.branch_dependencies = nil if branch_dependencies == {}
     return unless branch_dependencies.is_a?(Hash)
 
-    self.branch_dependencies = branch_dependencies.to_h { |key, value| [ key.to_s, value.is_a?(Symbol) ? value.to_s : value ] }
+    pairs = branch_dependencies.map { |key, value| [ canonical_branch_key(key), value.is_a?(Symbol) ? value.to_s : value ] }
+    @branch_key_collision = pairs.map(&:first).uniq.size < pairs.size
+    self.branch_dependencies = pairs.to_h unless @branch_key_collision
+  end
+
+  def canonical_branch_key(key)
+    key.to_s.match?(/\A\d+\z/) ? key.to_i.to_s : key.to_s
   end
 
   def branch_dependencies_enabled
@@ -694,6 +701,11 @@ class Step < ApplicationRecord
     end
     if branch_dependencies.size > BRANCH_DEPENDENCIES_MAX
       errors.add(:base, :branch_dependencies_too_many, message: "A step takes at most #{BRANCH_DEPENDENCIES_MAX} branch edges.")
+      return
+    end
+
+    if @branch_key_collision
+      errors.add(:base, :branch_edge_duplicate, message: "A step has one branch edge from each Condition.")
       return
     end
 
