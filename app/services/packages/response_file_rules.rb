@@ -52,11 +52,15 @@ module Packages
     end
 
     def output_name_error(value, name)
-      extensions = content_types(value).filter_map { |type| CONTENT_TYPES[type] }.uniq
-      accepted = extensions.flat_map { |extension| extension == ".jpg" ? %w[.jpg .jpeg] : [ extension ] }
-      return if extensions.empty? || accepted.any? { |extension| name.to_s.downcase.end_with?(extension) }
+      accepted = accepted_extensions(value)
+      return if accepted.empty? || accepted.any? { |extension| name.to_s.downcase.end_with?(extension) }
 
-      "output_name must end in #{extensions.join(', ')} for an operation that returns an image"
+      "output_name must end in #{accepted.join(', ')} for an operation that returns an image"
+    end
+
+    def accepted_extensions(value)
+      extensions = content_types(value).filter_map { |type| CONTENT_TYPES[type] }.uniq
+      extensions.flat_map { |extension| extension == ".jpg" ? %w[.jpg .jpeg] : [ extension ] }
     end
 
     def content_types(value) = Array(field(value)&.dig("content_types")).select { |type| CONTENT_TYPES.key?(type) }

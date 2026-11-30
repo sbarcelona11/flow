@@ -54,5 +54,23 @@ module Actions
       assert_equal block_message, Actions::BlockCheck.errors(@project, rest.merge("output_name" => "result.json"))
       assert_empty Actions::BlockCheck.errors(@project, rest.merge("output_name" => "image.png"))
     end
+
+    test "a jpeg file block accepts image.jpg and image.jpeg, as the rules do, and says which names fit" do
+      connector = create(:api_connector, scope: @project, name: "Cam")
+      operation = create(:api_operation, api_connector: connector, name: "snap", http_method: "POST", path: "/s", effect: "write",
+                                         response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/jpeg] } ])
+      manifest = { "kind" => "block", "namespace" => "acme", "slug" => "snap", "version" => 1, "label" => "snap",
+                   "executor" => "action", "ports" => { "in" => {}, "out" => { "photo" => "aixle/file@1" } },
+                   "uses" => { "transport" => "rest", "connection" => "Cam", "operation" => "snap" } }
+      create(:module_definition, scope: @project, kind: "block", namespace: "acme", slug: "snap", manifest: manifest)
+      rest = { "target" => "rest_operation", "api_operation_id" => operation.id, "block" => "acme/snap@1", "effect" => "write", "arguments" => {} }
+
+      assert_empty Actions::BlockCheck.errors(@project, rest.merge("output_name" => "photo.jpg"))
+      assert_empty Actions::BlockCheck.errors(@project, rest.merge("output_name" => "photo.jpeg"))
+      assert_equal [ "The output name must be photo.jpg or photo.jpeg for block acme/snap@1." ],
+                   Actions::BlockCheck.errors(@project, rest.merge("output_name" => "photo.png"))
+      assert_equal [ "The output name must be photo.jpg or photo.jpeg for block acme/snap@1." ],
+                   Actions::BlockCheck.errors(@project, rest.merge("output_name" => "other.jpg"))
+    end
   end
 end

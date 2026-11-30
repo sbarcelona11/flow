@@ -45,8 +45,11 @@ module Actions
       name = @config["output_name"]
       return nil if expected.nil? || name.blank?
 
-      accepted = Modules::BlockOutput.image?(entry) ? [ expected ] : [ expected, Step::ACTION_DEFAULT_OUTPUT_NAME ]
-      "The output name must be #{expected} for block #{@ref}." unless accepted.include?(name)
+      accepted = Modules::BlockOutput.image?(entry) ? Modules::BlockOutput.accepted_names(entry) : [ expected, Step::ACTION_DEFAULT_OUTPUT_NAME ]
+      return nil if accepted.include?(name.downcase)
+
+      shown = Modules::BlockOutput.image?(entry) ? accepted : [ expected ]
+      "The output name must be #{shown.to_sentence(two_words_connector: ' or ', last_word_connector: ', or ')} for block #{@ref}."
     end
 
     def same_target?(block_target)

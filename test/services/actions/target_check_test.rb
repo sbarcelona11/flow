@@ -45,9 +45,9 @@ class Actions::TargetCheckTest < ActiveSupport::TestCase
                                        response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/png image/jpeg] } ])
     config = { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "write", "arguments" => {} }
 
-    assert_equal [ "output_name must end in .png, .jpg for an operation that returns an image" ],
+    assert_equal [ "output_name must end in .png, .jpg, .jpeg for an operation that returns an image" ],
                  Actions::TargetCheck.errors(@project, config.merge("output_name" => "result.json"))
-    assert_equal [ "output_name must end in .png, .jpg for an operation that returns an image" ],
+    assert_equal [ "output_name must end in .png, .jpg, .jpeg for an operation that returns an image" ],
                  Actions::TargetCheck.errors(@project, config.except("output_name"))
     assert_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => "shot.JPG"))
   end

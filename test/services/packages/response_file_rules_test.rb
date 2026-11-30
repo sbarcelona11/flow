@@ -103,7 +103,7 @@ class Packages::ResponseFileRulesTest < ActiveSupport::TestCase
     assert_nil Rules.output_name_error(nil, "result.json")
     assert_nil Rules.output_name_error([ GEMINI ], "image.webp")
     assert_nil Rules.output_name_error([ GEMINI ], "image.jpg")
-    assert_equal "output_name must end in .png, .jpg, .webp for an operation that returns an image", Rules.output_name_error([ GEMINI ], "result.json")
+    assert_equal "output_name must end in .png, .jpg, .jpeg, .webp for an operation that returns an image", Rules.output_name_error([ GEMINI ], "result.json")
     assert_equal "output_name must end in .png for an operation that returns an image",
                  Rules.output_name_error([ GEMINI.merge("content_types" => %w[image/png]) ], "image.jpg")
   end

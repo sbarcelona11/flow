@@ -107,7 +107,7 @@ class DataFlow::CheckImageOutputsTest < ActiveSupport::TestCase
     @image_step.kind_config = @image_step.kind_config.merge("output_name" => "image.json")
 
     assert_not @image_step.valid?
-    assert_includes @image_step.errors[:base], "output_name must end in .png, .jpg, .webp for an operation that returns an image"
+    assert_includes @image_step.errors[:base], "output_name must end in .png, .jpg, .jpeg, .webp for an operation that returns an image"
   end
 
   test "a composite's image out port is a file even when the author typed it as text" do
@@ -135,10 +135,23 @@ class DataFlow::CheckImageOutputsTest < ActiveSupport::TestCase
     assert_empty type_mismatches
   end
 
+  test "a transform's record and a read URL's file keep their old typing as a whole text argument" do
+    transform = create(:step, workflow: @workflow, name: "Shape", kind: "action", agent: nil, position: 8,
+                              kind_config: { "target" => "transform", "expression" => "@", "arguments" => {}, "output_name" => "result.json" })
+    insert("acme/use-text@1", { "query" => "{{output:#{transform.id}:result.json}}" })
+    assert_empty type_mismatches
+
+    read = create(:step, workflow: @workflow, name: "Read", kind: "action", agent: nil, position: 50,
+                         kind_config: { "target" => "http_request", "method" => "GET", "arguments" => { "url" => "https://example.com/a" },
+                                        "output_name" => "response.json" })
+    insert("acme/use-text@1", { "query" => "{{output:#{read.id}:response.json}}" })
+    assert_empty type_mismatches
+  end
+
   test "a plain step must name an image" do
     config = { "target" => "rest_operation", "api_operation_id" => @image_operation.id, "effect" => "write", "arguments" => ARGS }
     assert_includes Actions::TargetCheck.errors(@project, config.merge("output_name" => "result.json")),
-                    "output_name must end in .png, .jpg, .webp for an operation that returns an image"
+                    "output_name must end in .png, .jpg, .jpeg, .webp for an operation that returns an image"
     assert_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => "result.png"))
     assert_equal "aixle/file@1", Nodes::Contract.output_type(config, "result.png")
   end

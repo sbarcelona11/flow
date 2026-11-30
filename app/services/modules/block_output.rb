@@ -25,6 +25,14 @@ module Modules
 
     def image?(entry) = !entry.target&.response_file.nil?
 
+    def accepted_names(entry)
+      port = entry.ports.to_h.fetch("out", {}).keys.first
+      types = entry.target&.response_file&.dig(:content_types)
+      return [] unless port && types
+
+      Packages::ResponseFileRules.accepted_extensions([ { "content_types" => types } ]).map { |extension| "#{port}#{extension}" }
+    end
+
     def name_error(target, name)
       types = target&.response_file&.dig(:content_types)
       Packages::ResponseFileRules.output_name_error([ { "content_types" => types } ], name) if types
