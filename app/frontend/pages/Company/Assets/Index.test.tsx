@@ -27,6 +27,7 @@ const asset = (overrides: Partial<Asset> = {}): Asset => ({
     fileSize: 2048,
     source: 'upload',
     uploadedById: 1,
+    provenance: null,
     fileUrl: null,
     createdAt: '2026-02-01T00:00:00Z',
   },

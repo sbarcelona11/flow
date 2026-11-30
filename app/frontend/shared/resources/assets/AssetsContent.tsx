@@ -53,6 +53,8 @@ import { EmptyState } from 'shared/ui/EmptyState';
 import { FileDropZone } from 'shared/ui/FileDropZone';
 import { PageHeader } from 'shared/ui/PageHeader';
 
+import { AiGeneratedBadge } from './AiGeneratedBadge';
+import { AssetImagePreview } from './AssetImagePreview';
 import { AssetPreviewModal } from './AssetPreviewModal';
 import { AssetsBreadcrumbs } from './AssetsBreadcrumbs';
 import { AssetsSelectionBar } from './AssetsSelectionBar';
@@ -1210,14 +1212,24 @@ function FileRow({
             </Box>
           )}
           <Box style={{ minWidth: 0 }}>
-            <Text fz={14} fw={500} c="var(--app-text-primary)">
-              {asset.name}
-            </Text>
+            <Group gap={6} wrap="nowrap">
+              <Text fz={14} fw={500} c="var(--app-text-primary)">
+                {asset.name}
+              </Text>
+              <AiGeneratedBadge provenance={asset.latestVersion?.provenance ?? null} />
+            </Group>
             {asset.latestVersion?.contentType && (
               <Text fz={12} c="dimmed">
                 {asset.latestVersion.contentType}
               </Text>
             )}
+            <AssetImagePreview
+              asset={{
+                name: asset.name,
+                contentType: asset.latestVersion?.contentType ?? null,
+                downloadUrl: asset.latestVersion?.fileUrl ?? undefined,
+              }}
+            />
           </Box>
         </Group>
       </Table.Td>

@@ -14,7 +14,7 @@ export function AssetImagePreview({
 
   if (!asset.downloadUrl || !asset.contentType || !PREVIEWABLE.has(asset.contentType)) return null;
 
-  if (failed) return <a href={asset.downloadUrl}>{asset.name}</a>;
+  if (failed) return <span>Preview unavailable</span>;
 
   return (
     <img

@@ -65,7 +65,8 @@ class AssetExportService
     begin
       version = asset.versions.build(
         uploaded_by: @user,
-        source: :workflow
+        source: :workflow,
+        provenance: @source.try(:provenance)
       )
       version.file = tempfile
       version.save!

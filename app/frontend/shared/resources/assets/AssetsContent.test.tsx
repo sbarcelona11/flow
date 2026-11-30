@@ -32,6 +32,7 @@ function makeAsset(over: Partial<Asset> = {}): Asset {
       fileSize: 2048,
       source: 'upload',
       uploadedById: 5,
+      provenance: null,
       fileUrl: 'https://files.example/design-spec.pdf',
       createdAt: '2026-01-10T00:00:00Z',
     },
@@ -106,6 +107,43 @@ describe('AssetsContent', () => {
       'POST /api/v1/company/folders': {},
       'PATCH /api/v1/company/folders/relocate': {},
       'DELETE /api/v1/company/folders': {},
+    });
+  });
+
+  describe('AI-generated files', () => {
+    const provenance = { generatedBy: 'Gemini / generate_image', model: 'gemini-x', aiGenerated: true };
+    const withVersion = (over: Partial<NonNullable<Asset['latestVersion']>>) => {
+      const base = makeAsset().latestVersion as NonNullable<Asset['latestVersion']>;
+      return { ...base, ...over };
+    };
+
+    it('marks a promoted AI image with the badge and a bounded preview, and nothing else', () => {
+      renderPage(
+        <AssetsContent
+          {...baseProps}
+          assets={[
+            makeAsset({
+              id: 1,
+              name: 'image.png',
+              latestVersion: withVersion({ contentType: 'image/png', fileUrl: '/files/image.png', provenance }),
+            }),
+            makeAsset({ id: 2, name: 'plain.pdf' }),
+            makeAsset({
+              id: 3,
+              name: 'human.png',
+              latestVersion: withVersion({
+                contentType: 'image/png',
+                provenance: { ...provenance, aiGenerated: false },
+              }),
+            }),
+          ]}
+        />,
+      );
+
+      expect(screen.getAllByText('AI-generated')).toHaveLength(1);
+      expect(screen.getByRole('img', { name: 'image.png' })).toHaveAttribute('loading', 'lazy');
+      expect(screen.getByRole('img', { name: 'image.png' })).toHaveStyle({ maxWidth: '240px' });
+      expect(screen.queryByRole('img', { name: 'plain.pdf' })).not.toBeInTheDocument();
     });
   });
 
@@ -471,6 +509,7 @@ describe('AssetsContent', () => {
             fileSize: 4096,
             source: 'upload',
             uploadedById: 5,
+            provenance: null,
             fileUrl: 'https://files.example/v2.pdf',
             createdAt: '2026-02-01T00:00:00Z',
           },
@@ -481,6 +520,7 @@ describe('AssetsContent', () => {
             fileSize: 2048,
             source: 'github',
             uploadedById: 5,
+            provenance: null,
             fileUrl: null,
             createdAt: '2026-01-01T00:00:00Z',
           },
@@ -535,6 +575,7 @@ describe('AssetsContent', () => {
             fileSize: 4096,
             source: 'upload',
             uploadedById: 5,
+            provenance: null,
             fileUrl: 'https://files.example/v2.pdf',
             createdAt: '2026-03-01T00:00:00Z',
           },
@@ -545,6 +586,7 @@ describe('AssetsContent', () => {
             fileSize: 2048,
             source: 'github',
             uploadedById: 5,
+            provenance: null,
             fileUrl: null,
             createdAt: '2026-02-01T00:00:00Z',
           },

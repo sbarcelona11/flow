@@ -84,12 +84,13 @@ describe('AssetImagePreview', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
 
-  it('falls back to a plain link when the image fails to load', () => {
+  it('falls back to plain text, not a second link, when the image fails to load', () => {
     renderAuthedPage(<AssetImagePreview asset={file} />);
 
     fireEvent.error(screen.getByRole('img', { name: 'image.png' }));
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'image.png' })).toHaveAttribute('href', '/files/image.png');
+    expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 });

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_28_140100) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_28_140200) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -250,6 +250,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_140100) do
     t.datetime "created_at", null: false
     t.text "file_data"
     t.bigint "file_size"
+    t.jsonb "provenance"
     t.string "source", default: "upload", null: false
     t.datetime "updated_at", null: false
     t.bigint "uploaded_by_id"

@@ -25,6 +25,8 @@ import { useInertiaCableStream } from 'shared/lib/hooks/useInertiaCableStream';
 import { runOwnerLabel } from 'shared/lib/runOwner';
 import { costColor, formatCost, formatDuration, formatFileSize, formatTokens } from 'shared/lib/sessionFormat';
 import { restoreDaysLeft, restoreSession } from 'shared/lib/sessionRestore';
+import { AiGeneratedBadge } from 'shared/resources/assets/AiGeneratedBadge';
+import { AssetImagePreview } from 'shared/resources/assets/AssetImagePreview';
 import { RunsOnBadge } from 'shared/resources/runners/runnerChoice';
 import { useRunsOnMeta } from 'shared/resources/runners/useRunsOnMeta';
 import {
@@ -52,8 +54,6 @@ import {
 import { persistentProjectLayoutNoPadding, setPageLayout } from '../ProjectLayout';
 
 import { ActionStepPanel } from './ActionStepPanel';
-import { AiGeneratedBadge } from './AiGeneratedBadge';
-import { AssetImagePreview } from './AssetImagePreview';
 import { ApprovalPanel, type EditableAsset } from './ControlStepPanels';
 import classes from './ShowPage.module.css';
 import { SkippedSessions } from './SkippedSessions';

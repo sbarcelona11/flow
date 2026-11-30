@@ -3,6 +3,11 @@
 class AssetVersionResource < ApplicationResource
   attributes :id, :version, :content_type, :file_size, :source, :uploaded_by_id
 
+  typelize "{ generatedBy: string; model: string | null; aiGenerated: boolean } | null"
+  attribute :provenance do |version|
+    version.provenance.presence
+  end
+
   typelize "string | null"
   attribute :file_url do |version|
     version.file&.url

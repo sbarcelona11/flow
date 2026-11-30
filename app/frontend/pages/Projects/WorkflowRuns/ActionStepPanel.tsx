@@ -5,9 +5,8 @@ import type WorkflowRunAsset from 'types/generated/WorkflowRunAsset';
 
 import { formatCapCents } from 'shared/lib/budgetCap';
 import { formatClockTime } from 'shared/lib/formatDate';
-
-import { AiGeneratedBadge } from './AiGeneratedBadge';
-import { AssetImagePreview } from './AssetImagePreview';
+import { AiGeneratedBadge } from 'shared/resources/assets/AiGeneratedBadge';
+import { AssetImagePreview } from 'shared/resources/assets/AssetImagePreview';
 
 const FAILURE_COPY: Record<string, (server: string | null, rest: boolean) => string> = {
   action_outcome_unknown: () => 'May already have run — not sent again',
