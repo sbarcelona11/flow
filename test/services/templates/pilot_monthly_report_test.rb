@@ -97,11 +97,17 @@ class Templates::PilotMonthlyReportTest < ActiveSupport::TestCase
     config = %w[target effect block output_name expression output_format]
 
     original, again = steps.(package.definition), steps.(exported.package.definition)
+    renamed = again.to_h { |name, step| [ step["key"], original.fetch(name)["key"] ] }
+    original_keys = lambda do |value|
+      JSON.parse(renamed.reduce(value.to_json) { |json, (new, old)| json.gsub("{{output:#{new}:", "{{output:#{old}:").gsub("\"step\":\"#{new}\"", "\"step\":\"#{old}\"") })
+    end
 
     assert_equal original.keys, again.keys
     original.each do |name, step|
       assert_equal step.slice(*shared).compact.merge("on_failure" => step.fetch("on_failure", "fail")), again.fetch(name).slice(*shared), name
       assert_equal step["kind_config"].to_h.slice(*config), again.fetch(name)["kind_config"].to_h.slice(*config), name
+      assert_equal [ step["kind_config"].to_h["arguments"] ], [ original_keys.(again.fetch(name)["kind_config"].to_h["arguments"]) ], name
+      assert_equal [ step["port_bindings"] ], [ original_keys.(again.fetch(name)["port_bindings"]) ], name
     end
     assert_equal({ "label" => "Account manager", "required" => true }, again.fetch("Review the KPI narrative").dig("kind_config", "reviewer_placeholder"))
     assert_empty Templates::Validator.new(exported.package, public_catalog: false).errors
@@ -121,28 +127,36 @@ class Templates::PilotMonthlyReportTest < ActiveSupport::TestCase
     end
     assert_empty run.errors.full_messages
     steps = workflow.steps.not_deleted.index_by(&:name)
-    assert_includes steps.fetch("Post to Slack").depends_on_step_ids, review.id
+    assert_empty [ review, steps.fetch("Take the document id"), steps.fetch("Add the report to the Doc") ].map(&:id) - steps.fetch("Post to Slack").depends_on_step_ids
     start = lambda do |name|
       step_run = run.step_runs.find_by!(step: steps.fetch(name))
       Actions::Pipeline.start(step_run: step_run, kind_config: step_run.step.kind_config, depends_on_step_ids: step_run.step.depends_on_step_ids)
       step_run.reload
     end
 
+    ranges = [ { "startDate" => "2026-11-01", "endDate" => "2026-11-30", "name" => "last_month" },
+               { "startDate" => "2026-10-01", "endDate" => "2026-10-31", "name" => "prior_month" } ]
+    metrics = [ { "name" => "sessions" }, { "name" => "totalUsers" }, { "name" => "conversions" } ]
     stub_rest("Google Analytics 4", "run_report",
               { "path" => { "property_id" => "987654321" },
-                "body" => { "dateRanges" => [ { "startDate" => "2026-11-01", "endDate" => "2026-11-30", "name" => "last_month" },
-                                              { "startDate" => "2026-10-01", "endDate" => "2026-10-31", "name" => "prior_month" } ],
-                            "metrics" => [ { "name" => "sessions" }, { "name" => "totalUsers" }, { "name" => "conversions" } ],
-                            "dimensions" => [ { "name" => "pagePath" } ], "limit" => 10 } }, "ga4_monthly_report")
+                "body" => { "dateRanges" => ranges, "metrics" => metrics, "dimensions" => [ { "name" => "pagePath" } ], "limit" => 10 } },
+              "ga4_monthly_report")
+    stub_rest("Google Analytics 4", "run_report",
+              { "path" => { "property_id" => "987654321" }, "body" => { "dateRanges" => ranges, "metrics" => metrics } }, "ga4_monthly_totals")
     stub_rest("Google Search Console", "query_search_analytics",
               { "path" => { "site_url" => "sc-domain:beta.test" },
                 "body" => { "startDate" => "2026-11-01", "endDate" => "2026-11-30", "dimensions" => [ "query" ], "rowLimit" => 10 } },
               "gsc_query_search_analytics")
-    assert_equal [ "completed" ] * 3, [ start.("GA4 report"), start.("Search Console"), start.("Compute the KPIs") ].map(&:state)
+    states = [ "GA4 top pages", "GA4 totals", "Search Console", "Total the months", "Compute the KPIs" ].map { |name| start.(name).state }
+    assert_equal [ "completed" ] * 5, states
     kpis = JSON.parse(asset(run, "kpis.txt"))
+    assert_equal({ "sessions" => 200, "users" => 110, "conversions" => 7 }, kpis.dig("ga4", "last_month"))
+    assert_equal({ "sessions" => 160, "users" => 90, "conversions" => 0 }, kpis.dig("ga4", "prior_month"))
     assert_in_delta 25.0, kpis.dig("ga4", "pct_change", "sessions")
-    assert_equal [ 150, 120 ], kpis["ga4"].values_at("last_month", "prior_month").map { |range| range["sessions"] }
-    assert_equal [ "acme widgets", "acme pricing" ], kpis["top_queries"]
+    assert_in_delta 22.22, kpis.dig("ga4", "pct_change", "users"), 0.01
+    assert_nil kpis.dig("ga4", "pct_change", "conversions")
+    assert_equal [ [ "/", 100 ], [ "/pricing", 50 ], [ "/blog", 30 ] ], kpis["top_pages"].map { |page| page.values_at("page", "sessions") }
+    assert_equal [ [ "acme widgets", 30, 400 ], [ "acme pricing", 12, 150 ] ], kpis["top_queries"].map { |query| query.values_at("query", "clicks", "impressions") }
 
     write = run.step_runs.find_by!(step: steps.fetch("Write the KPI narrative"))
     write.update!(state: "completed")
@@ -181,5 +195,18 @@ class Templates::PilotMonthlyReportTest < ActiveSupport::TestCase
     Actions::Pipeline.start(step_run: step_run, kind_config: post.kind_config, depends_on_step_ids: post.depends_on_step_ids)
 
     assert_equal [ nil, "failed", "skip" ], [ run.shared_context.dig("input", "slack_channel"), step_run.reload.state, post.on_failure ]
+  end
+
+
+  test "the KPI expression gives an empty query list when Search Console returns no rows" do
+    expression = package.definition.dig("workflows", 0, "steps").find { |step| step["key"] == "kpis" }.dig("kind_config", "expression")
+
+    outcome = Transforms::Evaluator.call(expression: expression, format: "text",
+                                         inputs: { "totals" => { "last_month" => {} }, "pages" => fixture("ga4_monthly_report"), "gsc" => fixture("gsc_query_search_analytics_empty") })
+    kpis = JSON.parse(outcome.value)
+
+    assert_nil outcome.error
+    assert_nil kpis["top_queries"]
+    assert_equal %w[/ /pricing /blog], kpis["top_pages"].pluck("page")
   end
 end

@@ -67,7 +67,7 @@ workflows:
     default: "{{inputs.slack_channel}}"
   steps:
   - key: ga4
-    name: GA4 report
+    name: GA4 top pages
     kind: action
     canvas_position:
       x: 0
@@ -98,12 +98,41 @@ workflows:
           dimensions:
           - name: pagePath
           limit: 10
+  - key: ga4_totals
+    name: GA4 totals
+    kind: action
+    canvas_position:
+      x: 0
+      "y": 160
+    kind_config:
+      target: rest_operation
+      package: aixle-connectors/google-analytics-4
+      api_connector: google_analytics
+      api_operation: run_report
+      block: aixle-connectors/ga4-run-report@1
+      effect: write
+      output_name: report.json
+      arguments:
+        path:
+          property_id: "{{context:input.ga4_property}}"
+        body:
+          dateRanges:
+          - startDate: "{{context:period.last_month_start}}"
+            endDate: "{{context:period.last_month_end}}"
+            name: last_month
+          - startDate: "{{context:period.prior_month_start}}"
+            endDate: "{{context:period.prior_month_end}}"
+            name: prior_month
+          metrics:
+          - name: sessions
+          - name: totalUsers
+          - name: conversions
   - key: gsc
     name: Search Console
     kind: action
     canvas_position:
       x: 0
-      "y": 160
+      "y": 320
     kind_config:
       target: rest_operation
       package: aixle-connectors/google-search-console
@@ -121,23 +150,54 @@ workflows:
           dimensions:
           - query
           rowLimit: 10
+  - key: totals
+    name: Total the months
+    kind: action
+    depends_on:
+    - ga4_totals
+    canvas_position:
+      x: 280
+      "y": 160
+    kind_config:
+      target: transform
+      effect: read
+      output_name: totals.json
+      output_format: json
+      expression: |-
+        {
+          last_month: totals.rows[?dimensionValues[0].value == 'last_month'] | [0].metricValues[*].value | {sessions: to_number(@[0]), users: to_number(@[1]), conversions: to_number(@[2])},
+          prior_month: totals.rows[?dimensionValues[0].value == 'prior_month'] | [0].metricValues[*].value | {sessions: to_number(@[0]), users: to_number(@[1]), conversions: to_number(@[2])}
+        } | {
+          last_month: last_month,
+          prior_month: prior_month,
+          pct_change: {sessions: pct_change(prior_month.sessions, last_month.sessions), users: pct_change(prior_month.users, last_month.users), conversions: pct_change(prior_month.conversions, last_month.conversions)}
+        }
+      arguments:
+        totals: "{{output:ga4_totals:report.json}}"
   - key: kpis
     name: Compute the KPIs
     kind: action
     depends_on:
+    - totals
     - ga4
     - gsc
     canvas_position:
-      x: 280
-      "y": 80
+      x: 560
+      "y": 160
     kind_config:
       target: transform
       effect: read
       output_name: kpis.txt
       output_format: text
-      expression: "{ ga4: { last_month: ga4.rows[?dimensionValues[1].value == 'last_month'] | {sessions: sum(map(&to_number(metricValues[0].value), @)), users: sum(map(&to_number(metricValues[1].value), @)), conversions: sum(map(&to_number(metricValues[2].value), @))}, prior_month: ga4.rows[?dimensionValues[1].value == 'prior_month'] | {sessions: sum(map(&to_number(metricValues[0].value), @)), users: sum(map(&to_number(metricValues[1].value), @)), conversions: sum(map(&to_number(metricValues[2].value), @))} } | {last_month: last_month, prior_month: prior_month, pct_change: {sessions: pct_change(prior_month.sessions, last_month.sessions), users: pct_change(prior_month.users, last_month.users), conversions: pct_change(prior_month.conversions, last_month.conversions)}}, top_pages: ga4.rows[?dimensionValues[1].value == 'last_month'].dimensionValues[0].value, top_queries: gsc.rows[].keys[0] }"
+      expression: |-
+        {
+          ga4: totals,
+          top_pages: pages.rows[?dimensionValues[1].value == 'last_month'].{page: dimensionValues[0].value, sessions: to_number(metricValues[0].value)},
+          top_queries: gsc.rows[].{query: keys[0], clicks: clicks, impressions: impressions}
+        }
       arguments:
-        ga4: "{{output:ga4:report.json}}"
+        totals: "{{output:totals:totals.json}}"
+        pages: "{{output:ga4:report.json}}"
         gsc: "{{output:gsc:performance.json}}"
   - key: write
     name: Write the KPI narrative
@@ -167,7 +227,7 @@ workflows:
     depends_on:
     - kpis
     canvas_position:
-      x: 560
+      x: 840
       "y": 80
     output_asset_specs:
     - name: kpi-narrative.md
@@ -191,7 +251,7 @@ workflows:
     depends_on:
     - write
     canvas_position:
-      x: 840
+      x: 1120
       "y": 80
     kind_config:
       timeout_seconds: 259200
@@ -219,7 +279,7 @@ workflows:
     depends_on:
     - review
     canvas_position:
-      x: 1120
+      x: 1400
       "y": 80
     kind_config:
       target: rest_operation
@@ -238,7 +298,7 @@ workflows:
     depends_on:
     - create_doc
     canvas_position:
-      x: 1400
+      x: 1680
       "y": 80
     kind_config:
       target: transform
@@ -254,7 +314,7 @@ workflows:
     depends_on:
     - doc_id
     canvas_position:
-      x: 1680
+      x: 1960
       "y": 0
     kind_config:
       target: rest_operation
@@ -279,9 +339,10 @@ workflows:
     depends_on:
     - review
     - doc_id
+    - append
     on_failure: skip
     canvas_position:
-      x: 1680
+      x: 1960
       "y": 160
     kind_config:
       target: rest_operation

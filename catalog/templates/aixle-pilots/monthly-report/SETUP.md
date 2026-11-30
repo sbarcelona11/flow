@@ -26,7 +26,9 @@ The three Google packages can share one Google Cloud OAuth client. Never put a c
 ## 3. Finish the checklist
 
 1. **Choose reviewers**: who approves the narrative (the **Account manager** role). Pick at least one person or team.
-2. **Connect each app**: open each connector and press **Connect**. Sign in at the provider and accept the scopes.
+2. **Connect each app**: open each connector and press **Connect**. Sign in at the provider and accept the scopes. Google Drive
+   is listed only because it ships in the same package as Google Docs; this template does not call it, but the schedule
+   stays off until it is connected as well.
 3. Invite the Slack bot to the channel with `/invite @your-app`.
 4. Run it once by hand (**Run**), with a test client. Check the Doc and the Slack note.
 5. Set the time zone on the workflow's **Triggers** tab, then **turn the schedule on** from the checklist. It runs at 07:00 on the
@@ -36,7 +38,8 @@ The three Google packages can share one Google Cloud OAuth client. Never put a c
 
 Run these with a test account and record the results before calling the template verified:
 
-- GA4: the report returns one row per page and date range, with the range's name in the second dimension value.
+- GA4: the per-page report returns one row per page and date range, with the range's name in the second dimension value, and the
+  report with no dimension returns one row per date range with the range's name in the first.
 - Search Console: the property name is accepted as typed, and rows come back ordered by clicks.
 - Docs: a new Doc is created in My Drive and the narrative lands at the top of it.
-- Slack: the message posts, and with an empty channel the step is skipped and the run still finishes.
+- Slack: the message posts, and with an empty channel the step fails and is skipped by its `on_failure: skip` setting, and the run still finishes.

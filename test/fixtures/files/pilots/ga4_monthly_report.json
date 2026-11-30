@@ -1,18 +1,138 @@
 {
   "_note": "Shape from the vendor's documentation, not captured from the live service.",
-  "dimensionHeaders": [ { "name": "pagePath" }, { "name": "dateRange" } ],
+  "dimensionHeaders": [
+    {
+      "name": "pagePath"
+    },
+    {
+      "name": "dateRange"
+    }
+  ],
   "metricHeaders": [
-    { "name": "sessions", "type": "TYPE_INTEGER" },
-    { "name": "totalUsers", "type": "TYPE_INTEGER" },
-    { "name": "conversions", "type": "TYPE_INTEGER" }
+    {
+      "name": "sessions",
+      "type": "TYPE_INTEGER"
+    },
+    {
+      "name": "totalUsers",
+      "type": "TYPE_INTEGER"
+    },
+    {
+      "name": "conversions",
+      "type": "TYPE_INTEGER"
+    }
   ],
+  "metadata": {
+    "currencyCode": "USD",
+    "timeZone": "America/Los_Angeles"
+  },
+  "kind": "analyticsData#runReport",
   "rows": [
-    { "dimensionValues": [ { "value": "/" }, { "value": "last_month" } ], "metricValues": [ { "value": "100" }, { "value": "70" }, { "value": "5" } ] },
-    { "dimensionValues": [ { "value": "/pricing" }, { "value": "last_month" } ], "metricValues": [ { "value": "50" }, { "value": "40" }, { "value": "2" } ] },
-    { "dimensionValues": [ { "value": "/" }, { "value": "prior_month" } ], "metricValues": [ { "value": "80" }, { "value": "60" }, { "value": "4" } ] },
-    { "dimensionValues": [ { "value": "/pricing" }, { "value": "prior_month" } ], "metricValues": [ { "value": "40" }, { "value": "30" }, { "value": "1" } ] }
+    {
+      "dimensionValues": [
+        {
+          "value": "/"
+        },
+        {
+          "value": "last_month"
+        }
+      ],
+      "metricValues": [
+        {
+          "value": "100"
+        },
+        {
+          "value": "70"
+        },
+        {
+          "value": "5"
+        }
+      ]
+    },
+    {
+      "dimensionValues": [
+        {
+          "value": "/pricing"
+        },
+        {
+          "value": "last_month"
+        }
+      ],
+      "metricValues": [
+        {
+          "value": "50"
+        },
+        {
+          "value": "40"
+        },
+        {
+          "value": "2"
+        }
+      ]
+    },
+    {
+      "dimensionValues": [
+        {
+          "value": "/blog"
+        },
+        {
+          "value": "last_month"
+        }
+      ],
+      "metricValues": [
+        {
+          "value": "30"
+        },
+        {
+          "value": "25"
+        },
+        {
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "dimensionValues": [
+        {
+          "value": "/"
+        },
+        {
+          "value": "prior_month"
+        }
+      ],
+      "metricValues": [
+        {
+          "value": "80"
+        },
+        {
+          "value": "60"
+        },
+        {
+          "value": "4"
+        }
+      ]
+    },
+    {
+      "dimensionValues": [
+        {
+          "value": "/old"
+        },
+        {
+          "value": "prior_month"
+        }
+      ],
+      "metricValues": [
+        {
+          "value": "40"
+        },
+        {
+          "value": "30"
+        },
+        {
+          "value": "0"
+        }
+      ]
+    }
   ],
-  "rowCount": 4,
-  "metadata": { "currencyCode": "USD", "timeZone": "America/Los_Angeles" },
-  "kind": "analyticsData#runReport"
+  "rowCount": 5
 }

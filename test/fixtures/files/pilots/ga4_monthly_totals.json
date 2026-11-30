@@ -1,0 +1,66 @@
+{
+  "_note": "Shape from the vendor's documentation, not captured from the live service.",
+  "dimensionHeaders": [
+    {
+      "name": "dateRange"
+    }
+  ],
+  "metricHeaders": [
+    {
+      "name": "sessions",
+      "type": "TYPE_INTEGER"
+    },
+    {
+      "name": "totalUsers",
+      "type": "TYPE_INTEGER"
+    },
+    {
+      "name": "conversions",
+      "type": "TYPE_INTEGER"
+    }
+  ],
+  "metadata": {
+    "currencyCode": "USD",
+    "timeZone": "America/Los_Angeles"
+  },
+  "kind": "analyticsData#runReport",
+  "rows": [
+    {
+      "dimensionValues": [
+        {
+          "value": "last_month"
+        }
+      ],
+      "metricValues": [
+        {
+          "value": "200"
+        },
+        {
+          "value": "110"
+        },
+        {
+          "value": "7"
+        }
+      ]
+    },
+    {
+      "dimensionValues": [
+        {
+          "value": "prior_month"
+        }
+      ],
+      "metricValues": [
+        {
+          "value": "160"
+        },
+        {
+          "value": "90"
+        },
+        {
+          "value": "0"
+        }
+      ]
+    }
+  ],
+  "rowCount": 2
+}

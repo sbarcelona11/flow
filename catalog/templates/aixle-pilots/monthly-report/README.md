@@ -13,14 +13,17 @@ it in a new Google Doc and, when a channel is given, post the link to Slack.
 
 ## What it does
 
-1. **GA4 report** and **Search Console** run side by side: sessions, users and conversions per page for last month and the
-   month before (10 rows), and the top 10 search queries of last month.
-2. **Compute the KPIs** (a Transform) adds up each month, works out the percentage change and lists the top pages and queries.
-   The totals add up the pages GA4 returned (at most 10), so they are the top pages' totals, not the whole property's.
+1. **GA4 top pages**, **GA4 totals** and **Search Console** run side by side. GA4 is asked twice with the same two date ranges
+   and metrics (sessions, users, conversions): once per page (10 rows, for the top pages) and once with no dimension, which
+   gives the real totals of each month. Search Console returns the top 10 search queries of last month.
+2. **Total the months** and **Compute the KPIs** (two Transforms) take the totals from the second GA4 request, work out the
+   percentage change, and list the top pages and queries with their figures. A change is `null` when the earlier month's
+   figure is zero.
 3. **KPI narrative** (the built-in block): an agent writes the narrative, then the **Account manager** reviews it, can edit it
    or ask for another version.
 4. **Create the Google Doc**, then **Add the report to the Doc**.
-5. **Post to Slack** after the approval and the Doc. With no channel the step is skipped and the run still succeeds.
+5. **Post to Slack** after the approval and the Doc. With no channel the step fails and its `on_failure: skip` setting skips it,
+   so the run goes on to its end.
 
 The months come from the schedule: last month and the month before, by the schedule's time zone. A manual run gets the same
 dates for the current moment.
@@ -33,7 +36,8 @@ The install asks for one client. To report on another, press **Run** on the work
 ## What it leaves for you
 
 - Reviewers for the approval (the role is named **Account manager**), on the install's checklist.
-- Connections to Google Analytics 4, Search Console, Google Drive, Google Docs and Slack.
+- Connections to Google Analytics 4, Search Console, Google Docs, Slack and Google Drive. This workflow only calls Docs; Drive is
+  on the list because it ships in the same package, and the schedule stays off until it is connected too.
 - A schedule (`0 7 1 * *`, UTC) that is installed **switched off**. Set your time zone on the workflow's Triggers tab and turn it
   on when the checklist is done.
 
@@ -42,5 +46,5 @@ See SETUP.md.
 ## Known limits
 
 - The Doc gets the narrative as plain text at the top; there is no styling or chart.
-- The percentage change is empty when last month's or the prior month's figure is zero.
+- The percentage change is `null` when the earlier month's figure is zero.
 - Slack needs the bot invited to the channel (`/invite @your-app`).
