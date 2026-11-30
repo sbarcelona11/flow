@@ -151,7 +151,7 @@ module Actions
     test "a step that would save an image under a .json name fails and stores nothing" do
       start(config.merge("output_name" => "result.json"))
 
-      assert_equal "This step would save its image as result.json. Rename the output to end in .png, .jpg or .webp.", @step_run.reload.error_message
+      assert_equal "This step would save its image as result.json. Rename the output to end in .png, .jpg, .jpeg or .webp.", @step_run.reload.error_message
       assert_equal [ "failed", "action_failed", "succeeded", 4, 0 ],
                    [ @step_run.state, @step_run.error_category, ActionCall.sole.outcome, ActionCall.sole.estimated_cost_cents,
                      WorkflowRunAsset.count ]

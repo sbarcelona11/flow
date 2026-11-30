@@ -42,7 +42,7 @@ class Actions::MediaAssetTest < ActiveSupport::TestCase
   test "image names" do
     %w[image.png x.JPEG a.webp b.jpg].each { |name| assert_nil Actions::MediaAsset.image_name_error(name), name }
     %w[result.json image.svg image image.gif].each do |name|
-      assert_equal "This step would save its image as #{name}. Rename the output to end in .png, .jpg or .webp.",
+      assert_equal "This step would save its image as #{name}. Rename the output to end in .png, .jpg, .jpeg or .webp.",
                    Actions::MediaAsset.image_name_error(name)
     end
   end
