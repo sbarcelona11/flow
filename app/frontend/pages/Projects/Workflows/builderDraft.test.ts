@@ -17,6 +17,7 @@ import {
   ungroup,
   withDependency,
   withoutDependency,
+  withApprovalBefore,
   withoutStep,
   withPositions,
   withProvenance,
@@ -170,6 +171,43 @@ describe('withoutStep', () => {
       kindConfig: { arguments: { a: '{{output:new-1:rows.json}}' } },
     });
     expect(withoutStep([buildStep({ id: -1 }), consumer], -1)[0].kindConfig.arguments).toEqual({});
+  });
+});
+
+describe('branch edges in the draft', () => {
+  const branching = () => [
+    buildStep({ id: 1, name: 'Check' }),
+    buildStep({ id: -2, position: 2, dependsOnStepIds: [1], branchDependencies: { '1': 'then' } }),
+    buildStep({ id: 3, position: 3, dependsOnStepIds: [1, 2], branchDependencies: { '1': 'else' } }),
+  ];
+
+  it('sends branch_dependencies with the keys the Save uses for dependencies', () => {
+    const steps = aggregatePayload(workflow, [
+      buildStep({ id: 1 }),
+      buildStep({ id: -2, position: 2, dependsOnStepIds: [1], branchDependencies: { '1': 'then' } }),
+      buildStep({ id: 3, position: 3, dependsOnStepIds: [-2], branchDependencies: { '-2': 'else' } }),
+    ]).steps;
+    expect(steps.map((s) => s.branchDependencies)).toEqual([null, { '1': 'then' }, { 'new-2': 'else' }]);
+  });
+
+  it('removing a dependency removes its branch edge and keeps the others', () => {
+    const steps = [
+      buildStep({ id: 1 }),
+      buildStep({ id: 2, position: 2 }),
+      buildStep({ id: 3, position: 3, dependsOnStepIds: [1, 2], branchDependencies: { '1': 'then', '2': 'else' } }),
+    ];
+    expect(withoutDependency(steps, 3, 1)[2].branchDependencies).toEqual({ '2': 'else' });
+    expect(withoutDependency(withoutDependency(steps, 3, 1), 3, 2)[2].branchDependencies).toBeNull();
+  });
+
+  it('removing a step removes the branch edges from it', () => {
+    const next = withoutStep(branching(), 1);
+    expect(next.map((s) => s.branchDependencies)).toEqual([null, null]);
+  });
+
+  it('an approval put before a step on a branch runs on that branch', () => {
+    const result = withApprovalBefore(branching(), 3);
+    expect(result?.approval.branchDependencies).toEqual({ '1': 'else' });
   });
 });
 

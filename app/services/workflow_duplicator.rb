@@ -65,6 +65,9 @@ class WorkflowDuplicator
       if source_step.depends_on_step_ids.present?
         attrs[:depends_on_step_ids] = source_step.depends_on_step_ids.filter_map { |old_id| step_id_map[old_id] }
       end
+      if source_step.branch_dependencies.present?
+        attrs[:branch_dependencies] = source_step.branch_dependencies.filter_map { |old_id, branch| [ step_id_map[old_id.to_i].to_s, branch ] if step_id_map.key?(old_id.to_i) }.to_h.presence
+      end
       if !source_step.port_bindings.nil? && new_step.composite
         kept = Modules::PortBindings.prune(source_step.port_bindings) { |ref| step_id_map.key?(ref.to_i) }
         attrs[:port_bindings] = Modules::PortBindings.remap(kept) { |ref| step_id_map.fetch(ref.to_i) }

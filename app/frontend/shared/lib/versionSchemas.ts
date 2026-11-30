@@ -76,6 +76,7 @@ const STEP: FieldSpec[] = [
   { kind: 'text', key: 'instructions', label: 'Instructions' },
   { kind: 'ref', key: 'agent_id', label: 'Agent', model: 'Agent' },
   { kind: 'stepRefs', key: 'depends_on_step_ids', label: 'Depends on' },
+  { kind: 'json', key: 'branch_dependencies', label: 'Branch edges' },
   { kind: 'scalar', key: 'preferred_model', label: 'Model' },
   { kind: 'scalar', key: 'reasoning_effort', label: 'Reasoning effort' },
   { kind: 'scalar', key: 'required_agent_runtime', label: 'Agent runtime' },

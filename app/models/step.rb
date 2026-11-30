@@ -30,6 +30,7 @@ class Step < ApplicationRecord
   ACTION_EFFECTS = %w[read write send irreversible].freeze
   ACTION_TARGETS = %w[mcp_tool wrapper rest_operation transform http_request condition].freeze
   BRANCHES = %w[then else].freeze
+  BRANCH_DEPENDENCIES_MAX = 20
   ACTION_CONFIG_KEYS = %w[target mcp_server_id tool tool_id api_operation_id arguments effect output_name block
                           expression output_format method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
   APPROVAL_CONFIG_KEYS = %w[timeout_seconds on_timeout allow_edit max_revisions reviewers notify].freeze
@@ -96,6 +97,8 @@ class Step < ApplicationRecord
   validate :port_bindings_valid
   validate :port_binding_steps_belong_to_workflow
   validate :depends_on_step_ids_valid
+  validate :branch_dependencies_valid
+  validate :branch_dependencies_enabled, if: -> { branch_dependencies.present? && will_save_change_to_branch_dependencies? }
   validate :config_item_ids_belong_to_project
   validate :resource_ids_belong_to_project
   validate :instruction_references_belong_to_project
@@ -107,6 +110,7 @@ class Step < ApplicationRecord
   before_validation :assign_next_position, on: :create
   before_validation :normalize_kind_config
   before_validation :normalize_port_binding_steps
+  before_validation :normalize_branch_dependencies
   before_validation :materialize_left_ports
   before_validation :normalize_control_step, if: :control?
   before_validation :normalize_action_step, if: :action?
@@ -666,6 +670,41 @@ class Step < ApplicationRecord
     return unless port_bindings.is_a?(Hash)
 
     self.port_bindings = Modules::PortBindings.remap(port_bindings) { |ref| Modules::PortBindings.normalize_step(ref) }
+  end
+
+  def normalize_branch_dependencies
+    self.branch_dependencies = nil if branch_dependencies == {}
+    return unless branch_dependencies.is_a?(Hash)
+
+    self.branch_dependencies = branch_dependencies.to_h { |key, value| [ key.to_s, value.is_a?(Symbol) ? value.to_s : value ] }
+  end
+
+  def branch_dependencies_enabled
+    return if Feature.enabled?(:workflow_control_nodes, company: Company.find_by(id: workflow&.company_id))
+
+    errors.add(:base, "Logic nodes are not enabled for this company.")
+  end
+
+  def branch_dependencies_valid
+    return if branch_dependencies.nil?
+
+    unless branch_dependencies.is_a?(Hash)
+      errors.add(:base, :branch_dependencies_not_a_hash, message: "Branch edges must be an object of step id to then or else.")
+      return
+    end
+    if branch_dependencies.size > BRANCH_DEPENDENCIES_MAX
+      errors.add(:base, :branch_dependencies_too_many, message: "A step takes at most #{BRANCH_DEPENDENCIES_MAX} branch edges.")
+      return
+    end
+
+    names = workflow ? workflow.steps.not_deleted.where.not(id: id).pluck(:id, :name).to_h : {}
+    branch_dependencies.each do |key, branch|
+      unless key.to_s.match?(/\A\d+\z/) && Array(depends_on_step_ids).include?(key.to_i)
+        errors.add(:base, :branch_edge_without_dependency,
+                   message: "A branch edge needs the step to run after #{names[key.to_i] || key}.")
+      end
+      errors.add(:base, :branch_value_invalid, message: "A branch is then or else.") unless BRANCHES.include?(branch)
+    end
   end
 
   def depends_on_step_ids_valid

@@ -51,7 +51,8 @@ class ApplicationController < ActionController::Base
   end
 
   # An action step's tool arguments are named by the tool, not by us: the subtree
-  # under `kind_config.arguments` keeps its keys verbatim wherever the step sits in the payload.
+  # under `kind_config.arguments` keeps its keys verbatim wherever the step sits in the payload. So does a step's
+  # `branch_dependencies`, whose keys are step ids or draft keys like `new-2` that underscoring would turn into `new_2`.
   def action_argument_paths(node, path = [], found = {})
     case node
     when Hash
@@ -59,6 +60,7 @@ class ApplicationController < ActionController::Base
         if %w[kind_config kindConfig].include?(key.to_s) && value.is_a?(Hash) && value["arguments"].is_a?(Hash)
           found[path + [ key, "arguments" ]] = value["arguments"].to_h
         end
+        found[path + [ key ]] = value.to_h if %w[branch_dependencies branchDependencies].include?(key.to_s) && value.is_a?(Hash)
         action_argument_paths(value, path + [ key ], found)
       end
     when Array

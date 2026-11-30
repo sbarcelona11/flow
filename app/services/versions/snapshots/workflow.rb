@@ -13,7 +13,8 @@ module Versions
                     current_version_number created_at updated_at draft_of_id draft_base_version].freeze
       STEP_FIELDS = %w[id name instructions position agent_id preferred_model reasoning_effort required_agent_runtime
                        skip_policy on_failure max_retries bmad_enabled allow_non_interactive input_asset_specs
-                       output_asset_specs depends_on_step_ids kind kind_config canvas_position budget_cents composite port_bindings].freeze
+                       output_asset_specs depends_on_step_ids kind kind_config canvas_position budget_cents composite port_bindings
+                       branch_dependencies].freeze
       STEP_EXCLUDED = %w[workflow_id deleted_at created_at updated_at origin_step_id].freeze
       SUB_STEP_FIELDS = %w[id name instructions position required].freeze
       SUB_STEP_EXCLUDED = %w[step_id deleted_at created_at updated_at origin_sub_step_id].freeze
@@ -43,6 +44,7 @@ module Versions
             fields.delete("budget_cents") if fields["budget_cents"].nil?
             fields.delete("composite") if fields["composite"].nil?
             fields.delete("port_bindings") if fields["port_bindings"].nil?
+            fields.delete("branch_dependencies") if fields["branch_dependencies"].nil?
             fields.merge(
               STEP_REFERENCES.keys.index_with { |list| step.public_send(list) },
               "sub_steps" => sub_steps.map { |sub| sub.attributes.slice(*SUB_STEP_FIELDS) }

@@ -31,6 +31,9 @@ module WorkflowDrafts
         if spec.key?("port_bindings")
           translated["port_bindings"] = Modules::PortBindings.remap(spec["port_bindings"]) { |ref| typed(keys.fetch(ref.to_s, ref.to_s)) }
         end
+        if spec["branch_dependencies"].is_a?(Hash)
+          translated["branch_dependencies"] = spec["branch_dependencies"].to_h { |dep, branch| [ keys.fetch(dep.to_s, dep.to_s), branch ] }
+        end
         translated["kind_config"] = action_config(spec["kind_config"], keys) if spec["kind"] == "action"
         preview ? translated.except("key") : translated.merge("key" => key)
       end

@@ -52,6 +52,11 @@ class StepResource < ApplicationResource
     DeepKeyCamelizer.verbatim(step.port_bindings) unless step.port_bindings.nil?
   end
 
+  typelize "Record<string, 'then' | 'else'> | null"
+  attribute :branch_dependencies do |step|
+    DeepKeyCamelizer.verbatim(step.branch_dependencies) unless step.branch_dependencies.nil?
+  end
+
   typelize "number[]"
   attribute :repository_ids do |step|
     step.repository_ids || []

@@ -99,6 +99,12 @@ module PersonalTools
                          "into this step's /workspace/assets. " \
                          "Replaces the whole list — read the current value with get_workflow_step first.",
             items: { type: "integer" }
+      branches = param :branch_dependencies, type: :object,
+                       description: "Which branch of a Condition step this step runs on, as {\"<condition step id>\": \"then\" | \"else\"}. " \
+                                    "Each key must also be in depends_on_step_ids. Replaces the whole object; pass null to clear it. " \
+                                    "Needs Logic nodes enabled for the company."
+      branches["type"] = %w[object null]
+      branches["additionalProperties"] = { "type" => "string", "enum" => Step::BRANCHES }
       param :bmad_enabled, type: :boolean, description: "Run this step with the BMAD method enabled."
       param :allow_non_interactive, type: :boolean, description: "Allow this step to run without a human in the loop."
       cap = param :budget_cents, type: :integer,
@@ -113,7 +119,7 @@ module PersonalTools
     UPDATABLE = %i[
       name instructions agent_id required_agent_runtime preferred_model reasoning_effort tool_ids skill_ids
       mcp_server_ids repository_ids asset_ids input_asset_specs output_asset_specs on_failure max_retries skip_policy
-      kind kind_config config_item_ids aws_oidc_role_ids depends_on_step_ids bmad_enabled allow_non_interactive budget_cents
+      kind kind_config config_item_ids aws_oidc_role_ids depends_on_step_ids branch_dependencies bmad_enabled allow_non_interactive budget_cents
     ].freeze
 
     def execute

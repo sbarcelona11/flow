@@ -49,7 +49,7 @@ module PersonalTools
         agent: step.agent && { id: step.agent.id, title: step.agent.title },
         tool_ids: step.tool_ids, skill_ids: step.skill_ids, mcp_server_ids: step.mcp_server_ids,
         repository_ids: step.repository_ids,
-        depends_on_step_ids: step.depends_on_step_ids,
+        depends_on_step_ids: step.depends_on_step_ids, branch_dependencies: step.branch_dependencies,
         sub_steps: step.sub_steps.active.order(:position).map { |ss|
           { id: ss.id, name: ss.name, position: ss.position, required: ss.required,
             instructions: ss.instructions }

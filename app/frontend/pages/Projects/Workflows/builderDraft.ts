@@ -183,6 +183,7 @@ export function draftStep(
     updatedAt: now(),
     repositoryIds: [],
     dependsOnStepIds: [],
+    branchDependencies: null,
     inputAssetSpecs: [],
     outputAssetSpecs: defaultOutputSpecs(kind),
     agentId: null,
@@ -359,6 +360,7 @@ export function withApprovalBefore(steps: Step[], actionId: number): { steps: St
     ...draftStep(steps, `Approve ${action.name}`, 'approval'),
     position: action.position,
     dependsOnStepIds: action.dependsOnStepIds,
+    branchDependencies: action.branchDependencies,
   };
   const shifted = steps.map((s) => {
     const moved = s.position >= action.position ? { ...s, position: s.position + 1 } : s;
@@ -424,6 +426,12 @@ export function aggregatePayload(workflow: Workflow, sortedSteps: Step[]) {
       canvasPosition: roundedPosition(step.canvasPosition),
       composite: step.composite ?? null,
       portBindings: step.portBindings == null ? null : portBindingsPayload(step.portBindings),
+      branchDependencies:
+        step.branchDependencies == null
+          ? null
+          : Object.fromEntries(
+              Object.entries(step.branchDependencies).map(([dep, branch]) => [stepKey(Number(dep)), branch]),
+            ),
       budgetCents: step.kind === 'agent' || step.kind === 'action' ? sanitizeCapCents(step.budgetCents) : null,
       agentId: step.agentId,
       allowNonInteractive: step.allowNonInteractive,
@@ -468,10 +476,21 @@ export function withDependency(steps: Step[], stepId: number, dependencyId: numb
   return steps.map((s) => (s.id === stepId ? { ...s, dependsOnStepIds: [...s.dependsOnStepIds, dependencyId] } : s));
 }
 
+/** The branch edges without the one from `dependencyId`; `null` once none is left, as the server stores it. */
+function withoutBranchFrom(branches: Step['branchDependencies'], dependencyId: number): Step['branchDependencies'] {
+  if (branches == null) return null;
+  const kept = Object.entries(branches).filter(([dep]) => dep !== String(dependencyId));
+  return kept.length > 0 ? Object.fromEntries(kept) : null;
+}
+
 export function withoutDependency(steps: Step[], stepId: number, dependencyId: number): Step[] {
   return steps.map((s) =>
     s.id === stepId && s.dependsOnStepIds.includes(dependencyId)
-      ? { ...s, dependsOnStepIds: s.dependsOnStepIds.filter((id) => id !== dependencyId) }
+      ? {
+          ...s,
+          dependsOnStepIds: s.dependsOnStepIds.filter((id) => id !== dependencyId),
+          branchDependencies: withoutBranchFrom(s.branchDependencies, dependencyId),
+        }
       : s,
   );
 }
@@ -486,7 +505,11 @@ export function withoutStep(steps: Step[], stepId: number, blocks: ModuleBlock[]
     .filter((s) => s.id !== stepId)
     .map((s) => {
       const dependent = s.dependsOnStepIds.includes(stepId)
-        ? { ...s, dependsOnStepIds: s.dependsOnStepIds.filter((id) => id !== stepId) }
+        ? {
+            ...s,
+            dependsOnStepIds: s.dependsOnStepIds.filter((id) => id !== stepId),
+            branchDependencies: withoutBranchFrom(s.branchDependencies, stepId),
+          }
         : s;
       const args = dependent.kindConfig.arguments;
       if (!args) return dependent;

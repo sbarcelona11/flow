@@ -81,7 +81,7 @@ class WorkflowStepSync
       attrs["agent_id"] = nil if attrs["agent_id"].present? && !Agent.exists?(attrs["agent_id"])
       step.sub_steps_from_caller = true
       step.inherited_kind_config = attrs["kind_config"] if @inherit
-      step.assign_attributes(attrs.merge("depends_on_step_ids" => [], "deleted_at" => nil))
+      step.assign_attributes(attrs.merge("depends_on_step_ids" => [], "branch_dependencies" => nil, "deleted_at" => nil))
       step.save!
       write_sub_steps(step, carried_sub_steps(step, Array(spec["sub_steps"])))
       steps[spec["key"]] = step
@@ -149,7 +149,7 @@ class WorkflowStepSync
       next if kept.include?(row.id)
 
       next_free += 1
-      row.update_columns(position: next_free, depends_on_step_ids: [], deleted_at: row.deleted_at || Time.current)
+      row.update_columns(position: next_free, depends_on_step_ids: [], branch_dependencies: nil, deleted_at: row.deleted_at || Time.current)
     end
   end
 
@@ -161,8 +161,15 @@ class WorkflowStepSync
       deps = Array(by_key[key]["depends_on_step_ids"]).filter_map { |dep| key_map[dep.to_s] }
       next if deps.empty?
 
-      steps.fetch(key).update!(depends_on_step_ids: deps)
+      steps.fetch(key).update!(depends_on_step_ids: deps, branch_dependencies: mapped_branches(by_key[key], key_map))
     end
+  end
+
+  def mapped_branches(spec, key_map)
+    branches = spec["branch_dependencies"]
+    return nil unless branches.is_a?(Hash)
+
+    branches.filter_map { |dep, branch| [ key_map[dep.to_s].to_s, branch ] if key_map.key?(dep.to_s) }.to_h.presence
   end
 
   def in_dependency_order(by_key)

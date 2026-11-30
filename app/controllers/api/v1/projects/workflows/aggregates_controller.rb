@@ -17,7 +17,7 @@ module Api
               sub_steps: %i[id name instructions required] }
           ].freeze
 
-          RAW_STEP_KEYS = %w[budget_cents composite port_bindings].freeze
+          RAW_STEP_KEYS = %w[budget_cents composite port_bindings branch_dependencies].freeze
 
           class << self
             # Also how DraftsController#create reads the aggregate a draft starts from.

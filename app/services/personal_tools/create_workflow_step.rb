@@ -92,6 +92,12 @@ module PersonalTools
                          "into this step's /workspace/assets. " \
                          "Replaces the whole list — read the current value with get_workflow_step first.",
             items: { type: "integer" }
+      branches = param :branch_dependencies, type: :object,
+                       description: "Which branch of a Condition step this step runs on, as {\"<condition step id>\": \"then\" | \"else\"}. " \
+                                    "Each key must also be in depends_on_step_ids. Replaces the whole object; pass null to clear it. " \
+                                    "Needs Logic nodes enabled for the company."
+      branches["type"] = %w[object null]
+      branches["additionalProperties"] = { "type" => "string", "enum" => Step::BRANCHES }
       param :bmad_enabled, type: :boolean, description: "Run this step with the BMAD method enabled."
       param :allow_non_interactive, type: :boolean, description: "Allow this step to run without a human in the loop."
       cap = param :budget_cents, type: :integer,
@@ -105,8 +111,8 @@ module PersonalTools
 
     OPTIONAL = %i[required_agent_runtime preferred_model reasoning_effort tool_ids skill_ids mcp_server_ids
                 repository_ids asset_ids input_asset_specs output_asset_specs on_failure max_retries skip_policy
-                kind kind_config config_item_ids aws_oidc_role_ids depends_on_step_ids bmad_enabled allow_non_interactive
-                budget_cents].freeze
+                kind kind_config config_item_ids aws_oidc_role_ids depends_on_step_ids branch_dependencies bmad_enabled
+                allow_non_interactive budget_cents].freeze
 
     def execute
       project = find_project!
@@ -132,7 +138,7 @@ module PersonalTools
               on_failure: step.on_failure.to_s, max_retries: step.max_retries, skip_policy: step.skip_policy.to_s,
               kind: step.kind.to_s, kind_config: step.kind_config,
               config_item_ids: step.config_item_ids, aws_oidc_role_ids: step.aws_oidc_role_ids,
-              depends_on_step_ids: step.depends_on_step_ids, bmad_enabled: step.bmad_enabled,
+              depends_on_step_ids: step.depends_on_step_ids, branch_dependencies: step.branch_dependencies, bmad_enabled: step.bmad_enabled,
               allow_non_interactive: step.allow_non_interactive,
               required_agent_runtime: step.required_agent_runtime, preferred_model: step.preferred_model,
               reasoning_effort: step.reasoning_effort, budget_cents: step.budget_cents)
