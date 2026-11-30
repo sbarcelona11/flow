@@ -58,8 +58,7 @@ module Modules
     def insert_action(entry)
       raise Refused, "#{@ref} has no operation to call." unless entry.target
 
-      out = entry.ports.to_h.fetch("out", {}).keys.first
-      output_name = out ? "#{out}.json" : Step::ACTION_DEFAULT_OUTPUT_NAME
+      output_name = BlockOutput.file_name(entry) || Step::ACTION_DEFAULT_OUTPUT_NAME
       config = { "target" => entry.target.type, "arguments" => @bindings, "effect" => entry.effect || "write",
                  "output_name" => output_name, "block" => @ref }.merge(identity(entry.target))
       step = @workflow.steps.create!(

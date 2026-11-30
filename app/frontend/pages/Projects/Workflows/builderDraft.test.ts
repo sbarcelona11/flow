@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Step, Workflow } from '@/types/generated';
-import { buildCompositeBlock } from 'test/factories/moduleBlock';
+import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
 import { buildStep } from 'test/factories/step';
 
 import {
   aggregatePayload,
+  defaultOutputName,
+  draftBlockStep,
   draftCompositeSteps,
   draftDataStep,
   draftStep,
@@ -569,5 +571,42 @@ describe('composite blocks in the draft', () => {
       },
       outputAssetSpecs: [{ name: 'response.json', assetType: 'file', required: true, namePattern: null }],
     });
+  });
+});
+
+describe('an action block in the draft', () => {
+  it("names a file block's output after its port and image type", () => {
+    const block = buildBlock({ ports: { out: { image: 'aixle/file@1' } }, outputFile: 'image.png' });
+
+    const step = draftBlockStep([], block);
+
+    expect(step.kindConfig.outputName).toBe('image.png');
+    expect(step.outputAssetSpecs.map((spec) => spec.name)).toEqual(['image.png']);
+  });
+
+  it('keeps the name the server gives a block over a plain operation', () => {
+    const block = buildBlock({ ports: { out: { rows: 'aixle/record@1' } }, outputFile: 'rows.json' });
+
+    expect(draftBlockStep([], block).kindConfig.outputName).toBe('rows.json');
+  });
+
+  it('falls back to result.json for a block with no output file', () => {
+    expect(draftBlockStep([], buildBlock()).kindConfig.outputName).toBe('result.json');
+  });
+});
+
+describe('the output name an action proposes', () => {
+  const target = (patch: Partial<NonNullable<Parameters<typeof defaultOutputName>[0]>>) =>
+    ({ async: null, responseFile: null, ...patch }) as Parameters<typeof defaultOutputName>[0];
+  const responseFile = (type: string) => ({ contentTypes: [type], maxBytes: 1, aiGenerated: true });
+
+  it('proposes result.png for an image operation, whatever type it declares first', () => {
+    expect(defaultOutputName(target({ responseFile: responseFile('image/png') }))).toBe('result.png');
+    expect(defaultOutputName(target({ responseFile: responseFile('image/jpeg') }))).toBe('result.jpg');
+    expect(defaultOutputName(target({ responseFile: responseFile('image/webp') }))).toBe('result.webp');
+  });
+
+  it('keeps result.json for a plain operation', () => {
+    expect(defaultOutputName(target({}))).toBe('result.json');
   });
 });

@@ -119,6 +119,58 @@ describe('port binding', () => {
     ]);
   });
 
+  it("offers a file block's out port as its image file", () => {
+    const maker = {
+      key: 'make',
+      outputFile: 'image.png',
+      ports: { in: {}, out: { image: 'aixle/file@1' } },
+    } as unknown as ModuleBlock;
+    const image = buildStep({
+      id: 1,
+      position: 1,
+      kind: 'action',
+      kindConfig: { block: 'make', target: 'rest_operation' },
+      outputAssetSpecs: [{ name: 'image.png', assetType: 'file', required: true }],
+    });
+    const stale = { ...image, id: 3, outputAssetSpecs: [{ name: 'image.json', assetType: 'file', required: true }] };
+    const consumer = buildStep({ id: 2, position: 2 });
+
+    const options = bindingOptions([image, stale, consumer], [maker], 2);
+
+    expect(options.map((o) => [o.stepId, o.port, o.file])).toEqual([[1, 'image', 'image.png']]);
+    const bound = withPortBinding([image, consumer], {
+      from: 1,
+      port: options[0].port,
+      file: options[0].file,
+      to: 2,
+      argument: 'x',
+    });
+    expect(bound?.find((s) => s.id === 2)?.kindConfig.arguments).toEqual({ x: '{{output:1:image.png}}' });
+  });
+
+  it('asks the port check about the image file, not <port>.json, for a text input it could feed', () => {
+    const maker = {
+      key: 'make',
+      outputFile: 'image.png',
+      ports: { in: {}, out: { image: 'aixle/file@1' } },
+    } as unknown as ModuleBlock;
+    const reader = {
+      key: 'read',
+      outputFile: 'done.json',
+      ports: { in: { text: 'aixle/string@1' }, out: {} },
+    } as unknown as ModuleBlock;
+    const step = (id: number, key: string) =>
+      buildStep({ id, position: id, kind: 'action', kindConfig: { block: key, target: 'rest_operation' } });
+
+    const pairs = pairsFrom([step(1, 'make'), step(2, 'read')], [maker, reader], {
+      nodeId: '2',
+      handleId: 'in:text',
+      type: 'target',
+    });
+
+    expect(pairs).toEqual([{ from: 'aixle/file@1', to: 'aixle/string@1', file: 'image.png' }]);
+  });
+
   it('offers only ports the step declares as an output file', () => {
     const renamed = action(1, { outputAssetSpecs: [{ name: 'note.json', assetType: 'file', required: true }] });
     expect(bindingOptions([renamed, action(2)], [fetcher], 2).map((o) => o.port)).toEqual(['note']);
@@ -232,6 +284,26 @@ describe('the pair sent to the type check', () => {
         (pair) => pair.jsonArgument === true,
       ),
     ).toBe(true);
+  });
+
+  it("plans a drag from a file block's out port with the image file", () => {
+    const maker = {
+      key: 'make',
+      outputFile: 'image.png',
+      ports: { in: {}, out: { image: 'aixle/file@1' } },
+    } as unknown as ModuleBlock;
+    const image = buildStep({
+      id: 1,
+      position: 1,
+      kind: 'action',
+      kindConfig: { block: 'make', target: 'rest_operation' },
+      outputAssetSpecs: [{ name: 'image.png', assetType: 'file', required: true }],
+    });
+    const block = buildCompositeBlock();
+
+    const plan = planConnection([image, member(block.key)], [maker, block], { ...link, sourceHandle: 'out:image' });
+
+    expect(plan).toMatchObject({ kind: 'group', source: { step: 1, file: 'image.png' }, pair: { file: 'image.png' } });
   });
 
   it('leaves an input that is read as text unmarked', () => {

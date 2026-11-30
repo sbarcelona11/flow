@@ -38,7 +38,7 @@ module Modules
         "kind" => "block", "namespace" => @namespace, "slug" => slug, "version" => next_version(slug),
         "label" => label.to_s, "executor" => "action",
         "uses" => { "transport" => "rest", "connection" => @connector.name, "operation" => @operation.name },
-        "ports" => { "in" => {}, "out" => { "result" => "aixle/record@1" } },
+        "ports" => { "in" => {}, "out" => { "result" => @operation.response_file? ? PortTypes::FILE : PortTypes::RECORD } },
         "effect" => raised_effect(effect)
       }
       text = clean_text(description.presence || @operation.description.presence || @operation.summary)

@@ -38,4 +38,24 @@ class Actions::TargetCheckTest < ActiveSupport::TestCase
 
     assert_empty Actions::TargetCheck.errors(@project, config(server))
   end
+
+  test "a plain step over an image operation must name an image file" do
+    connector = create(:api_connector, scope: @project, name: "Gemini")
+    operation = create(:api_operation, api_connector: connector, name: "generate_image", http_method: "POST", path: "/g", effect: "write",
+                                       response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/png image/jpeg] } ])
+    config = { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "write", "arguments" => {} }
+
+    assert_equal [ "output_name must end in .png, .jpg for an operation that returns an image" ],
+                 Actions::TargetCheck.errors(@project, config.merge("output_name" => "result.json"))
+    assert_equal [ "output_name must end in .png, .jpg for an operation that returns an image" ],
+                 Actions::TargetCheck.errors(@project, config.except("output_name"))
+    assert_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => "shot.JPG"))
+  end
+
+  test "a step over a plain operation keeps any output name" do
+    operation = create(:api_operation, api_connector: create(:api_connector, scope: @project), http_method: "POST", path: "/p", effect: "write")
+    config = { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "write", "arguments" => {} }
+
+    assert_empty Actions::TargetCheck.errors(@project, config.merge("output_name" => "result.json"))
+  end
 end

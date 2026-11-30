@@ -55,17 +55,21 @@ export function dropMessage(steps: Step[], drop: Drop): string | null {
   return refusalMessage(refusal, name(oriented.stepId), name(oriented.dependencyId));
 }
 
+/** The file a block's out port is saved as: the name the server gives the block, `<port>.json` for any other port. */
+export const blockOutFile = (block: ModuleBlock, port: string) =>
+  port === Object.keys(block.ports.out ?? {})[0] ? (block.outputFile ?? `${port}.json`) : `${port}.json`;
+
 export interface BindingOption {
   stepId: number;
   stepName: string;
   port: string;
   /** The declared port type, shown as text; never compared with the argument's. */
   type: string | null;
-  /** The output file, for a composite block's out port; otherwise it is `<port>.json`. */
+  /** The output file the port is saved as. */
   file?: string;
 }
 
-/** Every out port, that the step declares as an output file (`<port>.json`), of a step `targetId` could run after. */
+/** Every out port, that the step declares as an output file, of a step `targetId` could run after. */
 export function bindingOptions(steps: Step[], blocks: ModuleBlock[], targetId: number | null): BindingOption[] {
   const byKey = new Map(blocks.map((b) => [b.key, b]));
   return steps.flatMap((source) => {
@@ -75,13 +79,19 @@ export function bindingOptions(steps: Step[], blocks: ModuleBlock[], targetId: n
     const key = source.kind === 'action' ? source.kindConfig.block : undefined;
     const block = key ? byKey.get(key) : undefined;
     const own: BindingOption[] = Object.entries(block?.ports.out ?? {})
-      .filter(([port]) => declared.has(`${port}.json`))
-      .map(([port, type]) => ({ stepId: source.id, stepName: source.name, port, type: type ?? null }));
+      .filter(([port]) => block && declared.has(blockOutFile(block, port)))
+      .map(([port, type]) => ({
+        stepId: source.id,
+        stepName: source.name,
+        port,
+        type: type ?? null,
+        file: block ? blockOutFile(block, port) : `${port}.json`,
+      }));
     // A step that came from a composite block is also offered under the block's own out port for it.
     const group = source.composite ? byKey.get(source.composite.ref)?.composite : null;
     const exposed: BindingOption[] = Object.entries(group?.ports.out ?? {})
       .filter(([, port]) => port.step === source.composite?.node && declared.has(port.output))
-      .filter(([, port]) => !own.some((o) => `${o.port}.json` === port.output))
+      .filter(([, port]) => !own.some((o) => o.file === port.output))
       .map(([port, { type, output }]) => ({
         stepId: source.id,
         stepName: source.name,
@@ -210,7 +220,14 @@ function portEnd(
   const ports = direction === 'out' ? block?.ports.out : block?.ports.in;
   if (!step || !block || !ports || !(name in ports)) return null;
   const open = direction === 'out' || step.kindConfig.target !== 'wrapper';
-  return { name, type: ports[name] ?? null, file: `${name}.json`, step, instance: null, open };
+  return {
+    name,
+    type: ports[name] ?? null,
+    file: direction === 'out' ? blockOutFile(block, name) : `${name}.json`,
+    step,
+    instance: null,
+    open,
+  };
 }
 
 const TEXT_FILE = /\.(md|txt)$/i;
@@ -388,7 +405,7 @@ export function pairsFrom(
       if (direction === 'in' && step.kindConfig.target !== 'wrapper')
         Object.values(block.ports.in ?? {}).forEach((type) => names(type ?? null, ''));
       if (direction === 'out')
-        Object.entries(block.ports.out ?? {}).forEach(([port, type]) => names(type ?? null, `${port}.json`));
+        Object.entries(block.ports.out ?? {}).forEach(([port, type]) => names(type ?? null, blockOutFile(block, port)));
     }
     return found;
   };

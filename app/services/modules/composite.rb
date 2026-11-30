@@ -70,9 +70,12 @@ module Modules
                        [ name, { type: port["type"], description: port["description"], targets: port_targets(steps, name),
                                  consumers: port_consumers(manifest, name), whole_argument: whole_argument?(steps, name) } ]
                      end,
-                 out: Hash(ports["out"]).transform_values { |port| { type: port["type"], step: port["step"], output: port["output"] } } },
+                 out: Hash(ports["out"]).transform_values { |port| { type: out_type(port), step: port["step"], output: port["output"] } } },
         steps: steps.map { |step| { key: step["key"], name: step["name"], kind: step["kind"] } } }
     end
+
+    # An image is a file whatever type the author wrote on the port.
+    def out_type(port) = BlockOutput.image_file?(port["output"]) ? PortTypes::FILE : port["type"]
 
     # Whether some action argument, at any depth, is exactly `{{port:name}}`: what the type check reads as data.
     def whole_argument?(steps, name)

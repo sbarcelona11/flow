@@ -19,15 +19,17 @@ class Api::V1::Projects::BlocksPortCheckTest < ActionDispatch::IntegrationTest
       port_check([
         { from: "aixle/record@1", to: "aixle/string@1" },
         { from: "aixle/file@1", to: "aixle/string@1", file: "x.png" },
-        { from: "aixle/string@1", to: "aixle/string@1" }
+        { from: "aixle/string@1", to: "aixle/string@1" },
+        { from: "aixle/file@1", to: "aixle/string@1", file: "image.png" }
       ])
 
       assert_response :success
       verdicts = response.parsed_body["verdicts"]
-      assert_equal [ true, false, true ], verdicts.pluck("ok")
+      assert_equal [ true, false, true, false ], verdicts.pluck("ok")
       assert_equal "The record is passed as JSON text.", verdicts[0]["note"]
       assert_equal "This output is a file that isn't text (.md, .txt or .json), so it can't feed a text input.", verdicts[1]["reason"]
       assert_nil verdicts[2]["reason"]
+      assert_equal verdicts[1]["reason"], verdicts[3]["reason"]
     end
   end
 

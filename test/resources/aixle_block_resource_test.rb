@@ -38,4 +38,18 @@ class AixleBlockResourceTest < ActiveSupport::TestCase
     assert_equal({ "top" => true, "nested" => true, "mixed" => false, "text" => false }, ports.transform_values { |port| port[:whole_argument] })
     assert_equal [], ports["nested"][:targets], "targets keep naming only top-level arguments, the ones a binding writes to"
   end
+
+  test "an image out port is a file whatever type the author wrote" do
+    manifest = Modules::Manifest.new(
+      "ports" => { "out" => { "pic" => { "type" => "aixle/string@1", "step" => "a", "output" => "image.png" },
+                              "note" => { "type" => "aixle/string@1", "step" => "a", "output" => "note.json" },
+                              "agent_pic" => { "type" => "aixle/string@1", "step" => "b", "output" => "chart.PNG" } } },
+      "graph" => { "steps" => [ { "key" => "a", "name" => "A", "kind" => "action", "kind_config" => {} },
+                                { "key" => "b", "name" => "B", "kind" => "agent", "instructions" => "draw" } ] }
+    )
+
+    out = Modules::Composite.port_summary(manifest)[:ports][:out]
+
+    assert_equal({ "pic" => "aixle/file@1", "note" => "aixle/string@1", "agent_pic" => "aixle/file@1" }, out.transform_values { |port| port[:type] })
+  end
 end

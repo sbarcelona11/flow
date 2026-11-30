@@ -186,7 +186,8 @@ class Templates::ExporterTest < ActiveSupport::TestCase
     with_feature(:workflow_action_steps, true, company: @company) do
       @source.workflows.sole.steps.create!(
         name: "Draw", position: 10, kind: "action",
-        kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "write" }
+        kind_config: { "target" => "rest_operation", "api_operation_id" => operation.id, "effect" => "write",
+                       "output_name" => "image.png" }
       )
 
       shipped = export.package.api_connectors.flat_map { |connector| connector["operations"] }.find { |entry| entry["name"] == operation.name }

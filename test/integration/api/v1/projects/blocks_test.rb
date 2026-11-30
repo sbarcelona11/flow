@@ -110,4 +110,18 @@ class Api::V1::Projects::BlocksTest < ActionDispatch::IntegrationTest
 
     assert_response :not_found
   end
+
+  test "a block over an image operation lists its output file and a file port" do
+    connector = create(:api_connector, scope: @project, name: "Gemini")
+    create(:api_operation, api_connector: connector, name: "generate_image", http_method: "POST", path: "/g", effect: "write",
+                           response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/png] } ])
+    define_block("make-image", "uses" => { "transport" => "rest", "connection" => "Gemini", "operation" => "generate_image" },
+                               "ports" => { "in" => {}, "out" => { "image" => "aixle/string@1" } })
+    define_block("lookup")
+
+    blocks = list
+
+    assert_equal [ "image.png", { "in" => {}, "out" => { "image" => "aixle/file@1" } } ], blocks.fetch("acme/make-image@1").values_at("outputFile", "ports")
+    assert_equal "hit_list.json", blocks.fetch("acme/lookup@1")["outputFile"]
+  end
 end

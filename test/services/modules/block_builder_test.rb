@@ -221,5 +221,11 @@ module Modules
       assert_not_equal "other-api-get-invoice", result.manifest["slug"]
       assert_equal 1, result.manifest["version"]
     end
+
+    test "a block over an operation that returns an image gets a file port" do
+      @operation.update!(http_method: "POST", effect: "write", response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/png] } ])
+
+      assert_equal({ "result" => "aixle/file@1" }, build.manifest.dig("ports", "out"))
+    end
   end
 end

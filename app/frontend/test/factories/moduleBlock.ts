@@ -18,6 +18,7 @@ export const buildBlock = (overrides: Partial<ModuleBlock> = {}): ModuleBlock =>
   fromPackage: null,
   available: true,
   unavailableReason: null,
+  outputFile: null,
   ports: { in: {}, out: {} },
   composite: null,
   target: {

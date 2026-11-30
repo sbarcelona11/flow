@@ -77,6 +77,7 @@ const block = (key: string, ports: ModuleBlock['ports']): ModuleBlock => ({
   fromPackage: null,
   available: true,
   unavailableReason: null,
+  outputFile: null,
   ports,
   target: {
     type: 'wrapper',

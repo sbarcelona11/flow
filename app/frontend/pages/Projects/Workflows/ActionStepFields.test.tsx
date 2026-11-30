@@ -44,6 +44,7 @@ const block = (overrides: Partial<ModuleBlock> = {}): ModuleBlock => ({
   fromPackage: null,
   available: true,
   unavailableReason: null,
+  outputFile: null,
   ...overrides,
 });
 

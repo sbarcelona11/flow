@@ -41,11 +41,12 @@ module Actions
 
     # The default name is the one a step carries when nobody chose, so only a name someone set can disagree.
     def output_name_problem(entry)
-      port = entry.ports.to_h.fetch("out", {}).keys.first
+      expected = Modules::BlockOutput.file_name(entry)
       name = @config["output_name"]
-      return nil if port.nil? || name.blank? || [ "#{port}.json", Step::ACTION_DEFAULT_OUTPUT_NAME ].include?(name)
+      return nil if expected.nil? || name.blank?
 
-      "The output name must be #{port}.json for block #{@ref}."
+      accepted = Modules::BlockOutput.image?(entry) ? [ expected ] : [ expected, Step::ACTION_DEFAULT_OUTPUT_NAME ]
+      "The output name must be #{expected} for block #{@ref}." unless accepted.include?(name)
     end
 
     def same_target?(block_target)

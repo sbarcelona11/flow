@@ -113,4 +113,34 @@ class Api::V1::Projects::Workflows::AggregatesCamelCaseTest < ActionDispatch::In
     assert_equal [ 2048, secret.id, "X-Api-Key", "Bearer " ],
                  stored_step("Fetch").kind_config.values_at("max_bytes", "secret_id", "secret_header", "secret_prefix")
   end
+
+  test "an image block step from the editor saves as <port>.png and a stale .json name is refused" do
+    enable_company_feature(:workflow_action_steps, @company)
+    connector = create(:api_connector, scope: @project, name: "Gemini")
+    operation = create(:api_operation, api_connector: connector, name: "generate_image", http_method: "POST", path: "/g", effect: "write",
+                                       input_schema: { "type" => "object", "properties" => { "body" => { "type" => "object" } } },
+                                       response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/png] } ])
+    manifest = { "kind" => "block", "namespace" => "acme", "slug" => "make-image", "version" => 1, "label" => "Make image",
+                 "executor" => "action", "ports" => { "in" => {}, "out" => { "image" => "aixle/file@1" } },
+                 "uses" => { "transport" => "rest", "connection" => "Gemini", "operation" => "generate_image" } }
+    create(:module_definition, scope: @project, kind: "block", namespace: "acme", slug: "make-image", manifest: manifest)
+    image = lambda do |name|
+      [ { id: @build.id, name: "Build" },
+        { key: "new-1", name: "Make image", kind: "action", dependsOnStepIds: [ @build.id ],
+          kindConfig: { target: "rest_operation", apiOperationId: operation.id, arguments: {}, effect: "write", outputName: name,
+                        block: "acme/make-image@1" },
+          outputAssetSpecs: [ { name: name, assetType: "file", required: true } ] } ]
+    end
+
+    without_bullet do
+      save(steps: image.call("image.json"))
+      assert_response :unprocessable_entity
+      assert_includes response.body, "output_name must end in .png for an operation that returns an image"
+    end
+
+    save(steps: image.call("image.png"))
+
+    assert_response :success
+    assert_equal "image.png", stored_step("Make image").kind_config["output_name"]
+  end
 end

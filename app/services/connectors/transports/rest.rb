@@ -31,7 +31,7 @@ module Connectors
 
       def target_attributes(api_operation, _operation)
         { api_operation_id: api_operation.id, http_method: api_operation.http_method, path: api_operation.path,
-          async: api_operation.async_summary }
+          async: api_operation.async_summary, response_file: api_operation.response_file_summary }
       end
 
       def needs_connection?(api_operation) = ::Rest::OauthTokens.needs_connection?(api_operation.api_connector)

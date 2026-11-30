@@ -404,6 +404,7 @@ module DataFlow
 
     def output_type(producer, file)
       return nil unless producer
+      return Modules::PortTypes::FILE if (producer.block || producer.composite) && Modules::BlockOutput.image_file?(file)
 
       manifest = composite_manifest(producer)
       exposed = manifest&.ports&.fetch("out", {})&.values&.find { |port| port.is_a?(Hash) && port["step"] == producer.composite["node"] && port["output"] == file }
@@ -411,7 +412,7 @@ module DataFlow
       return type if type
       return (Nodes::Contract.output_type(producer.target, file) if producer.target) if producer.block.nil?
 
-      port_type(block_entry(producer.block["ref"])&.ports&.dig("out", file.delete_suffix(".json")))
+      port_type(block_entry(producer.block["ref"])&.ports&.dig("out", Modules::BlockOutput.port_of(file)))
     end
 
     def port_type(port) = port.is_a?(Hash) ? port["type"] : port
@@ -651,9 +652,11 @@ module DataFlow
     end
 
     def produced_type(ref)
-      block = @by_key[ref.id]&.block
-      ports = block && block_entry(block["ref"])&.ports
-      ports&.dig("out", ref.name.delete_suffix(".json"))
+      producer = @by_key[ref.id]
+      return Modules::PortTypes::FILE if producer&.block && Modules::BlockOutput.image_file?(ref.name)
+
+      ports = producer&.block && block_entry(producer.block["ref"])&.ports
+      ports&.dig("out", Modules::BlockOutput.port_of(ref.name))
     end
 
     def type_issue(node, argument, ref, produced, expected)

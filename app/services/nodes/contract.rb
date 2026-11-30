@@ -77,8 +77,9 @@ module Nodes
         (%w[send irreversible].include?(effect) ? "Delivery" : "Apps")
     end
 
-    def output_type(kind_config, _file)
+    def output_type(kind_config, file)
       case kind_config["target"]
+      when "rest_operation" then Modules::PortTypes::FILE if Modules::BlockOutput.image_file?(file)
       when "transform" then kind_config["output_format"] == "text" ? Modules::PortTypes::STRING : Modules::PortTypes::RECORD
       when "http_request" then Modules::PortTypes::FILE
       end

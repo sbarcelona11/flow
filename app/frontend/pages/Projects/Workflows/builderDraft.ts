@@ -38,8 +38,10 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 /** The output file an action proposes: `result.<ext>` for a target that returns a file, `result.json` otherwise. */
-export function defaultOutputName(target: Pick<ActionTarget, 'async'> | null): string {
-  const type = target?.async?.resultKind === 'file' ? target.async.contentTypes[0] : undefined;
+export function defaultOutputName(target: Pick<ActionTarget, 'async' | 'responseFile'> | null): string {
+  const type =
+    target?.responseFile?.contentTypes[0] ??
+    (target?.async?.resultKind === 'file' ? target.async.contentTypes[0] : undefined);
   if (!type) return ACTION_OUTPUT_DEFAULT;
   const subtype = type.split('/')[1]?.split(';')[0]?.split('+').pop();
   const extension = EXTENSIONS[type] ?? subtype;
@@ -64,11 +66,10 @@ export function defaultKindConfig(kind: StepKind): Step['kindConfig'] {
   return {};
 }
 
-/** An action step for a block: the block's operation as the target, the block as provenance, its first out port as the file. */
+/** An action step for a block: the block's operation as the target, the block as provenance, the file the server names for it. */
 export function draftBlockStep(steps: Step[], block: ModuleBlock, canvasPosition: Point | null = null): Step {
   const { target } = block;
-  const outPort = Object.keys(block.ports.out ?? {})[0];
-  const outputName = outPort ? `${outPort}.json` : ACTION_OUTPUT_DEFAULT;
+  const outputName = block.outputFile ?? ACTION_OUTPUT_DEFAULT;
   const step = draftStep(steps, block.label, 'action', canvasPosition);
   return {
     ...step,

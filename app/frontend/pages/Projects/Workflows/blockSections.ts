@@ -54,6 +54,7 @@ export const aixleAsBlock = (block: AixleBlock): ModuleBlock => ({
   fromPackage: null,
   available: block.available,
   unavailableReason: block.unavailableReason,
+  outputFile: null,
   description: block.description,
   ports: block.ports,
   composite: block.composite,

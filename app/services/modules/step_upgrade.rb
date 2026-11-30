@@ -76,15 +76,15 @@ module Modules
       config
     end
 
-    # A step named after the old block's out port takes the new port's name; any other name stays, and BlockCheck says
-    # whether it still fits.
+    # A step named after the old block's out port (`<port>.json`, or `<port>.png` for an image block) takes the new
+    # block's file name, so a block that gained a file operation moves to `<port>.png`; any other name stays, and
+    # BlockCheck says whether it still fits.
     def output_name(config, step, entry)
       name = config["output_name"]
       old_port = old_out_port(step)
-      new_port = entry.ports.to_h.fetch("out", {}).keys.first
-      return name unless new_port && old_port && new_port != old_port && name == "#{old_port}.json"
-
-      "#{new_port}.json"
+      new_name = BlockOutput.file_name(entry)
+      named_after_old_port = name != old_port && BlockOutput.port_of(name) == old_port
+      named_after_old_port && new_name ? new_name : name
     end
 
     def old_out_port(step)

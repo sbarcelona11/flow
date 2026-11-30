@@ -27,10 +27,14 @@ class ModuleBlockResource < ApplicationResource
   attribute(:available) { |entry| addable?(entry) }
   attribute(:unavailable_reason) { |entry| addable?(entry) ? nil : (entry.reason || NOT_ADDABLE) }
 
+  typelize output_file: "string | null"
+  attribute(:output_file) { |entry| Modules::BlockOutput.file_name(entry) if entry.executor == "action" && entry.target }
+
   attribute(:description) { |entry| entry.manifest&.description }
   # A composite's ports carry more than a type; `composite` holds them in full, `ports` keeps the typed ones.
   attribute(:ports) do |entry|
     ports = entry.ports || {}
+    ports = ports.merge("out" => ports["out"].to_h.transform_values { Modules::PortTypes::FILE }) if Modules::BlockOutput.image?(entry)
     entry.executor == "composite" ? ports.transform_values { |side| side.filter_map { |name, port| [ name, port["type"] ] if port["type"] }.to_h } : ports
   end
 

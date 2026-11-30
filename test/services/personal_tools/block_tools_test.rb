@@ -242,6 +242,21 @@ module PersonalTools
       assert_raises(PersonalTools::Base::NotFoundError) { add(ref) }
     end
 
+    test "a block proposed over an image operation is typed as a file and added as <port>.png" do
+      image = create(:api_operation, api_connector: @connector, name: "generate_image", http_method: "POST", path: "/image", effect: "write",
+                                     response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/webp] } ])
+      body = assert_ok(propose_block(operation_id: image.id, label: "Make image"))
+      definition = ModuleDefinition.find(body["id"])
+      assert_equal({ "result" => "aixle/file@1" }, definition.manifest.dig("ports", "out"))
+      approve_as_person!(definition)
+
+      added = assert_ok(add(body["ref"]))
+
+      step = Step.find(added["id"])
+      assert_equal "result.webp", step.kind_config["output_name"]
+      assert_equal [ "result.webp" ], step.output_asset_specs.pluck("name")
+    end
+
     private
 
     def build_pipeline_for(workflow)

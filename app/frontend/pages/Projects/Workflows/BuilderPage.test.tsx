@@ -2626,6 +2626,7 @@ describe('Projects/Workflows/BuilderPage block steps', () => {
     fromPackage: null,
     available: true,
     unavailableReason: null,
+    outputFile: 'issue.json',
     config: {
       type: 'object',
       required: ['title'],
@@ -2819,7 +2820,7 @@ describe('Projects/Workflows/BuilderPage block steps', () => {
   });
 
   it('a block without out ports keeps the default output name', async () => {
-    const { bodies } = answerBlocks([block({ ports: {} })]);
+    const { bodies } = answerBlocks([block({ ports: {}, outputFile: null })]);
     renderAuthedPage(<BuilderPage />, { props: blockProps() });
 
     await userEvent.click(screen.getByRole('button', { name: 'Add from a block' }));
@@ -2827,6 +2828,20 @@ describe('Projects/Workflows/BuilderPage block steps', () => {
 
     const aggregate = await save(bodies);
     expect(aggregate.steps[0].kindConfig).toMatchObject({ block: 'acme/linear@1', outputName: 'result.json' });
+  });
+
+  it('picking a block over an image operation saves the file the server names, as .png', async () => {
+    const { bodies } = answerBlocks([
+      block({ ports: { in: {}, out: { image: 'aixle/file@1' } }, outputFile: 'image.png' }),
+    ]);
+    renderAuthedPage(<BuilderPage />, { props: blockProps() });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add from a block' }));
+    await userEvent.click(await screen.findByRole('button', { name: /File a bug/ }));
+
+    const aggregate = await save(bodies);
+    expect(aggregate.steps[0].kindConfig).toMatchObject({ block: 'acme/linear@1', outputName: 'image.png' });
+    expect(aggregate.steps[0].outputAssetSpecs).toMatchObject([{ name: 'image.png' }]);
   });
 
   it('shows the block name and its port types on its step', async () => {

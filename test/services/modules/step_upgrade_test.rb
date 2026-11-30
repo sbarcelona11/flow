@@ -81,4 +81,18 @@ class Modules::StepUpgradeTest < ActiveSupport::TestCase
     assert_equal [ "Choose steps of this workflow" ], upgrade("acme/items@2", step_ids: [ other.id ]).refusals
     assert_equal [ "acme/missing@2 is not an enabled block of this project" ], upgrade("acme/missing@2").refusals
   end
+
+  test "a version over an operation that gained an image moves the step's output name to <port>.png" do
+    image = create(:api_operation, api_connector: @connector, name: "make_items", http_method: "POST", path: "/make", effect: "write",
+                                   input_schema: { "type" => "object", "properties" => { "query" => { "type" => "object" } } },
+                                   response_files: [ { "data_path" => "a.*.b", "content_types" => %w[image/png] } ])
+    block(2, operation: "make_items")
+    approval = @workflow.steps.create!(name: "Approve", position: 2, kind: "approval", kind_config: { "timeout_seconds" => 3600, "on_timeout" => "fail" })
+    Versions.save!(@workflow, actor: Versions::Actor.ui(@user)) { @step.update!(depends_on_step_ids: [ approval.id ]) }
+
+    result = upgrade("acme/items@2")
+
+    assert result.ok?, result.refusals.join("; ")
+    assert_equal [ image.id, "items.png" ], @step.reload.kind_config.values_at("api_operation_id", "output_name")
+  end
 end

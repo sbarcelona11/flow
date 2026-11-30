@@ -27,6 +27,7 @@ const block = (key: string, patch: Partial<ModuleBlock> = {}): ModuleBlock => ({
   fromPackage: null,
   available: true,
   unavailableReason: null,
+  outputFile: null,
   ports: { in: {}, out: {} },
   target: {
     type: 'wrapper',

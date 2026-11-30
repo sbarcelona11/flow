@@ -34,6 +34,8 @@ module Actions
       end
       argument_error = argument_error(target.input_schema)
       errors << "Arguments don't match the tool: #{argument_error}" if argument_error
+      name_error = Modules::BlockOutput.name_error(target, @config["output_name"])
+      errors << name_error if name_error
       errors
     end
 
