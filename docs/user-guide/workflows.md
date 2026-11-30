@@ -682,10 +682,12 @@ inputs can read the image: it can't be put into a text input (the builder and th
 agent that reads it gets the file, not its content as text.
 
 When the package says an operation is AI-made, the file carries an **AI-generated** badge with the provider and model, on
-the run page (the Assets tab and the step's output) and in the project's Assets after you promote it. An image preview
-(at most 240 by 160 pixels, loaded only when shown) appears next to it. The badge stays in the app: nothing is added to a
-post or anything else the workflow publishes, and the public share page and file links show the raw file without it.
-Files promoted before this release have no badge. Assistants don't see the badge.
+the run page (the Assets tab and the step's output) and in the project's Assets after you promote it; the promoted file
+keeps it, and so does a copy moved or duplicated into another project. A public share page of the file shows a fixed
+**AI-generated** label (without the provider or model). Every PNG, JPEG or WebP file a step makes, AI-made or not, also gets
+an image preview (at most 240 by 160 pixels, loaded only when shown). Nothing is added to a post or anything else the
+workflow publishes, and file links (`/l/...`) serve the raw file without a badge. Files promoted before this release have
+no badge. Assistants don't see the badge.
 
 The Gemini package needs an API key from Google AI Studio. Use a key from a billing-enabled project for client work: Google
 may use free-tier requests to improve its products. The model name is a setting you type for each step. The estimate of 4

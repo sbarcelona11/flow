@@ -356,7 +356,8 @@ action, its `output_name`); `DataFlow::Check` reports the same as errors on `arg
 `TargetCheck`/`BlockCheck` treat the token as a placeholder. Duplicating a workflow and
 exporting or installing a template translate the tokens with the step ids as they do
 instruction references. A block step's `output_name` must be `<first out port>.json` (the
-default `result.json` is left alone).
+default `result.json` is left alone); for a block over a `response_files` operation it is `<port>.png`, `.jpg` or `.jpeg`
+as the declared types allow (`Modules::BlockOutput.accepted_names`).
 
 **Effects and governance.** The floor comes from the tool: an MCP tool's
 `readOnlyHint` gives `read`, `destructiveHint` gives `irreversible`, anything else
@@ -747,11 +748,11 @@ this release have none and there is no backfill. `WorkflowRunAssetResource` and 
 
 **The badge.** The run page's Assets tab and an action step's output row, and the project Assets list, show an
 **AI-generated** badge (`shared/resources/assets/AiGeneratedBadge`) with the maker and model as plain text (control and
-format characters dropped, 100 characters) when `aiGenerated === true`, and a bounded preview (240x160, lazy, PNG, JPEG or
-WebP only, with a fallback when the image fails to load; the CSP `img-src` allows `https:`). Nothing is added to what a
-workflow publishes. The public share page (`/share/:token`) shows a fixed **AI-generated** label above the file (never the maker or model); moved
-or duplicated project assets keep it. Known limits: `/l/` asset links serve the raw file with no badge, and
-agents (`get_workflow_run`, `read_asset`) do not see the label.
+format characters dropped, 100 characters) when `aiGenerated === true`, and, for every PNG, JPEG or WebP run file whether AI-made or not, a bounded preview (240x160, lazy, with a fallback when the image fails to load; the CSP `img-src` allows `https:`). Nothing is added to what a
+workflow publishes. The public share page (`/share/:token`) shows a fixed **AI-generated** label above the file (never the maker or model); promoted
+assets keep the label per version and moving or duplicating a project asset into another project keeps it
+(`ProjectMove::AssetCopier`). Known limits: `/l/` asset links serve the raw file with no badge, agents (`get_workflow_run`,
+`read_asset`) do not see the label, and versions promoted before this release have none.
 
 **Queued image calls.** A step that waits for a rate-limit slot is sent from the status activity with the 20 s
 `Pipeline::QUEUED_SUBMIT_DEADLINE_SECONDS`. Image generation can take longer: the step then ends "outcome unknown", the
@@ -767,7 +768,8 @@ reaches the pipeline's generic rescue (existing behaviour for every run asset).
 rate limit 10 per 60 s) declares `generate_image` (POST, effect `write`, `cost_cents` 4) with a Gemini `response_files`
 entry and a Media block with an `image` out port and no in port (a canvas in-port binds a top-level argument and the prompt
 is nested in `body.contents.0.parts.0.text`, so the prompt is a setting that accepts `{{output:…}}`). The model id is a
-required typed setting (`path.model`), the default `gemini-2.5-flash-image` only appears as the example. The 4 cent
+required typed setting (`path.model`); the schema also carries `gemini-2.5-flash-image` as its `default` and example, but the
+settings form ignores `default`, so the user types the id once per step. The 4 cent
 estimate holds only for that model: a pricier one undercounts the P3 estimate. The secret's description carries the billing
 note (free-tier requests may be used to improve Google's products; use a billing-enabled key for client work).
 **Unverified against Google:** the `generateContent` endpoint (Google's current image docs describe `/v1beta/interactions`),
@@ -790,7 +792,7 @@ uses a capability is `unresolved`, because no connection can provide one yet.
 
 Creating an action step from a block (builder: **Add from a block**) stores an ordinary
 action `kind_config`: the target of the underlying operation, the `arguments` taken from
-the block's settings, an `effect` and an `output_name` of `<first out port>.json`. The
+the block's settings, an `effect` and an `output_name` of `<first out port>.json` (`<port>.png` over an image operation). The
 only addition is `block: "namespace/slug@N"`, provenance. Execution is unchanged: the
 pipeline runs the action exactly as it runs any other and ignores `block`. The block
 adds no runtime path and cannot lower governance: the step's effect is the higher of the
@@ -799,7 +801,8 @@ the platform floor still applies, so the effect can only rise. `Actions::BlockCh
 (run from `Step` validation when `block` is present) refuses a step whose tool isn't
 the block's, whose effect is below the block's, whose arguments include a key that is
 not one of the block's settings or that fail the block's `config` schema, or whose
-`output_name` is neither `<first out port>.json` nor the default `result.json`.
+`output_name` is neither `<first out port>.json` nor the default `result.json` (for a block over a `response_files` operation:
+neither `<port>.png`/`.jpg`/`.jpeg`, as its declared types allow, nor the default).
 
 *Constraints are skipped for placeholders (Ruling 12b).* A `{{context:…}}` or
 `{{output:…}}` value cannot be checked at save time, so `BlockCheck` skips the block's
@@ -1170,9 +1173,9 @@ the default.
   (`Actions::Governance`, for example an approval before a `send` or `irreversible` action) is
   enforced only on Save, which is refused with the server's message and keeps the draft.
 - **Binding ports.** (Action-step ports: the older path.) Binding an input port to another block's output writes
-  `{{output:<step>:<port>.json}}` into the target's arguments and adds the dependency if missing. Ports of a block
+  `{{output:<step>:<port>.json}}` (`<port>.png` for an image port) into the target's arguments and adds the dependency if missing. Ports of a block
   group bind through stored `port_bindings`, see "Connectable blocks (P12)". Only
-  output ports whose `<port>.json` the source declares as an output file are offered.
+  output ports whose `<port>.json` (or image file) the source declares as an output file are offered.
   Removing the binding clears the argument and keeps the dependency; deleting a step also clears
   the arguments of other steps that referenced its outputs.
 - **Keyboard and accessibility.** The canvas is a labelled region with a hidden help text;

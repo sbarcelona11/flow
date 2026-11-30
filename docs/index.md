@@ -175,7 +175,7 @@ running Flow — the product-level guide outlined above is a separate document s
 - **[operations/demo-test-connector.md](./operations/demo-test-connector.md)** — The ready-made test REST connector (Demo posts API, JSONPlaceholder): loading it with `bin/rails demo:test_connector`, approving it, and creating a block from it end to end on a local instance
 - **[quickstart.md](./quickstart.md)** — Get a local instance running and see one card move
 - **[reference/index.md](./reference/index.md)** — Reference set: [API](./reference/api.md), [CLI](./reference/cli.md), [configuration](./reference/configuration.md)
-- **[reference/partner-packages.md](./reference/partner-packages.md)** — Guide for partners publishing templates from their own GitHub repository: layout and limits, `template.yaml` rules, versions that never change, async/connector/`result_hosts` declarations, `revoked.yaml`, what the administrator review checks, dependencies, suspension, and validating a single-namespace checkout with `templates:validate NAMESPACE=`
+- **[reference/partner-packages.md](./reference/partner-packages.md)** — Guide for partners publishing templates from their own GitHub repository: layout and limits, `template.yaml` rules, versions that never change, async/connector/`result_hosts` and image-answer (`response_files`) declarations, `revoked.yaml`, what the administrator review checks, dependencies, suspension, and validating a single-namespace checkout with `templates:validate NAMESPACE=`
 
 ## Strategy
 
