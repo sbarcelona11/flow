@@ -77,10 +77,30 @@ class WorkflowDuplicator
     end
   end
 
-  # A map is carried only with the block instance it belongs to. A step copied without it (into another project) gets
-  # its ports written into the text instead, so the copy runs as the source did.
+  # A map is carried only with the block instance it belongs to. A step copied without it (a block the other project
+  # lacks) gets its ports written into the text instead, so the copy runs as the source did.
   def dropped_ports(step)
-    step.port_bindings if step.port_bindings.is_a?(Hash) && !(duplicating_within_source_project? && step.composite)
+    step.port_bindings if step.port_bindings.is_a?(Hash) && !carried_composite(step)
+  end
+
+  # Within the source project the stored composite stays. Into another project it follows with a fresh instance per
+  # source instance, when the block is built-in or a definition with that ref is usable there; otherwise it is dropped.
+  def carried_composite(step)
+    composite = step.composite
+    return composite if composite.nil? || duplicating_within_source_project?
+    return unless target_project && block_usable?(composite["ref"])
+
+    @instances ||= {}
+    composite.merge("instance" => @instances[composite["instance"]] ||= SecureRandom.uuid)
+  end
+
+  def block_usable?(ref)
+    return Modules::BuiltinBlocks.find(ref).present? if Modules::Manifest.split_ref(ref)&.first == Modules::Registry::BUILTIN_NAMESPACE
+
+    @target_registry ||= Modules::Registry.new(target_project)
+    @target_registry.block(ref).status == "valid"
+  rescue Modules::Registry::Unknown
+    false
   end
 
   def ported(step, text, dropped, whole:, agent:)
@@ -191,7 +211,7 @@ class WorkflowDuplicator
   # cannot follow keeps its id, which the step then refuses as unavailable.
   def carried_kind_config(step)
     config = step.kind_config
-    return (duplicating_within_source_project? ? config : Approvals::Deciders.portable(config)) if step.kind_approval?
+    return carried_approval_config(step) if step.kind_approval?
     return config unless step.action?
 
     # A block names a module of the source project; another project may not have it.
@@ -207,6 +227,15 @@ class WorkflowDuplicator
     else
       config
     end
+  end
+
+  # Reviewers are people of the source project, so they stay behind with a note; notify is a plain setting and stays.
+  def carried_approval_config(step)
+    config = step.kind_config
+    return config if duplicating_within_source_project?
+
+    @dep_copier.report_reviewers(step.name) if config["reviewers"].present?
+    Approvals::Deciders.portable(config, keep_notify: true)
   end
 
   # A secret goes only to an allow-listed host: the copy keeps it when the new project has a secret of that name and
@@ -254,7 +283,7 @@ class WorkflowDuplicator
       kind_config: carried_kind_config(step),
       inherited_kind_config: (step.kind_config if duplicating_within_source_project?),
       canvas_position: step.canvas_position,
-      composite: (step.composite if duplicating_within_source_project?),
+      composite: carried_composite(step),
       port_bindings: nil,
       budget_cents: step.budget_cents,
       skip_policy: step.skip_policy,

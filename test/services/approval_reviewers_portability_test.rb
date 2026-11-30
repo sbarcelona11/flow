@@ -23,7 +23,8 @@ class ApprovalReviewersPortabilityTest < ActiveSupport::TestCase
     dropped = duplicate(@other_project).steps.not_deleted.find_by!(name: "Sign off").kind_config
 
     assert_equal @config["reviewers"], kept["reviewers"]
-    assert_equal %w[timeout_seconds on_timeout allow_edit max_revisions].sort, dropped.keys.sort
+    assert_equal %w[timeout_seconds on_timeout allow_edit max_revisions notify].sort, dropped.keys.sort
+    assert_equal [ true, false ], [ dropped.key?("notify"), dropped["notify"] ]
   end
 
   test "a package export leaves the reviewers out and keeps a placeholder for them" do

@@ -528,3 +528,103 @@ class WorkflowDuplicatorTest < ActiveSupport::TestCase
     end
   end
 end
+
+class WorkflowDuplicatorCanvasTest < ActiveSupport::TestCase
+  include CanvasTemplateHelper
+
+  setup do
+    @scenario = WorkflowCanvasScenario.new.build
+    @canvas = build_canvas_workflow(@scenario)
+    @workflow = @canvas.workflow
+    # A REST operation belongs to its project's connector and cannot follow a copy to another project.
+    @canvas.ga4.update_columns(kind_config: { "target" => "transform", "effect" => "read", "output_name" => "ga4.txt", "output_format" => "text",
+                                              "expression" => "`1`", "arguments" => {} })
+    @canvas.kpis.update_columns(kind_config: @canvas.kpis.kind_config.merge("arguments" => { "report" => "{{output:#{@canvas.ga4.id}:ga4.txt}}" }))
+    @other_project = create(:project, company: @scenario.company, owner: @scenario.user)
+  end
+
+  def web_reviewer = Authoring::Review.web_reviewer(user_session: UserSession.start!(user: @scenario.user))
+
+  def duplicate(target = @other_project)
+    @duplicator = WorkflowDuplicator.new(@workflow, target_scope: target, reviewer: web_reviewer)
+    @duplicator.duplicate!
+  end
+
+  test "a cross-project copy keeps the wiring when the block exists there" do
+    copy = duplicate
+    write, review, kpis = [ "Write the KPI narrative", "Review", "KPIs" ].map { |name| copy.steps.not_deleted.find_by!(name: name) }
+    source_write = @workflow.steps.not_deleted.find_by!(name: "Write the KPI narrative")
+
+    assert_equal CanvasTemplateHelper::CANVAS_BLOCK, write.composite["ref"]
+    assert_not_equal source_write.composite["instance"], write.composite["instance"]
+    assert_equal kpis.id, write.port_bindings.dig("metrics", "output", "step")
+    assert_equal write.port_bindings, review.port_bindings
+    assert_equal write.composite["instance"], review.composite["instance"]
+    assert_equal [ true, false ], [ review.kind_config.key?("notify"), review.kind_config["notify"] ]
+  end
+
+  test "each copy gets its own instance ids" do
+    first = duplicate.steps.not_deleted.find_by!(name: "Write the KPI narrative").composite["instance"]
+    second = duplicate.steps.not_deleted.find_by!(name: "Write the KPI narrative").composite["instance"]
+
+    assert_not_equal first, second
+  end
+
+  test "a copy inside the project keeps the stored instance" do
+    copy = duplicate(@scenario.project)
+
+    assert_equal @workflow.steps.not_deleted.find_by!(name: "Write the KPI narrative").composite, copy.steps.not_deleted.find_by!(name: "Write the KPI narrative").composite
+  end
+
+  test "a block the other project lacks falls back to text" do
+    scenario = WorkflowCanvasScenario.new.build
+    instance = scenario.insert_block(scenario.stamp_count_block, at: { "x" => 0, "y" => 0 },
+                                                                  bindings: { "count" => "7", "title" => "Q3", "notes" => "none" })
+    target = create(:project, company: scenario.company, owner: scenario.user)
+    members = scenario.members(instance)
+    assert members.any? { |step| step.port_bindings.present? }
+
+    copy = WorkflowDuplicator.new(scenario.workflow, target_scope: target, reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: scenario.user))).duplicate!
+
+    copied = copy.steps.not_deleted.where(name: members.map(&:name))
+    assert_equal members.size, copied.size
+    assert(copied.all? { |step| step.composite.nil? && step.port_bindings.nil? })
+    assert(copied.none? { |step| step.instructions.to_s.include?("{{port:") })
+    assert(copied.any? { |step| step.instructions.to_s.include?("Count 7 for Q3 with none") })
+  end
+
+  test "a project block the other project has too is kept" do
+    scenario = WorkflowCanvasScenario.new.build
+    scenario.insert_block(scenario.stamp_count_block, at: { "x" => 0, "y" => 0 }, bindings: { "count" => "7", "title" => "Q3", "notes" => "none" })
+    target = create(:project, company: scenario.company, owner: scenario.user)
+    scenario.stamp_composite(JSON.parse(ModuleDefinition.for_project(scenario.project).find_by!(slug: "count-report").manifest.to_json), project: target)
+
+    copy = WorkflowDuplicator.new(scenario.workflow, target_scope: target, reviewer: Authoring::Review.web_reviewer(user_session: UserSession.start!(user: scenario.user))).duplicate!
+
+    kept = copy.steps.not_deleted.find_by!(name: "Write the count report")
+    assert_equal "local/count-report@1", kept.composite["ref"]
+    assert_equal({ "literal" => "7" }, kept.port_bindings["count"])
+  end
+
+  test "reviewers are dropped with a note" do
+    copy = duplicate
+
+    assert_nil copy.steps.not_deleted.find_by!(name: "Review").kind_config["reviewers"]
+    assert_includes @duplicator.summary[:needs_setup],
+                    "Choose reviewers for Review in each approval's settings; until then the person who starts the run or a company admin decides."
+  end
+
+  test "a copy inside the project keeps the reviewers" do
+    copy = duplicate(@scenario.project)
+
+    assert_equal @canvas.review.kind_config["reviewers"], copy.steps.not_deleted.find_by!(name: "Review").kind_config["reviewers"]
+    assert(@duplicator.summary.nil? || @duplicator.summary[:needs_setup].none? { |message| message.start_with?("Choose reviewers") })
+  end
+
+  test "an approval without reviewers adds no note" do
+    @canvas.review.update_columns(kind_config: @canvas.review.kind_config.except("reviewers"))
+    duplicate
+
+    assert(@duplicator.summary[:needs_setup].none? { |message| message.start_with?("Choose reviewers") })
+  end
+end

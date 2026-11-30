@@ -31,6 +31,7 @@ class WorkflowDuplicator
       @not_copied = {
         config_items: [],   # config_item:NAME refs the workflow relies on
         aws_oidc_roles: [], # names of the source project's AWS roles the copy dropped
+        reviewers: [],      # approval steps whose reviewers stayed behind
         gated_tools: [],    # copied tools hidden until an integration is connected
         assets: false,      # assets intentionally not copied
         repositories: false, # repositories intentionally not copied
@@ -108,6 +109,11 @@ class WorkflowDuplicator
         messages << "These MCP servers are switched off until a person approves them in Connectors, MCP servers: #{@waiting_servers.join(', ')}."
       end
 
+      if @not_copied[:reviewers].any?
+        names = @not_copied[:reviewers].join(", ")
+        messages << "Choose reviewers for #{names} in each approval's settings; until then the person who starts the run or a company admin decides."
+      end
+
       messages << "Secrets, assets, repositories and integrations are not copied — add/connect them in the project as needed."
 
       { needs_setup: messages }
@@ -116,6 +122,10 @@ class WorkflowDuplicator
     # A config item the copy can't use, so the summary asks for it to be set up in the project.
     def report_config_item(name)
       collect_config_item_names([ name ])
+    end
+
+    def report_reviewers(step_name)
+      @not_copied[:reviewers] << step_name
     end
 
     private
