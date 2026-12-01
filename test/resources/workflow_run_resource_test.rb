@@ -132,6 +132,19 @@ class WorkflowRunResourceTest < ActiveSupport::TestCase
                      "targetLabel" => "Billing · create_invoice", "effect" => "send", "outcome" => nil } ], listed
   end
 
+  test "an older run lists the sent actions of the run a retry through it would retry" do
+    server = create(:mcp_server, :with_tool_schemas, scope: @project, name: "Billing", snapshot_tools: [ { "name" => "create_invoice" } ])
+    @run.update_columns(state: "failed")
+    newest = create(:workflow_run, :cancelled, workflow: @workflow, project: @project, user: @run.user, retried_from_run: @run)
+    step_run = create(:step_run, workflow_run: newest, step: create(:step, workflow: @workflow, name: "Invoice"))
+    ActionCall.create!(step_run: step_run, target_type: "mcp_tool", mcp_server: server, tool_name: "create_invoice", effect: "write",
+                       arguments: {}, attempted_at: Time.current).finish!(outcome: "succeeded")
+
+    listed = WorkflowRunResource.new(@run.reload).to_h["resendableActions"]
+
+    assert_equal [ [ step_run.id, "Billing · create_invoice" ] ], listed.map { |action| action.values_at("stepRunId", "targetLabel") }
+  end
+
   test "labels a resendable REST call by its connector, method and path" do
     operation = create(:api_operation, api_connector: create(:api_connector, scope: @project, name: "Payments"),
                                        http_method: "POST", path: "/charges", effect: "write")

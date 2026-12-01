@@ -854,6 +854,44 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     assert_equal third, result[:run].retried_from_run
   end
 
+  def sent_action_call(run)
+    server = create(:mcp_server, :with_tool_schemas, scope: @project, name: "Billing #{run.id}", snapshot_tools: [ { "name" => "create_invoice" } ])
+    step_run = create(:step_run, :failed, workflow_run: run, step: @step1)
+    ActionCall.create!(step_run: step_run, target_type: "mcp_tool", mcp_server: server, tool_name: "create_invoice", effect: "write",
+                       arguments: {}, attempted_at: Time.current).finish!(outcome: "succeeded")
+  end
+
+  test "retrying through an older run asks about the sends of the run that would be retried" do
+    first = create(:workflow_run, :failed, workflow: @workflow, project: @project, user: @user)
+    first_step = create(:step_run, :failed, workflow_run: first, step: @step1)
+    second = create(:workflow_run, :cancelled, workflow: @workflow, project: @project, user: @user, retried_from_run: first)
+    sent_action_call(second)
+    TemporalService.stubs(:workflow_open?).returns(false)
+    TemporalWorkflowRegistry.stubs(:start_workflow_execution).returns(ok: true)
+
+    refused = nil
+    assert_no_difference("WorkflowRun.count") { refused = WorkflowService.retry_step(step_run: first_step) }
+    assert_not refused[:ok]
+    assert_match(/This retry would send these actions again: Billing #{second.id} · create_invoice/, refused[:error])
+
+    confirmed = WorkflowService.retry_step(step_run: first_step, confirm_resend: true)
+    assert confirmed[:ok], confirmed.inspect
+    assert_equal second, confirmed[:run].retried_from_run
+  end
+
+  test "retrying the newest run instead of the one asked for says so and points to it" do
+    first = create(:workflow_run, :failed, workflow: @workflow, project: @project, user: @user)
+    first_step = create(:step_run, :failed, workflow_run: first, step: @step1)
+    second = create(:workflow_run, :cancelled, workflow: @workflow, project: @project, user: @user, retried_from_run: first)
+    TemporalService.stubs(:workflow_open?).returns(false)
+    TemporalWorkflowRegistry.stubs(:start_workflow_execution).returns(ok: true)
+
+    result = WorkflowService.retry_step(step_run: first_step)
+
+    assert_equal "Run ##{first.id} was already retried, so its latest run ##{second.id} was retried.", result[:notice]
+    assert_nil WorkflowService.retry_step(step_run: create(:step_run, :failed, workflow_run: result[:run], step: @step1).tap { result[:run].update_columns(state: "failed") })[:notice]
+  end
+
   test "a retry of a run whose newest retry is running is refused" do
     run = create(:workflow_run, :failed, workflow: @workflow, project: @project, user: @user)
     step_run = create(:step_run, workflow_run: run, step: @step1, state: "failed")

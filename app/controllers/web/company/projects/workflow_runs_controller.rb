@@ -133,7 +133,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       # A retry on an already-closed run starts a brand-new run (result[:run]);
       # a live in-place retry stays on the same run.
       redirect_to company_project_workflow_run_path(current_project, result[:run] || run),
-        alert: (result[:error] unless result[:ok])
+        alert: (result[:error] unless result[:ok]), notice: result[:notice]
     else
       redirect_to company_project_workflow_run_path(current_project, run)
     end

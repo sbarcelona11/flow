@@ -339,6 +339,12 @@ class WorkflowService
     # step fresh. The board card's "Retry" (TaskService.trigger_workflow) is a
     # separate path: it starts a new run that re-runs its action steps like any
     # trigger, and the resend confirmation below does not cover it.
+    # The run a retry asked of `run` would re-run: the newest run that retried it, or `run` itself when that one can't be retried.
+    def retry_target(run)
+      newest = newest_retry(run)
+      retry_chain_refusal(run, newest) ? run : newest
+    end
+
     def retry_step(step_run:, confirm_resend: false, resend_ending: "Check them, then confirm.")
       run = step_run.workflow_run
       in_place = TemporalService.workflow_open?(workflow_execution_id(run))
@@ -350,7 +356,8 @@ class WorkflowService
       end
 
       unless confirm_resend
-        labels = run.resendable_action_calls(step_id: in_place ? step_run.step_id : nil).map(&:target_label).uniq
+        target = in_place ? run : retry_target(run)
+        labels = target.resendable_action_calls(step_id: in_place ? step_run.step_id : nil).map(&:target_label).uniq
         return { ok: false, error: resend_refusal(labels, resend_ending) } if labels.any?
       end
 
@@ -551,6 +558,7 @@ class WorkflowService
         return { ok: false, error: refusal }
       end
 
+      asked = run
       run = newest
       return { ok: false, error: "This run can't be retried right now." } unless run.failed? || (run.cancelled? && run.retried_from_run_id)
 
@@ -575,7 +583,8 @@ class WorkflowService
         return { ok: false, error: retry_refusal(new_run) }
       end
 
-      { ok: true, run: new_run }
+      notice = "Run ##{asked.id} was already retried, so its latest run ##{run.id} was retried." unless asked.equal?(run)
+      { ok: true, run: new_run, notice: notice }.compact
     end
 
     # A child run reads the parent's period and fire time, and the model the starter asked for.

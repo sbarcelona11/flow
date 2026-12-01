@@ -35,6 +35,7 @@ module Workflows
     # Called when an item's run goes from pending to running (WorkflowRunStateMachine#start): the body fingerprint of an item
     # is the one its child actually runs with, so an edit made while the loop runs is seen by the items after it. A run that
     # is not the item's own child (a reused or foreign row) leaves the entry as it is.
+    # Best effort: a failure here must never undo the start, and the fingerprint taken when the row was created stays.
     def child_started(child)
       step_run = child.parent_step_run
       return unless step_run && step_run.loop_items.is_a?(Array) && child.item_index
@@ -43,6 +44,8 @@ module Workflows
         entry = items[child.item_index]
         entry && entry["run_id"] == child.id && entry["reused_from"].nil? ? { child.item_index => { "body_fingerprint" => BodyFingerprint.of(child.workflow) } } : {}
       end
+    rescue StandardError => e
+      Rails.logger.warn("[ChildRuns] could not stamp the body of run #{child.id}: #{e.class}")
     end
 
     def closed(step_run, child_run_id)

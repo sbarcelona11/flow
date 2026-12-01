@@ -668,6 +668,14 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     assert_not_equal first, items.second["body_fingerprint"]
   end
 
+  test "a child whose item can't be stamped still starts" do
+    start([ { "id" => "a" } ])
+    @node_run.update_columns(loop_items: [ 5 ])
+
+    assert_nothing_raised { child(0).start! }
+    assert_equal "running", child(0).state
+  end
+
   test "a child that starts leaves an entry that is not its own, or that is a kept run, as it is" do
     start([ { "id" => "a" }, { "id" => "b" } ])
     stored = items.pluck("body_fingerprint")

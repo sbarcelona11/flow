@@ -26,7 +26,7 @@ module PersonalTools
       # A retry on an already-closed run starts a brand-new run (result[:run]);
       # a live in-place retry stays on the same run and step_run.
       if result[:run]
-        success(run_id: result[:run].id, retried_step_run_id: nil)
+        success({ run_id: result[:run].id, retried_step_run_id: nil, note: result[:notice] }.compact)
       else
         success(run_id: run.id, retried_step_run_id: step_run.id)
       end

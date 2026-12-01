@@ -2,9 +2,14 @@
 
 module Workflows
   # What a workflow does, as one digest: its steps (kind, settings, instructions, agent, dependencies, bindings, inputs and
-  # outputs), its run inputs and its linked settings. Names, descriptions, budgets, positions and canvas positions are left
-  # out (a step's name stays when it has no instructions, because it is then the prompt), and so is the version number: moving a node, renaming the workflow, or saving it again without a change does not
-  # make a For each run its finished items a second time, while a change of behaviour does.
+  # outputs), its run inputs and its linked settings.
+  #
+  # Left out, so that a cosmetic save does not make a For each run its finished items again: the version number, the
+  # workflow's name, description and budget, and each step's position, canvas position and budget. A step's name stays
+  # when it has no instructions (it is then the prompt), and sub-step names stay.
+  #
+  # Known limit: a step name rendered inside another step's instructions is not tracked, so renaming a referenced step
+  # can reuse an item that ran under the old text. That is a stale reuse, never a second report.
   module BodyFingerprint
     WORKFLOW_IGNORED = %w[name description budget_cents].freeze
     STEP_IGNORED = %w[name position canvas_position budget_cents].freeze

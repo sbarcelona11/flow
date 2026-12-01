@@ -161,8 +161,9 @@ class WorkflowRunResource < ApplicationResource
 
   typelize "ResendableAction[]"
   attribute :resendable_actions do |run|
-    step_runs = run.step_runs.index_by(&:id)
-    run.resendable_action_calls.map { |call| ResendableActionResource.new(call, params: { step_runs: step_runs }).to_h }
+    target = WorkflowService.retry_target(run)
+    step_runs = target.step_runs.index_by(&:id)
+    target.resendable_action_calls.map { |call| ResendableActionResource.new(call, params: { step_runs: step_runs }).to_h }
   end
 
   private
