@@ -436,9 +436,12 @@ module DataFlow
     # A step of a workflow this one repeats is not a step of this workflow: what its runs wrote reaches the parent only
     # through the For each step's collected output.
     def body_output_issue(node, step_id, field, ref = nil)
-      bodies = @nodes.filter_map { |candidate| candidate.loop&.dig("workflow_id") }.grep(Integer)
-      return unless bodies.any? && step_id.to_s.match?(InstructionReferences::ID)
+      return unless @project && step_id.to_s.match?(InstructionReferences::ID)
 
+      ids = @nodes.filter_map { |candidate| candidate.loop&.dig("workflow_id") }.grep(Integer)
+      return if ids.empty?
+
+      bodies = Workflow.active.not_drafts.where(id: ids, scope_type: "Project", scope_id: @project.id).pluck(:id)
       inner = Step.unscoped.not_deleted.where(workflow_id: bodies).find_by(id: step_id.to_i) or return
       issue(node, "error", "body_output_not_collected", field,
             "#{quote(node)} reads #{quote(inner)}'s output from inside #{inner.workflow.name}; use the For each step's collected output instead.", ref)

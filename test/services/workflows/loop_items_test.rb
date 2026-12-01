@@ -146,13 +146,24 @@ class Workflows::LoopItemsTest < ActiveSupport::TestCase
     assert_equal({ "id" => "1", "name" => "{{context:secrets.token}}" }, @node_run.reload.loop_items.first["value"])
   end
 
-  test "a scalar item is handed to a body whose item input takes text" do
-    body = create(:workflow, scope: @project, name: "Text body", config: { "inputs" => [ { "name" => "item", "label" => "Item", "type" => "aixle/string@1", "required" => true } ] })
-    @node.update_columns(kind_config: @node.kind_config.merge("workflow_id" => body.id, "for_each" => { "items" => { "context" => "input.list" } }))
-    write_list([ "alpha" ])
-    enabled { ChildRuns.start(@node_run.reload) }
+  test "a context path through a text or a number refuses the list, it does not raise" do
+    [ { "list" => "text" }, { "list" => 5 }, { "list" => { "a" => "text" }, "deep" => 1 } ].each do |input|
+      @run.update_columns(shared_context: @run.shared_context.merge("input" => input))
+      @node.update_columns(kind_config: @node.kind_config.merge("for_each" => { "items" => { "context" => "input.list.rows" } }))
 
-    assert_equal "alpha", @node_run.child_runs.sole.shared_context.dig("input", "item")
+      assert_equal "The list to repeat over isn't a JSON array.", assert_raises(LoopItems::Refused) { LoopItems.snapshot!(@node_run.reload) }.message
+    end
+  end
+
+  test "a file list with a repeated key is not a list" do
+    write_file('[ { "id": "a", "id": "b" } ]')
+
+    assert_equal "The list to repeat over isn't a JSON array.", assert_raises(LoopItems::Refused) { LoopItems.snapshot!(@node_run.reload) }.message
+  end
+
+  test "a key longer than 200 characters is refused, 200 is kept" do
+    assert_equal "The key of item 1 is longer than 200 characters.", refusal([ { "id" => "k" * 201 } ])
+    assert_equal [ "k" * 200 ], snapshot([ { "id" => "k" * 200 } ]).pluck("key")
   end
 
   test "an empty list starts nothing and finish completes the node" do

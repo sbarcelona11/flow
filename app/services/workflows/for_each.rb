@@ -57,11 +57,21 @@ module Workflows
     def body_errors(declared, inputs)
       found = []
       item = declared.find { |input| input.name == ITEM_INPUT }
-      unless item && Modules::PortTypes.check(Modules::PortTypes::RECORD, item.type).ok
+      unless item&.type == Modules::PortTypes::RECORD
         found << "The workflow you repeat needs a run input named #{ITEM_INPUT} that takes a #{Modules::PortTypes.friendly(Modules::PortTypes::RECORD)}."
       end
       found << "inputs: #{ITEM_INPUT} is filled in for each item by the For each, so it can't be set here" if inputs.to_h.key?(ITEM_INPUT)
       found
+    end
+
+    # [value, nil] for a dotted key of the run's context, or [nil, :unreadable] when the path runs through something that is
+    # not an object (a text or a number has no keys), which must fail the item rather than raise.
+    def context_value(context, path)
+      path.split(".").reduce(context) do |node, key|
+        return [ nil, :unreadable ] unless node.nil? || node.is_a?(Hash)
+
+        node&.[](key)
+      end.then { |value| [ value, nil ] }
     end
 
     # The step ids named by the items binding and by the run inputs, for every path that rewrites them.

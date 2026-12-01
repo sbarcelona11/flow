@@ -188,7 +188,8 @@ module Workflows
       if binding.key?("literal")
         [ binding["literal"], nil ]
       elsif binding.key?("context")
-        [ run.shared_context.to_h.dig(*binding["context"].split(".")), nil ]
+        value, unreadable = ForEach.context_value(run.shared_context.to_h, binding["context"])
+        unreadable ? [ nil, "the context key #{binding['context']} is not available" ] : [ value, nil ]
       elsif binding["output"].is_a?(Hash)
         output_value(run, binding["output"])
       else

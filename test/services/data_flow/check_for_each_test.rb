@@ -101,11 +101,11 @@ class DataFlow::CheckForEachTest < ActiveSupport::TestCase
     assert_equal [ "type_mismatch", "The workflow you repeat needs a run input named item that takes a whole number." ], [ issue.code, issue.message ]
   end
 
-  test "a list of text feeds a body whose item takes text" do
-    body = body_workflow("Per text", type: "aixle/string@1")
-    loop_node(items: { "context" => "input.list" }, depends_on: [], body: body)
+  test "a list of text does not feed a body whose item takes a record" do
+    loop_node(items: { "context" => "input.list" }, depends_on: [])
 
-    assert_empty on_items(check(context_keys: [ "input.list" ], context_types: { "input.list" => "list<aixle/string@1>" }).errors)
+    issue = on_items(check(context_keys: [ "input.list" ], context_types: { "input.list" => "list<aixle/string@1>" }).errors).sole
+    assert_equal "The workflow you repeat needs a run input named item that takes a text.", issue.message
   end
 
   test "a single value is not a list" do
@@ -158,6 +158,33 @@ class DataFlow::CheckForEachTest < ActiveSupport::TestCase
     inner = create(:step, workflow: other, name: "Inner", position: 1, output_asset_specs: [ { "name" => "x.md" } ])
     loop_node
     reader = @workflow.steps.create!(name: "Reader", kind: "agent", instructions: "{{output:#{inner.id}:x.md}}")
+
+    assert_equal [ "ref_missing" ], check.errors.select { |found| found.step_key == reader.id.to_s }.map(&:code)
+  end
+
+  test "a body of another company or another project never gives out a name" do
+    other_company = create(:company)
+    elsewhere = create(:project, company: other_company, owner: create(:user, company: other_company))
+    sibling = create(:project, company: @company, owner: @user)
+    [ elsewhere, sibling ].each do |project|
+      foreign = create(:workflow, scope: project, name: "SECRET-WORKFLOW")
+      inner = create(:step, workflow: foreign, name: "SECRET-STEP", position: 1, output_asset_specs: [ { "name" => "x.md" } ])
+      payload = { "steps" => [
+        { "key" => "1", "name" => "Each", "kind" => "run_workflow", "kind_config" => { "workflow_id" => foreign.id, "for_each" => { "items" => { "context" => "input.list" } } } },
+        { "key" => "2", "name" => "Reader", "instructions" => "{{output:#{inner.id}:x.md}}", "depends_on_step_ids" => [ "1" ] }
+      ] }
+
+      issues = DataFlow::Check.for_payload(@workflow, payload, project: @project).issues.select { |found| found.step_key == "2" }
+
+      assert_equal [ "ref_missing" ], issues.map(&:code)
+      assert_not_includes issues.to_json, "SECRET"
+    end
+  end
+
+  test "an archived or draft body is not a body either" do
+    @body.update_columns(deleted_at: Time.current)
+    loop_node
+    reader = @workflow.steps.create!(name: "Reader", kind: "agent", instructions: "{{output:#{@write.id}:report.md}}")
 
     assert_equal [ "ref_missing" ], check.errors.select { |found| found.step_key == reader.id.to_s }.map(&:code)
   end

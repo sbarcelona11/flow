@@ -72,6 +72,15 @@ class Templates::ForEachRoundTripTest < ActiveSupport::TestCase
     assert_includes error.errors, "workflow Monthly step Each passes an input from a step outside this workflow"
   end
 
+  test "a secret typed into the item key stops the export" do
+    secret = @scenario.add_secret
+    @each.update_columns(kind_config: @each.kind_config.merge("for_each" => @each.kind_config["for_each"].merge("item_key" => "`\"#{secret.decrypted_value}\"`")))
+
+    error = assert_raises(Templates::Exporter::ExportError) { export }
+
+    assert(error.errors.any? { |message| message.include?("holds the value of the secret #{secret.name}") })
+  end
+
   test "the schema refuses a step id in the list" do
     definition = export.package.definition
     entry(definition, "Monthly", "Each")["kind_config"]["for_each"]["items"]["output"]["step"] = @list.id

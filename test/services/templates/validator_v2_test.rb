@@ -334,7 +334,8 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
   test "a For each by step key is a valid package" do
     assert_empty errors(loop_package)
     assert_empty errors(loop_package({ "items" => { "context" => "input.client" }, "item_key" => "id", "max_items" => 100, "max_parallel" => 10, "on_item_failure" => "fail_fast" }))
-    assert_empty errors(loop_package({}, body: item_body(type: "aixle/string@1")))
+    assert_includes errors(loop_package({}, body: item_body(type: "aixle/string@1"))),
+                    "workflow monthly_report step run: The workflow you repeat needs a run input named item that takes a record."
   end
 
   test "the settings of a For each are held to the model's rules, by the schema or by the checks behind it" do

@@ -126,6 +126,16 @@ class Workflows::ChildRunsLoopTest < ActiveSupport::TestCase
     assert(items.all? { |entry| entry["error"].start_with?("client: the file none.txt is not available") })
   end
 
+  test "an input mapped from a context path through a text refuses every item and names the input" do
+    @node.update_columns(kind_config: @node.kind_config.merge("inputs" => { "client" => { "context" => "period.week_start.day" } }))
+    @run.update_columns(shared_context: @run.shared_context.merge("period" => { "week_start" => "2026-11-23" }))
+
+    result = start([ { "id" => "a" } ])
+
+    assert_equal %w[refused], result["items"].pluck("state")
+    assert_equal "client: the context key period.week_start.day is not available", items.first["error"]
+  end
+
   test "a list over the cap fails the node and starts nothing" do
     result = start(30.times.map { |i| { "id" => i } })
 

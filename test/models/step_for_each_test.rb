@@ -88,7 +88,7 @@ class StepForEachTest < ActiveSupport::TestCase
     assert_includes messages(loop_step(body: body_with(type: "aixle/integer@1"))), sentence
     assert_includes messages(loop_step(body: create(:workflow, scope: @project, name: "No inputs"))), sentence
     assert_empty messages(loop_step(body: body_with(type: "aixle/record@1")))
-    assert_empty messages(loop_step(body: body_with(type: "aixle/string@1")))
+    assert_includes messages(loop_step(body: body_with(type: "aixle/string@1"))), sentence
   end
 
   test "item is filled in by the loop: not required in inputs and not settable there" do

@@ -11,6 +11,7 @@ module Workflows
     MAX_LIST_BYTES = 1.megabyte
     MAX_ITEM_BYTES = 4.kilobytes
     LIST_NESTING = 20
+    MAX_KEY_LENGTH = 200
 
     module_function
 
@@ -67,6 +68,8 @@ module Workflows
       raise Refused, "The key of item #{index + 1} isn't text or a number." if outcome.error || !(key.is_a?(String) || key.is_a?(Numeric)) || key == ""
       raise Refused, "The key of item #{index + 1} isn't text or a number." if key.is_a?(Float) && !key.finite?
 
+      raise Refused, "The key of item #{index + 1} is longer than #{MAX_KEY_LENGTH} characters." if key.to_s.length > MAX_KEY_LENGTH
+
       key.to_s
     end
 
@@ -84,7 +87,9 @@ module Workflows
     def read_list(run, binding)
       binding = binding.to_h
       if binding.key?("context")
-        value = run.shared_context.to_h.dig(*binding["context"].split("."))
+        value, unreadable = ForEach.context_value(run.shared_context.to_h, binding["context"])
+        raise Refused, "The list to repeat over isn't a JSON array." if unreadable
+
         raise Refused, "The list is larger than 1 MB." if value.to_json.bytesize > MAX_LIST_BYTES
 
         value
@@ -109,7 +114,7 @@ module Workflows
     def parse(text)
       return nil unless text.valid_encoding?
 
-      JSON.parse(text, max_nesting: LIST_NESTING)
+      JSON.parse(text, max_nesting: LIST_NESTING, allow_duplicate_key: false)
     rescue JSON::ParserError, EncodingError
       nil
     end

@@ -78,5 +78,10 @@ class Templates::ForEachParityTest < ActiveSupport::TestCase
 
     assert_not model_accepts?({ "items" => { "context" => "input.list" } })
     assert_not package_accepts?({ "items" => { "context" => "input.list" } }, body_inputs: row)
+    text = [ { "name" => "item", "label" => "Item", "type" => "aixle/string@1", "required" => true } ]
+    @body.update_columns(config: { "inputs" => text })
+
+    assert_not model_accepts?({ "items" => { "context" => "input.list" } })
+    assert_not package_accepts?({ "items" => { "context" => "input.list" } }, body_inputs: text)
   end
 end
