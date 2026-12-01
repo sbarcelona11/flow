@@ -19,6 +19,10 @@ module TemporalHistoryScenarios
     "cleanup" => { "timeout" => 60, "always" => true }
   }.freeze
 
+  CHILD_RUN_ID = 201
+  CHILD_WORKFLOW_ID = "workflow-execution-#{CHILD_RUN_ID}".freeze
+  CHILD_READ = { "target" => "mcp_tool", "mcp_server_id" => 3, "tool" => "list_invoices", "arguments" => {}, "effect" => "read" }.freeze
+
   class << self
     def all
       execution_scenarios + admitted_execution_scenarios + container_scenarios + admitted_container_scenarios
@@ -272,7 +276,69 @@ module TemporalHistoryScenarios
           steps: [ step(1, 11, auto: false) ], mode: "interactive",
           status: session_status([ false, session("ready", "skipped") ]),
           drive: ->(driver) { driver.signal(:step_skipped, 11) if driver.await_timer_unless_closed(1) })
-      ] + control_step_scenarios(workflow) + action_step_scenarios(workflow)
+      ] + control_step_scenarios(workflow) + action_step_scenarios(workflow) + child_run_scenarios(workflow)
+    end
+
+    def signal_workflow(id, name, *args)
+      Temporalio::Activity::Context.current.client.workflow_handle(id).signal(name.to_s, *args)
+    end
+
+    # Step run 11 of run 101 runs another workflow; run 201 is its child, one step (step run 21).
+    def child_run_activities(body:, started: nil, finish: "completed", cancel: nil, status: nil, action: nil)
+      parent_steps = [ control_step(1, 11, "run_workflow", { "workflow_id" => 7 }) ]
+      item = { "index" => 0, "child_run_id" => CHILD_RUN_ID, "state" => "to_start" }
+      activities = execution_activities(steps: parent_steps, mode: "non_interactive", control: true,
+        status: status || lambda { |input, _call|
+          { "cancelled" => false, "sessions" => input["step_run_ids"].to_h { |id| [ id.to_s, control_session("running") ] } }
+        },
+        action: action || { start: { "mode" => "done", "outcome" => "completed" } })
+      activities["workflow_prepare_step_list_activity"] = ->(input, _call) { input["workflow_run_id"] == RUN_ID ? parent_steps : [ body ] }
+      activities["workflow_start_children_activity"] = ->(_input, _call) { started || { "outcome" => nil, "max_parallel" => 1, "items" => [ item ] } }
+      activities["workflow_child_closed_activity"] = ->(_input, _call) { { "stop" => false, "cancelled" => false } }
+      activities["workflow_cancel_children_activity"] = lambda { |_input, _call|
+        cancel&.call
+        { "cancelled" => 1 }
+      }
+      activities["workflow_finish_children_activity"] = ->(_input, _call) { { "outcome" => finish } }
+      activities
+    end
+
+    def child_run_scenario(workflow, name, outcome: :completed, drive: nil, **options)
+      scenario(name: name, workflow: workflow, input: { "workflow_run_id" => RUN_ID }, outcome: outcome, drive: drive,
+        activities: child_run_activities(**options))
+    end
+
+    def child_waits(driver) = driver.workflow(CHILD_WORKFLOW_ID).await_timer(1)
+
+    def child_run_scenarios(workflow)
+      read_step = control_step(1, 21, "action", CHILD_READ)
+      slow = control_step(1, 21, "action", CHILD_READ.merge("effect" => "write"))
+      slow_start = { start: { "mode" => "async", "tool_result_id" => 61, "deadline_seconds" => 420 }, states: %w[processing] }
+      [
+        child_run_scenario(workflow, "run_workflow_child_completed", body: read_step),
+        child_run_scenario(workflow, "run_workflow_child_failed", body: read_step, finish: "failed",
+          action: { start: { "mode" => "done", "outcome" => "failed" } }),
+        child_run_scenario(workflow, "run_workflow_parent_cancelled", body: slow, finish: "cancelled", action: slow_start,
+          cancel: -> { signal_workflow(CHILD_WORKFLOW_ID, :workflow_cancelled) },
+          drive: lambda { |driver|
+            child_waits(driver)
+            driver.signal(:workflow_cancelled)
+          }),
+        child_run_scenario(workflow, "run_workflow_child_approval",
+          body: control_step(1, 21, "approval", { "timeout_seconds" => 3600, "on_timeout" => "fail" }),
+          status: status_by_step_run({ 21 => control_session("waiting_input") }, { 21 => control_session("completed") }),
+          drive: lambda { |driver|
+            child_waits(driver)
+            driver.workflow(CHILD_WORKFLOW_ID).signal(:step_completed, 21)
+          }),
+        child_run_scenario(workflow, "run_workflow_refused_before_start", body: read_step,
+          started: { "outcome" => "failed" }),
+        child_run_scenario(workflow, "run_workflow_child_cancel_request", body: slow, action: slow_start, outcome: :cancelled,
+          drive: lambda { |driver|
+            child_waits(driver)
+            driver.cancel
+          })
+      ]
     end
 
     def action_step_scenarios(workflow)

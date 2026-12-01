@@ -1,0 +1,185 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+# A Run a workflow step in the V2 execution workflow runs its body as a child
+# workflow. The scenarios of TemporalHistoryScenarios.child_run_scenarios script
+# the activities; the calls they received say what the parent did.
+module Workflows
+  # Stands in for the child workflow type so a test can read the start options
+  # the parent gave it.
+  class StubChildWorkflow < Temporalio::Workflow::Definition
+    workflow_name "workflow_execution_workflow_v2"
+
+    def execute(_input = nil) = "stub"
+  end
+
+  class ChildTimeoutProbe < WorkflowExecutionWorkflowV2
+    def run(_input)
+      @workflow_run_id = 10
+      @step_failure_counts = {}
+      @quota_error_step_run_ids = {}
+      @auth_error_step_run_ids = {}
+      @cancelled = false
+      Temporalio::Workflow.sleep(38 * 86_400)
+      run_children({ "step_id" => 1, "kind" => "run_workflow", "on_failure" => "fail" }, 11).to_s
+    end
+
+    private
+
+    def start_children(_step_run_id)
+      { "outcome" => nil, "max_parallel" => 1, "items" => [ { "index" => 0, "child_run_id" => 201, "state" => "to_start" } ] }
+    end
+
+    def child_closed(*) = { "stop" => false, "cancelled" => false }
+    def finish_children(*) = { "outcome" => "completed" }
+  end
+
+  class WorkflowExecutionWorkflowV2ChildrenTest < ActiveSupport::TestCase
+    PARENT = TemporalHistoryScenarios::RUN_ID
+    CHILD = TemporalHistoryScenarios::CHILD_RUN_ID
+
+    Execution = Data.define(:outcome, :history, :calls) do
+      def inputs(activity) = calls.filter_map { |name, input| input if name == "workflow_#{activity}_activity" }
+      def names = calls.map(&:first).map { |name| name.delete_prefix("workflow_").delete_suffix("_activity") }
+      def statuses(run_id) = inputs(:update_workflow_run_status).select { |i| i["workflow_run_id"] == run_id }.pluck("status")
+    end
+
+    def scenario(name) = TemporalHistories.scenarios.find { |s| s.name == name && s.workflow == WorkflowExecutionWorkflowV2 }
+
+    def execute(scenario)
+      calls = Queue.new
+      spied = scenario.activities.to_h do |name, handler|
+        [ name, lambda { |input, call|
+          calls << [ name, input ]
+          handler.call(input, call)
+        } ]
+      end
+      outcome, history = TemporalHistories.run(scenario.with(activities: spied))
+      Execution.new(outcome, history, calls.size.times.map { calls.pop })
+    end
+
+    test "a single child completed completes the node" do
+      run = execute(scenario("run_workflow_child_completed"))
+
+      assert_equal :completed, run.outcome
+      assert_equal %w[start_children child_closed finish_children], run.names.grep(/children|child_closed/)
+      assert_equal [ { "step_run_id" => 11, "stopped" => nil } ], run.inputs(:finish_children)
+      assert_equal %w[completed], run.statuses(CHILD).last(1)
+      assert_equal %w[running completed], run.statuses(PARENT)
+      assert_operator run.names.index("child_closed"), :>, run.calls.rindex { |name, input| name.include?("update_workflow_run_status") && input["workflow_run_id"] == CHILD },
+        "the node is closed only after the child's run ended"
+    end
+
+    test "a failed child goes to the node's on_failure" do
+      scenario = scenario("run_workflow_child_failed")
+      steps = ->(input) { [ { "step_id" => 1, "step_run_id" => 11, "kind" => "run_workflow", "kind_config" => {}, "on_failure" => "skip", "position" => 1,
+                              "auto_run" => true, "depends_on_step_ids" => [], "max_retries" => 0, "skip_policy" => "never" },
+                            { "step_id" => 2, "step_run_id" => 12, "kind" => "action", "kind_config" => TemporalHistoryScenarios::CHILD_READ,
+                              "position" => 2, "auto_run" => true, "depends_on_step_ids" => [ 1 ], "on_failure" => "fail", "max_retries" => 0,
+                              "skip_policy" => "never" } ] if input["workflow_run_id"] == PARENT }
+      original = scenario.activities["workflow_prepare_step_list_activity"]
+      scenario = scenario.with(activities: scenario.activities.merge(
+        "workflow_prepare_step_list_activity" => ->(input, call) { steps.call(input) || original.call(input, call) },
+        "workflow_start_action_activity" => lambda { |input, _call|
+          { "mode" => "done", "outcome" => input["step_run_id"] == 21 ? "failed" : "completed" }
+        }
+      ))
+      run = execute(scenario)
+
+      assert_equal :completed, run.outcome
+      assert_equal [ 11 ], run.inputs(:mark_step_skipped).pluck("step_run_id")
+      assert_includes run.inputs(:start_action).pluck("step_run_id"), 12
+      assert_equal %w[running completed], run.statuses(PARENT)
+      assert_equal %w[failed], run.statuses(CHILD).last(1)
+    end
+
+    test "a child approval is decided through the child's own signal" do
+      run = execute(scenario("run_workflow_child_approval"))
+
+      assert_equal :completed, run.outcome
+      assert_equal [ 21 ], run.inputs(:open_approval).pluck("step_run_id")
+      assert_equal %w[completed], run.statuses(CHILD).last(1)
+      assert_equal %w[running completed], run.statuses(PARENT)
+      assert_empty run.inputs(:finish_children).reject { |input| input["stopped"].nil? }
+    end
+
+    test "the parent cancelled while the child runs cancels the child and ends cancelled" do
+      run = execute(scenario("run_workflow_parent_cancelled"))
+
+      assert_equal :completed, run.outcome
+      assert_equal [ { "step_run_id" => 11, "reason" => "cancelled" } ], run.inputs(:cancel_children)
+      assert_equal [ { "step_run_id" => 11, "stopped" => "cancelled" } ], run.inputs(:finish_children)
+      assert_operator run.names.index("cancel_children"), :<, run.names.index("finish_children")
+      assert_equal %w[cancelled], run.statuses(CHILD).last(1)
+      assert_equal %w[running cancelled], run.statuses(PARENT)
+    end
+
+    test "a refused item ends the node without starting a child" do
+      run = execute(scenario("run_workflow_refused_before_start"))
+
+      assert_equal :completed, run.outcome
+      assert_equal %w[start_children], run.names.grep(/children|child_closed/)
+      assert_empty run.statuses(CHILD)
+      assert_equal %w[running failed], run.statuses(PARENT)
+      assert_empty history_events(run, :EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED)
+    end
+
+    test "a child gets the parent's cancel request and the parent ends cancelled" do
+      run = execute(scenario("run_workflow_child_cancel_request"))
+
+      assert_equal :cancelled, run.outcome
+      assert_equal 1, history_events(run, :EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED).size
+      assert_empty run.inputs(:cancel_children)
+      assert_empty run.inputs(:finish_children)
+      assert_equal %w[running], run.statuses(CHILD), "a child cancelled by Temporal alone never writes its status"
+      assert_equal %w[running], run.statuses(PARENT)
+    end
+
+    test "the child's execution timeout is the parent's remaining time" do
+      env = Temporalio::Testing::WorkflowEnvironment.start_time_skipping(
+        data_converter: TemporalService.data_converter, test_server_download_dest_dir: ENV["TEMPORAL_TEST_SERVER_DIR"].presence
+      )
+      worker = Temporalio::Worker.new(client: env.client, task_queue: "child-timeout-test",
+        workflows: [ ChildTimeoutProbe, StubChildWorkflow ], workflow_failure_exception_types: [ Exception ])
+      history = worker.run do
+        handle = env.client.start_workflow(ChildTimeoutProbe, {}, id: "child-timeout-#{SecureRandom.hex(4)}", task_queue: "child-timeout-test")
+        assert_equal "completed", handle.result
+        handle.fetch_history
+      end
+      initiated = history.events.find { |event| event.event_type == :EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED }
+      attrs = initiated.start_child_workflow_execution_initiated_event_attributes
+
+      assert_in_delta 2 * 86_400, attrs.workflow_execution_timeout.seconds, 60
+      assert_equal "workflow-execution-201", attrs.workflow_id
+      assert_equal :PARENT_CLOSE_POLICY_REQUEST_CANCEL, attrs.parent_close_policy
+    ensure
+      env&.shutdown
+    end
+
+    test "existing kinds take no new command" do
+      run = execute(scenario("mcp_action_completed"))
+      recorded = Dir[TemporalHistories::DIR.join("workflow_execution_workflow_v2/mcp_action_completed/*.json")].first
+      recorded_events = Temporalio::WorkflowHistory.from_history_json(File.read(recorded)).events
+
+      assert_equal commands(recorded_events), commands(run.history.events)
+    end
+
+
+    private
+
+    def history_events(run, type) = run.history.events.select { |event| event.event_type == type }
+
+    def commands(events)
+      events.filter_map do |event|
+        case event.event_type
+        when :EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+          [ :activity, event.activity_task_scheduled_event_attributes.activity_type.name ]
+        when :EVENT_TYPE_TIMER_STARTED, :EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED,
+             :EVENT_TYPE_MARKER_RECORDED
+          [ event.event_type ]
+        end
+      end
+    end
+  end
+end

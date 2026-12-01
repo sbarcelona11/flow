@@ -36,9 +36,14 @@ module TemporalHistories
       EVENT_TYPE_WORKFLOW_EXECUTION_TIMED_OUT
     ].freeze
 
-    def initialize(handle)
+    def initialize(handle, client = nil)
       @handle = handle
+      @client = client
     end
+
+    # A driver for another execution of the same server, such as a child workflow.
+    # It waits through the child not having started yet.
+    def workflow(id) = self.class.new(@client.workflow_handle(id), @client)
 
     # Blocks until the execution has started its count-th timer: the workflow
     # is now parked waiting, not still reacting to what came before.
@@ -58,14 +63,20 @@ module TemporalHistories
 
     private
 
+    def fetch_events
+      @handle.fetch_history.events
+    rescue Temporalio::Error::RPCError => e
+      raise unless e.code == Temporalio::Error::RPCError::Code::NOT_FOUND
+    end
+
     def timers(events) = events.count { |event| event.event_type == :EVENT_TYPE_TIMER_STARTED }
     def closed?(events) = events.any? { |event| CLOSED.include?(event.event_type) }
 
     def await(what)
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + WAIT
       loop do
-        events = @handle.fetch_history.events
-        return events if yield(events)
+        events = fetch_events
+        return events if events && yield(events)
         raise "#{@handle.id}: gave up waiting for #{what}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
 
         Kernel.sleep(POLL)
@@ -104,7 +115,7 @@ module TemporalHistories
         worker.run do
           handle = env.client.start_workflow(scenario.workflow, scenario.input,
             id: "history-#{scenario.workflow_type}-#{scenario.name}", task_queue: queue)
-          scenario.drive&.call(Driver.new(handle))
+          scenario.drive&.call(Driver.new(handle, env.client))
           [ outcome_of(handle), handle.fetch_history ]
         end
       ensure

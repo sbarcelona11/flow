@@ -16,7 +16,10 @@ module Workflows
   class WorkflowExecutionWorkflowV2 < WorkflowExecutionWorkflow
     INITIAL_POLL_INTERVAL = 30
     MAX_POLL_INTERVAL = 900
-    SESSIONLESS_KINDS = %w[approval wait action].freeze
+    SESSIONLESS_KINDS = %w[approval wait action run_workflow].freeze
+    CHILD_CANCEL_GRACE_SECONDS = 300
+    # Resolved while the class loads: an autoload inside the workflow sandbox is an illegal call.
+    RUN_TIMEOUT = TemporalWorkflowRegistry::RUN_TIMEOUT
 
     # Container-lifecycle signals arrive before runtime cleanup finishes, so they
     # are a wake-up, not a verdict.
@@ -64,6 +67,7 @@ module Workflows
       case step_data["kind"]
       when "approval" then run_approval(step_data, step_run_id)
       when "wait" then run_wait(step_data, step_run_id)
+      when "run_workflow" then run_children(step_data, step_run_id)
       else run_action(step_data, step_run_id)
       end
     end
@@ -264,6 +268,89 @@ module Workflows
         { step_run_id: step_run_id, kind_config: step_data["kind_config"], tool_result_id: tool_result_id,
           stopped: stopped },
         start_to_close_timeout: 60)
+    end
+
+    def run_children(step_data, step_run_id)
+      (@control_step_run_ids ||= []) << step_run_id
+      started = start_children(step_run_id)
+      return action_outcome(step_data, step_run_id, started["outcome"]) if started["outcome"]
+
+      queue = started["items"].select { |item| item["state"] == "to_start" }
+      running = {}
+      stopped = nil
+      loop do
+        while stopped.nil? && !@cancelled && running.size < started["max_parallel"] && (item = queue.shift)
+          running[item["index"]] = child_future(item["child_run_id"])
+        end
+        break if running.empty?
+
+        Temporalio::Workflow.wait_condition { @cancelled || running.values.any?(&:done?) }
+        stopped ||= "cancelled" if @cancelled
+        running.select { |_, future| future.done? }.each_key do |index|
+          closed = child_closed(step_run_id, running.delete(index).wait)
+          stopped ||= "cancelled" if closed["cancelled"]
+          stopped ||= "stopped" if closed["stop"]
+        end
+        if stopped && running.any?
+          cancel_children(step_run_id, stopped)
+          await_children(running.values)
+          running.clear
+        end
+      end
+      finished = finish_children(step_run_id, stopped == "cancelled" ? "cancelled" : nil)
+      action_outcome(step_data, step_run_id, finished["outcome"])
+    end
+
+    # The future yields the child's run id once the child closed, however it
+    # closed: what the child did is read from the database by child_closed, never
+    # from the child's result. REQUEST_CANCEL is only a backstop for a parent that
+    # closes first; cancel_children is what ends a child on a stop.
+    def child_future(child_run_id)
+      Temporalio::Workflow::Future.new do
+        Temporalio::Workflow.start_child_workflow(
+          WorkflowExecutionWorkflowV2, { workflow_run_id: child_run_id },
+          id: "workflow-execution-#{child_run_id}",
+          parent_close_policy: Temporalio::Workflow::ParentClosePolicy::REQUEST_CANCEL,
+          execution_timeout: remaining_run_time
+        ).result
+        child_run_id
+      rescue Temporalio::Error::ChildWorkflowError, Temporalio::Error::WorkflowAlreadyStartedError,
+             Temporalio::Error::CanceledError
+        child_run_id
+      end
+    end
+
+    def remaining_run_time
+      elapsed = Temporalio::Workflow.now - Temporalio::Workflow.info.start_time
+      [ RUN_TIMEOUT - elapsed, 60 ].max
+    end
+
+    def await_children(futures)
+      Temporalio::Workflow.timeout(CHILD_CANCEL_GRACE_SECONDS) { Temporalio::Workflow::Future.all_of(*futures).wait }
+    rescue Timeout::Error
+      nil
+    end
+
+    def start_children(step_run_id)
+      execute_activity(activities.workflow_start_children_activity,
+        { step_run_id: step_run_id }, start_to_close_timeout: 300)
+    end
+
+    def child_closed(step_run_id, child_run_id)
+      execute_activity(activities.workflow_child_closed_activity,
+        { step_run_id: step_run_id, child_run_id: child_run_id }, start_to_close_timeout: 30)
+    end
+
+    def cancel_children(step_run_id, reason)
+      execute_activity(activities.workflow_cancel_children_activity,
+        { step_run_id: step_run_id, reason: reason }, start_to_close_timeout: 30)
+    end
+
+    # Only after every child closed (or after cancel_children): ChildRuns.finish
+    # fails the node when a child is still open.
+    def finish_children(step_run_id, stopped)
+      execute_activity(activities.workflow_finish_children_activity,
+        { step_run_id: step_run_id, stopped: stopped }, start_to_close_timeout: 60)
     end
 
     def wait_for_all_parallel(pending, results, steps_by_id)

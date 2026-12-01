@@ -273,3 +273,11 @@ workflows:
         task_queue: aixle_ruby
       - name: workflow_finish_action_activity
         task_queue: aixle_ruby
+      - name: workflow_start_children_activity
+        task_queue: aixle_ruby
+      - name: workflow_child_closed_activity
+        task_queue: aixle_ruby
+      - name: workflow_cancel_children_activity
+        task_queue: aixle_ruby
+      - name: workflow_finish_children_activity
+        task_queue: aixle_ruby
