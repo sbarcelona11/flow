@@ -10,7 +10,7 @@ app-owned boundaries, and let linters — not reviewers — hold the line.**
 ## 1. Suite shape and budgets
 
 ```
-        system e2e (Capybara   ≤ 10 specs, critical paths only
+        system e2e (Capybara   ≤ 11 specs, critical paths only
           + Cuprite/Chromium)
       ──────────────────
       FE component/page       behavior given props (Vitest + RTL, jsdom)
@@ -46,7 +46,7 @@ app-owned boundaries, and let linters — not reviewers — hold the line.**
 | Adapter (one per vendor) | translation to the vendor API | WebMock `stub_request` contract tests with realistic payloads | leak vendor constants upward |
 | FE component/page | rendering + interaction given props | RTL role/label queries, `userEvent`, typed factories | `querySelector`, snapshots, style assertions |
 | FE pure lib | logic | plain Vitest, no DOM | — |
-| E2E (Capybara + Cuprite, SitePrism page objects in `test/system/pages/`) | login, create project, run session/workflow, and the four workflow-canvas journeys (blocks, wiring, data panels, run form) — critical paths | the real stack (headless Chromium against built Vite assets) | broad regression duty |
+| E2E (Capybara + Cuprite, SitePrism page objects in `test/system/pages/`) | login, create project, run session/workflow, and the five workflow-canvas journeys (blocks, wiring, data panels, run form, logic nodes: the Condition then/else branches) — critical paths | the real stack (headless Chromium against built Vite assets) | broad regression duty |
 
 New controllers get `ActionDispatch::IntegrationTest` request tests; do not add new
 `ActionController::TestCase` subclasses (legacy API tests are grandfathered).
