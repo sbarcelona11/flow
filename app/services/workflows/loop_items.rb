@@ -12,6 +12,7 @@ module Workflows
     MAX_ITEM_BYTES = 4.kilobytes
     LIST_NESTING = 20
     MAX_KEY_LENGTH = 200
+    MAX_RETRY_CHAIN = 10
 
     module_function
 
@@ -35,12 +36,14 @@ module Workflows
 
     # Records what became of the items (their run, the body version they ran, why one was refused or not started) in one
     # write. `changes` maps an item's index to the fields to set; the other items are left as they are.
-    def record!(step_run, changes)
-      return if changes.empty?
+    # With a block, the changes are worked out from the items as they are once the row is locked, so two writers can't each
+    # decide from a stale copy.
+    def record!(step_run, changes = nil)
+      return if changes && changes.empty?
 
       step_run.with_lock do
         items = step_run.loop_items.map(&:dup)
-        changes.each { |index, fields| items.fetch(index).merge!(fields) }
+        (changes || yield(items)).each { |index, fields| items.fetch(index).merge!(fields) }
         step_run.update_columns(loop_items: items)
       end
     end
@@ -58,7 +61,10 @@ module Workflows
 
       items = fresh_items(step_run)
       retried = retried_step_run(step_run)
-      retried && body_version ? LoopReuse.apply(step_run, items, retried, by: :key, body_version: body_version) : items
+      return items unless retried && body_version
+
+      by = step_run.step.kind_config.dig("for_each", "item_key") ? :key : :value
+      LoopReuse.apply(step_run, items, retried, by: by, body_version: body_version)
     end
 
     def earlier_attempt(step_run)
@@ -66,9 +72,18 @@ module Workflows
               .where.not(loop_items: nil).order(:id).last
     end
 
+    # The step of the nearest run this one retries, however many retries back, that got as far as reading its items: a retry
+    # that failed before the loop has none, and the items done before it are still to be kept.
     def retried_step_run(step_run)
-      retried = step_run.workflow_run.retried_from_run
-      retried && retried.step_runs.where(step_id: step_run.step_id).where.not(loop_items: nil).order(:id).last
+      run = step_run.workflow_run
+      MAX_RETRY_CHAIN.times do
+        run = run.retried_from_run
+        return nil unless run
+
+        found = run.step_runs.where(step_id: step_run.step_id).where.not(loop_items: nil).order(:id).last
+        return found if found
+      end
+      nil
     end
 
     def fresh_items(step_run)

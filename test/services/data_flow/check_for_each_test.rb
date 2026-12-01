@@ -123,7 +123,7 @@ class DataFlow::CheckForEachTest < ActiveSupport::TestCase
     assert_equal [ "type_mismatch", "The workflow you repeat needs a run input named item that takes a record." ], [ issue.code, issue.message ]
   end
 
-  test "a collected list of a For each is a list of files, not of records" do
+  test "a collected list of a For each is a list of records another For each can repeat over" do
     first = enabled do
       @workflow.steps.create!(name: "First", kind: "run_workflow", depends_on_step_ids: [ @source.id ],
                               kind_config: { "workflow_id" => @body.id, "collect" => [ { "step_key" => @write.id.to_s, "output_name" => "report.md" } ],
@@ -134,8 +134,7 @@ class DataFlow::CheckForEachTest < ActiveSupport::TestCase
                               kind_config: { "workflow_id" => @body.id, "for_each" => { "items" => { "output" => { "step" => first.id, "file" => "run/report.md.json" } } } })
     end
 
-    assert_equal [ "type_mismatch" ], on_items(check.errors).map(&:code)
-    assert_equal second.id.to_s, on_items(check.errors).sole.step_key
+    assert_empty check.errors.select { |issue| issue.step_key == second.id.to_s }
   end
 
   test "a single value is not a list" do

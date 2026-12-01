@@ -88,7 +88,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
     assert_equal "1 of 3 items failed.", @node_run.reload.error_message
     assert_equal %w[completed failed completed], items_json.pluck("status")
-    assert_equal [ "# Report for 0", "# Report for 2" ], JSON.parse(@run.workflow_run_assets.find_by!(name: "reports/report.md.json").file.read)
+    assert_equal [ "# Report for 0", nil, "# Report for 2" ], JSON.parse(@run.workflow_run_assets.find_by!(name: "reports/report.md.json").file.read).pluck("file")
   end
 
   test "a retry starts only the items that did not complete and keeps the finished child" do
@@ -120,14 +120,148 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     assert_equal [ "# Report for 0", "# Report for 1" ], rows.map { |row| row.dig("outputs", "report.md") }
   end
 
-  test "a retry never reuses an item whose child did not complete" do
+  test "a retry never reuses an item whose child did not complete, and never starts a second child beside one still open" do
     start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" }, { "id" => "d" } ])
     close(child(0), "failed")
     close(child(1), "cancelled")
     child(2).update_columns(state: "running")
+    child(3).update_columns(state: "pending")
     attempt = retry_attempt
 
-    assert_equal %w[to_start to_start to_start to_start], states(start(step_run: attempt))
+    assert_difference("WorkflowRun.count", 2) { assert_equal %w[to_start to_start refused refused], states(start(step_run: attempt)) }
+    assert_equal [ 0, 1 ], attempt.child_runs.order(:item_index).pluck(:item_index)
+    assert_equal "Item 3 is still running from an earlier attempt, so it was not started again.", items(attempt)[2]["error"]
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(attempt.reload))
+  end
+
+  test "an item still open in the retried run is not started a second time either" do
+    start([ { "id" => "a" } ])
+    child(0).update_columns(state: "running")
+    second, second_node = retried_run
+
+    assert_equal %w[refused], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+    assert_empty second_node.child_runs
+  end
+
+  test "a whole-run retry reuses items through a run that failed before the loop" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    done = close(child(0), "completed")
+    close(child(1), "failed")
+    second, = retried_run
+    third, third_node = retried_run(second)
+
+    result = start([ { "id" => "a" }, { "id" => "b" } ], step_run: third_node, run: third)
+
+    assert_equal %w[reused to_start], states(result)
+    assert_equal done.id, result.dig("items", 0, "child_run_id")
+    assert_equal @node_run.id, items(third_node).first["reused_from"]
+  end
+
+  test "a body that is still at version 0 is reused after its first child launched" do
+    @body.update_columns(current_version_number: 0)
+    start([ { "id" => "a" } ])
+    Versions.ensure_baseline!(@body.reload)
+    close(child(0), "completed")
+    second, second_node = retried_run
+
+    assert_equal %w[reused], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+  end
+
+  test "without an item_key a reordered list reuses each completed item by its value" do
+    settings(item_key: nil)
+    start([ { "n" => 1 }, { "n" => 2 }, { "n" => 3 } ])
+    close(child(0), "completed")
+    close(child(1), "completed")
+    close(child(2), "failed")
+    second, second_node = retried_run
+
+    result = start([ { "n" => 3 }, { "n" => 2 }, { "n" => 1 } ], step_run: second_node, run: second)
+
+    assert_equal %w[to_start reused reused], states(result)
+    assert_equal [ child(1).id, child(0).id ], result["items"].last(2).pluck("child_run_id")
+  end
+
+  test "without an item_key two equal items match two completed children, not one" do
+    settings(item_key: nil)
+    start([ { "n" => 1 }, { "n" => 1 } ])
+    close(child(0), "completed")
+    close(child(1), "failed")
+    second, second_node = retried_run
+
+    assert_equal %w[reused to_start], states(start([ { "n" => 1 }, { "n" => 1 } ], step_run: second_node, run: second))
+
+    close(child(1, step_run: second_node), "failed")
+    both, both_node = retried_run(second)
+    assert_equal %w[reused to_start], states(start([ { "n" => 1 }, { "n" => 1 } ], step_run: both_node, run: both))
+    assert_equal child(0).id, items(both_node).first["run_id"]
+  end
+
+  test "an item with no key and an equal value but a new body version runs again" do
+    settings(item_key: nil)
+    start([ { "n" => 1 } ])
+    close(child(0), "completed")
+    @body.update_columns(current_version_number: @body.reload.current_version_number + 1)
+    second, second_node = retried_run
+
+    assert_equal %w[to_start], states(start([ { "n" => 1 } ], step_run: second_node, run: second))
+  end
+
+  test "a completed child without a collected output is a failed item and gets no output entry" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "completed")
+    close(child(1), "completed", file: nil)
+
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal "1 of 2 items failed.", @node_run.reload.error_message
+    assert_equal %w[completed failed], items_json.pluck("status")
+    assert_equal [ { "index" => 0, "key" => "a", "file" => "# Report for 0" }, { "index" => 1, "key" => "b", "file" => nil } ],
+                 JSON.parse(@run.workflow_run_assets.find_by!(name: "reports/report.md.json").file.read)
+  end
+
+  test "a completed child whose stored file is gone is a failed item, not an error" do
+    start([ { "id" => "a" } ])
+    close(child(0), "completed")
+    child(0).workflow_run_assets.sole.file.delete
+
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal %w[failed], items_json.pluck("status")
+  end
+
+  test "items.json says which items were reused from another run" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "completed")
+    close(child(1), "failed")
+    attempt = retry_attempt
+    start(step_run: attempt)
+    close(child(1, step_run: attempt), "completed")
+    ChildRuns.finish(attempt.reload)
+
+    assert_equal [ true, false ], items_json(attempt).pluck("reused")
+  end
+
+  test "an equal number written 1e15 or 1000000000000000, and 1 or 1.0, is the same value" do
+    start([ { "id" => "a", "n" => 1_000_000_000_000_000 }, { "id" => "b", "n" => 1 }, { "id" => "c", "n" => 1.5 } ])
+    3.times { |index| close(child(index), "completed") }
+    second, second_node = retried_run
+    source = create(:step, workflow: @parent, name: "Source", position: 60, output_asset_specs: [ { "name" => "list.json" } ])
+    source_run = create(:step_run, workflow_run: second, step: source, state: "completed")
+    text = %([{"id":"a","n":1e15},{"id":"b","n":1.0},{"id":"c","n":1.6}])
+    second.workflow_run_assets.create!(name: "list.json", produced_by_step_run: source_run, content_type: "application/json", file_size: text.bytesize,
+                                       s3_key: "workflow_runs/#{second.id}/steps/#{source_run.id}/list.json", file: StringIO.new(text))
+    @node.update_columns(kind_config: node_config(items: { "output" => { "step" => source.id, "file" => "list.json" } }))
+
+    assert_equal %w[reused reused to_start], states(enabled { ChildRuns.start(second_node.reload) })
+  end
+
+  test "two children failing one after the other mark only the first as the failing item" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
+    close(child(1), "failed")
+    close(child(0), "failed")
+    enabled { ChildRuns.closed(@node_run.reload, child(1).id) }
+    enabled { ChildRuns.closed(@node_run.reload, child(0).id) }
+
+    assert_equal [ nil, "fail_fast", nil ], items.pluck("stop")
   end
 
   test "a closed run's retry reuses a completed item only when key, value and body version match" do
@@ -141,7 +275,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     assert_equal %w[reused to_start], states(result)
     assert_equal done.id, result.dig("items", 0, "child_run_id")
     assert_equal @node_run.id, items(second_node).first["reused_from"]
-    assert_equal [ @body.current_version_number ], items(second_node).pluck("body_version").first(1)
+    assert_equal [ @body.reload.current_version_number ], items(second_node).pluck("body_version").first(1)
     assert_empty second_node.child_runs.where(item_index: 0)
   end
 
@@ -155,21 +289,21 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     assert_equal %w[to_start], states(start([ { "id" => "z", "n" => 1 } ], step_run: third_node, run: third))
   end
 
-  test "a value that differs only in key order or as 1 against 1.0 is told apart correctly" do
+  test "a value that differs only in key order is the same value, and a different number is not" do
     start([ { "id" => "a", "x" => 1, "y" => 2 } ])
     close(child(0), "completed")
     same, same_node = retried_run
     assert_equal %w[reused], states(start([ { "y" => 2, "id" => "a", "x" => 1 } ], step_run: same_node, run: same))
 
     other, other_node = retried_run
-    assert_equal %w[to_start], states(start([ { "id" => "a", "x" => 1.0, "y" => 2 } ], step_run: other_node, run: other))
+    assert_equal %w[to_start], states(start([ { "id" => "a", "x" => 1.5, "y" => 2 } ], step_run: other_node, run: other))
   end
 
   test "a new body version makes every item run again" do
     start([ { "id" => "a" }, { "id" => "b" } ])
     close(child(0), "completed")
     close(child(1), "completed")
-    @body.update_columns(current_version_number: @body.current_version_number + 1)
+    @body.update_columns(current_version_number: @body.reload.current_version_number + 1)
     second, second_node = retried_run
 
     assert_equal %w[to_start to_start], states(start([ { "id" => "a" }, { "id" => "b" } ], step_run: second_node, run: second))
@@ -260,7 +394,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
 
     refute enabled { ChildRuns.closed(@node_run.reload, child(0).id) }["stop"]
     assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
-    assert_equal "Item 1 failed, so the rest were stopped.", @node_run.reload.error_message
+    assert_equal "Item 1 failed.", @node_run.reload.error_message
   end
 
   test "fail_fast starts nothing after an item that is refused at start" do

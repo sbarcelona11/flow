@@ -10,8 +10,9 @@ module Workflows
   # copy that fails takes the objects it stored with it.
   #
   # A For each step instead writes `<output_name>/items.json`, the list of its items with what became of each, and one
-  # `<output_name>/<collect name>.json` per collect entry, the values of the items that completed. A file is referenced
-  # (`{ asset_id, name, run_id }`) from the child run that holds it, never copied: it stays with that run.
+  # `<output_name>/<collect name>.json` per collect entry, one `{ index, key, file }` per item, in the order of items.json
+  # (`file` is null for an item that has none). A file is referenced (`{ asset_id, name, run_id }`) from the child run that
+  # holds it, never copied: it stays with that run. A completed item that lacks a collected file is a failed item.
   module CollectedOutput
     Missing = Class.new(StandardError)
     TooLarge = Class.new(StandardError)
@@ -21,6 +22,10 @@ module Workflows
     LIST_SUFFIX = ".json"
     INLINE_MAX_BYTES = 4.kilobytes
     TEXT_TYPES = %w[application/json application/xml].freeze
+    # The finish activity has 60 s: small files are read for inlining for at most this long and referenced after that, and
+    # the whole build is abandoned at the deadline with a clear failure instead of running into the timeout.
+    INLINE_SECONDS = 20
+    DEADLINE_SECONDS = 45
 
     module_function
 
@@ -34,26 +39,36 @@ module Workflows
       [ "#{folder}/#{ITEMS_FILE}" ] + names.map { |name| "#{folder}/#{name}#{LIST_SUFFIX}" }
     end
 
-    # The type of one declared output of a For each step: the item list holds records, each collected list holds files.
-    def list_type(file)
-      File.basename(file.to_s) == ITEMS_FILE ? "list<#{Modules::PortTypes::RECORD}>" : "list<#{Modules::PortTypes::FILE}>"
-    end
+    # The type of every declared output of a For each step: a list of records (the items, or `{ index, key, file }`).
+    def list_type(_file = nil) = "list<#{Modules::PortTypes::RECORD}>"
 
     # items.json and the collected lists, written once from the step run's snapshot and the runs of its items. Nothing is
-    # written when one of them is over `max_bytes`; a name the step already holds is left as it is.
-    def items!(step_run, max_bytes: Step::ACTION_OUTPUT_MAX_BYTES)
+    # written when one of them is over `max_bytes` or all of them together are; a name the step already holds is left as it
+    # is. Returns the indexes of the items that completed without a collected file, which are failed items.
+    def items!(step_run, max_bytes: Step::ACTION_OUTPUT_MAX_BYTES, inline_seconds: INLINE_SECONDS, deadline_seconds: DEADLINE_SECONDS)
+      clock = Clock.new(inline_seconds, deadline_seconds)
       config = step_run.step.kind_config.to_h
       folder = config["output_name"]
-      rows = item_rows(step_run, Array(config["collect"]))
-      files = { "#{folder}/#{ITEMS_FILE}" => rows.map { |row| row.except(:values) } }
-      Array(config["collect"]).each do |entry|
+      collect = Array(config["collect"])
+      rows = item_rows(step_run, collect, clock)
+      files = { "#{folder}/#{ITEMS_FILE}" => rows.map { |row| row.slice(:index, :key, :item, :status, :run_id, :reused, :outputs) } }
+      collect.each do |entry|
         name = entry["output_name"]
-        files["#{folder}/#{name}#{LIST_SUFFIX}"] = rows.filter_map { |row| row[:values][name] if row[:status] == "completed" && row[:values].key?(name) }
+        files["#{folder}/#{name}#{LIST_SUFFIX}"] = rows.map { |row| { index: row[:index], key: row[:key], file: row[:outputs][name] } }
       end
       encoded = files.transform_values { |payload| JSON.generate(payload) }
-      raise TooLarge, "The collected output is larger than #{ActiveSupport::NumberHelper.number_to_human_size(max_bytes)}." if encoded.values.any? { |text| text.bytesize > max_bytes }
+      sizes = encoded.values.map(&:bytesize)
+      raise TooLarge, "The collected output is larger than #{ActiveSupport::NumberHelper.number_to_human_size(max_bytes)}." if sizes.any? { |size| size > max_bytes } || sizes.sum > max_bytes
 
       write_all!(step_run, encoded)
+      rows.filter_map { |row| row[:index] if row[:missing] }
+    end
+
+    Clock = Struct.new(:inline_seconds, :deadline_seconds) do
+      def started = @started ||= Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      def elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      def inline? = elapsed < inline_seconds
+      def check! = (raise TooLarge, "The collected output took too long to build." if elapsed >= deadline_seconds)
     end
 
     def single!(step_run, child_run)
@@ -87,13 +102,17 @@ module Workflows
       end
     end
 
-    def item_rows(step_run, collect)
+    def item_rows(step_run, collect, clock)
+      clock.started
       runs = LoopItems.runs(step_run)
+      assets = latest_assets(runs.values.select(&:completed?), collect)
       step_run.loop_items.map do |entry|
+        clock.check!
         run = runs[entry["index"]]
         status = item_status(entry, run)
-        values = status == "completed" ? values_of(run, collect) : {}
-        { index: entry["index"], key: entry["key"], item: entry["value"], status: status, run_id: run&.id, outputs: values, values: values }
+        outputs, missing = status == "completed" ? values_of(run, collect, assets, clock) : [ {}, false ]
+        { index: entry["index"], key: entry["key"], item: entry["value"], status: missing ? "failed" : status, run_id: run&.id,
+          reused: entry["reused_from"].present?, outputs: outputs, missing: missing }
       end
     end
 
@@ -106,17 +125,39 @@ module Workflows
       "cancelled"
     end
 
-    def values_of(run, collect)
-      collect.each_with_object({}) do |spec, values|
-        asset = source_asset(run, spec)
-        next unless asset&.file
+    # The newest file of each collected output, for all the completed runs at once: [run id, step key, name] => asset.
+    def latest_assets(runs, collect)
+      return {} if runs.empty? || collect.empty?
 
-        values[spec["output_name"]] = inline(asset) || { "asset_id" => asset.id, "name" => asset.name, "run_id" => run.id }
+      step_runs = StepRun.where(workflow_run_id: runs.map(&:id), step_id: collect.map { |spec| spec["step_key"].to_i }, state: "completed")
+                         .pluck(:id, :workflow_run_id, :step_id).to_h { |id, run_id, step_id| [ id, [ run_id, step_id.to_s ] ] }
+      found = {}
+      WorkflowRunAsset.where(workflow_run_id: runs.map(&:id), produced_by_step_run_id: step_runs.keys, name: collect.pluck("output_name").uniq).order(:id).each do |asset|
+        run_id, step_key = step_runs[asset.produced_by_step_run_id]
+        found[[ run_id, step_key, asset.name ]] = asset if asset.workflow_run_id == run_id
       end
+      found
     end
 
-    def inline(asset)
-      return nil unless asset.file_size.to_i <= INLINE_MAX_BYTES && text?(asset)
+    def values_of(run, collect, assets, clock)
+      missing = false
+      outputs = collect.each_with_object({}) do |spec, values|
+        asset = assets[[ run.id, spec["step_key"].to_s, spec["output_name"] ]]
+        value = asset&.file && reference_or_inline(asset, run, clock)
+        value ? values[spec["output_name"]] = value : missing = true
+      end
+      [ outputs, missing ]
+    end
+
+    # The file's value, or a reference to it; nil when the stored object is gone.
+    def reference_or_inline(asset, run, clock)
+      inline(asset, clock) || { "asset_id" => asset.id, "name" => asset.name, "run_id" => run.id }
+    rescue Shrine::FileNotFound, Errno::ENOENT
+      nil
+    end
+
+    def inline(asset, clock)
+      return nil unless clock.inline? && asset.file_size.to_i <= INLINE_MAX_BYTES && text?(asset)
 
       text = asset.file.open { |io| io.read(INLINE_MAX_BYTES + 1) }.to_s.force_encoding(Encoding::UTF_8)
       return nil if text.bytesize > INLINE_MAX_BYTES || !text.valid_encoding?
@@ -161,6 +202,6 @@ module Workflows
       asset.save!
     end
 
-    private_class_method :copy_all!, :source_asset, :copy!, :item_rows, :item_status, :values_of, :inline, :text?, :write_all!
+    private_class_method :copy_all!, :source_asset, :copy!, :item_rows, :item_status, :latest_assets, :values_of, :reference_or_inline, :inline, :text?, :write_all!
   end
 end

@@ -91,6 +91,7 @@ module Workflows
     # One child run per item of the snapshot, each created the first time it is asked for. The result names runs and states,
     # never an item or its key; what became of each item is kept on the step run (LoopItems).
     def start_each(step_run, body)
+      Versions.ensure_baseline!(body)
       body_version = body.current_version_number
       snapshot = LoopItems.snapshot!(step_run, body_version: body_version)
       settings = step_run.step.kind_config
@@ -105,6 +106,10 @@ module Workflows
         child = children[index]
         next { "index" => index, "child_run_id" => entry["run_id"], "state" => "reused" } if child.nil? && entry["reused_from"]
 
+        if child.nil? && entry["earlier_run_id"] && WorkflowRun.active.exists?(id: entry["earlier_run_id"])
+          noted[index] = { "error" => "Item #{index + 1} is still running from an earlier attempt, so it was not started again." }
+          next { "index" => index, "child_run_id" => nil, "state" => "refused" }
+        end
         if child.nil? && refused_first
           noted[index] = { "not_started" => true }
           next { "index" => index, "child_run_id" => nil, "state" => "not_started" }
@@ -143,15 +148,21 @@ module Workflows
 
       items = step_run.loop_items
       runs = LoopItems.runs(step_run)
-      incomplete = items.reject { |entry| runs[entry["index"]]&.completed? }
-      CollectedOutput.items!(step_run)
+      missing = CollectedOutput.items!(step_run)
+      incomplete = items.reject { |entry| runs[entry["index"]]&.completed? && missing.exclude?(entry["index"]) }
       return complete(step_run) if incomplete.none?
 
-      trigger = items.find { |entry| entry["stop"] == "fail_fast" }
-      message = trigger ? "Item #{trigger['index'] + 1} failed, so the rest were stopped." : "#{incomplete.size} of #{items.size} items failed."
-      failed(step_run, message, category: (:budget_exceeded if items.any? { |entry| entry["stop"] == "budget" }))
+      failed(step_run, failure_message(items, incomplete), category: (:budget_exceeded if items.any? { |entry| entry["stop"] == "budget" }))
     rescue CollectedOutput::TooLarge => e
       failed(step_run, e.message)
+    end
+
+    def failure_message(items, incomplete)
+      trigger = items.find { |entry| entry["stop"] == "fail_fast" }
+      return "#{incomplete.size} of #{items.size} items failed." unless trigger
+
+      stopped = trigger["stopped_rest"] || items.any? { |entry| entry["not_started"] }
+      "Item #{trigger['index'] + 1} failed#{', so the rest were stopped' if stopped}."
     end
 
     def complete(step_run)
@@ -178,9 +189,12 @@ module Workflows
     end
 
     def mark_fail_fast(step_run, index, open)
-      first = step_run.loop_items.find { |entry| entry["stop"] == "fail_fast" }&.fetch("index") || index
-      changes = open.select { |_, child| child.pending? }.transform_values { { "not_started" => true } }
-      LoopItems.record!(step_run, changes.merge(first => { "stop" => "fail_fast" }) { |_, unstarted, trigger| unstarted.merge(trigger) })
+      unstarted = open.select { |_, child| child.pending? }.keys
+      LoopItems.record!(step_run) do |items|
+        first = items.find { |entry| entry["stop"] == "fail_fast" }&.fetch("index") || index
+        changes = unstarted.to_h { |position| [ position, { "not_started" => true } ] }
+        changes.merge(first => { "stop" => "fail_fast", "stopped_rest" => open.any? || items.fetch(first)["stopped_rest"] }) { |_, marked, trigger| marked.merge(trigger) }
+      end
     end
 
     def mark_budget_stop(step_run, exceeded, open)

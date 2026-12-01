@@ -50,7 +50,10 @@ class Workflows::CollectedOutputTest < ActiveSupport::TestCase
     child
   end
 
-  def small(index) = { "note.md" => [ "Note #{index}", "text/markdown" ], "data.json" => [ %({"score":#{index}}), "application/json" ] }
+  def small(index)
+    { "note.md" => [ "Note #{index}", "text/markdown" ], "data.json" => [ %({"score":#{index}}), "application/json" ],
+      "big.md" => [ "b", "text/markdown" ], "pic.png" => [ "p", "image/png" ] }
+  end
 
   def written(name) = JSON.parse(@run.workflow_run_assets.find_by!(name: name, produced_by_step_run_id: @node_run.id).file.read)
 
@@ -70,7 +73,7 @@ class Workflows::CollectedOutputTest < ActiveSupport::TestCase
     assert_equal [ { "id" => "a", "n" => 1 }, { "id" => "b" }, { "id" => "c" } ], rows.pluck("item")
     assert_equal %w[completed failed cancelled], rows.pluck("status")
     assert_equal [ child(0).id, child(1).id, child(2).id ], rows.pluck("run_id")
-    assert_equal [ %w[index key item status run_id outputs] ] * 3, rows.map(&:keys)
+    assert_equal [ %w[index key item status run_id reused outputs] ] * 3, rows.map(&:keys)
   end
 
   test "small text and JSON are inlined, a larger one or a binary one is referenced" do
@@ -110,7 +113,7 @@ class Workflows::CollectedOutputTest < ActiveSupport::TestCase
     assert_equal "not json", written("out/items.json").first.dig("outputs", "data.json")
   end
 
-  test "a collected list holds only the completed items' values in index order" do
+  test "a collected list has one record per item, aligned with items.json, and null for an item without the file" do
     start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
     finish_child(0, "completed", small(0))
     finish_child(1, "failed", small(1))
@@ -118,9 +121,10 @@ class Workflows::CollectedOutputTest < ActiveSupport::TestCase
 
     CollectedOutput.items!(@node_run.reload)
 
-    assert_equal [ "Note 0", "Note 2" ], written("out/note.md.json")
-    assert_equal [ { "score" => 0 }, { "score" => 2 } ], written("out/data.json.json")
-    assert_equal [], written("out/big.md.json")
+    assert_equal [ { "index" => 0, "key" => "a", "file" => "Note 0" }, { "index" => 1, "key" => "b", "file" => nil }, { "index" => 2, "key" => "c", "file" => "Note 2" } ],
+                 written("out/note.md.json")
+    assert_equal [ { "score" => 0 }, nil, { "score" => 2 } ], written("out/data.json.json").pluck("file")
+    assert_equal written("out/items.json").pluck("index"), written("out/big.md.json").pluck("index")
   end
 
   test "the assets are exactly the names the step declares" do
@@ -142,15 +146,53 @@ class Workflows::CollectedOutputTest < ActiveSupport::TestCase
     assert_equal ids, @run.workflow_run_assets.order(:id).pluck(:id)
   end
 
-  test "an item that completed but lacks an output has no entry for it" do
+  test "an item that completed but lacks an output is failed and reported" do
     start([ { "id" => "a" }, { "id" => "b" } ])
-    finish_child(0, "completed", small(0))
+    finish_child(0, "completed", small(0).merge("big.md" => [ "x", "text/markdown" ], "pic.png" => [ "p", "image/png" ]))
     finish_child(1, "completed", "data.json" => [ "{}", "application/json" ])
 
-    CollectedOutput.items!(@node_run.reload)
+    assert_equal [ 1 ], CollectedOutput.items!(@node_run.reload)
 
-    assert_equal [ %w[note.md data.json], %w[data.json] ], written("out/items.json").map { |row| row["outputs"].keys }
-    assert_equal [ "Note 0" ], written("out/note.md.json")
+    rows = written("out/items.json")
+    assert_equal %w[completed failed], rows.pluck("status")
+    assert_equal [ "Note 0", nil ], written("out/note.md.json").pluck("file")
+  end
+
+  test "a stored file that is gone counts as missing" do
+    start([ { "id" => "a" } ])
+    finish_child(0, "completed", small(0).merge("big.md" => [ "x", "text/markdown" ], "pic.png" => [ "p", "image/png" ]))
+    child(0).workflow_run_assets.find_by!(name: "note.md").file.delete
+
+    assert_equal [ 0 ], CollectedOutput.items!(@node_run.reload)
+  end
+
+  test "the files together are held to the cap, not only each one" do
+    start([ { "id" => "a" } ])
+    finish_child(0, "completed", small(0))
+    CollectedOutput.items!(@node_run.reload)
+    sizes = @run.workflow_run_assets.pluck(:file_size)
+    @run.workflow_run_assets.destroy_all
+
+    assert_raises(CollectedOutput::TooLarge) { CollectedOutput.items!(@node_run.reload, max_bytes: sizes.sum - 1) }
+    assert_equal 0, @run.workflow_run_assets.count
+    assert_nothing_raised { CollectedOutput.items!(@node_run.reload, max_bytes: sizes.sum) }
+  end
+
+  test "when the time to read small files is used up they are referenced instead" do
+    start([ { "id" => "a" } ])
+    finish_child(0, "completed", small(0).merge("big.md" => [ "x", "text/markdown" ], "pic.png" => [ "p", "image/png" ]))
+
+    CollectedOutput.items!(@node_run.reload, inline_seconds: 0)
+
+    assert_equal %w[asset_id name run_id], written("out/items.json").first.dig("outputs", "note.md").keys.sort
+  end
+
+  test "a build that takes longer than its deadline fails instead of running into the activity timeout" do
+    start([ { "id" => "a" } ])
+    finish_child(0, "completed", small(0))
+
+    error = assert_raises(CollectedOutput::TooLarge) { CollectedOutput.items!(@node_run.reload, deadline_seconds: -1) }
+    assert_equal "The collected output took too long to build.", error.message
   end
 
   test "output over the cap fails and writes nothing" do
@@ -168,11 +210,37 @@ class Workflows::CollectedOutputTest < ActiveSupport::TestCase
     start([ { "id" => "a" } ])
     finish_child(0, "completed", small(0))
     CollectedOutput.items!(@node_run.reload)
-    size = items_asset.file_size
+    size = @run.workflow_run_assets.sum(:file_size)
     @run.workflow_run_assets.destroy_all
 
     assert_nothing_raised { CollectedOutput.items!(@node_run.reload, max_bytes: size) }
     assert_equal 1, @run.workflow_run_assets.where(name: "out/items.json").count
+  end
+
+  test "a hundred items with twenty outputs each build in a few queries and little time" do
+    names = 20.times.map { |i| "out#{i}.md" }
+    wide = create(:step, workflow: @body, name: "Wide", position: 2, output_asset_specs: names.map { |name| { "name" => name } })
+    @node.update_columns(kind_config: @node.kind_config.merge("collect" => names.map { |name| { "step_key" => wide.id.to_s, "output_name" => name } },
+                                                              "for_each" => @node.kind_config["for_each"].merge("max_items" => 100)))
+    start(100.times.map { |i| { "id" => i.to_s } })
+    100.times do |index|
+      run = child(index)
+      step_run = run.step_runs.find_by!(step_id: wide.id)
+      step_run.update_columns(state: "completed")
+      names.each do |name|
+        run.workflow_run_assets.create!(name: name, produced_by_step_run: step_run, content_type: "text/markdown", file_size: 6,
+                                        s3_key: "workflow_runs/#{run.id}/steps/#{step_run.id}/#{name}", file: StringIO.new("report"))
+      end
+      run.update_columns(state: "completed")
+    end
+    queries = 0
+    counter = ->(*, payload) { queries += 1 unless payload[:name] == "SCHEMA" || payload[:cached] }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { CollectedOutput.items!(@node_run.reload) }
+
+    assert_operator queries, :<, 150
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 30
+    assert_equal 100, written("out/items.json").size
   end
 
   test "a hundred items stay inside the cap" do
