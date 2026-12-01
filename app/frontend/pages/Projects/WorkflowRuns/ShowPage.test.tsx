@@ -342,6 +342,44 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
     expect(screen.getAllByText(reason)).toHaveLength(2);
   });
 
+  it('says which branch was not taken', async () => {
+    const run = makeRun({
+      state: 'completed',
+      stepsCompleted: 2,
+      stepsTotal: 3,
+      stepRuns: [
+        buildStepRun({
+          id: 1,
+          stepName: 'Check the totals',
+          stepPosition: 1,
+          stepKind: 'action',
+          stepKindConfig: { target: 'condition' },
+          state: 'completed',
+          branchVerdict: 'then',
+        }),
+        buildStepRun({
+          id: 2,
+          stepName: 'Post to LinkedIn',
+          stepPosition: 2,
+          state: 'completed',
+          terminalSessionId: 12,
+        }),
+        buildStepRun({
+          id: 3,
+          stepName: 'Post to X',
+          stepPosition: 3,
+          state: 'skipped',
+          skipReason: 'Branch not taken (Check the totals)',
+        }),
+      ],
+    });
+    renderAuthedPage(<ShowPage />, { props: seed({ run }) });
+
+    expect(screen.getByText('Took then')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Expand skipped session 3' }));
+    expect(screen.getByText('Branch not taken (Check the totals)')).toBeInTheDocument();
+  });
+
   it('keeps a session skipped after it ran as a full card that says why', () => {
     const run = makeRun({
       state: 'completed',

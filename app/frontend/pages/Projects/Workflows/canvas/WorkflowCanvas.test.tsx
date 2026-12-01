@@ -445,6 +445,34 @@ describe('Projects/Workflows/canvas/WorkflowCanvas editing', () => {
     expect(announce).toHaveBeenCalledWith('Approve spec no longer runs after Draft spec');
   });
 
+  it('removes the branch with its edge', async () => {
+    const check = step(5, 'Check', {
+      kind: 'action',
+      kindConfig: { target: 'condition', expression: 'ok', arguments: {} },
+    });
+    const post = step(6, 'Post', {
+      dependsOnStepIds: [5],
+      branchDependencies: { '5': 'then' },
+    });
+    const draft = [check, post];
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(<Host initial={draft} actionsEnabled onStepsChange={onStepsChange} announce={announce} />);
+
+    expect(screen.getByLabelText('Then branch of Check')).toBeInTheDocument();
+    expect(screen.getByLabelText('Else branch of Check')).toBeInTheDocument();
+    const edge = await screen.findByLabelText('Post runs after Check on the then branch');
+    expect(screen.getByText('then', { selector: '[data-testid^="edge-label:"]' })).toBeInTheDocument();
+
+    fireEvent.click(edge);
+    await userEvent.click(await screen.findByRole('button', { name: /Remove dependency/ }));
+
+    expect(screen.queryByLabelText('Post runs after Check on the then branch')).not.toBeInTheDocument();
+    const [updater] = onStepsChange.mock.calls[0] as [(steps: Step[]) => Step[]];
+    expect(updater(draft)[1]).toMatchObject({ dependsOnStepIds: [], branchDependencies: null });
+    expect(announce).toHaveBeenCalledWith('Post no longer runs after Check');
+  });
+
   it('removes the selected dependency with Delete', async () => {
     renderPage(<Host initial={editable} />);
 
@@ -637,6 +665,7 @@ describe('Projects/Workflows/canvas/WorkflowCanvas connecting by drag', () => {
   afterEach(() => {
     restoreResizeObserver();
     vi.restoreAllMocks();
+    notifications.clean();
   });
 
   // jsdom has no hit testing: the drop target is whatever the test says is under the pointer.
@@ -656,6 +685,50 @@ describe('Projects/Workflows/canvas/WorkflowCanvas connecting by drag', () => {
     await drag('handle:4:out', 'handle:1:in');
 
     expect(await screen.findByRole('group', { name: nodeName('Session', 'Draft spec', 'Extra') })).toBeInTheDocument();
+  });
+
+  it('connects a then handle to a step as that branch, and an else drop on it switches the branch', async () => {
+    const check = step(5, 'Check', {
+      kind: 'action',
+      kindConfig: { target: 'condition', expression: 'ok', arguments: {} },
+    });
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(
+      <Host initial={[...editable, check]} actionsEnabled onStepsChange={onStepsChange} announce={announce} />,
+    );
+
+    await drag('handle:5:branch:then', 'handle:4:in');
+
+    expect(await screen.findByLabelText('Extra runs after Check on the then branch')).toBeInTheDocument();
+    const [updater] = onStepsChange.mock.calls[0] as [(steps: Step[]) => Step[]];
+    expect(updater([...editable, check]).find((s) => s.id === 4)).toMatchObject({
+      dependsOnStepIds: [5],
+      branchDependencies: { '5': 'then' },
+    });
+    expect(announce).toHaveBeenCalledWith('Extra now runs after Check on the then branch');
+
+    await drag('handle:5:branch:else', 'handle:4:in');
+
+    expect(await screen.findByLabelText('Extra runs after Check on the else branch')).toBeInTheDocument();
+  });
+
+  it('refuses a then branch that would loop and edits nothing', async () => {
+    const check = step(5, 'Check', {
+      kind: 'action',
+      kindConfig: { target: 'condition', expression: 'ok', arguments: {} },
+      dependsOnStepIds: [4],
+    });
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(
+      <Host initial={[...editable, check]} actionsEnabled onStepsChange={onStepsChange} announce={announce} />,
+    );
+
+    await drag('handle:5:branch:then', 'handle:4:in');
+
+    await waitFor(() => expect(announce).toHaveBeenCalledWith(expect.stringContaining('loop back on itself')));
+    expect(onStepsChange).not.toHaveBeenCalled();
   });
 
   it('connects from an in handle to an out handle the same way round', async () => {

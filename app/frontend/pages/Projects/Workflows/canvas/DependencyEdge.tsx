@@ -18,11 +18,23 @@ export function DependencyEdge({
 }: EdgeProps) {
   const { editable, removeEdge } = useCanvasActions();
   const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const branch = (data as { branch?: string } | undefined)?.branch;
   const label = (data as { label?: string } | undefined)?.label ?? 'dependency';
 
   return (
     <>
       <BaseEdge id={id} path={path} markerEnd={markerEnd} />
+      {branch && (
+        <EdgeLabelRenderer>
+          <span
+            className={`${classes.branchLabel} nodrag nopan`}
+            style={{ transform: `translate(-50%, -150%) translate(${labelX}px, ${labelY}px)` }}
+            data-testid={`edge-label:${id}`}
+          >
+            {branch}
+          </span>
+        </EdgeLabelRenderer>
+      )}
       {editable && selected && (
         <EdgeLabelRenderer>
           <button

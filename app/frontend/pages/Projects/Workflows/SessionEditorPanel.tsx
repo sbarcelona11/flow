@@ -30,6 +30,7 @@ import { ApprovalReviewersField, type ReviewerOptions } from './ApprovalReviewer
 import { BudgetCapField } from './BudgetCapField';
 import { CONTROL_STEP_MAX_SECONDS, isControlKind, runsSession, type StepKind } from './builderDraft';
 import classes from './BuilderPage.module.css';
+import { ConditionStepFields } from './ConditionStepFields';
 import { type IssueFix, normalizeSpecName, type WorkflowIssue } from './dataFlow';
 import { HttpRequestStepFields } from './HttpRequestStepFields';
 import { IssueList } from './IssueList';
@@ -1003,6 +1004,8 @@ export function SessionEditorPanel({
           <SectionLabel label="Action" icon={<IconBolt size={14} />} />
           {step.kindConfig.target === 'transform' ? (
             <TransformStepFields step={step} readOnly={readOnly} onFieldChange={onFieldChange} />
+          ) : step.kindConfig.target === 'condition' ? (
+            <ConditionStepFields step={step} readOnly={readOnly} onFieldChange={onFieldChange} />
           ) : step.kindConfig.target === 'http_request' ? (
             <HttpRequestStepFields
               step={step}

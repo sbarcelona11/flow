@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ModuleBlock, Step } from '@/types/generated';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
 
-import { draftBlockStep, draftStep } from '../builderDraft';
+import { draftBlockStep, draftDataStep, draftStep } from '../builderDraft';
 import type { WorkflowIssue } from '../dataFlow';
 
 import { edgesSignature, toCanvasGraph } from './graph';
@@ -64,6 +64,24 @@ const issue = (patch: Partial<WorkflowIssue>): WorkflowIssue => ({
 });
 
 describe('toCanvasGraph', () => {
+  it('draws a branch edge from the condition handle with its label', () => {
+    const condition = withId(draftDataStep([], 'condition'), 1);
+    const steps = [
+      condition,
+      agent(2, [1]),
+      { ...agent(3, [1]), branchDependencies: { '1': 'else' } as Step['branchDependencies'] },
+      { ...agent(4, [1]), branchDependencies: { '1': 'then' } as Step['branchDependencies'] },
+    ];
+    const { edges, nodes } = toCanvasGraph(input(steps));
+
+    const byId = new Map(edges.map((e) => [e.id, e]));
+    expect(byId.get('dep:1->2')?.sourceHandle).toBe('out');
+    expect(byId.get('dep:1->3')).toMatchObject({ sourceHandle: 'branch:else', data: { branch: 'else' } });
+    expect(byId.get('dep:1->4')).toMatchObject({ sourceHandle: 'branch:then', data: { branch: 'then' } });
+    expect(byId.get('dep:1->3')?.className).not.toBe(byId.get('dep:1->4')?.className);
+    expect(nodes[0].ariaLabel).toContain('Condition Condition');
+  });
+
   it('makes one node per step of every kind', () => {
     const steps = (['agent', 'approval', 'wait', 'action'] as const).map((kind, i) =>
       withId(draftStep([], `S${i}`, kind), i + 1),

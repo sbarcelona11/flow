@@ -13,9 +13,12 @@ import {
   draftStep,
   draftSubStep,
   pinAll,
+  pruneBranches,
   snapshotOf,
   ungroup,
+  withBranchDependency,
   withDependency,
+  withoutBranchDependency,
   withoutDependency,
   withApprovalBefore,
   withoutStep,
@@ -665,5 +668,37 @@ describe('the output name an action proposes', () => {
 
   it('keeps result.json for a plain operation', () => {
     expect(defaultOutputName(target({}))).toBe('result.json');
+  });
+});
+
+describe('withBranchDependency', () => {
+  const check = buildStep({ id: 1, kind: 'action', kindConfig: { target: 'condition' } });
+  const later = buildStep({ id: 2, position: 2 });
+
+  it('adds the dependency and the branch edge, and the edge goes with its dependency', () => {
+    const wired = withBranchDependency([check, later], 2, 1, 'then') as Step[];
+    expect(wired[1].dependsOnStepIds).toEqual([1]);
+    expect(wired[1].branchDependencies).toEqual({ '1': 'then' });
+    expect(withBranchDependency(wired, 2, 1, 'else')?.[1].branchDependencies).toEqual({ '1': 'else' });
+    expect(withoutBranchDependency(wired, 2, 1)[1]).toMatchObject({ dependsOnStepIds: [], branchDependencies: null });
+  });
+
+  it('turns an ordinary dependency into a branch one', () => {
+    const plain = buildStep({ id: 2, position: 2, dependsOnStepIds: [1] });
+    const wired = withBranchDependency([check, plain], 2, 1, 'else') as Step[];
+    expect(wired[1].dependsOnStepIds).toEqual([1]);
+    expect(wired[1].branchDependencies).toEqual({ '1': 'else' });
+  });
+
+  it('refuses a source that is not a condition and a loop', () => {
+    expect(withBranchDependency([later, buildStep({ id: 3, position: 3 })], 3, 2, 'then')).toBeNull();
+    const loop = buildStep({ ...check, dependsOnStepIds: [2] });
+    expect(withBranchDependency([loop, later], 2, 1, 'then')).toBeNull();
+  });
+
+  it('drops the branch edges whose dependency a field edit removed', () => {
+    const edges = { '1': 'then', '2': 'else' } as Step['branchDependencies'];
+    expect(pruneBranches(edges, [2])).toEqual({ '2': 'else' });
+    expect(pruneBranches(edges, [])).toBeNull();
   });
 });

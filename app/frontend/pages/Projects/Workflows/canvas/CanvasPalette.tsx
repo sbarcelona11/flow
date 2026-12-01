@@ -10,7 +10,8 @@ import { type Blocks, isCompositeBlock } from '../useBlocks';
 
 import classes from './WorkflowCanvas.module.css';
 
-const isDataTarget = (target: string): target is DataTarget => target === 'transform' || target === 'http_request';
+const isDataTarget = (target: string): target is DataTarget =>
+  target === 'transform' || target === 'http_request' || target === 'condition';
 
 interface Props {
   actionsEnabled: boolean;
@@ -20,6 +21,8 @@ interface Props {
   onAddBlock: (block: ModuleBlock) => void;
   /** The nodes of the contract; the Data ones get their own section. */
   dataNodes: Node[];
+  /** Logic nodes belong to the `workflow_control_nodes` flag, which the contract does not apply. */
+  logicEnabled?: boolean;
   onAddData: (target: DataTarget) => void;
   onInstallBlock: (entry: CompanyBlock) => void;
   projectId: number | null;
@@ -35,6 +38,7 @@ export function CanvasPalette({
   onAdd,
   onAddBlock,
   dataNodes,
+  logicEnabled = false,
   onAddData,
   onInstallBlock,
   projectId,
@@ -44,6 +48,7 @@ export function CanvasPalette({
   const [open, setOpen] = useState(true);
   const stepsId = useId();
   const dataId = useId();
+  const logicId = useId();
   const wantsBlocks = actionsEnabled && !readOnly;
 
   useEffect(() => {
@@ -55,6 +60,11 @@ export function CanvasPalette({
   const data = actionsEnabled
     ? dataNodes.filter((node) => node.category === 'Data' && isDataTarget(node.id.replace(/^action:/, '')))
     : [];
+
+  const logic =
+    actionsEnabled && logicEnabled
+      ? dataNodes.filter((node) => node.category === 'Logic' && isDataTarget(node.id.replace(/^action:/, '')))
+      : [];
 
   const kinds: StepKind[] = actionsEnabled ? ['agent', 'approval', 'wait', 'action'] : ['agent', 'approval', 'wait'];
 
@@ -90,6 +100,26 @@ export function CanvasPalette({
               </h3>
               <ul aria-labelledby={dataId} className={classes.paletteList}>
                 {data.map((node) => (
+                  <li key={node.id}>
+                    <button
+                      type="button"
+                      className={classes.paletteEntry}
+                      onClick={() => onAddData(node.id.replace(/^action:/, '') as DataTarget)}
+                    >
+                      {node.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {logic.length > 0 && (
+            <>
+              <h3 id={logicId} className={classes.paletteHeading}>
+                Logic
+              </h3>
+              <ul aria-labelledby={logicId} className={classes.paletteList}>
+                {logic.map((node) => (
                   <li key={node.id}>
                     <button
                       type="button"

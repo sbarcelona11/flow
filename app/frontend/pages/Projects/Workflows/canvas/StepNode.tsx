@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Menu } from '@mantine/core';
 import {
   IconClockHour4,
+  IconGitBranch,
   IconHandStop,
   IconLink,
   IconPlayerPlay,
@@ -17,6 +18,7 @@ import { formatCapCents } from 'shared/lib/budgetCap';
 import { postNavigate } from 'shared/lib/postNavigate';
 
 import { reviewerLabel, type ReviewerOptions } from '../ApprovalReviewersField';
+import { isCondition } from '../builderDraft';
 
 import { useCanvasActions } from './CanvasActions';
 import type { NodeConnection, PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
@@ -57,8 +59,17 @@ function dataSummary(config: StepNodeData['step']['kindConfig']): string | null 
       return url.includes('{{') ? clip(url) : 'No URL yet';
     }
   }
+  if (config.target === 'condition') {
+    const first = (config.expression ?? '').split('\n').find((line) => line.trim());
+    return first ? clip(first.trim()) : 'No expression yet';
+  }
   return null;
 }
+
+const BRANCHES = [
+  { branch: 'then', label: 'Then', top: '28%' },
+  { branch: 'else', label: 'Else', top: '72%' },
+] as const;
 
 function summary({ step, blockLabel }: StepNodeData, reviewerOptions: ReviewerOptions | undefined): string {
   const config = step.kindConfig;
@@ -203,6 +214,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   useRemeasureHandles(id, ports ? [...ports.in, ...ports.out].map((port) => port.name).join('|') : '');
   const effect = step.kind === 'action' ? step.kindConfig.effect : undefined;
   const risky = effect === 'send' || effect === 'irreversible';
+  const condition = isCondition(step);
   const capped = step.kind === 'agent' || step.kind === 'action';
   const capCents = capped ? step.budgetCents : null;
   const subSteps = step.kind === 'agent' ? step.subSteps.length : 0;
@@ -225,9 +237,29 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
         className={classes.handle}
         data-testid={`handle:${step.id}:out`}
       />
+      {condition &&
+        BRANCHES.map(({ branch, label, top }) => (
+          <Handle
+            key={branch}
+            type="source"
+            position={Position.Right}
+            id={`branch:${branch}`}
+            isConnectable={editable}
+            className={classes.handle}
+            style={{ top }}
+            aria-label={`${label} branch of ${step.name}`}
+            data-testid={`handle:${step.id}:branch:${branch}`}
+          />
+        ))}
+      {condition &&
+        BRANCHES.map(({ branch, top }) => (
+          <span key={branch} className={classes.branchTag} style={{ top }} aria-hidden>
+            {branch}
+          </span>
+        ))}
       <div className={classes.nodeHead}>
         <span className={classes.kind}>
-          {ICONS[step.kind]}
+          {condition ? <IconGitBranch size={14} aria-hidden /> : ICONS[step.kind]}
           {kindLabel}
         </span>
         {risky && effect && <span className={classes.effect}>{EFFECT_LABELS[effect]}</span>}

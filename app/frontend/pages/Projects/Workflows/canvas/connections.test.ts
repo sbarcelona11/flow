@@ -9,6 +9,7 @@ import { withPortBinding } from '../actionArguments';
 import {
   bindingOptions,
   bindingRefusalMessage,
+  branchRefusal,
   dependencyRefusal,
   dropMessage,
   eligibleDependencies,
@@ -350,5 +351,44 @@ describe('the pair sent to the type check', () => {
     const plan = planConnection([producer, member(block.key)], [block], link);
 
     expect(plan).toMatchObject({ kind: 'group', pair: { jsonArgument: true } });
+  });
+});
+
+describe('a branch connection', () => {
+  const condition = buildStep({
+    id: 1,
+    name: 'Check',
+    position: 1,
+    kind: 'action',
+    kindConfig: { target: 'condition', expression: 'x' },
+  });
+  const steps = [
+    condition,
+    buildStep({ id: 2, name: 'Send', position: 2 }),
+    buildStep({ id: 3, name: 'Post', position: 3, dependsOnStepIds: [1], branchDependencies: { '1': 'then' } }),
+  ];
+
+  it('plans a branch connection from then and else', () => {
+    for (const branch of ['then', 'else'] as const)
+      expect(
+        planConnection(steps, [], { source: '1', target: '2', sourceHandle: `branch:${branch}`, targetHandle: 'in' }),
+      ).toEqual({ kind: 'branch', stepId: 2, conditionId: 1, branch });
+  });
+
+  it('refuses a branch handle on anything but a condition, and a drop on a port', () => {
+    expect(
+      planConnection(steps, [], { source: '2', target: '3', sourceHandle: 'branch:then', targetHandle: 'in' }).kind,
+    ).toBe('refused');
+    expect(
+      planConnection(steps, [], { source: '1', target: '2', sourceHandle: 'branch:then', targetHandle: 'in:x' }).kind,
+    ).toBe('refused');
+  });
+
+  it('refuses the same branch twice and a loop, and lets a step switch branch', () => {
+    expect(branchRefusal(steps, 3, 1, 'then')).toBe('exists');
+    expect(branchRefusal(steps, 3, 1, 'else')).toBeNull();
+    expect(branchRefusal(steps, 2, 1, 'then')).toBeNull();
+    expect(branchRefusal(steps, 1, 1, 'then')).toBe('self');
+    expect(branchRefusal([...steps.slice(0, 1), { ...steps[1], dependsOnStepIds: [1] }], 1, 2, 'then')).toBe('cycle');
   });
 });

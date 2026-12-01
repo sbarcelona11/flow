@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ModuleBlock, Node } from '@/types/generated';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
-import { renderPage, screen, userEvent, within } from 'test/renderPage';
+import { cleanup, renderPage, screen, userEvent, within } from 'test/renderPage';
 
 import { projectBlocks } from '../useBlocks';
 
@@ -75,6 +75,25 @@ function show(overrides: Partial<Parameters<typeof CanvasPalette>[0]> = {}) {
 }
 
 describe('Projects/Workflows/canvas/CanvasPalette', () => {
+  it('lists Condition under Logic only with the flag', async () => {
+    const dataNodes = [
+      node('action:condition', 'Condition', 'Logic'),
+      node('action:transform', 'Transform data', 'Data'),
+    ];
+    const off = show({ dataNodes });
+    expect(screen.queryByRole('list', { name: 'Logic' })).not.toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Data' })).not.toHaveTextContent('Condition');
+    expect(off.onAddData).not.toHaveBeenCalled();
+    cleanup();
+
+    const on = show({ dataNodes, logicEnabled: true });
+    await userEvent.click(
+      within(screen.getByRole('list', { name: 'Logic' })).getByRole('button', { name: 'Condition' }),
+    );
+    expect(on.onAddData).toHaveBeenCalledWith('condition');
+    expect(screen.getByRole('list', { name: 'Data' })).not.toHaveTextContent('Condition');
+  });
+
   it('lists the step kinds as buttons, with Action only when action steps are enabled', () => {
     show();
     const steps = screen.getByRole('list', { name: 'Steps' });

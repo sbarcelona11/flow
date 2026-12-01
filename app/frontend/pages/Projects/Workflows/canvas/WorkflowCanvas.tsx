@@ -50,6 +50,7 @@ import {
   pinAll,
   type StepKind,
   withApprovalBefore,
+  withBranchDependency,
   withDependency,
   withoutDependency,
   withPositions,
@@ -78,6 +79,7 @@ import {
   isPortHandle,
   NOT_PORTS,
   pairsFrom,
+  branchRefusal,
   planConnection,
   planStartBinding,
   planStoredBinding,
@@ -138,6 +140,8 @@ interface Props {
   library?: Blocks;
   /** The nodes of the contract; the palette's Data section lists the Data ones. */
   dataNodes?: Node[];
+  /** The company has Logic nodes (Condition); the palette lists them only then. */
+  logicEnabled?: boolean;
   /** Starts installing a company block; `insert` adds it where the person picked it, once the install is ready. */
   onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
   actionsEnabled?: boolean;
@@ -182,7 +186,9 @@ const isDependencyEdge = (edge: Pick<Edge, 'id'>) => edge.id.startsWith('dep:') 
 function edgeLabel(edge: Edge, names: Map<string, string>): string {
   const from = names.get(edge.source) ?? 'a step';
   const to = names.get(edge.target) ?? 'a step';
-  if (isDependencyEdge(edge)) return `${to} runs after ${from}`;
+  const branch = (edge.data as { branch?: string } | undefined)?.branch;
+  if (isDependencyEdge(edge))
+    return branch ? `${to} runs after ${from} on the ${branch} branch` : `${to} runs after ${from}`;
   if (isBindEdge(edge)) {
     const invalid = (edge.data as { invalid?: boolean } | undefined)?.invalid;
     const port = edge.targetHandle?.replace(/^in:/, '');
@@ -219,6 +225,7 @@ function Canvas({
   blocksStatus = 'idle',
   library,
   dataNodes = NO_NODES,
+  logicEnabled = false,
   onInstallBlock,
   actionsEnabled = false,
   onWantBlocks = noop,
@@ -422,6 +429,24 @@ function Canvas({
     [onStepsChange, say, nameOf],
   );
 
+  const runOnBranch = useCallback(
+    (stepId: number, conditionId: number, branch: 'then' | 'else') => {
+      const refusal = branchRefusal(latest.current.steps, stepId, conditionId, branch);
+      if (refusal) {
+        const message =
+          refusal === 'exists'
+            ? `${nameOf(stepId)} already runs on the ${branch} branch of ${nameOf(conditionId)}`
+            : refusalMessage(refusal, nameOf(stepId), nameOf(conditionId));
+        notifications.show({ color: 'red', message });
+        say(message);
+        return;
+      }
+      onStepsChange?.((prev) => withBranchDependency(prev, stepId, conditionId, branch) ?? prev);
+      say(`${nameOf(stepId)} now runs after ${nameOf(conditionId)} on the ${branch} branch`);
+    },
+    [onStepsChange, say, nameOf],
+  );
+
   const bind = useCallback(
     (stepId: number, argument: string, option: { stepId: number; port: string; file?: string }) => {
       const binding = { from: option.stepId, port: option.port, file: option.file, to: stepId, argument };
@@ -496,6 +521,7 @@ function Canvas({
     async (connection: Connection) => {
       const plan = planConnection(latest.current.steps, latest.current.blocks, connection, latest.current.start);
       if (plan.kind === 'dependency') runAfter(plan.stepId, plan.dependencyId);
+      else if (plan.kind === 'branch') runOnBranch(plan.stepId, plan.conditionId, plan.branch);
       else if (plan.kind === 'refused') refuse(plan.message);
       else if (plan.kind === 'group' || plan.kind === 'context') await connectGroup(plan);
       else {
@@ -514,7 +540,7 @@ function Canvas({
         });
       }
     },
-    [runAfter, refuse, connectGroup, portCheck, bind],
+    [runAfter, runOnBranch, refuse, connectGroup, portCheck, bind],
   );
 
   const handleConnectStart = useCallback(
@@ -568,7 +594,7 @@ function Canvas({
           latest.current.start,
         );
         if (plan.kind === 'refused') return refuse(plan.message);
-        if (plan.kind === 'dependency') return;
+        if (plan.kind === 'dependency' || plan.kind === 'branch') return;
         const reason = portCheck.verdict(plan.pair)?.reason;
         if (reason) refuse(reason);
         return;
@@ -589,6 +615,8 @@ function Canvas({
       const plan = planConnection(latest.current.steps, latest.current.blocks, connection, latest.current.start);
       if (plan.kind === 'dependency')
         return dependencyRefusal(latest.current.steps, plan.stepId, plan.dependencyId) === null;
+      if (plan.kind === 'branch')
+        return branchRefusal(latest.current.steps, plan.stepId, plan.conditionId, plan.branch) === null;
       if (plan.kind === 'refused') return false;
       return portCheck.verdict(plan.pair)?.ok !== false;
     },
@@ -962,7 +990,7 @@ function Canvas({
       selected: edge.id === selectedEdgeId,
       // An edge to a group stands for several steps; it is changed by expanding the group.
       selectable: !isGroupEdge(edge) && (!isBindEdge(edge) || wiring),
-      className: invalid ? classes.edgeInvalid : undefined,
+      className: invalid ? classes.edgeInvalid : edge.className,
       data: { ...edge.data, label },
     } satisfies Edge;
   });
@@ -1156,6 +1184,7 @@ function Canvas({
                 onAdd={(kind: StepKind) => addFromPalette((current, at) => draftStep(current, '', kind, at))}
                 onAddBlock={(block) => addFromPalette((current, at) => draftBlockStep(current, block, at))}
                 dataNodes={dataNodes}
+                logicEnabled={logicEnabled}
                 onAddData={(target) => addFromPalette((current, at) => draftDataStep(current, target, at))}
                 onAddComposite={
                   onInsertComposite

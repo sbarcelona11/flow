@@ -4,13 +4,14 @@ import type { ModuleBlock, Node as ContractNode, Step } from '@/types/generated'
 
 import { scanReferences } from 'shared/lib/references';
 
-import { KIND_LABELS, stepKey } from '../builderDraft';
+import { isCondition, KIND_LABELS, stepKey } from '../builderDraft';
 import { frameNodeId, groupNodeId, type GroupSummary, instancesOf, rerouteEdges, summarizeGroup } from '../composites';
 import type { WorkflowIssue } from '../dataFlow';
 import { bindingsOf, namesStep, producerHandle } from '../portBindings';
 
 import { LAYER_GAP, NODE_HEIGHT, NODE_WIDTH, resolvePositions, type LayoutStep } from './layout';
 import type { StartOutput } from './useStartOutputs';
+import classes from './WorkflowCanvas.module.css';
 
 export interface PortChip {
   name: string;
@@ -90,6 +91,14 @@ export interface CanvasGraphInput {
   startError?: boolean;
   /** Precomputed `resolvePositions(steps)`, so a caller can memoise the layout on `layoutKey`. */
   positions?: Map<number, { x: number; y: number }>;
+}
+
+export type Branch = 'then' | 'else';
+
+/** The branch of `condition` that `step` runs on; null for an ordinary dependency. */
+export function branchOf(step: Pick<Step, 'branchDependencies'>, condition: number): Branch | null {
+  const found = Object.entries(step.branchDependencies ?? {}).find(([id]) => Number(id) === condition);
+  return found ? (found[1] as Branch) : null;
 }
 
 const MISMATCH_FIELD = /^arguments\.(.+)$/;
@@ -211,7 +220,7 @@ export function toCanvasGraph({
     const key = stepKey(step.id);
     const block = blockOf(step);
     const problems = problemsByKey.get(key) ?? [];
-    const kindLabel = KIND_LABELS[step.kind];
+    const kindLabel = isCondition(step) ? 'Condition' : KIND_LABELS[step.kind];
     const data = stableData(step, {
       step,
       kindLabel,
@@ -263,13 +272,19 @@ export function toCanvasGraph({
   const dependencyEdges: Edge[] = steps.flatMap((to) =>
     to.dependsOnStepIds
       .filter((from) => ids.has(from) && !joined.has(`${from}->${to.id}`) && !justified.has(`${from}->${to.id}`))
-      .map((from) => ({
-        id: `dep:${from}->${to.id}`,
-        source: String(from),
-        target: String(to.id),
-        sourceHandle: 'out',
-        targetHandle: 'in',
-      })),
+      .map((from) => {
+        const branch = branchOf(to, from);
+        return {
+          id: `dep:${from}->${to.id}`,
+          source: String(from),
+          target: String(to.id),
+          sourceHandle: branch ? `branch:${branch}` : 'out',
+          targetHandle: 'in',
+          ...(branch
+            ? { className: branch === 'then' ? classes.branchThen : classes.branchElse, data: { branch } }
+            : {}),
+        };
+      }),
   );
 
   const groups = compositeNodes({ steps, blocks, positions, problemsByKey, expanded, readOnly });

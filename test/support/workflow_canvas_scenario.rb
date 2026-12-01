@@ -14,7 +14,7 @@ class WorkflowCanvasScenario
 
   attr_reader :company, :user, :reviewer, :project, :workflow
 
-  def build(inputs: [], schedule: true)
+  def build(inputs: [], schedule: true, logic: false)
     @company = create(:company)
     @user = create(:user, :admin, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
     @reviewer = create(:user, :onboarding_completed, company: @company, name: "Rita Reviewer")
@@ -22,6 +22,7 @@ class WorkflowCanvasScenario
     @project.add_collaborator(@reviewer)
     enable_company_feature(:workflow_action_steps, @company)
     enable_company_feature(:automations_canvas, @company)
+    enable_company_feature(:workflow_control_nodes, @company) if logic
     @workflow = create(:workflow, scope: @project, name: "Weekly digest", config: { "inputs" => inputs })
     if schedule
       create(:trigger_binding, project: @project, workflow: @workflow, created_by: @user, event_type: "schedule.fired",

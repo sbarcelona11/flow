@@ -23,6 +23,10 @@ export const isDraftId = (id: number) => id < 0;
 
 export type StepKind = Step['kind'];
 
+/** A Condition is an action step whose target is `condition`; it is the only step a branch edge can leave. */
+export const isCondition = (step: Pick<Step, 'kind' | 'kindConfig'> | undefined) =>
+  step?.kind === 'action' && step.kindConfig.target === 'condition';
+
 export const isControlKind = (kind: StepKind) => kind === 'approval' || kind === 'wait';
 export const runsSession = (kind: StepKind) => !isControlKind(kind) && kind !== 'action';
 
@@ -95,6 +99,11 @@ const DATA_STEPS = {
     outputName: 'result.json',
     config: { target: 'transform', expression: '', arguments: {}, outputFormat: 'json' },
   },
+  condition: {
+    name: 'Condition',
+    outputName: 'condition.json',
+    config: { target: 'condition', expression: '', arguments: {} },
+  },
   http_request: {
     name: 'Read a URL',
     outputName: 'response.json',
@@ -110,7 +119,7 @@ const DATA_STEPS = {
 
 export type DataTarget = keyof typeof DATA_STEPS;
 
-/** An action step for a data node (Transform data, Read a URL): always a read, with its default output file. */
+/** An action step for a data or logic node (Transform data, Read a URL, Condition): always a read, with its default output file. */
 export function draftDataStep(steps: Step[], target: DataTarget, canvasPosition: Point | null = null): Step {
   const { name, outputName, config } = DATA_STEPS[target];
   const step = draftStep(steps, name, 'action', canvasPosition);
@@ -480,6 +489,40 @@ export function withDependency(steps: Step[], stepId: number, dependencyId: numb
 function withoutBranchFrom(branches: Step['branchDependencies'], dependencyId: number): Step['branchDependencies'] {
   if (branches == null) return null;
   const kept = Object.entries(branches).filter(([dep]) => Number(dep) !== dependencyId);
+  return kept.length > 0 ? Object.fromEntries(kept) : null;
+}
+
+/**
+ * The steps with `stepId` running after the condition `conditionId` on one branch. The branch edge is a dependency
+ * that carries a branch, so the dependency is added when there is none; null for itself or a cycle.
+ */
+export function withBranchDependency(
+  steps: Step[],
+  stepId: number,
+  conditionId: number,
+  branch: 'then' | 'else',
+): Step[] | null {
+  const step = steps.find((s) => s.id === stepId);
+  if (!step || !isCondition(steps.find((s) => s.id === conditionId))) return null;
+  const linked = step.dependsOnStepIds.includes(conditionId) ? steps : withDependency(steps, stepId, conditionId);
+  if (!linked) return null;
+  return linked.map((s) =>
+    s.id === stepId ? { ...s, branchDependencies: { ...(s.branchDependencies ?? {}), [conditionId]: branch } } : s,
+  );
+}
+
+/** The steps with the branch edge from `conditionId` removed, together with the dependency it rides on. */
+export function withoutBranchDependency(steps: Step[], stepId: number, conditionId: number): Step[] {
+  return withoutDependency(steps, stepId, conditionId);
+}
+
+/** The branch edges that still have their dependency among `dependencyIds`; `null` once none is left. */
+export function pruneBranches(
+  branches: Step['branchDependencies'],
+  dependencyIds: number[],
+): Step['branchDependencies'] {
+  if (branches == null) return null;
+  const kept = Object.entries(branches).filter(([dep]) => dependencyIds.includes(Number(dep)));
   return kept.length > 0 ? Object.fromEntries(kept) : null;
 }
 

@@ -1,11 +1,11 @@
 import type { ModuleBlock, Step } from '@/types/generated';
 
 import { MAX_OUTPUT_TOKENS, type PortBinding, withoutPortBinding, withPortBinding } from '../actionArguments';
-import { withDependency } from '../builderDraft';
+import { isCondition, withDependency } from '../builderDraft';
 import { blockLabel, instanceOfNode, membersOf } from '../composites';
 import { isLegacyInstance } from '../portBindings';
 
-import { START_NODE_ID } from './graph';
+import { type Branch, branchOf, START_NODE_ID } from './graph';
 import type { PortPair } from './usePortCheck';
 import type { StartOutput } from './useStartOutputs';
 
@@ -252,6 +252,7 @@ function agentEnd(steps: Step[], nodeId: string): PortEnd | null {
 
 export type ConnectionPlan =
   | { kind: 'dependency'; stepId: number; dependencyId: number }
+  | { kind: 'branch'; stepId: number; conditionId: number; branch: Branch }
   | {
       kind: 'group';
       instance: string;
@@ -287,6 +288,15 @@ interface Linked {
   targetHandle?: string | null;
 }
 
+const BRANCH_HANDLE = /^branch:(then|else)$/;
+
+/** Why `stepId` cannot run on `branch` of `conditionId`: the dependency rules, plus a repeat of the same branch. */
+export function branchRefusal(steps: Step[], stepId: number, conditionId: number, branch: Branch): Refusal | null {
+  const step = steps.find((s) => s.id === stepId);
+  if (step?.dependsOnStepIds.includes(conditionId)) return branchOf(step, conditionId) === branch ? 'exists' : null;
+  return dependencyRefusal(steps, stepId, conditionId);
+}
+
 const plain = (handle: string | null | undefined) => handle == null || handle === 'in' || handle === 'out';
 
 /**
@@ -300,6 +310,13 @@ export function planConnection(
   link: Linked,
   startOutputs: StartOutput[] = [],
 ): ConnectionPlan {
+  const branch = link.sourceHandle ? BRANCH_HANDLE.exec(link.sourceHandle)?.[1] : undefined;
+  if (branch) {
+    const condition = steps.find((s) => String(s.id) === link.source);
+    if (!plain(link.targetHandle) || !isCondition(condition) || instanceOfNode(link.target) !== null)
+      return { kind: 'refused', message: 'Connect a Condition’s then or else handle to another step’s in handle' };
+    return { kind: 'branch', stepId: Number(link.target), conditionId: Number(link.source), branch: branch as Branch };
+  }
   if (plain(link.sourceHandle) && plain(link.targetHandle)) {
     const stepId = Number(link.target);
     const dependencyId = Number(link.source);

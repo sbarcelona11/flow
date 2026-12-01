@@ -45,6 +45,7 @@ import {
   draftBlockStep,
   draftStep,
   draftSubStep,
+  pruneBranches,
   remapSelection,
   type StepKind,
   snapshotOf,
@@ -220,6 +221,7 @@ const BuilderPage = () => {
   const [canvasFocus, setCanvasFocus] = useState(0);
 
   const actionsEnabled = useFeatureFlag('workflowActionSteps');
+  const logicEnabled = useFeatureFlag('workflowControlNodes');
   const actionTargets = useActionTargets(projectId, actionsEnabled && steps.some((s) => s.kind === 'action'));
 
   const [blocksWanted, setBlocksWanted] = useState(false);
@@ -352,7 +354,15 @@ const BuilderPage = () => {
   }, []);
 
   const updateStepField = useCallback((stepId: number, field: string, value: unknown) => {
-    setSteps((prev) => prev.map((s) => (s.id === stepId ? { ...s, [field]: value } : s)));
+    setSteps((prev) =>
+      prev.map((s) => {
+        if (s.id !== stepId) return s;
+        const next = { ...s, [field]: value };
+        return field === 'dependsOnStepIds'
+          ? { ...next, branchDependencies: pruneBranches(s.branchDependencies, value as number[]) }
+          : next;
+      }),
+    );
   }, []);
 
   // --- Sub-step management ---
@@ -849,6 +859,7 @@ const BuilderPage = () => {
                         dataNodes={nodes}
                         onInstallBlock={installBlockAt}
                         actionsEnabled={actionsEnabled}
+                        logicEnabled={logicEnabled}
                         onWantBlocks={wantBlocks}
                         selection={selection}
                         readOnly={readOnly}

@@ -66,6 +66,25 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def instance_of(label) = group(label)["data-id"].delete_prefix("group:")
 
+  def add_node(label) = palette.click_button(label, exact_text: true)
+
+  # A step's node, found by the name it shows (its aria-label also names the steps it runs after).
+  def step_node(name)
+    page.find(:xpath, "//*[contains(@class,'react-flow__node-step')][./div/div[normalize-space(.)='#{name}']]")
+  end
+
+  def step_id(name) = step_node(name)["data-id"]
+
+  # Drags from a condition's `then` or `else` handle to a step's in handle.
+  def connect_branch(from:, branch:, to:)
+    source = page.find("[data-testid='handle:#{step_id(from)}:branch:#{branch}']")
+    target = page.find("[data-testid='handle:#{step_id(to)}:in']")
+    drag_pointer(source, target)
+  end
+
+  # The text drawn on the branch edge between two steps.
+  def edge_label(from:, to:) = page.find("[data-testid='edge-label:dep:#{step_id(from)}->#{step_id(to)}']").text
+
   def handle(owner, side, port) = page.find("[data-testid='handle:#{owner}:#{side}:#{port}']")
 
   def start_handle(key) = handle("start", :out, "ctx:#{key}")

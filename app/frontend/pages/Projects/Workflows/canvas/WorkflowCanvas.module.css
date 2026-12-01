@@ -173,6 +173,37 @@
   border: 1px solid var(--app-bg-paper);
 }
 
+.branchThen path {
+  stroke: var(--app-success-fg);
+}
+
+.branchElse path {
+  stroke: var(--app-warning-fg, var(--app-border-strong));
+  stroke-dasharray: 2 4;
+}
+
+.branchTag {
+  position: absolute;
+  right: 10px;
+  transform: translateY(-50%);
+  font-family: var(--app-font-mono);
+  font-size: 9px;
+  color: var(--text-2);
+  pointer-events: none;
+}
+
+.branchLabel {
+  position: absolute;
+  padding: 0 4px;
+  border: 1px solid var(--app-border-default);
+  border-radius: 3px;
+  background: var(--app-bg-paper);
+  color: var(--text-1);
+  font-family: var(--app-font-mono);
+  font-size: 10px;
+  pointer-events: none;
+}
+
 .edgeInvalid path {
   stroke: var(--app-danger-fg);
   stroke-dasharray: 6 4;

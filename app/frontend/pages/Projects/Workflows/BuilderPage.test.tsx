@@ -1796,6 +1796,32 @@ describe('Projects/Workflows/BuilderPage', () => {
     expect(aggregate.steps[0].dependsOnStepIds).toEqual(['2']);
   });
 
+  it('dropping a dependency in the editor drops its branch edge and keeps the others', async () => {
+    const { bodies } = answerSave();
+    renderAuthedPage(<BuilderPage />, {
+      props: projectProps({
+        steps: [
+          makeStep({
+            id: 1,
+            name: 'Post',
+            position: 1,
+            dependsOnStepIds: [2, 3],
+            branchDependencies: { '2': 'then', '3': 'else' },
+          }),
+          makeStep({ id: 2, name: 'Check totals', position: 2 }),
+          makeStep({ id: 3, name: 'Check mood', position: 3 }),
+        ],
+      }),
+    });
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Depends on sessions' }));
+    await userEvent.keyboard('{Backspace}');
+    const aggregate = await save(bodies);
+
+    expect(aggregate.steps[0].dependsOnStepIds).toEqual(['2']);
+    expect(aggregate.steps[0].branchDependencies).toEqual({ '2': 'then' });
+  });
+
   it('a sub-step added via the tree nav ghost row is sent as a new sub-step on Save', async () => {
     const { bodies } = answerSave();
     renderAuthedPage(<BuilderPage />, {

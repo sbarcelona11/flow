@@ -61,6 +61,11 @@ export function ActionStepPanel({ step, assets }: ActionStepPanelProps) {
           )}
         </Group>
         {call && <Text size="sm">{actionTarget(call)}</Text>}
+        {step.branchVerdict && (
+          <Text size="sm" fw={500}>
+            {`Took ${step.branchVerdict}`}
+          </Text>
+        )}
         {running && !waiting && (
           <Text size="sm" c="dimmed">
             Running…
