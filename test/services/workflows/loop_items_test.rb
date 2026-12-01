@@ -104,8 +104,8 @@ class Workflows::LoopItemsTest < ActiveSupport::TestCase
   test "an item's shape: index, key, value and the fields a retry fills in" do
     items = snapshot([ { "id" => "a", "n" => 1 }, { "id" => 7 } ])
 
-    assert_equal [ { "index" => 0, "key" => "a", "value" => { "id" => "a", "n" => 1 }, "run_id" => nil, "reused_from" => nil, "body_version" => nil, "error" => nil },
-                   { "index" => 1, "key" => "7", "value" => { "id" => 7 }, "run_id" => nil, "reused_from" => nil, "body_version" => nil, "error" => nil } ], items
+    assert_equal [ { "index" => 0, "key" => "a", "value" => { "id" => "a", "n" => 1 }, "run_id" => nil, "reused_from" => nil, "body_fingerprint" => nil, "error" => nil },
+                   { "index" => 1, "key" => "7", "value" => { "id" => 7 }, "run_id" => nil, "reused_from" => nil, "body_fingerprint" => nil, "error" => nil } ], items
     assert_equal items, @node_run.reload.loop_items
   end
 

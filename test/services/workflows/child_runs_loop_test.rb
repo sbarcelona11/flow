@@ -72,8 +72,7 @@ class Workflows::ChildRunsLoopTest < ActiveSupport::TestCase
     start([ { "id" => "a" }, { "id" => "b" } ])
 
     assert_equal [ child(0).id, child(1).id ], items.pluck("run_id")
-    assert_equal [ @body.reload.current_version_number ] * 2, items.pluck("body_version")
-    assert_operator @body.current_version_number, :>=, 1
+    assert_equal [ Workflows::BodyFingerprint.of(@body.reload) ] * 2, items.pluck("body_fingerprint")
     assert_equal [ nil, nil ], items.pluck("error")
   end
 

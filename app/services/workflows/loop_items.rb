@@ -16,19 +16,19 @@ module Workflows
 
     module_function
 
-    # [ { "index", "key", "value", "run_id", "reused_from", "body_version", "error" } ], stored on the step run. The markers
+    # [ { "index", "key", "value", "run_id", "reused_from", "body_fingerprint", "error" } ], stored on the step run. The markers
     # `stop` (fail_fast | budget) and `not_started` are added when a loop is stopped.
     #
     # A later attempt of the same step in the same run carries the earlier attempt's items over instead of reading the list
     # again. A run that retries another run reads the list and takes over the items of the retried run's step. In both, an
-    # item whose run completed is kept (`run_id`, `reused_from`) and not run again; `body_version` is the body's current version.
-    def snapshot!(step_run, body_version: nil)
+    # item whose run completed is kept (`run_id`, `reused_from`) and not run again; `body_fingerprint` is the digest of what the body does (BodyFingerprint) when the child was created.
+    def snapshot!(step_run, body_fingerprint: nil)
       return step_run.loop_items if step_run.loop_items.is_a?(Array)
 
       step_run.with_lock do
         next step_run.loop_items if step_run.loop_items.is_a?(Array)
 
-        built = build(step_run, body_version)
+        built = build(step_run, body_fingerprint)
         step_run.update_columns(loop_items: built)
         built
       end
@@ -55,7 +55,7 @@ module Workflows
       step_run.loop_items.to_a.to_h { |entry| [ entry["index"], own[entry["index"]] || kept[entry["run_id"]] ] }.compact
     end
 
-    def build(step_run, body_version)
+    def build(step_run, body_fingerprint)
       attempts = earlier_attempts(step_run)
       if attempts.any?
         items = attempts.first.loop_items.map { |entry| fresh(entry["index"], entry["key"], entry["value"]) }
@@ -64,10 +64,10 @@ module Workflows
 
       items = fresh_items(step_run)
       chain = retry_chain(step_run)
-      return items if chain.empty? || !body_version
+      return items if chain.empty? || !body_fingerprint
 
       by = step_run.step.kind_config.dig("for_each", "item_key") ? :key : :value
-      LoopReuse.apply(step_run, items, chain, by: by, body_version: body_version)
+      LoopReuse.apply(step_run, items, chain, by: by, body_fingerprint: body_fingerprint)
     end
 
     def earlier_attempts(step_run)
@@ -106,7 +106,7 @@ module Workflows
     end
 
     def fresh(index, key, value)
-      { "index" => index, "key" => key, "value" => value, "run_id" => nil, "reused_from" => nil, "body_version" => nil, "error" => nil }
+      { "index" => index, "key" => key, "value" => value, "run_id" => nil, "reused_from" => nil, "body_fingerprint" => nil, "error" => nil }
     end
 
     def entry(config, value, index)

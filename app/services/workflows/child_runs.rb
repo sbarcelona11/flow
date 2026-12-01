@@ -91,9 +91,8 @@ module Workflows
     # One child run per item of the snapshot, each created the first time it is asked for. The result names runs and states,
     # never an item or its key; what became of each item is kept on the step run (LoopItems).
     def start_each(step_run, body)
-      Versions.ensure_baseline!(body)
-      body_version = body.current_version_number
-      snapshot = LoopItems.snapshot!(step_run, body_version: body_version)
+      body_fingerprint = BodyFingerprint.of(body)
+      snapshot = LoopItems.snapshot!(step_run, body_fingerprint: body_fingerprint)
       settings = step_run.step.kind_config
       step_run.mark_running! if step_run.pending?
       values, error = input_values(step_run)
@@ -111,7 +110,7 @@ module Workflows
             noted[index] = { "error" => "Item #{index + 1} is still running from an earlier attempt, so it was not started again." }
             next { "index" => index, "child_run_id" => nil, "state" => "refused" }
           elsif earlier.completed? && entry["earlier_reusable"]
-            noted[index] = { "run_id" => earlier.id, "reused_from" => earlier.parent_step_run_id || step_run.id, "body_version" => entry["earlier_body_version"], "error" => nil }
+            noted[index] = { "run_id" => earlier.id, "reused_from" => earlier.parent_step_run_id || step_run.id, "body_fingerprint" => entry["earlier_body_fingerprint"], "error" => nil }
             next { "index" => index, "child_run_id" => earlier.id, "state" => "reused" }
           end
         end
@@ -131,7 +130,7 @@ module Workflows
           next { "index" => index, "child_run_id" => nil, "state" => "refused" }
         end
 
-        noted[index] = { "run_id" => child.id, "body_version" => entry["body_version"] || body_version, "error" => nil, "stop" => nil, "not_started" => nil }
+        noted[index] = { "run_id" => child.id, "body_fingerprint" => entry["body_fingerprint"] || body_fingerprint, "error" => nil, "stop" => nil, "not_started" => nil }
         { "index" => index, "child_run_id" => child.id, "state" => child.pending? ? "to_start" : "reused" }
       end
       LoopItems.record!(step_run, noted)
@@ -178,6 +177,8 @@ module Workflows
     def stop_loop?(step_run, child_run_id)
       return false unless ForEach.present?(step_run.step.kind_config) && step_run.loop_items.is_a?(Array)
 
+      return true if step_run.loop_items.any? { |entry| entry["halted"] }
+
       open = open_children(step_run).index_by(&:item_index)
       closed_child = step_run.child_runs.find_by(id: child_run_id)
       if ForEach.on_item_failure(step_run.step.kind_config) == "fail_fast" && closed_child && (closed_child.failed? || closed_child.cancelled?)
@@ -195,18 +196,28 @@ module Workflows
 
     def mark_fail_fast(step_run, index, open)
       unstarted = open.select { |_, child| child.pending? }.keys
+      cancel_queued(open)
       LoopItems.record!(step_run) do |items|
+        next {} if items.any? { |entry| entry["stop"] == "budget" }
+
         first = items.find { |entry| entry["stop"] == "fail_fast" }&.fetch("index") || index
         changes = unstarted.to_h { |position| [ position, { "not_started" => true } ] }
-        changes.merge(first => { "stop" => "fail_fast", "stopped_rest" => open.any? || items.fetch(first)["stopped_rest"] }) { |_, marked, trigger| marked.merge(trigger) }
+        changes.merge(first => { "stop" => "fail_fast", "stopped_rest" => open.any? || items.fetch(first)["stopped_rest"], "halted" => open.any? || items.fetch(first)["halted"] }) { |_, marked, trigger| marked.merge(trigger) }
       end
+    end
+
+    # The rows of items that never started are cancelled with the stop, so none is left pending for a workflow that has no
+    # running child to cancel.
+    def cancel_queued(open)
+      open.each_value { |child| WorkflowService.cancel(run: child) if child.pending? }
     end
 
     def mark_budget_stop(step_run, exceeded, open)
       changes = open.transform_values do |child|
-        child.pending? ? { "stop" => "budget", "not_started" => true, "error" => exceeded.message(:refused_start) } : { "stop" => "budget" }
+        child.pending? ? { "stop" => "budget", "halted" => true, "not_started" => true, "error" => exceeded.message(:refused_start) } : { "stop" => "budget", "halted" => true }
       end
       LoopItems.record!(step_run, changes)
+      cancel_queued(open)
       exceeded.mark_failed(step_run.workflow_run)
     end
 
@@ -325,7 +336,7 @@ module Workflows
       { "outcome" => step_run.state, "max_parallel" => 1, "items" => [] }
     end
 
-    private_class_method :start_refusal, :governance_refusal, :starter_refusal, :item_for, :start_each, :create_item_child, :finish_each, :complete, :stop_loop?, :mark_fail_fast, :mark_budget_stop, :refusal_text, :create_child, :refusal_run, :refused,
+    private_class_method :start_refusal, :governance_refusal, :starter_refusal, :item_for, :start_each, :create_item_child, :finish_each, :complete, :stop_loop?, :mark_fail_fast, :cancel_queued, :mark_budget_stop, :refusal_text, :create_child, :refusal_run, :refused,
                          :input_values, :binding_value, :output_value, :collect, :reason_of, :open_children, :body_name, :skip,
                          :fail_start, :failed, :cancelled, :stopped_start, :ended_result
   end

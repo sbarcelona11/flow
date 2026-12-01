@@ -200,7 +200,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     settings(item_key: nil)
     start([ { "n" => 1 } ])
     close(child(0), "completed")
-    @body.update_columns(current_version_number: @body.reload.current_version_number + 1)
+    @write.update_columns(instructions: "Changed #{SecureRandom.hex(3)}")
     second, second_node = retried_run
 
     assert_equal %w[to_start], states(start([ { "n" => 1 } ], step_run: second_node, run: second))
@@ -275,7 +275,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     assert_equal %w[reused to_start], states(result)
     assert_equal done.id, result.dig("items", 0, "child_run_id")
     assert_equal @node_run.id, items(second_node).first["reused_from"]
-    assert_equal [ @body.reload.current_version_number ], items(second_node).pluck("body_version").first(1)
+    assert_equal [ Workflows::BodyFingerprint.of(@body.reload) ], items(second_node).pluck("body_fingerprint").first(1)
     assert_empty second_node.child_runs.where(item_index: 0)
   end
 
@@ -303,7 +303,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     start([ { "id" => "a" }, { "id" => "b" } ])
     close(child(0), "completed")
     close(child(1), "completed")
-    @body.update_columns(current_version_number: @body.reload.current_version_number + 1)
+    @write.update_columns(instructions: "Changed #{SecureRandom.hex(3)}")
     second, second_node = retried_run
 
     assert_equal %w[to_start to_start], states(start([ { "id" => "a" }, { "id" => "b" } ], step_run: second_node, run: second))
@@ -350,7 +350,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     assert_equal %w[reused], states(result)
     assert_equal [ child(0).id ], result["items"].pluck("child_run_id")
     assert_equal child(0).id, items(fourth).first["run_id"]
-    assert_equal [ @body.reload.current_version_number ], items(fourth).pluck("body_version")
+    assert_equal [ Workflows::BodyFingerprint.of(@body.reload) ], items(fourth).pluck("body_fingerprint")
   end
 
   test "an item left open that completed before the next attempt began is reused at once" do
@@ -367,7 +367,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     start([ { "id" => "a" } ])
     open_item_run
     second = retry_attempt
-    enabled { Workflows::LoopItems.snapshot!(second.reload, body_version: @body.reload.current_version_number) }
+    enabled { Workflows::LoopItems.snapshot!(second.reload, body_fingerprint: Workflows::BodyFingerprint.of(@body.reload)) }
     close(child(0), "completed")
 
     result = nil
@@ -380,7 +380,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     start([ { "id" => "a" } ])
     open_item_run
     second = retry_attempt
-    enabled { Workflows::LoopItems.snapshot!(second.reload, body_version: @body.reload.current_version_number) }
+    enabled { Workflows::LoopItems.snapshot!(second.reload, body_fingerprint: Workflows::BodyFingerprint.of(@body.reload)) }
     close(child(0), "failed")
 
     assert_difference("WorkflowRun.count", 1) { assert_equal %w[to_start], states(start(step_run: second)) }
@@ -408,7 +408,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     second, second_node = retried_run
     list = [ { "id" => "a", "n" => 2 } ]
     write_list(list, run: second)
-    enabled { Workflows::LoopItems.snapshot!(second_node.reload, body_version: @body.reload.current_version_number) }
+    enabled { Workflows::LoopItems.snapshot!(second_node.reload, body_fingerprint: Workflows::BodyFingerprint.of(@body.reload)) }
     close(child(0), "completed")
 
     assert_difference("WorkflowRun.count", 1) { assert_equal %w[to_start], states(start(step_run: second_node, run: second)) }
@@ -430,13 +430,13 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
   test "an item reused once its open child completed keeps the version that child ran" do
     start([ { "id" => "a" } ])
     open_item_run
-    version = @body.reload.current_version_number
+    version = Workflows::BodyFingerprint.of(@body.reload)
     second = retry_attempt
-    enabled { Workflows::LoopItems.snapshot!(second.reload, body_version: version) }
+    enabled { Workflows::LoopItems.snapshot!(second.reload, body_fingerprint: version) }
     close(child(0), "completed")
     start(step_run: second)
 
-    assert_equal [ version ], items(second).pluck("body_version")
+    assert_equal [ version ], items(second).pluck("body_fingerprint")
     assert_equal [ @node_run.id ], items(second).pluck("reused_from")
   end
 
@@ -501,7 +501,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
   test "the same key with a changed body version is refused while the earlier child is open, and runs once it failed" do
     start([ { "id" => "a" } ])
     open_item_run
-    @body.update_columns(current_version_number: @body.reload.current_version_number + 1)
+    @write.update_columns(instructions: "Changed #{SecureRandom.hex(3)}")
     second, second_node = retried_run
 
     assert_equal %w[refused], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
@@ -514,7 +514,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     settings(item_key: nil)
     start([ { "n" => 1 } ])
     open_item_run
-    @body.update_columns(current_version_number: @body.reload.current_version_number + 1)
+    @write.update_columns(instructions: "Changed #{SecureRandom.hex(3)}")
     second, second_node = retried_run
 
     assert_equal %w[refused], states(start([ { "n" => 1 } ], step_run: second_node, run: second))
@@ -537,6 +537,124 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
 
     assert_equal %w[refused to_start], states(start(step_run: attempt))
     assert_equal [ nil, nil ], items(attempt).pluck("stop")
+  end
+
+  def file_list(run, text)
+    source = create(:step, workflow: @parent, name: "Source #{run.id}", position: 60 + (run.id % 1000), output_asset_specs: [ { "name" => "list.json" } ])
+    source_run = create(:step_run, workflow_run: run, step: source, state: "completed")
+    run.workflow_run_assets.create!(name: "list.json", produced_by_step_run: source_run, content_type: "application/json", file_size: text.bytesize,
+                                    s3_key: "workflow_runs/#{run.id}/steps/#{source_run.id}/list.json", file: StringIO.new(text))
+    @node.update_columns(kind_config: node_config(items: { "output" => { "step" => source.id, "file" => "list.json" } }))
+  end
+
+  test "a whole number written in exponent form above 2^53 is the same item as the integer the database keeps" do
+    start([ { "id" => "a", "amount" => 1 } ])
+    close(child(0), "completed")
+    kept = items
+    kept[0]["value"] = { "id" => "a", "amount" => 99_999_999_999_999_990_000_000 }
+    @node_run.update_columns(loop_items: kept)
+    second, second_node = retried_run
+    file_list(second, %([{"id":"a","amount":1e23}]))
+
+    assert_equal %w[reused], states(enabled { ChildRuns.start(second_node.reload) })
+  end
+
+  test "a cosmetic save of the body does not make a retry run the item again, a change of behaviour does" do
+    start([ { "id" => "a" } ])
+    close(child(0), "completed")
+    @body.update_columns(name: "Renamed", description: "New words", budget_cents: 500)
+    @write.update_columns(name: "Renamed step", canvas_position: { "x" => 10, "y" => 20 }, position: 9)
+    second, second_node = retried_run
+    assert_equal %w[reused], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+
+    @write.update_columns(instructions: "Write it differently")
+    third, third_node = retried_run(second)
+    assert_equal %w[to_start], states(start([ { "id" => "a" } ], step_run: third_node, run: third))
+  end
+
+  test "a new version number of the body with the same behaviour is not a change" do
+    start([ { "id" => "a" } ])
+    close(child(0), "completed")
+    @body.update_columns(current_version_number: @body.reload.current_version_number + 5)
+    second, second_node = retried_run
+
+    assert_equal %w[reused], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+  end
+
+  test "the body a child runs is recorded when the child is created, not read again later" do
+    before = Workflows::BodyFingerprint.of(@body.reload)
+    start([ { "id" => "a" } ])
+    @write.update_columns(instructions: "Edited after the child was created")
+    close(child(0), "completed")
+
+    assert_equal before, items.first["body_fingerprint"]
+    assert_not_equal before, Workflows::BodyFingerprint.of(@body.reload)
+    second, second_node = retried_run
+    assert_equal %w[to_start], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+  end
+
+  test "a pending child whose step run waits for input still blocks its item" do
+    start([ { "id" => "a" } ])
+    child(0).update_columns(state: "pending")
+    @node_run.update_columns(state: "waiting_input")
+    second, second_node = retried_run
+
+    assert_equal %w[refused], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+  end
+
+  test "a stop after a budget stop does not turn the budget marker into a fail_fast one" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
+    close(child(0), "completed")
+    @run.update_columns(budget_cents: 100)
+    spend(@run, 100)
+    enabled { ChildRuns.closed(@node_run.reload, child(0).id) }
+    ChildRuns.cancel_running(@node_run.reload, "stopped")
+    enabled { ChildRuns.closed(@node_run.reload, child(1).id) }
+
+    assert_equal [ nil, "budget", "budget" ], items.pluck("stop")
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal [ "2 of 3 items failed.", "budget_exceeded" ], @node_run.reload.values_at(:error_message, :error_category)
+  end
+
+  test "a failed item does not add a fail_fast marker to a loop whose start was already stopped by the budget" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
+    WorkflowRun.where(parent_step_run_id: @node_run.id, item_index: [ 1, 2 ]).delete_all
+    @run.update_columns(budget_cents: 100)
+    spend(@run, 100)
+    start
+    close(child(0), "failed")
+
+    enabled { ChildRuns.closed(@node_run.reload, child(0).id) }
+
+    assert_equal [ nil, "budget", "budget" ], items.pluck("stop")
+    ChildRuns.finish(@node_run.reload)
+    assert_equal "budget_exceeded", @node_run.reload.error_category
+  end
+
+  test "a stop with nothing running leaves no queued child pending" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
+    close(child(0), "failed")
+
+    assert enabled { ChildRuns.closed(@node_run.reload, child(0).id) }["stop"]
+    assert_equal %w[failed cancelled cancelled], @node_run.child_runs.order(:item_index).pluck(:state)
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal %w[failed not_started not_started], items_json.pluck("status")
+  end
+
+  test "without a key, a changed item is refused while any child of the earlier run is still open, then runs" do
+    settings(item_key: nil)
+    start([ { "n" => 1 } ])
+    open_item_run
+    second, second_node = retried_run
+    assert_equal %w[refused], states(start([ { "n" => 2 } ], step_run: second_node, run: second))
+    assert_empty second_node.child_runs
+
+    close(child(0), "failed")
+    third, third_node = retried_run(second)
+    assert_equal %w[to_start], states(start([ { "n" => 2 } ], step_run: third_node, run: third))
   end
 
   test "an empty object and an empty list are different values" do

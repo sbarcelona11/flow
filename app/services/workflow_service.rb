@@ -342,6 +342,8 @@ class WorkflowService
       # A closed child run would start a new top-level run, detached from its parent and carrying whoever retried
       # it as the starter: the parent's run is where the item is run again.
       return { ok: false, error: CHILD_RETRY_REFUSAL } if run.child? && !in_place
+      return { ok: false, error: ALREADY_RETRIED } if !in_place && WorkflowRun.exists?(retried_from_run_id: run.id)
+
       unless confirm_resend
         labels = run.resendable_action_calls(step_id: in_place ? step_run.step_id : nil).map(&:target_label).uniq
         return { ok: false, error: resend_refusal(labels, resend_ending) } if labels.any?
@@ -520,8 +522,8 @@ class WorkflowService
     end
 
     def retry_closed_run(run)
-      return { ok: false, error: "This run can't be retried right now." } unless run.failed?
       return { ok: false, error: ALREADY_RETRIED } if WorkflowRun.exists?(retried_from_run_id: run.id)
+      return { ok: false, error: "This run can't be retried right now." } unless run.failed? || (run.cancelled? && run.retried_from_run_id)
 
       new_run = start(
         workflow: run.workflow,

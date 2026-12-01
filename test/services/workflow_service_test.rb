@@ -811,6 +811,33 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     assert WorkflowService.retry_step(step_run: create(:step_run, workflow_run: newest, step: @step1, state: "failed"))[:ok]
   end
 
+  test "the newest run of a chain can be retried when it was cancelled" do
+    run = create(:workflow_run, :failed, workflow: @workflow, project: @project, user: @user)
+    step_run = create(:step_run, workflow_run: run, step: @step1, state: "failed")
+    TemporalService.stubs(:workflow_open?).returns(false)
+    TemporalWorkflowRegistry.stubs(:start_workflow_execution).returns(ok: true)
+    newest = WorkflowService.retry_step(step_run: step_run)[:run]
+    newest.update_columns(state: "cancelled")
+
+    again = WorkflowService.retry_step(step_run: create(:step_run, workflow_run: newest, step: @step1, state: "cancelled"))
+
+    assert again[:ok], again.inspect
+    assert_equal newest, again[:run].retried_from_run
+  end
+
+  test "a run that was already retried is refused before the resend question is asked" do
+    server = create(:mcp_server, :with_tool_schemas, scope: @project, name: "Billing", snapshot_tools: [ { "name" => "create_invoice" } ])
+    run = create(:workflow_run, :failed, workflow: @workflow, project: @project, user: @user)
+    step_run = create(:step_run, :failed, workflow_run: run, step: @step1)
+    ActionCall.create!(step_run: step_run, target_type: "mcp_tool", mcp_server: server, tool_name: "create_invoice", effect: "write",
+                       arguments: {}, attempted_at: Time.current).finish!(outcome: "succeeded")
+    TemporalService.stubs(:workflow_open?).returns(false)
+    TemporalWorkflowRegistry.stubs(:start_workflow_execution).returns(ok: true)
+    assert WorkflowService.retry_step(step_run: step_run, confirm_resend: true)[:ok]
+
+    assert_equal({ ok: false, error: "This run was already retried. Retry the latest run instead." }, WorkflowService.retry_step(step_run: step_run))
+  end
+
   test "enqueue refuses a second run that retries the same run" do
     run = create(:workflow_run, :failed, workflow: @workflow, project: @project, user: @user)
     first = WorkflowService.enqueue(workflow: @workflow, project: @project, user: @user, source: :retry, retried_from: run)
