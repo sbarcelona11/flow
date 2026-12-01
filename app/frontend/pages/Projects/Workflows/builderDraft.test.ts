@@ -817,4 +817,18 @@ describe('Run a workflow defaults', () => {
     expect(runWorkflowOutputSpecs({ collect }).map((spec) => spec.name)).toEqual(['run/report.md', 'run/data.json']);
     expect(runWorkflowOutputSpecs({})).toEqual([]);
   });
+
+  it('names the item list and one list per collected output for a For each', () => {
+    const collect = [
+      { stepKey: '12', outputName: 'report.md' },
+      { stepKey: '13', outputName: 'data' },
+    ];
+    const forEach = { items: { context: 'input.list' } };
+    expect(runWorkflowOutputSpecs({ collect, outputName: 'reports', forEach }).map((spec) => spec.name)).toEqual([
+      'reports/items.json',
+      'reports/report.md.json',
+      'reports/data.json',
+    ]);
+    expect(runWorkflowOutputSpecs({ forEach }).map((spec) => spec.name)).toEqual(['run/items.json']);
+  });
 });

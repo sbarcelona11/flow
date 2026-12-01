@@ -99,6 +99,7 @@ class Templates::ForEachRoundTripTest < ActiveSupport::TestCase
                  each.kind_config["for_each"])
     assert_not_equal @list.id, each.kind_config.dig("for_each", "items", "output", "step")
     assert_equal "items", each.kind_config["output_name"]
+    assert_equal [ "items/items.json" ], each.output_asset_specs.pluck("name")
     assert_nothing_raised { Workflows::RunWorkflowCheck.verify!(each.workflow) }
   end
 

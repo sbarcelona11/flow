@@ -340,16 +340,14 @@ class Step < ApplicationRecord
     self.output_asset_specs = run_workflow_output_specs
   end
 
-  # The files the node hands on: each collected output, under the node's output folder.
+  # The files the node hands on (Workflows::CollectedOutput names them): each collected output, under the node's output
+  # folder, or for a For each its item list and one list per collected output.
   def run_workflow_output_specs
     collect = kind_config.to_h["collect"]
-    return [] unless collect.is_a?(Array) && collect.size <= RUN_WORKFLOW_COLLECT_MAX
+    return [] if collect && !(collect.is_a?(Array) && collect.size <= RUN_WORKFLOW_COLLECT_MAX)
+    return [] unless SafeRelativePath.valid?(kind_config["output_name"])
 
-    folder = kind_config["output_name"]
-    names = collect.filter_map { |entry| entry["output_name"] if entry.is_a?(Hash) && entry["output_name"].is_a?(String) }
-    return [] unless SafeRelativePath.valid?(folder)
-
-    names.uniq.map { |name| { "name" => "#{folder}/#{name}" } }
+    Workflows::CollectedOutput.declared_names(kind_config).uniq.map { |name| { "name" => name } }
   end
 
   def clear_sessionless_fields
@@ -453,6 +451,7 @@ class Step < ApplicationRecord
     errors.add(:kind_config, "collect can name at most #{RUN_WORKFLOW_COLLECT_MAX} outputs") if collect.size > RUN_WORKFLOW_COLLECT_MAX
     names = collect.map { |entry| entry["output_name"] }
     names.tally.each { |name, count| errors.add(:kind_config, "collect names #{name} twice") if count > 1 }
+    errors.add(:kind_config, "collect can't name an output items: its list would be called #{Workflows::CollectedOutput::ITEMS_FILE}") if kind_config.key?("for_each") && names.include?(Workflows::CollectedOutput::ITEMS_NAME)
     return unless body
 
     steps = body.steps.not_deleted.index_by { |step| step.id.to_s }

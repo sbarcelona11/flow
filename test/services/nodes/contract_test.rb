@@ -46,7 +46,7 @@ class Nodes::ContractTest < ActiveSupport::TestCase
     node = nodes.find { |candidate| candidate.id == "step:for_each" }
     settings = node.settings.dig("properties", "for_each")
 
-    assert_equal [ "For each item", "Logic", nil, {} ], [ node.name, node.category, node.effect, node.out_ports ]
+    assert_equal [ "For each item", "Logic", nil, { "items" => "list<aixle/record@1>" } ], [ node.name, node.category, node.effect, node.out_ports ]
     assert_equal %w[workflow_id inputs collect budget_cents output_name for_each], node.settings["properties"].keys
     assert_equal %w[items item_key max_items max_parallel on_item_failure], settings["properties"].keys
     assert_equal [ 1, 100, 25 ], settings["properties"]["max_items"].values_at("minimum", "maximum", "default")

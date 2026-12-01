@@ -123,7 +123,7 @@ module Nodes
         node("step:wait", "Wait", "Review"),
         node("step:action", "Action", "Apps"),
         node("step:run_workflow", "Run a workflow", "Logic"),
-        node("step:for_each", "For each item", "Logic")
+        node("step:for_each", "For each item", "Logic", out: { "items" => Workflows::CollectedOutput.list_type(Workflows::CollectedOutput::ITEMS_FILE) })
       ]
     end
 

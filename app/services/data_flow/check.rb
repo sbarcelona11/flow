@@ -526,6 +526,7 @@ module DataFlow
 
     def output_type(producer, file)
       return nil unless producer
+      return Workflows::CollectedOutput.list_type(file) if producer.loop && producer.outputs.any? { |spec| spec.plain? && spec.name == file }
       return Modules::PortTypes::FILE if (producer.block || producer.composite) && Modules::BlockOutput.image_file?(file)
 
       manifest = composite_manifest(producer)

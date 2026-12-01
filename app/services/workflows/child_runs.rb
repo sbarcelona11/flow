@@ -8,7 +8,6 @@ module Workflows
     DISABLED = "Run a workflow steps are not enabled for this company."
     UNSET = "Choose the workflow this step runs."
     NO_REASON = "no reason was recorded."
-    BUDGET_PREFIX = "Budget exceeded:"
 
     module_function
 
@@ -30,9 +29,13 @@ module Workflows
       { "outcome" => nil, "max_parallel" => 1, "items" => items }
     end
 
-    def closed(step_run, _child_run_id)
+    # Whether the loop is to stop starting items and cancel the running ones: after a closed item under fail_fast, and once
+    # the cap of the run tree is spent. The cause is recorded on the items (`stop`, `not_started`) because `finish` reads
+    # the outcome from there.
+    def closed(step_run, child_run_id)
       run = step_run.workflow_run.reload
-      { "stop" => false, "cancelled" => run.stop_requested_at.present? || run.cancelled? }
+      cancelled = run.stop_requested_at.present? || run.cancelled?
+      { "stop" => !cancelled && stop_loop?(step_run, child_run_id), "cancelled" => cancelled }
     end
 
     def cancel_running(step_run, reason)
@@ -88,26 +91,37 @@ module Workflows
     # One child run per item of the snapshot, each created the first time it is asked for. The result names runs and states,
     # never an item or its key; what became of each item is kept on the step run (LoopItems).
     def start_each(step_run, body)
-      snapshot = LoopItems.snapshot!(step_run)
+      body_version = body.current_version_number
+      snapshot = LoopItems.snapshot!(step_run, body_version: body_version)
       settings = step_run.step.kind_config
       step_run.mark_running! if step_run.pending?
       values, error = input_values(step_run)
-      body_version = body.current_version_number
       children = step_run.child_runs.index_by(&:item_index)
       noted = {}
       exceeded = nil
+      refused_first = nil
       items = snapshot.map do |entry|
         index = entry["index"]
         child = children[index]
+        next { "index" => index, "child_run_id" => entry["run_id"], "state" => "reused" } if child.nil? && entry["reused_from"]
+
+        if child.nil? && refused_first
+          noted[index] = { "not_started" => true }
+          next { "index" => index, "child_run_id" => nil, "state" => "not_started" }
+        end
         if child.nil? && (exceeded ||= Budgets::Ledger.new(step_run).run_verdict)
-          noted[index] = { "error" => exceeded.message(:refused_start) }
+          noted[index] = { "error" => exceeded.message(:refused_start), "stop" => "budget", "not_started" => true }
           next { "index" => index, "child_run_id" => nil, "state" => "not_started" }
         end
 
         child ||= create_item_child(step_run, body, entry, values, error)
-        noted[index] = child.persisted? ? { "run_id" => child.id, "body_version" => entry["body_version"] || body_version, "error" => nil } : { "error" => refusal_text(child) }
-        next { "index" => index, "child_run_id" => nil, "state" => "refused" } unless child.persisted?
+        unless child.persisted?
+          refused_first ||= index if ForEach.on_item_failure(settings) == "fail_fast"
+          noted[index] = { "error" => refusal_text(child), "stop" => (refused_first == index ? "fail_fast" : nil) }
+          next { "index" => index, "child_run_id" => nil, "state" => "refused" }
+        end
 
+        noted[index] = { "run_id" => child.id, "body_version" => entry["body_version"] || body_version, "error" => nil, "stop" => nil, "not_started" => nil }
         { "index" => index, "child_run_id" => child.id, "state" => child.pending? ? "to_start" : "reused" }
       end
       LoopItems.record!(step_run, noted)
@@ -128,12 +142,53 @@ module Workflows
       return failed(step_run, "#{body_name(step_run)} ended refused: #{step_run.error_message.presence || NO_REASON}") unless step_run.loop_items.is_a?(Array)
 
       items = step_run.loop_items
-      children = step_run.child_runs.index_by(&:item_index)
-      incomplete = items.reject { |entry| children[entry["index"]]&.completed? }
-      return failed(step_run, "#{incomplete.size} of #{items.size} items failed.", category: (:budget_exceeded if incomplete.any? { |entry| entry["error"].to_s.start_with?(BUDGET_PREFIX) })) if incomplete.any?
+      runs = LoopItems.runs(step_run)
+      incomplete = items.reject { |entry| runs[entry["index"]]&.completed? }
+      CollectedOutput.items!(step_run)
+      return complete(step_run) if incomplete.none?
 
+      trigger = items.find { |entry| entry["stop"] == "fail_fast" }
+      message = trigger ? "Item #{trigger['index'] + 1} failed, so the rest were stopped." : "#{incomplete.size} of #{items.size} items failed."
+      failed(step_run, message, category: (:budget_exceeded if items.any? { |entry| entry["stop"] == "budget" }))
+    rescue CollectedOutput::TooLarge => e
+      failed(step_run, e.message)
+    end
+
+    def complete(step_run)
       step_run.mark_completed!
       { "outcome" => "completed" }
+    end
+
+    def stop_loop?(step_run, child_run_id)
+      return false unless ForEach.present?(step_run.step.kind_config) && step_run.loop_items.is_a?(Array)
+
+      open = open_children(step_run).index_by(&:item_index)
+      closed_child = step_run.child_runs.find_by(id: child_run_id)
+      if ForEach.on_item_failure(step_run.step.kind_config) == "fail_fast" && closed_child && (closed_child.failed? || closed_child.cancelled?)
+        mark_fail_fast(step_run, closed_child.item_index, open)
+        return open.any?
+      end
+      return false if open.empty?
+
+      exceeded = Budgets::Ledger.new(step_run).run_verdict
+      return false unless exceeded
+
+      mark_budget_stop(step_run, exceeded, open)
+      true
+    end
+
+    def mark_fail_fast(step_run, index, open)
+      first = step_run.loop_items.find { |entry| entry["stop"] == "fail_fast" }&.fetch("index") || index
+      changes = open.select { |_, child| child.pending? }.transform_values { { "not_started" => true } }
+      LoopItems.record!(step_run, changes.merge(first => { "stop" => "fail_fast" }) { |_, unstarted, trigger| unstarted.merge(trigger) })
+    end
+
+    def mark_budget_stop(step_run, exceeded, open)
+      changes = open.transform_values do |child|
+        child.pending? ? { "stop" => "budget", "not_started" => true, "error" => exceeded.message(:refused_start) } : { "stop" => "budget" }
+      end
+      LoopItems.record!(step_run, changes)
+      exceeded.mark_failed(step_run.workflow_run)
     end
 
     def item_for(step_run, body, index, key)
@@ -251,7 +306,7 @@ module Workflows
       { "outcome" => step_run.state, "max_parallel" => 1, "items" => [] }
     end
 
-    private_class_method :start_refusal, :governance_refusal, :starter_refusal, :item_for, :start_each, :create_item_child, :finish_each, :refusal_text, :create_child, :refusal_run, :refused,
+    private_class_method :start_refusal, :governance_refusal, :starter_refusal, :item_for, :start_each, :create_item_child, :finish_each, :complete, :stop_loop?, :mark_fail_fast, :mark_budget_stop, :refusal_text, :create_child, :refusal_run, :refused,
                          :input_values, :binding_value, :output_value, :collect, :reason_of, :open_children, :body_name, :skip,
                          :fail_start, :failed, :cancelled, :stopped_start, :ended_result
   end

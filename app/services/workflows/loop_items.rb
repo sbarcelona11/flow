@@ -15,14 +15,19 @@ module Workflows
 
     module_function
 
-    # [ { "index", "key", "value", "run_id", "reused_from", "body_version", "error" } ], stored on the step run.
-    def snapshot!(step_run)
+    # [ { "index", "key", "value", "run_id", "reused_from", "body_version", "error" } ], stored on the step run. The markers
+    # `stop` (fail_fast | budget) and `not_started` are added when a loop is stopped.
+    #
+    # A later attempt of the same step in the same run carries the earlier attempt's items over instead of reading the list
+    # again. A run that retries another run reads the list and takes over the items of the retried run's step. In both, an
+    # item whose run completed is kept (`run_id`, `reused_from`) and not run again; `body_version` is the body's current version.
+    def snapshot!(step_run, body_version: nil)
       return step_run.loop_items if step_run.loop_items.is_a?(Array)
 
       step_run.with_lock do
         next step_run.loop_items if step_run.loop_items.is_a?(Array)
 
-        built = build(step_run)
+        built = build(step_run, body_version)
         step_run.update_columns(loop_items: built)
         built
       end
@@ -40,7 +45,33 @@ module Workflows
       end
     end
 
-    def build(step_run)
+    # The run of each item, by index: the child this step run started, else the one it kept from an earlier attempt or run.
+    def runs(step_run)
+      own = step_run.child_runs.index_by(&:item_index)
+      kept = WorkflowRun.where(id: step_run.loop_items.to_a.filter_map { |entry| entry["run_id"] }).index_by(&:id)
+      step_run.loop_items.to_a.to_h { |entry| [ entry["index"], own[entry["index"]] || kept[entry["run_id"]] ] }.compact
+    end
+
+    def build(step_run, body_version)
+      earlier = earlier_attempt(step_run)
+      return LoopReuse.apply(step_run, earlier.loop_items.map { |entry| fresh(entry["index"], entry["key"], entry["value"]) }, earlier, by: :index) if earlier
+
+      items = fresh_items(step_run)
+      retried = retried_step_run(step_run)
+      retried && body_version ? LoopReuse.apply(step_run, items, retried, by: :key, body_version: body_version) : items
+    end
+
+    def earlier_attempt(step_run)
+      step_run.workflow_run.step_runs.where(step_id: step_run.step_id).where("step_runs.id < ?", step_run.id)
+              .where.not(loop_items: nil).order(:id).last
+    end
+
+    def retried_step_run(step_run)
+      retried = step_run.workflow_run.retried_from_run
+      retried && retried.step_runs.where(step_id: step_run.step_id).where.not(loop_items: nil).order(:id).last
+    end
+
+    def fresh_items(step_run)
       config = step_run.step.kind_config
       list = read_list(step_run.workflow_run, config.dig("for_each", "items"))
       raise Refused, "The list to repeat over isn't a JSON array." unless list.is_a?(Array)
@@ -53,11 +84,14 @@ module Workflows
       items
     end
 
+    def fresh(index, key, value)
+      { "index" => index, "key" => key, "value" => value, "run_id" => nil, "reused_from" => nil, "body_version" => nil, "error" => nil }
+    end
+
     def entry(config, value, index)
       raise Refused, "Item #{index + 1} is larger than 4 KB." if value.to_json.bytesize > MAX_ITEM_BYTES
 
-      { "index" => index, "key" => key_of(config.dig("for_each", "item_key"), value, index), "value" => value,
-        "run_id" => nil, "reused_from" => nil, "body_version" => nil, "error" => nil }
+      fresh(index, key_of(config.dig("for_each", "item_key"), value, index), value)
     end
 
     def key_of(expression, value, index)
@@ -119,6 +153,6 @@ module Workflows
       nil
     end
 
-    private_class_method :build, :entry, :key_of, :assert_unique_keys!, :read_list, :file_text, :parse
+    private_class_method :build, :earlier_attempt, :retried_step_run, :fresh_items, :fresh, :entry, :key_of, :assert_unique_keys!, :read_list, :file_text, :parse
   end
 end

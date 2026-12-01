@@ -67,15 +67,15 @@ export const KIND_LABELS: Record<StepKind, string> = {
 export const RUN_WORKFLOW_OUTPUT_FOLDER = 'run';
 export const RUN_WORKFLOW_COLLECT_MAX = 20;
 
-/** The files a Run a workflow node hands on: each collected output, under the node's output folder. */
+/** The files a Run a workflow node hands on: each collected output, under the node's output folder. A For each node hands on
+ * its list of items and one list per collected output instead (the server names them: Workflows::CollectedOutput). */
 export function runWorkflowOutputSpecs(config: Step['kindConfig']): Step['outputAssetSpecs'] {
   const folder = config.outputName || RUN_WORKFLOW_OUTPUT_FOLDER;
-  return (config.collect ?? []).map((entry) => ({
-    name: `${folder}/${entry.outputName}`,
-    assetType: 'file',
-    required: true,
-    namePattern: null,
-  }));
+  const collect = config.collect ?? [];
+  const names = config.forEach
+    ? [`${folder}/items.json`, ...collect.map((entry) => `${folder}/${entry.outputName}.json`)]
+    : collect.map((entry) => `${folder}/${entry.outputName}`);
+  return names.map((name) => ({ name, assetType: 'file', required: true, namePattern: null }));
 }
 
 export function defaultKindConfig(kind: StepKind): Step['kindConfig'] {

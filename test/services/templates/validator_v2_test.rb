@@ -338,6 +338,13 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
                     "workflow monthly_report step run: The workflow you repeat needs a run input named item that takes a record."
   end
 
+  test "a For each can't collect an output called items, but a single Run a workflow can" do
+    collect = { "collect" => [ { "step_key" => "write", "output_name" => "items" } ] }
+    assert_includes errors(loop_package({}, config: collect)),
+                    "workflow monthly_report step run collect: can't name an output items: its list would be called items.json"
+    assert_not_includes errors(logic(run: run_step(config: collect))).join, "can't name an output items"
+  end
+
   test "the settings of a For each are held to the model's rules, by the schema or by the checks behind it" do
     {
       "max_items 0" => { "max_items" => 0 },

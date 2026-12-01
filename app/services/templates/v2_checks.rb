@@ -118,7 +118,7 @@ module Templates
       found.concat(shape.map { |message| "#{label} inputs: #{message}" })
       found.concat(run_input_binding_errors(label, step, body, inputs, context)) if shape.empty?
       found.concat(for_each_errors(label, step, body, config, context))
-      found.concat(collect_errors(label, body, config["collect"]))
+      found.concat(collect_errors(label, body, config["collect"], for_each: config.key?("for_each")))
       found
     end
 
@@ -164,9 +164,10 @@ module Templates
       source_errors(label, step_key, name, strict, context).map { |message| message.sub("#{label} port_bindings: ", "#{label} inputs: ") }
     end
 
-    def collect_errors(label, body, collect)
+    def collect_errors(label, body, collect, for_each: false)
       entries = Array(collect).select { |entry| entry.is_a?(Hash) }
       found = entries.pluck("output_name").tally.select { |_, count| count > 1 }.keys.map { |name| "#{label} collect: names #{name} twice" }
+      found << "#{label} collect: can't name an output items: its list would be called #{Workflows::CollectedOutput::ITEMS_FILE}" if for_each && entries.pluck("output_name").include?(Workflows::CollectedOutput::ITEMS_NAME)
       entries.each do |entry|
         key, name = entry.values_at("step_key", "output_name")
         found << "#{label} collect: output_name #{name} must be a plain relative file name" unless SafeRelativePath.valid?(name)
@@ -185,7 +186,7 @@ module Templates
       config = step["kind_config"].to_h
       case step["kind"]
       when "action" then [ config["output_name"].presence || default_output_name(config) ]
-      when "run_workflow" then Array(config["collect"]).filter_map { |entry| "#{config['output_name'].presence || Step::RUN_WORKFLOW_DEFAULT_OUTPUT_NAME}/#{entry['output_name']}" if entry.is_a?(Hash) }
+      when "run_workflow" then Workflows::CollectedOutput.declared_names(config)
       else Array(step["output_asset_specs"]).filter_map { |spec| spec["name"] if spec.is_a?(Hash) }
       end
     end

@@ -90,6 +90,8 @@ class WorkflowRunWorkflowHttpTest < ActionDispatch::IntegrationTest
     returned = response.parsed_body["steps"].find { |s| s["name"] == "Each" }
     assert_equal({ "items" => { "output" => { "step" => list.id, "file" => "list.json" } }, "itemKey" => "id", "maxItems" => 40, "maxParallel" => 2, "onItemFailure" => "fail_fast" },
                  returned.dig("kindConfig", "forEach"))
+    assert_equal [ "run/items.json" ], returned["outputAssetSpecs"].pluck("name")
+    assert_equal [ "run/items.json" ], each.output_asset_specs.pluck("name")
   end
 
   test "the builder save refuses a For each whose body has no item input or whose cap is out of range" do
@@ -112,6 +114,7 @@ class WorkflowRunWorkflowHttpTest < ActionDispatch::IntegrationTest
     assert_not error?(created), created.to_s
     assert_equal({ "items" => { "context" => "input.list" }, "item_key" => "id", "max_items" => 25, "max_parallel" => 3, "on_item_failure" => "continue" },
                  Step.find(payload(created)["id"]).kind_config["for_each"])
+    assert_equal [ "run/items.json" ], payload(created)["output_asset_specs"].pluck("name")
 
     leaked = enabled do
       call_tool("create_workflow_step", project_id: @project.id, workflow_id: @workflow.id, name: "Each 2", kind: "run_workflow",

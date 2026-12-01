@@ -1,0 +1,451 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
+  ChildRuns = Workflows::ChildRuns
+
+  setup do
+    @company = create(:company)
+    @user = create(:user, company: @company)
+    @project = create(:project, company: @company, owner: @user)
+    create(:agent_credential, user: @user, company: @company)
+    inputs = [ { "name" => "item", "label" => "Item", "type" => "aixle/record@1", "required" => true } ]
+    @body = create(:workflow, scope: @project, name: "Per item", config: { "inputs" => inputs })
+    @write = create(:step, workflow: @body, name: "Write", position: 1, output_asset_specs: [ { "name" => "report.md" } ])
+    @parent = create(:workflow, scope: @project, name: "Parent")
+    @node = enabled { create(:step, workflow: @parent, name: "Each", position: 1, kind: "run_workflow", agent: nil, kind_config: node_config) }
+    @run = WorkflowService.enqueue(workflow: @parent, project: @project, user: @user, source: :web)
+    assert @run.persisted?, @run.errors.full_messages.to_sentence
+    @node_run = @run.step_runs.find_by!(step_id: @node.id)
+  end
+
+  def node_config(**settings)
+    { "workflow_id" => @body.id, "output_name" => "reports",
+      "collect" => [ { "step_key" => @write.id.to_s, "output_name" => "report.md" } ],
+      "for_each" => { "items" => { "context" => "input.list" }, "item_key" => "id", "max_parallel" => 2 }.merge(settings.stringify_keys) }
+  end
+
+  def settings(**changes) = @node.update_columns(kind_config: node_config(**changes))
+
+  def enabled(&)
+    with_feature(:workflow_action_steps, true, company: @company) { with_feature(:workflow_control_nodes, true, company: @company, &) }
+  end
+
+  def write_list(list, run: @run) = run.update_columns(shared_context: run.shared_context.merge("input" => { "list" => list }))
+
+  def start(list = nil, step_run: @node_run, run: @run)
+    write_list(list, run: run) if list
+    enabled { ChildRuns.start(step_run.reload) }
+  end
+
+  def child(index, step_run: @node_run) = step_run.child_runs.find_by!(item_index: index)
+
+  def items(step_run = @node_run) = step_run.reload.loop_items
+
+  def close(child, state, file: "# Report for #{child.item_index}")
+    write_run = child.step_runs.find_by!(step_id: @write.id)
+    write_run.update_columns(state: "completed")
+    if state == "completed" && file
+      child.workflow_run_assets.create!(name: "report.md", produced_by_step_run: write_run, content_type: "text/markdown", file_size: file.bytesize,
+                                        s3_key: "workflow_runs/#{child.id}/steps/#{write_run.id}/report.md", file: StringIO.new(file))
+    end
+    child.update_columns(state: state)
+    child
+  end
+
+  def items_json(step_run = @node_run, folder: "reports")
+    asset = step_run.workflow_run.workflow_run_assets.find_by!(name: "#{folder}/items.json", produced_by_step_run_id: step_run.id)
+    JSON.parse(asset.file.read)
+  end
+
+  def spend(run, cents)
+    session = create(:terminal_session, :agent_session, project: @project, user: @user)
+    UsageStatistic.create!(terminal_session: session, cost_cents: cents)
+    create(:step_run, workflow_run: run, step: create(:step, workflow: @parent, position: 50 + Step.count), terminal_session: session)
+  end
+
+  def retry_attempt(step_run = @node_run)
+    step_run.update_columns(state: "failed")
+    StepRun.next_attempt!(workflow_run: step_run.workflow_run, step: step_run.step)
+  end
+
+  def retried_run(first = @run)
+    first.update_columns(state: "failed")
+    run = WorkflowService.enqueue(workflow: @parent, project: @project, user: @user, source: :retry, retried_from: first)
+    assert run.persisted?, run.errors.full_messages.to_sentence
+    [ run, run.step_runs.find_by!(step_id: @node.id) ]
+  end
+
+  def states(result) = result["items"].pluck("state")
+
+  test "continue runs every item and fails the node when one failed, still writing what was collected" do
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
+    close(child(0), "completed")
+    close(child(1), "failed")
+    close(child(2), "completed")
+
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal "1 of 3 items failed.", @node_run.reload.error_message
+    assert_equal %w[completed failed completed], items_json.pluck("status")
+    assert_equal [ "# Report for 0", "# Report for 2" ], JSON.parse(@run.workflow_run_assets.find_by!(name: "reports/report.md.json").file.read)
+  end
+
+  test "a retry starts only the items that did not complete and keeps the finished child" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    done = close(child(0), "completed")
+    close(child(1), "failed")
+    attempt = retry_attempt
+    write_list([ { "id" => "changed" } ])
+
+    assert_difference("WorkflowRun.count", 1) { assert_equal %w[reused to_start], states(start(step_run: attempt)) }
+    assert_equal done.id, start(step_run: attempt).dig("items", 0, "child_run_id")
+    assert_equal %w[a b], items(attempt).pluck("key")
+    assert_equal [ @node_run.id, nil ], items(attempt).pluck("reused_from")
+    assert_equal [ 1 ], attempt.child_runs.pluck(:item_index)
+  end
+
+  test "a retry that finishes reports the kept child's output and the new child's" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    done = close(child(0), "completed")
+    close(child(1), "cancelled")
+    attempt = retry_attempt
+    start(step_run: attempt)
+    close(child(1, step_run: attempt), "completed")
+
+    assert_equal({ "outcome" => "completed" }, ChildRuns.finish(attempt.reload))
+    rows = items_json(attempt)
+    assert_equal %w[completed completed], rows.pluck("status")
+    assert_equal [ done.id, child(1, step_run: attempt).id ], rows.pluck("run_id")
+    assert_equal [ "# Report for 0", "# Report for 1" ], rows.map { |row| row.dig("outputs", "report.md") }
+  end
+
+  test "a retry never reuses an item whose child did not complete" do
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" }, { "id" => "d" } ])
+    close(child(0), "failed")
+    close(child(1), "cancelled")
+    child(2).update_columns(state: "running")
+    attempt = retry_attempt
+
+    assert_equal %w[to_start to_start to_start to_start], states(start(step_run: attempt))
+  end
+
+  test "a closed run's retry reuses a completed item only when key, value and body version match" do
+    start([ { "id" => "a", "n" => 1 }, { "id" => "b", "n" => 1 } ])
+    done = close(child(0), "completed")
+    close(child(1), "failed")
+    second, second_node = retried_run
+
+    result = start([ { "id" => "a", "n" => 1 }, { "id" => "b", "n" => 2 } ], step_run: second_node, run: second)
+
+    assert_equal %w[reused to_start], states(result)
+    assert_equal done.id, result.dig("items", 0, "child_run_id")
+    assert_equal @node_run.id, items(second_node).first["reused_from"]
+    assert_equal [ @body.current_version_number ], items(second_node).pluck("body_version").first(1)
+    assert_empty second_node.child_runs.where(item_index: 0)
+  end
+
+  test "a changed value or a different key is not reused" do
+    start([ { "id" => "a", "n" => 1 } ])
+    close(child(0), "completed")
+    second, second_node = retried_run
+    assert_equal %w[to_start], states(start([ { "id" => "a", "n" => 2 } ], step_run: second_node, run: second))
+
+    third, third_node = retried_run
+    assert_equal %w[to_start], states(start([ { "id" => "z", "n" => 1 } ], step_run: third_node, run: third))
+  end
+
+  test "a value that differs only in key order or as 1 against 1.0 is told apart correctly" do
+    start([ { "id" => "a", "x" => 1, "y" => 2 } ])
+    close(child(0), "completed")
+    same, same_node = retried_run
+    assert_equal %w[reused], states(start([ { "y" => 2, "id" => "a", "x" => 1 } ], step_run: same_node, run: same))
+
+    other, other_node = retried_run
+    assert_equal %w[to_start], states(start([ { "id" => "a", "x" => 1.0, "y" => 2 } ], step_run: other_node, run: other))
+  end
+
+  test "a new body version makes every item run again" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "completed")
+    close(child(1), "completed")
+    @body.update_columns(current_version_number: @body.current_version_number + 1)
+    second, second_node = retried_run
+
+    assert_equal %w[to_start to_start], states(start([ { "id" => "a" }, { "id" => "b" } ], step_run: second_node, run: second))
+  end
+
+  test "a run of another project named in the retried run's items is not reused" do
+    start([ { "id" => "a" } ])
+    close(child(0), "completed")
+    other_project = create(:project, company: @company, owner: @user)
+    foreign = create(:workflow_run, workflow: @body, project: other_project, user: @user, state: "completed")
+    marked = items
+    marked[0]["run_id"] = foreign.id
+    @node_run.update_columns(loop_items: marked)
+    child(0).destroy!
+    second, second_node = retried_run
+
+    assert_equal %w[to_start], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+  end
+
+  test "a closed run's retry does not reuse a failed item" do
+    start([ { "id" => "a" } ])
+    close(child(0), "failed")
+    second, second_node = retried_run
+
+    assert_equal %w[to_start], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+  end
+
+  test "a re-delivered start of a retry reuses the rows it created" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "completed")
+    close(child(1), "failed")
+    attempt = retry_attempt
+    first = start(step_run: attempt)
+
+    assert_no_difference("WorkflowRun.count") { assert_equal %w[reused to_start], states(start(step_run: attempt)) }
+    assert_equal first["items"].pluck("child_run_id"), start(step_run: attempt)["items"].pluck("child_run_id")
+  end
+
+  test "fail_fast stops the loop when a closed child did not complete" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
+    close(child(0), "completed")
+
+    assert_equal({ "stop" => false, "cancelled" => false }, enabled { ChildRuns.closed(@node_run.reload, child(0).id) })
+
+    close(child(1), "failed")
+
+    assert_equal({ "stop" => true, "cancelled" => false }, enabled { ChildRuns.closed(@node_run.reload, child(1).id) })
+    assert_equal [ nil, "fail_fast", nil ], items.pluck("stop")
+    assert_equal [ nil, nil, true ], items.pluck("not_started")
+  end
+
+  test "continue never stops on a failed item" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "failed")
+
+    assert_equal({ "stop" => false, "cancelled" => false }, enabled { ChildRuns.closed(@node_run.reload, child(0).id) })
+    assert_equal [ nil, nil ], items.pluck("stop")
+  end
+
+  test "fail_fast ends the node failed with the item that failed, and marks the rest not started" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
+    close(child(0), "completed")
+    close(child(1), "failed")
+    enabled { ChildRuns.closed(@node_run.reload, child(1).id) }
+    ChildRuns.cancel_running(@node_run.reload, "stopped")
+
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal "Item 2 failed, so the rest were stopped.", @node_run.reload.error_message
+    assert_nil @node_run.error_category
+    assert_equal %w[completed failed not_started], items_json.pluck("status")
+  end
+
+  test "a stop that was already decided is answered the same when the activity is delivered again" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "failed")
+
+    2.times { assert enabled { ChildRuns.closed(@node_run.reload, child(0).id) }["stop"] }
+    assert_equal [ "fail_fast", nil ], items.pluck("stop")
+  end
+
+  test "fail_fast does not stop when nothing is left to stop, but the node still reports the item" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" } ])
+    close(child(0), "failed")
+
+    refute enabled { ChildRuns.closed(@node_run.reload, child(0).id) }["stop"]
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal "Item 1 failed, so the rest were stopped.", @node_run.reload.error_message
+  end
+
+  test "fail_fast starts nothing after an item that is refused at start" do
+    settings(on_item_failure: "fail_fast")
+    result = start([ { "id" => "SECRET", "$x" => 1 }, { "id" => "b" } ])
+
+    assert_equal %w[refused not_started], states(result)
+    assert_equal 0, @node_run.child_runs.count
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal "Item 1 failed, so the rest were stopped.", @node_run.reload.error_message
+    assert_not_includes items.pluck("error").to_json, "SECRET"
+    assert_equal %w[failed not_started], items_json.pluck("status")
+  end
+
+  test "closed reports a cancelled run" do
+    start([ { "id" => "a" } ])
+    @run.update_columns(state: "cancelled")
+
+    assert_equal({ "stop" => false, "cancelled" => true }, enabled { ChildRuns.closed(@node_run.reload, child(0).id) })
+  end
+
+  test "the root cap stops the loop before the next item and marks the node budget exceeded" do
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
+    close(child(0), "completed")
+    @run.update_columns(budget_cents: 100)
+    spend(@run, 100)
+
+    assert_equal({ "stop" => true, "cancelled" => false }, enabled { ChildRuns.closed(@node_run.reload, child(0).id) })
+    assert_equal [ nil, "budget", "budget" ], items.pluck("stop")
+    assert_equal [ nil, true, true ], items.pluck("not_started")
+    assert_match(/\ABudget exceeded: /, items.second["error"])
+    assert_equal "budget_exceeded", @run.reload.failure_reason
+    ChildRuns.cancel_running(@node_run.reload, "stopped")
+
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal [ "failed", "budget_exceeded", "2 of 3 items failed." ], @node_run.reload.values_at(:state, :error_category, :error_message)
+    assert_equal %w[completed not_started not_started], items_json.pluck("status")
+  end
+
+  test "the root cap does not stop a loop with nothing left to start" do
+    start([ { "id" => "a" } ])
+    close(child(0), "completed")
+    @run.update_columns(budget_cents: 100)
+    spend(@run, 100)
+
+    assert_equal({ "stop" => false, "cancelled" => false }, enabled { ChildRuns.closed(@node_run.reload, child(0).id) })
+    assert_nil @run.reload.failure_reason
+  end
+
+  test "the root cap leaves a loop under it running" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "completed")
+    @run.update_columns(budget_cents: 100)
+    spend(@run, 40)
+
+    refute enabled { ChildRuns.closed(@node_run.reload, child(0).id) }["stop"]
+  end
+
+  test "a budget stop is read from the marker, not from the wording of the message" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "completed")
+    @run.update_columns(budget_cents: 100)
+    spend(@run, 100)
+    enabled { ChildRuns.closed(@node_run.reload, child(0).id) }
+    marked = items
+    marked[1]["error"] = "Stopped."
+    @node_run.update_columns(loop_items: marked)
+
+    ChildRuns.finish(@node_run.reload)
+
+    assert_equal "budget_exceeded", @node_run.reload.error_category
+  end
+
+  test "an item that failed without a marker is not a budget stop even when its text starts like one" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "failed")
+    close(child(1), "completed")
+    marked = items
+    marked[0]["error"] = "Budget exceeded: made up"
+    @node_run.update_columns(loop_items: marked)
+
+    ChildRuns.finish(@node_run.reload)
+
+    assert_nil @node_run.reload.error_category
+  end
+
+  test "an empty list completes the node with an empty items.json and an empty list per collected output" do
+    result = start([])
+
+    assert_equal({ "outcome" => nil, "max_parallel" => 2, "items" => [] }, result)
+    assert_equal({ "outcome" => "completed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal [], items_json
+    assert_equal [ "reports/items.json", "reports/report.md.json" ], @run.workflow_run_assets.order(:name).pluck(:name)
+    assert_equal [], JSON.parse(@run.workflow_run_assets.find_by!(name: "reports/report.md.json").file.read)
+    assert_equal @node.reload.output_asset_specs.pluck("name").sort, @run.workflow_run_assets.pluck(:name).sort
+  end
+
+  test "finishing twice writes each output once" do
+    start([ { "id" => "a" } ])
+    close(child(0), "completed")
+    @node_run.update_columns(state: "running")
+
+    ChildRuns.finish(@node_run.reload)
+    @node_run.update_columns(state: "running")
+
+    assert_no_difference("WorkflowRunAsset.count") { ChildRuns.finish(@node_run.reload) }
+  end
+
+  test "a cancelled stop writes no collected output" do
+    start([ { "id" => "a" } ])
+
+    ChildRuns.finish(@node_run.reload, stopped: "cancelled")
+
+    assert_equal 0, @run.workflow_run_assets.count
+  end
+
+  test "an item the loop refused is a failed item in items.json and its text is not echoed" do
+    start([ { "id" => "SECRET-ITEM", "$x" => 1 }, { "id" => "b" } ])
+    close(child(1), "completed")
+
+    ChildRuns.finish(@node_run.reload)
+
+    rows = items_json
+    assert_equal %w[failed completed], rows.pluck("status")
+    assert_equal [ nil, child(1).id ], rows.pluck("run_id")
+    assert_not_includes rows.first.keys, "error"
+  end
+
+  test "items.json carries no failure reason, run input or error text" do
+    @run.update_columns(shared_context: @run.shared_context.merge("token" => "SECRET-CONTEXT"))
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "completed")
+    close(child(1), "failed")
+    child(1).update_columns(failure_reason: "SECRET-REASON")
+    child(1).step_runs.first.update_columns(error_message: "SECRET-STEP-ERROR")
+
+    ChildRuns.finish(@node_run.reload)
+
+    written = @run.workflow_run_assets.map { |asset| asset.file.read }.join
+    %w[SECRET-REASON SECRET-STEP-ERROR SECRET-CONTEXT].each { |marker| assert_not_includes written, marker }
+  end
+
+  test "a For each can repeat over the items.json of another" do
+    second = enabled do
+      create(:step, workflow: @parent, name: "Then each", position: 2, kind: "run_workflow", agent: nil, depends_on_step_ids: [ @node.id ],
+                    kind_config: { "workflow_id" => @body.id, "for_each" => { "items" => { "output" => { "step" => @node.id, "file" => "reports/items.json" } } } })
+    end
+    @run = WorkflowService.enqueue(workflow: @parent, project: @project, user: @user, source: :web)
+    @node_run = @run.step_runs.find_by!(step_id: @node.id)
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "completed")
+    close(child(1), "failed")
+    ChildRuns.finish(@node_run.reload)
+    @node_run.update_columns(state: "completed")
+    second_run = @run.step_runs.find_by!(step_id: second.id)
+
+    result = enabled { ChildRuns.start(second_run) }
+
+    assert_equal %w[to_start to_start], states(result)
+    assert_equal %w[completed failed], second_run.reload.loop_items.map { |entry| entry.dig("value", "status") }
+    assert_equal %w[0 1], second_run.loop_items.pluck("key")
+  end
+
+  test "a collected output over 10 MB fails the node and writes no file" do
+    names = 20.times.map { |i| "out#{i}.md" }
+    wide = create(:step, workflow: @body, name: "Wide", position: 2, output_asset_specs: names.map { |name| { "name" => name } })
+    @node.update_columns(kind_config: node_config.merge("collect" => names.map { |name| { "step_key" => wide.id.to_s, "output_name" => name } }))
+    @node_run.update_columns(state: "pending")
+    @run.update_columns(state: "running")
+    start(22.times.map { |i| { "id" => i.to_s } })
+    # Control characters take six bytes each in JSON, so 4 KB of them inlines as 24 KB.
+    text = "\u0001" * 4096
+    22.times do |index|
+      run = child(index)
+      step_run = run.step_runs.find_by!(step_id: wide.id)
+      step_run.update_columns(state: "completed")
+      names.each do |name|
+        run.workflow_run_assets.create!(name: name, produced_by_step_run: step_run, content_type: "text/markdown", file_size: text.bytesize,
+                                        s3_key: "workflow_runs/#{run.id}/steps/#{step_run.id}/#{name}", file: StringIO.new(text))
+      end
+      run.update_columns(state: "completed")
+    end
+
+    assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run.reload))
+    assert_equal "The collected output is larger than 10 MB.", @node_run.reload.error_message
+    assert_equal 0, @run.workflow_run_assets.count
+  end
+end

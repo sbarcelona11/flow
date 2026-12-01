@@ -43,6 +43,36 @@ class StepForEachTest < ActiveSupport::TestCase
     assert_includes messages(loop_step(items: { "output" => { "step" => source.id, "file" => "list.txt" } })), "For each items must read a .json file"
   end
 
+  test "a For each declares its item list and one list per collected output as its files" do
+    step = loop_step(item_key: nil)
+    step.kind_config.merge!("output_name" => "reports", "collect" => [ { "step_key" => "9", "output_name" => "report.md" }, { "step_key" => "9", "output_name" => "data" } ])
+    messages(step)
+
+    assert_equal %w[reports/items.json reports/report.md.json reports/data.json], step.output_asset_specs.pluck("name")
+  end
+
+  test "a For each without collected outputs still declares its item list under the default folder" do
+    step = loop_step
+    messages(step)
+
+    assert_equal [ "run/items.json" ], step.output_asset_specs.pluck("name")
+  end
+
+  test "a single Run a workflow step still declares each collected output as it is" do
+    step = Step.new(workflow: @workflow, name: "One", kind: "run_workflow",
+                    kind_config: { "workflow_id" => @body.id, "output_name" => "one", "collect" => [ { "step_key" => "9", "output_name" => "report.md" } ] })
+    messages(step)
+
+    assert_equal [ "one/report.md" ], step.output_asset_specs.pluck("name")
+  end
+
+  test "a collected output can't be called items, its list would take the item list's name" do
+    step = loop_step
+    step.kind_config["collect"] = [ { "step_key" => "9", "output_name" => "items" } ]
+
+    assert_includes messages(step).join, "collect can't name an output items"
+  end
+
   test "max_items runs from 1 to 100 and max_parallel from 1 to 10" do
     { max_items: [ 0, 101, "5", 2.5 ], max_parallel: [ 0, 11, "2" ] }.each do |name, values|
       range = name == :max_items ? "1 to 100" : "1 to 10"

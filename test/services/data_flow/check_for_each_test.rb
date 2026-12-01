@@ -108,6 +108,36 @@ class DataFlow::CheckForEachTest < ActiveSupport::TestCase
     assert_equal "The workflow you repeat needs a run input named item that takes a text.", issue.message
   end
 
+  test "the item list of a For each is a list of records another For each can repeat over" do
+    first = loop_node
+    second = enabled do
+      @workflow.steps.create!(name: "Then each", kind: "run_workflow", depends_on_step_ids: [ first.id ],
+                              kind_config: { "workflow_id" => @body.id, "for_each" => { "items" => { "output" => { "step" => first.id, "file" => "run/items.json" } } } })
+    end
+
+    assert_empty check.errors.select { |issue| issue.step_key == second.id.to_s }
+
+    numbers = body_workflow("Numbers", type: "aixle/integer@1")
+    second.update_columns(kind_config: second.kind_config.merge("workflow_id" => numbers.id))
+    issue = on_items(check.errors).sole
+    assert_equal [ "type_mismatch", "The workflow you repeat needs a run input named item that takes a record." ], [ issue.code, issue.message ]
+  end
+
+  test "a collected list of a For each is a list of files, not of records" do
+    first = enabled do
+      @workflow.steps.create!(name: "First", kind: "run_workflow", depends_on_step_ids: [ @source.id ],
+                              kind_config: { "workflow_id" => @body.id, "collect" => [ { "step_key" => @write.id.to_s, "output_name" => "report.md" } ],
+                                             "for_each" => { "items" => { "output" => { "step" => @source.id, "file" => "list.json" } } } })
+    end
+    second = enabled do
+      @workflow.steps.create!(name: "Then each", kind: "run_workflow", depends_on_step_ids: [ first.id ],
+                              kind_config: { "workflow_id" => @body.id, "for_each" => { "items" => { "output" => { "step" => first.id, "file" => "run/report.md.json" } } } })
+    end
+
+    assert_equal [ "type_mismatch" ], on_items(check.errors).map(&:code)
+    assert_equal second.id.to_s, on_items(check.errors).sole.step_key
+  end
+
   test "a single value is not a list" do
     loop_node(items: { "context" => "input.list" }, depends_on: [])
 
