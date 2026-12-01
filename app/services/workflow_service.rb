@@ -23,6 +23,9 @@ class WorkflowService
   APPROVAL_RESOLVED = "This approval was already resolved."
   CHILD_RETRY_REFUSAL = "Retry this item from its parent run."
   ALREADY_RETRIED = "This run was already retried. Retry the latest run instead."
+  RETRY_STILL_OPEN = "This run was already retried and that retry is still running. Wait for it to finish or cancel it, then retry again."
+  RETRY_COMPLETED = "This run was already retried and the retry completed."
+  MAX_RETRY_CHAIN = 50
   APPROVAL_NOT_OPEN = "This approval has not opened yet, so it can't be skipped."
 
   class << self
@@ -342,7 +345,9 @@ class WorkflowService
       # A closed child run would start a new top-level run, detached from its parent and carrying whoever retried
       # it as the starter: the parent's run is where the item is run again.
       return { ok: false, error: CHILD_RETRY_REFUSAL } if run.child? && !in_place
-      return { ok: false, error: ALREADY_RETRIED } if !in_place && WorkflowRun.exists?(retried_from_run_id: run.id)
+      if !in_place && (refusal = retry_chain_refusal(run, newest_retry(run)))
+        return { ok: false, error: refusal }
+      end
 
       unless confirm_resend
         labels = run.resendable_action_calls(step_id: in_place ? step_run.step_id : nil).map(&:target_label).uniq
@@ -521,8 +526,32 @@ class WorkflowService
       end
     end
 
+    # The run a retry of `run` is a retry of: `run` itself, or the newest run that retried it, however many retries on.
+    def newest_retry(run)
+      MAX_RETRY_CHAIN.times do
+        later = WorkflowRun.where(retried_from_run_id: run.id).order(:id).last
+        return run unless later
+
+        run = later
+      end
+      run
+    end
+
+    # Why the newest run of a chain can't be retried, or nil when it can (failed, or cancelled after it was itself a retry).
+    def retry_chain_refusal(run, newest)
+      return nil if newest.equal?(run)
+      return nil if newest.failed? || (newest.cancelled? && newest.retried_from_run_id)
+
+      newest.completed? ? RETRY_COMPLETED : RETRY_STILL_OPEN
+    end
+
     def retry_closed_run(run)
-      return { ok: false, error: ALREADY_RETRIED } if WorkflowRun.exists?(retried_from_run_id: run.id)
+      newest = newest_retry(run)
+      if (refusal = retry_chain_refusal(run, newest))
+        return { ok: false, error: refusal }
+      end
+
+      run = newest
       return { ok: false, error: "This run can't be retried right now." } unless run.failed? || (run.cancelled? && run.retried_from_run_id)
 
       new_run = start(

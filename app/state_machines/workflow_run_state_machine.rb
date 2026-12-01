@@ -50,6 +50,7 @@ module WorkflowRunStateMachine
 
   def on_started
     update_column(:started_at, Time.current)
+    Workflows::ChildRuns.child_started(self) if parent_step_run_id
   end
 
   def on_completed

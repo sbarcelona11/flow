@@ -657,6 +657,93 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     assert_equal %w[to_start], states(start([ { "n" => 2 } ], step_run: third_node, run: third))
   end
 
+  test "the body a child runs is recorded when the child starts, so an edit during the loop is seen by the items after it" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    first = items.first["body_fingerprint"]
+    @write.update_columns(instructions: "Edited while the loop ran")
+    child(1).start!
+
+    assert_equal first, items.first["body_fingerprint"]
+    assert_equal Workflows::BodyFingerprint.of(@body.reload), items.second["body_fingerprint"]
+    assert_not_equal first, items.second["body_fingerprint"]
+  end
+
+  test "a child that starts leaves an entry that is not its own, or that is a kept run, as it is" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    stored = items.pluck("body_fingerprint")
+    @write.update_columns(instructions: "Edited later")
+    marked = items
+    marked[0]["run_id"] = nil
+    marked[1]["reused_from"] = @node_run.id
+    @node_run.update_columns(loop_items: marked)
+
+    child(0).start!
+    child(1).start!
+
+    assert_equal stored, items.pluck("body_fingerprint")
+  end
+
+  test "the name of a step with no instructions is part of what the body does, a sub-step name too" do
+    @write.update_columns(instructions: "")
+    before = Workflows::BodyFingerprint.of(@body.reload)
+    @write.update_columns(name: "Another name")
+    assert_not_equal before, Workflows::BodyFingerprint.of(@body.reload)
+
+    @write.update_columns(name: "Write", instructions: "Say it")
+    named = Workflows::BodyFingerprint.of(@body.reload)
+    @write.update_columns(name: "Renamed again")
+    assert_equal named, Workflows::BodyFingerprint.of(@body.reload)
+
+    @write.sub_steps.create!(name: "One", instructions: "x", position: 1)
+    sub = Workflows::BodyFingerprint.of(@body.reload)
+    @write.sub_steps.first.update_columns(name: "Two")
+    assert_not_equal sub, Workflows::BodyFingerprint.of(@body.reload)
+  end
+
+  test "negative zero is the same item as the zero the database keeps" do
+    start([ { "id" => "a", "x" => 0 } ])
+    close(child(0), "completed")
+    second, second_node = retried_run
+    file_list(second, %([{"id":"a","x":-0.0}]))
+
+    assert_equal %w[reused], states(enabled { ChildRuns.start(second_node.reload) })
+  end
+
+  test "a fail_fast stop after a budget stop still marks the queued rows and answers stop again when redelivered" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" }, { "id" => "c" } ])
+    WorkflowRun.where(parent_step_run_id: @node_run.id, item_index: 2).delete_all
+    @run.update_columns(budget_cents: 100)
+    spend(@run, 100)
+    start
+    close(child(0), "failed")
+
+    assert enabled { ChildRuns.closed(@node_run.reload, child(0).id) }["stop"]
+    assert_equal [ nil, true, true ], items.map { |entry| entry["not_started"] }
+    assert enabled { ChildRuns.closed(@node_run.reload, child(0).id) }["stop"]
+  end
+
+  test "a redelivered closed after a fail_fast stop with children still running answers stop again" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    close(child(0), "failed")
+    child(1).update_columns(state: "running")
+
+    assert enabled { ChildRuns.closed(@node_run.reload, child(0).id) }["stop"]
+    assert enabled { ChildRuns.closed(@node_run.reload, child(0).id) }["stop"]
+    assert enabled { ChildRuns.closed(@node_run.reload, child(1).id) }["stop"]
+  end
+
+  test "an item blocked only because another item's run is still open says so" do
+    settings(item_key: nil)
+    start([ { "n" => 1 } ])
+    open_item_run
+    second, second_node = retried_run
+    start([ { "n" => 2 } ], step_run: second_node, run: second)
+
+    assert_equal "Item 1 was not started because an earlier item is still running.", items(second_node).first["error"]
+  end
+
   test "an empty object and an empty list are different values" do
     start([ { "id" => "a", "x" => {} } ])
     close(child(0), "completed")

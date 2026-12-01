@@ -32,6 +32,19 @@ module Workflows
     # Whether the loop is to stop starting items and cancel the running ones: after a closed item under fail_fast, and once
     # the cap of the run tree is spent. The cause is recorded on the items (`stop`, `not_started`) because `finish` reads
     # the outcome from there.
+    # Called when an item's run goes from pending to running (WorkflowRunStateMachine#start): the body fingerprint of an item
+    # is the one its child actually runs with, so an edit made while the loop runs is seen by the items after it. A run that
+    # is not the item's own child (a reused or foreign row) leaves the entry as it is.
+    def child_started(child)
+      step_run = child.parent_step_run
+      return unless step_run && step_run.loop_items.is_a?(Array) && child.item_index
+
+      LoopItems.record!(step_run) do |items|
+        entry = items[child.item_index]
+        entry && entry["run_id"] == child.id && entry["reused_from"].nil? ? { child.item_index => { "body_fingerprint" => BodyFingerprint.of(child.workflow) } } : {}
+      end
+    end
+
     def closed(step_run, child_run_id)
       run = step_run.workflow_run.reload
       cancelled = run.stop_requested_at.present? || run.cancelled?
@@ -107,7 +120,7 @@ module Workflows
 
         if child.nil? && entry["earlier_run_id"] && (earlier = WorkflowRun.includes(:parent_step_run).find_by(id: entry["earlier_run_id"]))
           if LoopReuse.open?(earlier)
-            noted[index] = { "error" => "Item #{index + 1} is still running from an earlier attempt, so it was not started again." }
+            noted[index] = { "error" => (entry["earlier_other"] ? "Item #{index + 1} was not started because an earlier item is still running." : "Item #{index + 1} is still running from an earlier attempt, so it was not started again.") }
             next { "index" => index, "child_run_id" => nil, "state" => "refused" }
           elsif earlier.completed? && entry["earlier_reusable"]
             noted[index] = { "run_id" => earlier.id, "reused_from" => earlier.parent_step_run_id || step_run.id, "body_fingerprint" => entry["earlier_body_fingerprint"], "error" => nil }
@@ -198,7 +211,10 @@ module Workflows
       unstarted = open.select { |_, child| child.pending? }.keys
       cancel_queued(open)
       LoopItems.record!(step_run) do |items|
-        next {} if items.any? { |entry| entry["stop"] == "budget" }
+        if items.any? { |entry| entry["stop"] == "budget" }
+          halted = open.any? || items.any? { |entry| entry["halted"] }
+          next items.filter_map { |entry| [ entry["index"], { "halted" => halted } ] if entry["stop"] == "budget" }.to_h.merge(unstarted.to_h { |position| [ position, { "not_started" => true } ] }) { |_, a, b| a.merge(b) }
+        end
 
         first = items.find { |entry| entry["stop"] == "fail_fast" }&.fetch("index") || index
         changes = unstarted.to_h { |position| [ position, { "not_started" => true } ] }

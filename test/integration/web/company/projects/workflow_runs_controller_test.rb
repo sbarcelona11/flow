@@ -198,6 +198,24 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     assert_equal "failed", run.reload.state
   end
 
+  test "retry_step on a failed run whose retry was cancelled retries that retry" do
+    run = create(:workflow_run, :failed, workflow: @workflow, project: @project, user: @user)
+    step_run = create(:step_run, :failed, workflow_run: run)
+    cancelled = create(:workflow_run, :cancelled, workflow: @workflow, project: @project, user: @user, retried_from_run: run)
+    TemporalService.stubs(:workflow_open?).returns(false)
+    TemporalWorkflowRegistry.stubs(:start_workflow_execution).returns(ok: true)
+
+    assert_difference("WorkflowRun.count", 1) do
+      post retry_step_company_project_workflow_run_path(@project, run), params: { step_run_id: step_run.id }
+    end
+
+    new_run = WorkflowRun.order(:created_at).last
+    assert_equal cancelled, new_run.retried_from_run
+    assert_redirected_to company_project_workflow_run_path(@project, new_run)
+    follow_redirect!
+    assert_nil flash[:alert]
+  end
+
   test "approve_step targets the given step_run_id when a run has more than one active step" do
     step_a = create(:step, workflow: @workflow, position: 1)
     step_b = create(:step, workflow: @workflow, position: 2)
