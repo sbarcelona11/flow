@@ -38,8 +38,54 @@ module Templates
         found.concat(http_request_errors(step, label))
         found.concat(branch_errors(step, label, steps))
         found.concat(run_workflow_errors(step, label, context))
+        found.concat(condition_errors(step, label))
       end
+      found.concat(send_branch_errors(workflow, steps))
       found
+    end
+
+    # The rules Step#validate_condition_config applies.
+    def condition_errors(step, label)
+      config = step["kind_config"]
+      return [] unless step["kind"] == "action" && config.is_a?(Hash) && config["target"] == "condition"
+
+      found = []
+      expression = config["expression"].to_s
+      if expression.strip.empty?
+        found << "#{label}: expression is required"
+      elsif expression.bytesize > Step::CONDITION_EXPRESSION_MAX_BYTES
+        found << "#{label}: expression must be at most #{Step::CONDITION_EXPRESSION_MAX_BYTES} bytes"
+      else
+        found.concat(Transforms::Expression.errors(expression).map { |message| "#{label}: #{message}" })
+      end
+      found << "#{label}: output_name must end in .json for a condition" if config.key?("output_name") && !config["output_name"].to_s.end_with?(".json")
+      names = config["arguments"].is_a?(Hash) ? config["arguments"].keys.map(&:to_s) : []
+      found << "#{label}: a condition takes at most #{Step::TRANSFORM_INPUTS_MAX} inputs" if names.size > Step::TRANSFORM_INPUTS_MAX
+      found << "#{label}: input names must be lowercase words like rows or region" unless names.all? { |name| Step::TRANSFORM_INPUT_NAME.match?(name) }
+      found
+    end
+
+    # Governance's branch rule (send_on_join, send_approval_branch) over the package's step keys.
+    def send_branch_errors(workflow, steps)
+      graph = steps.transform_values { |step| { deps: Array(step["depends_on"]), branches: step["branch_dependencies"].is_a?(Hash) ? step["branch_dependencies"] : {} } }
+      via = Workflows::BranchPaths.compute(graph)
+      graph_up = DataFlow::Graph.new(steps.transform_values { |step| Array(step["depends_on"]) })
+      upstream_sets = steps.keys.to_h { |id| [ id, graph_up.upstream(id).to_set ] }
+      approvals = steps.select { |_, step| blocking_approval?(step) }.keys
+      names = ->(key) { steps.dig(key, "name") || "a condition" }
+      steps.filter_map do |key, step|
+        effect = step.dig("kind_config", "effect")
+        next unless step["kind"] == "action" && Actions::Effect.needs_approval?(effect)
+
+        guards = Array(step["depends_on"]) & approvals
+        problem = Actions::Governance.branch_rule(effect, via.fetch(key, Set.new), guards, via, upstream_sets, names)
+        "workflow #{workflow['key']} step #{key}: #{problem.last}" if problem
+      end
+    end
+
+    # Step's defaults: an approval without on_timeout or on_failure fails the run.
+    def blocking_approval?(step)
+      step["kind"] == "approval" && [ nil, "fail" ].include?(step.dig("kind_config", "on_timeout")) && step.fetch("on_failure", "fail") == "fail"
     end
 
     # A branch edge names a Condition of the same workflow by step key, and the step runs after it.
@@ -66,6 +112,8 @@ module Templates
       return [ "#{label}: runs workflow #{config['workflow']}, which is not in this package" ] unless body
 
       found = []
+      found << "#{label}: For each is not available yet." if config.key?("for_each")
+      found << "#{label}: output_name must be a plain relative file name" if config.key?("output_name") && !SafeRelativePath.valid?(config["output_name"])
       inputs = config["inputs"].to_h
       shape = Modules::PortBindings.errors(inputs, package: true)
       found.concat(shape.map { |message| "#{label} inputs: #{message}" })
@@ -84,8 +132,16 @@ module Templates
       end
       inputs.each do |name, binding|
         found.concat(input_source_errors(label, step["key"], name, binding, context))
+        found.concat(literal_errors(label, declared.find { |input| input["name"] == name }, name, binding))
       end
       found
+    end
+
+    def literal_errors(label, input, name, binding)
+      return [] unless input && binding.is_a?(Hash) && binding.key?("literal")
+
+      _, error = Workflows::RunInputs.coerce(Workflows::RunInputs.declared("inputs" => [ input ]).first, binding["literal"])
+      error ? [ "#{label} inputs: #{name} #{error}" ] : []
     end
 
     def input_source_errors(label, step_key, name, binding, context)
@@ -94,11 +150,37 @@ module Templates
     end
 
     def collect_errors(label, body, collect)
-      Array(collect).filter_map do |entry|
-        key = entry.is_a?(Hash) ? entry["step_key"] : nil
-        next if body["steps"].any? { |candidate| candidate["key"] == key }
+      entries = Array(collect).select { |entry| entry.is_a?(Hash) }
+      found = entries.pluck("output_name").tally.select { |_, count| count > 1 }.keys.map { |name| "#{label} collect: names #{name} twice" }
+      entries.each do |entry|
+        key, name = entry.values_at("step_key", "output_name")
+        found << "#{label} collect: output_name #{name} must be a plain relative file name" unless SafeRelativePath.valid?(name)
+        source = body["steps"].find { |candidate| candidate["key"] == key }
+        if source.nil?
+          found << "#{label} collect: #{body['name']} has no step #{key}"
+        elsif declared_names(source).exclude?(name)
+          found << "#{label} collect: #{body['name']} has no output #{name} on step #{key}"
+        end
+      end
+      found
+    end
 
-        "#{label} collect: #{body['name']} has no step #{key}"
+    # What Step#output_specs lists for a package step.
+    def declared_names(step)
+      config = step["kind_config"].to_h
+      case step["kind"]
+      when "action" then [ config["output_name"].presence || default_output_name(config) ]
+      when "run_workflow" then Array(config["collect"]).filter_map { |entry| "#{config['output_name'].presence || Step::RUN_WORKFLOW_DEFAULT_OUTPUT_NAME}/#{entry['output_name']}" if entry.is_a?(Hash) }
+      else Array(step["output_asset_specs"]).filter_map { |spec| spec["name"] if spec.is_a?(Hash) }
+      end
+    end
+
+    def default_output_name(config)
+      case config["target"]
+      when "http_request" then "response.json"
+      when "condition" then Step::CONDITION_DEFAULT_OUTPUT_NAME
+      when "transform" then config["output_format"] == "text" ? "result.txt" : Step::ACTION_DEFAULT_OUTPUT_NAME
+      else Step::ACTION_DEFAULT_OUTPUT_NAME
       end
     end
 
@@ -129,11 +211,27 @@ module Templates
       end
     end
 
+    # Each cycle once, as the path it takes: a pair "a and b", a longer one "a, b and c ... in a cycle".
     def cycle_errors(edges)
-      pairs = edges.flat_map do |from, targets|
-        targets.select { |to| to != from && reaches?(edges, to, from) }.map { |to| [ from, to ].sort }
+      cycles = edges.flat_map do |from, targets|
+        targets.filter_map { |to| (path = shortest_path(edges, to, from)) && to != from ? [ from ] + path[0...-1] : nil }
       end
-      pairs.uniq.map { |first, second| "workflows #{first} and #{second} run each other" }
+      cycles.map { |cycle| cycle.rotate(cycle.index(cycle.min)) }.uniq.map do |cycle|
+        if cycle.size == 2 then "workflows #{cycle.sort.join(' and ')} run each other"
+        else "workflows #{cycle[0...-1].join(', ')} and #{cycle.last} run each other in a cycle"
+        end
+      end
+    end
+
+    def shortest_path(edges, from, target)
+      queue = [ [ from ] ]
+      seen = Set[from]
+      while (path = queue.shift)
+        return path if path.last == target
+
+        Array(edges[path.last]).each { |child| queue << (path + [ child ]) if seen.add?(child) }
+      end
+      nil
     end
 
     def reaches?(edges, from, target, seen = Set.new)

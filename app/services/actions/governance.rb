@@ -49,24 +49,27 @@ module Actions
     end
 
     def branch_problem(step, via, upstream, approvals, by_id)
-      named = NAMED.fetch(step.kind_config["effect"])
-      paths = via.fetch(step.id, Set.new)
+      guards = step.depends_on_step_ids.select { |id| approvals.include?(id) }
+      branch_rule(step.kind_config["effect"], via.fetch(step.id, Set.new), guards, via, upstream, ->(id) { condition_name(by_id, id) })
+    end
+
+    # The rule over any graph (step ids here, package keys in a template): `paths` are the `[condition, branch]` pairs the
+    # action sits behind, `guards` its direct blocking approvals.
+    def branch_rule(effect, paths, guards, via, upstream, name_of)
+      named = NAMED.fetch(effect)
       joined = paths.map(&:first).find { |id| paths.include?([ id, "then" ]) && paths.include?([ id, "else" ]) }
       if joined
-        return [ :send_on_join, "#{named} can't run after both branches of #{condition_name(by_id, joined)}: put it on one branch, after its own approval." ]
+        return [ :send_on_join, "#{named} can't run after both branches of #{name_of.call(joined)}: put it on one branch, after its own approval." ]
       end
 
-      guards = step.depends_on_step_ids.select { |id| approvals.include?(id) }
       uncovered = paths.find do |id, branch|
         guards.none? { |guard| via.fetch(guard, Set.new).include?([ id, branch ]) || upstream.fetch(id, Set.new).include?(guard) }
       end
       return nil unless uncovered
 
-      [ :send_approval_branch, "#{named} and its approval must be on the same branch of #{condition_name(by_id, uncovered.first)}, or the approval must come before it." ]
+      [ :send_approval_branch, "#{named} and its approval must be on the same branch of #{name_of.call(uncovered.first)}, or the approval must come before it." ]
     end
 
-    # A skipped step counts as done for the steps after it, so an approval that
-    # is skipped on timeout or on rejection would let the action run unapproved.
     def blocking_approval?(step)
       step.kind_approval? && step.kind_config["on_timeout"] == "fail" && step.on_failure.to_s == "fail"
     end

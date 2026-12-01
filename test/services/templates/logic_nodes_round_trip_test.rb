@@ -150,11 +150,13 @@ class Templates::LogicNodesRoundTripTest < ActiveSupport::TestCase
     assert_nothing_raised { install!(definition) }
   end
 
-  test "a failed install leaves nothing behind" do
+  # A step name of only spaces passes the schema and is refused by the model, so the install is where it fails.
+  test "a failure at save time leaves nothing behind, the body included" do
     definition = export.package.definition
-    entry(definition, "Monthly run", "Run report")["kind_config"]["collect"] = [ { "step_key" => "kpis", "output_name" => "missing.txt" } ]
+    entry(definition, "Monthly run", "Say no")["name"] = "   "
+    assert_empty Templates::Validator.new(Templates::Package.new(definition: definition), public_catalog: false).errors
 
-    assert_no_difference -> { Workflow.count } do
+    assert_no_difference [ -> { Workflow.count }, -> { Step.count } ] do
       assert_raises(ActiveRecord::RecordInvalid) { install!(definition) }
     end
   end
@@ -178,7 +180,7 @@ class Templates::LogicNodesRoundTripTest < ActiveSupport::TestCase
   test "an input literal that looks project-specific is noted" do
     @run.update!(kind_config: @run.kind_config.merge("inputs" => { "client" => { "literal" => "987654321" } }))
 
-    assert_includes export.notes, "workflows.0.steps.2.kind_config.inputs.client.literal looks project-specific (GA4 property); consider an install question ({{inputs.*}})"
+    assert_includes export.notes, "workflows.0.steps.2.kind_config.inputs.client.literal looks project-specific (GA4 property); consider passing it as a run input"
   end
 
   test "a secret typed in an input literal stops the export" do
@@ -203,7 +205,10 @@ class Templates::LogicNodesRoundTripTest < ActiveSupport::TestCase
     foreign = create(:workflow, scope: create(:project, company: @company, owner: @user), name: "Foreign")
     @run.update_columns(kind_config: @run.kind_config.merge("workflow_id" => foreign.id))
 
-    assert_raises(Templates::Exporter::ExportError) { export }
+    error = assert_raises(Templates::Exporter::ExportError) { export }
+
+    assert_includes error.errors, "workflow Monthly run step Run report: its workflow is not in this project"
+    assert_not_includes error.errors.join, "Foreign"
   end
 
   test "a parent without a chosen body refuses the export" do
@@ -253,13 +258,24 @@ class Templates::LogicNodesRoundTripTest < ActiveSupport::TestCase
     assert_equal 2, export(workflow_ids: [ plain.id ]).package.definition["format_version"]
   end
 
-  test "the exporter writes a Condition without a branch as v2" do
-    @run.update_columns(branch_dependencies: nil)
-    @other.update_columns(branch_dependencies: nil)
+  test "a company without action steps is told so, apart from logic nodes" do
+    definition = export.package.definition
+    with_feature(:workflow_action_steps, false, company: @company) do
+      error = assert_raises(Templates::Planner::NotAllowed) { install!(definition) }
+      assert_equal "This package uses Run a workflow or a Condition, which need action steps; they are not enabled for this company.", error.message
+    end
+  end
 
-    definition = export(workflow_ids: [ @parent.id ]).package.definition
+  test "a Condition alone makes the package v2" do
+    plain = create(:workflow, scope: @source, name: "Only a condition")
+    Versions.save!(plain, actor: Versions::Actor.ui(@user)) do
+      plain.steps.create!(name: "Check", kind: "action", agent: nil, position: 1,
+                          kind_config: { "target" => "condition", "effect" => "read", "output_name" => "condition.json", "expression" => "`true`" })
+    end
+
+    definition = export(workflow_ids: [ plain.id ]).package.definition
 
     assert_equal 2, definition["format_version"]
-    assert_not entry(definition, "Monthly run", "Run report").key?("branch_dependencies")
+    assert_equal [ "Only a condition" ], definition["workflows"].pluck("name")
   end
 end

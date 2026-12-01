@@ -142,7 +142,11 @@ module Templates
 
     def check_logic_nodes!(package, company)
       return unless package.section("workflows").any? { |workflow| workflow["steps"].any? { |step| logic_step?(step) } }
-      return if Feature.enabled?(:workflow_control_nodes, company: company) && Feature.enabled?(:workflow_action_steps, company: company)
+
+      unless Feature.enabled?(:workflow_action_steps, company: company)
+        raise NotAllowed, "This package uses Run a workflow or a Condition, which need action steps; they are not enabled for this company."
+      end
+      return if Feature.enabled?(:workflow_control_nodes, company: company)
 
       raise NotAllowed, "This package uses logic nodes (a Condition, a branch or Run a workflow), which are not enabled for this company."
     end

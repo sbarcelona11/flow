@@ -292,4 +292,92 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
       assert_not_empty Templates::Validator.new(v1).errors, label
     end
   end
+
+  # ---- the validator is as strict as the install -----------------------------------------------------------------
+
+  def number_body = body_workflow("report", run_inputs: [ { "name" => "client", "label" => "Client", "type" => "aixle/number@1", "required" => true } ])
+
+  def condition_with(**config)
+    candidate = logic
+    step(candidate, "check")["kind_config"].merge!(config.stringify_keys)
+    candidate
+  end
+
+  test "a Run a workflow step is held to what Step and Versions check" do
+    {
+      "undeclared collect output" => [ logic(run: run_step(config: { "collect" => [ { "step_key" => "write", "output_name" => "nope.md" } ] })),
+                                       "workflow monthly_report step run collect: Report has no output nope.md on step write" ],
+      "duplicate collect output" => [ logic(run: run_step(config: { "collect" => [ { "step_key" => "write", "output_name" => "report.md" }, { "step_key" => "write", "output_name" => "report.md" } ] })),
+                                      "workflow monthly_report step run collect: names report.md twice" ],
+      "unsafe collect output" => [ logic(run: run_step(config: { "collect" => [ { "step_key" => "write", "output_name" => "../x" } ] })),
+                                   "workflow monthly_report step run collect: output_name ../x must be a plain relative file name" ],
+      "unsafe output name" => [ logic(run: run_step(config: { "output_name" => "/etc/x" })),
+                                "workflow monthly_report step run: output_name must be a plain relative file name" ],
+      "literal of the wrong type" => [ logic(run: run_step(config: { "inputs" => { "client" => { "literal" => "abc" } } }), bodies: [ number_body ]),
+                                       "workflow monthly_report step run inputs: client must be a number" ],
+      "for each" => [ logic(run: run_step(config: { "for_each" => { "items" => "x" } })),
+                      "workflow monthly_report step run: For each is not available yet." ]
+    }.each do |label, (candidate, message)|
+      assert_includes errors(candidate), message, label
+    end
+  end
+
+  test "a collected output the body step declares passes, even a default one" do
+    body = body_workflow("report", steps: [ { "key" => "write", "name" => "Write", "kind" => "action",
+                                              "kind_config" => { "target" => "condition", "effect" => "read", "expression" => "a", "arguments" => {} } } ])
+
+    assert_empty errors(logic(run: run_step(config: { "collect" => [ { "step_key" => "write", "output_name" => "condition.json" } ] }), bodies: [ body ]))
+  end
+
+  test "a Condition is held to what Step checks" do
+    {
+      "output name" => [ condition_with(output_name: "a.txt"), "workflow monthly_report step check: output_name must end in .json for a condition" ],
+      "expression" => [ condition_with(expression: "foo bar"), "workflow monthly_report step check: The expression can't be read at character 5: " ],
+      "blank expression" => [ condition_with(expression: "  "), "workflow monthly_report step check: expression is required" ],
+      "argument names" => [ condition_with(arguments: { "Rows" => "x" }), "workflow monthly_report step check: input names must be lowercase words like rows or region" ]
+    }.each do |label, (candidate, message)|
+      assert(errors(candidate).any? { |error| error.start_with?(message) }, label)
+    end
+  end
+
+  def governed(effect, depends_on:, branches:)
+    logic.tap do |d|
+      steps(d).concat([
+        { "key" => "left", "name" => "Left", "kind" => "agent", "instructions" => "x", "depends_on" => [ "check" ], "branch_dependencies" => { "check" => "then" } },
+        { "key" => "right", "name" => "Right", "kind" => "agent", "instructions" => "x", "depends_on" => [ "check" ], "branch_dependencies" => { "check" => "else" } },
+        { "key" => "ok", "name" => "OK", "kind" => "approval", "depends_on" => depends_on.first },
+        { "key" => "push", "name" => "Push", "kind" => "action", "depends_on" => depends_on.last, "branch_dependencies" => branches,
+          "kind_config" => { "target" => "transform", "effect" => effect, "output_name" => "p.txt", "output_format" => "text", "expression" => "a" } }
+      ])
+    end
+  end
+
+  test "a send after both branches of a Condition is refused" do
+    both = governed("send", depends_on: [ %w[left right], %w[ok] ], branches: {})
+
+    assert_includes errors(both), "workflow monthly_report step push: A send action can't run after both branches of Check: put it on one branch, after its own approval."
+  end
+
+  test "a send whose approval is not on its branch is refused" do
+    apart = governed("irreversible", depends_on: [ %w[ga4], %w[ok check] ], branches: { "check" => "else" })
+
+    assert_includes errors(apart), "workflow monthly_report step push: An irreversible action and its approval must be on the same branch of Check, or the approval must come before it."
+  end
+
+  test "a send behind its own approval on one branch passes" do
+    one = governed("send", depends_on: [ %w[left], %w[ok] ], branches: {})
+
+    assert_not_includes errors(one).join, "can't run after both branches"
+    assert_not_includes errors(one).join, "same branch"
+  end
+
+  test "a cycle of three is reported as the cycle" do
+    link = ->(from_key, to) { body_workflow(from_key, run_inputs: [], steps: [ { "key" => "go", "name" => "Go", "kind" => "run_workflow", "kind_config" => { "workflow" => to } } ]) }
+    candidate = logic(run: run_step(workflow: "a", config: { "inputs" => {}, "collect" => [] }), bodies: [ link.("a", "b"), link.("b", "c"), link.("c", "a") ])
+
+    messages = errors(candidate)
+
+    assert_equal [ "workflows a, b and c run each other in a cycle" ], messages.grep(/cycle|each other/)
+    assert_not(messages.any? { |message| message.match?(/\Aworkflows \w+ and \w+ run each other\z/) })
+  end
 end

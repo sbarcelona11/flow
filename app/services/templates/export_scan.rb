@@ -65,7 +65,10 @@ module Templates
     def project_specific_notes(definition)
       each_value(definition) do |path, text|
         PROJECT_SPECIFIC.filter_map do |kind, pattern|
-          "#{path} looks project-specific (#{kind}); consider an install question ({{inputs.*}})" if text.match?(pattern)
+          next unless text.match?(pattern)
+
+          advice = path.end_with?(".literal") ? "consider passing it as a run input" : "consider an install question ({{inputs.*}})"
+          "#{path} looks project-specific (#{kind}); #{advice}"
         end
       end
     end

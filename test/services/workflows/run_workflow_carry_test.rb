@@ -145,12 +145,14 @@ class Workflows::RunWorkflowCarryTest < ActiveSupport::TestCase
     end
   end
 
-  test "a package export refuses the kind" do
-    error = assert_raises(Templates::Exporter::ExportError) do
-      Templates::Exporter.new(project: @project, namespace: "acme", slug: "exported", name: "Exported", include_board: false).call
-    end
+  test "a package export carries the kind by key, with the body" do
+    result = Templates::Exporter.new(project: @project, namespace: "acme", slug: "exported", name: "Exported", include_board: false).call
+    definition = result.package.definition
+    run = definition["workflows"].flat_map { |workflow| workflow["steps"] }.find { |step| step["kind"] == "run_workflow" }
 
-    assert_match(/Run a workflow steps can't be put in a package or a block yet\./, error.message)
+    assert_equal 2, definition["format_version"]
+    assert_equal definition["workflows"].find { |workflow| workflow["name"] == "Report" }["key"], run["kind_config"]["workflow"]
+    assert_not run["kind_config"].key?("workflow_id")
   end
 
   test "a package that names the kind is refused by the schema" do
