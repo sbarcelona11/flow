@@ -22,6 +22,7 @@ class WorkflowService
   MAX_REVISION_INSTRUCTION_LENGTH = 2_000
   APPROVAL_RESOLVED = "This approval was already resolved."
   CHILD_RETRY_REFUSAL = "Retry this item from its parent run."
+  ALREADY_RETRIED = "This run was already retried. Retry the latest run instead."
   APPROVAL_NOT_OPEN = "This approval has not opened yet, so it can't be skipped."
 
   class << self
@@ -129,7 +130,7 @@ class WorkflowService
       run.relay_state = parent_step_run ? "dispatched" : "pending"
       run.failure_reason = TEAM_UNAVAILABLE if pick && !pick.picked?
       run.failure_reason ||= MISSING_INPUT if resolved.missing.any?
-      return run unless run.save
+      return run unless save_retry_once(run, retried_from)
 
       step_ids = workflow.steps.not_deleted.order(:position).pluck(:id)
       if step_ids.any?
@@ -503,8 +504,24 @@ class WorkflowService
       { ok: true }
     end
 
+    # A run is retried once: a second retry would not see what the first one finished and would run its items again. The
+    # retried run's row is locked for the check and the insert, so two retries started together can't both win.
+    def save_retry_once(run, retried_from)
+      return run.save unless retried_from
+
+      retried_from.with_lock do
+        if WorkflowRun.exists?(retried_from_run_id: retried_from.id)
+          run.errors.add(:base, ALREADY_RETRIED)
+          false
+        else
+          run.save
+        end
+      end
+    end
+
     def retry_closed_run(run)
       return { ok: false, error: "This run can't be retried right now." } unless run.failed?
+      return { ok: false, error: ALREADY_RETRIED } if WorkflowRun.exists?(retried_from_run_id: run.id)
 
       new_run = start(
         workflow: run.workflow,

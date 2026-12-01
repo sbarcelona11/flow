@@ -151,6 +151,7 @@ module Workflows
 
     # The file's value, or a reference to it; nil when the stored object is gone.
     def reference_or_inline(asset, run, clock)
+      clock.check!
       inline(asset, clock) || { "asset_id" => asset.id, "name" => asset.name, "run_id" => run.id }
     rescue Shrine::FileNotFound, Errno::ENOENT
       nil

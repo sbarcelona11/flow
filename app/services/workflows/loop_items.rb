@@ -56,34 +56,40 @@ module Workflows
     end
 
     def build(step_run, body_version)
-      earlier = earlier_attempt(step_run)
-      return LoopReuse.apply(step_run, earlier.loop_items.map { |entry| fresh(entry["index"], entry["key"], entry["value"]) }, earlier, by: :index) if earlier
+      attempts = earlier_attempts(step_run)
+      if attempts.any?
+        items = attempts.first.loop_items.map { |entry| fresh(entry["index"], entry["key"], entry["value"]) }
+        return LoopReuse.apply(step_run, items, attempts, by: :index)
+      end
 
       items = fresh_items(step_run)
-      retried = retried_step_run(step_run)
-      return items unless retried && body_version
+      chain = retry_chain(step_run)
+      return items if chain.empty? || !body_version
 
       by = step_run.step.kind_config.dig("for_each", "item_key") ? :key : :value
-      LoopReuse.apply(step_run, items, retried, by: by, body_version: body_version)
+      LoopReuse.apply(step_run, items, chain, by: by, body_version: body_version)
     end
 
-    def earlier_attempt(step_run)
+    def earlier_attempts(step_run)
       step_run.workflow_run.step_runs.where(step_id: step_run.step_id).where("step_runs.id < ?", step_run.id)
-              .where.not(loop_items: nil).order(:id).last
+              .where.not(loop_items: nil).order(id: :desc).to_a
     end
 
-    # The step of the nearest run this one retries, however many retries back, that got as far as reading its items: a retry
-    # that failed before the loop has none, and the items done before it are still to be kept.
-    def retried_step_run(step_run)
+    # The attempts of this step in every run this one retries, nearest run first, however many retries back: a retry that
+    # failed before the loop has none, and the items finished before it are still to be kept. A chain longer than
+    # MAX_RETRY_CHAIN is refused, because what it did can no longer be seen.
+    def retry_chain(step_run)
       run = step_run.workflow_run
+      found = []
       MAX_RETRY_CHAIN.times do
         run = run.retried_from_run
-        return nil unless run
+        return found unless run
 
-        found = run.step_runs.where(step_id: step_run.step_id).where.not(loop_items: nil).order(:id).last
-        return found if found
+        found.concat(run.step_runs.where(step_id: step_run.step_id).where.not(loop_items: nil).order(id: :desc).to_a)
       end
-      nil
+      raise Refused, "This run retries more than #{MAX_RETRY_CHAIN} runs back, so its finished items can't be found. Start a new run instead." if run.retried_from_run
+
+      found
     end
 
     def fresh_items(step_run)
@@ -168,6 +174,6 @@ module Workflows
       nil
     end
 
-    private_class_method :build, :earlier_attempt, :retried_step_run, :fresh_items, :fresh, :entry, :key_of, :assert_unique_keys!, :read_list, :file_text, :parse
+    private_class_method :build, :earlier_attempts, :retry_chain, :fresh_items, :fresh, :entry, :key_of, :assert_unique_keys!, :read_list, :file_text, :parse
   end
 end

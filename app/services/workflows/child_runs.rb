@@ -106,9 +106,14 @@ module Workflows
         child = children[index]
         next { "index" => index, "child_run_id" => entry["run_id"], "state" => "reused" } if child.nil? && entry["reused_from"]
 
-        if child.nil? && entry["earlier_run_id"] && WorkflowRun.active.exists?(id: entry["earlier_run_id"])
-          noted[index] = { "error" => "Item #{index + 1} is still running from an earlier attempt, so it was not started again." }
-          next { "index" => index, "child_run_id" => nil, "state" => "refused" }
+        if child.nil? && entry["earlier_run_id"] && (earlier = WorkflowRun.includes(:parent_step_run).find_by(id: entry["earlier_run_id"]))
+          if LoopReuse.open?(earlier)
+            noted[index] = { "error" => "Item #{index + 1} is still running from an earlier attempt, so it was not started again." }
+            next { "index" => index, "child_run_id" => nil, "state" => "refused" }
+          elsif earlier.completed? && entry["earlier_reusable"]
+            noted[index] = { "run_id" => earlier.id, "reused_from" => earlier.parent_step_run_id || step_run.id, "body_version" => entry["earlier_body_version"], "error" => nil }
+            next { "index" => index, "child_run_id" => earlier.id, "state" => "reused" }
+          end
         end
         if child.nil? && refused_first
           noted[index] = { "not_started" => true }

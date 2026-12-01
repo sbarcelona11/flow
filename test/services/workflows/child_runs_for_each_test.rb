@@ -125,7 +125,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     close(child(0), "failed")
     close(child(1), "cancelled")
     child(2).update_columns(state: "running")
-    child(3).update_columns(state: "pending")
+    child(3).update_columns(state: "paused")
     attempt = retry_attempt
 
     assert_difference("WorkflowRun.count", 2) { assert_equal %w[to_start to_start refused refused], states(start(step_run: attempt)) }
@@ -285,7 +285,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     second, second_node = retried_run
     assert_equal %w[to_start], states(start([ { "id" => "a", "n" => 2 } ], step_run: second_node, run: second))
 
-    third, third_node = retried_run
+    third, third_node = retried_run(second)
     assert_equal %w[to_start], states(start([ { "id" => "z", "n" => 1 } ], step_run: third_node, run: third))
   end
 
@@ -295,7 +295,7 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     same, same_node = retried_run
     assert_equal %w[reused], states(start([ { "y" => 2, "id" => "a", "x" => 1 } ], step_run: same_node, run: same))
 
-    other, other_node = retried_run
+    other, other_node = retried_run(same)
     assert_equal %w[to_start], states(start([ { "id" => "a", "x" => 1.5, "y" => 2 } ], step_run: other_node, run: other))
   end
 
@@ -329,6 +329,222 @@ class Workflows::ChildRunsForEachTest < ActiveSupport::TestCase
     second, second_node = retried_run
 
     assert_equal %w[to_start], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+  end
+
+  def open_item_run(index = 0, state: "running") = child(index).tap { |run| run.update_columns(state: state) }
+
+  test "an item left open is refused again in the attempt after, and reused once it completed" do
+    start([ { "id" => "a" } ])
+    open_item_run
+    second = retry_attempt
+    assert_equal %w[refused], states(start(step_run: second))
+
+    third = retry_attempt(second)
+    assert_no_difference("WorkflowRun.count") { assert_equal %w[refused], states(start(step_run: third)) }
+    assert_empty third.child_runs
+
+    close(child(0), "completed")
+    fourth = retry_attempt(third)
+    result = nil
+    assert_no_difference("WorkflowRun.count") { result = start(step_run: fourth) }
+    assert_equal %w[reused], states(result)
+    assert_equal [ child(0).id ], result["items"].pluck("child_run_id")
+    assert_equal child(0).id, items(fourth).first["run_id"]
+    assert_equal [ @body.reload.current_version_number ], items(fourth).pluck("body_version")
+  end
+
+  test "an item left open that completed before the next attempt began is reused at once" do
+    start([ { "id" => "a" } ])
+    open_item_run
+    second = retry_attempt
+    start(step_run: second)
+    close(child(0), "completed")
+
+    assert_equal %w[reused], states(start(step_run: retry_attempt(second)))
+  end
+
+  test "an earlier child that completes between the snapshot and the start is reused, not run again" do
+    start([ { "id" => "a" } ])
+    open_item_run
+    second = retry_attempt
+    enabled { Workflows::LoopItems.snapshot!(second.reload, body_version: @body.reload.current_version_number) }
+    close(child(0), "completed")
+
+    result = nil
+    assert_no_difference("WorkflowRun.count") { result = start(step_run: second) }
+    assert_equal %w[reused], states(result)
+    assert_equal child(0).id, items(second).first["run_id"]
+  end
+
+  test "an earlier child that failed between the snapshot and the start is run again" do
+    start([ { "id" => "a" } ])
+    open_item_run
+    second = retry_attempt
+    enabled { Workflows::LoopItems.snapshot!(second.reload, body_version: @body.reload.current_version_number) }
+    close(child(0), "failed")
+
+    assert_difference("WorkflowRun.count", 1) { assert_equal %w[to_start], states(start(step_run: second)) }
+  end
+
+  test "a child left open in a run that was retried blocks every later retry until it completed" do
+    start([ { "id" => "a" } ])
+    open_item_run
+    second, second_node = retried_run
+    assert_equal %w[refused], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+
+    third, third_node = retried_run(second)
+    assert_equal %w[refused], states(start([ { "id" => "a" } ], step_run: third_node, run: third))
+    assert_empty third_node.child_runs
+
+    close(child(0), "completed")
+    fourth, fourth_node = retried_run(third)
+    assert_equal %w[reused], states(start([ { "id" => "a" } ], step_run: fourth_node, run: fourth))
+    assert_equal child(0).id, items(fourth_node).first["run_id"]
+  end
+
+  test "an open child whose item changed is not kept when it completes, the changed item runs" do
+    start([ { "id" => "a", "n" => 1 } ])
+    open_item_run
+    second, second_node = retried_run
+    list = [ { "id" => "a", "n" => 2 } ]
+    write_list(list, run: second)
+    enabled { Workflows::LoopItems.snapshot!(second_node.reload, body_version: @body.reload.current_version_number) }
+    close(child(0), "completed")
+
+    assert_difference("WorkflowRun.count", 1) { assert_equal %w[to_start], states(start(step_run: second_node, run: second)) }
+    assert_equal [ nil ], items(second_node).pluck("reused_from")
+  end
+
+  test "a changed item whose earlier child completed later still runs in the attempt after" do
+    start([ { "id" => "a", "n" => 1 } ])
+    open_item_run
+    second, second_node = retried_run
+    start([ { "id" => "a", "n" => 2 } ], step_run: second_node, run: second)
+    close(child(0), "completed")
+    attempt = retry_attempt(second_node)
+
+    assert_difference("WorkflowRun.count", 1) { assert_equal %w[to_start], states(start(step_run: attempt, run: second)) }
+    assert_equal [ nil ], items(attempt).pluck("reused_from")
+  end
+
+  test "an item reused once its open child completed keeps the version that child ran" do
+    start([ { "id" => "a" } ])
+    open_item_run
+    version = @body.reload.current_version_number
+    second = retry_attempt
+    enabled { Workflows::LoopItems.snapshot!(second.reload, body_version: version) }
+    close(child(0), "completed")
+    start(step_run: second)
+
+    assert_equal [ version ], items(second).pluck("body_version")
+    assert_equal [ @node_run.id ], items(second).pluck("reused_from")
+  end
+
+  test "a retry that comes while the child is still open and finds it completed at its start reuses it" do
+    start([ { "id" => "a" } ])
+    open_item_run
+    second, second_node = retried_run
+    third, third_node = retried_run(second)
+    start([ { "id" => "a" } ], step_run: second_node, run: second)
+    close(child(0), "completed")
+
+    assert_equal %w[reused], states(start([ { "id" => "a" } ], step_run: third_node, run: third))
+  end
+
+  test "a retry more than ten runs back is refused, ten back is not" do
+    runs = [ @run ]
+    11.times { runs << retried_run(runs.last).first }
+    tenth = runs[10].step_runs.find_by!(step_id: @node.id)
+    deepest = runs[11].step_runs.find_by!(step_id: @node.id)
+
+    assert_equal %w[to_start], states(start([ { "id" => "a" } ], step_run: tenth, run: runs[10]))
+    result = start([ { "id" => "a" } ], step_run: deepest, run: runs[11])
+    assert_equal "failed", result["outcome"]
+    assert_equal "This run retries more than 10 runs back, so its finished items can't be found. Start a new run instead.", deepest.reload.error_message
+    assert_empty deepest.child_runs
+  end
+
+  test "an item finished in any run of the chain is reused, not only in the nearest run that read its items" do
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    done = close(child(0), "completed")
+    close(child(1), "failed")
+    second, second_node = retried_run
+    start([ { "id" => "b" } ], step_run: second_node, run: second)
+    close(child(0, step_run: second_node), "failed")
+    third, third_node = retried_run(second)
+
+    result = start([ { "id" => "a" }, { "id" => "b" } ], step_run: third_node, run: third)
+
+    assert_equal %w[reused to_start], states(result)
+    assert_equal done.id, result.dig("items", 0, "child_run_id")
+  end
+
+  test "an item still open in an older run of the chain is not started either" do
+    start([ { "id" => "a" } ])
+    open_item_run
+    second, second_node = retried_run
+    start([ { "id" => "b" } ], step_run: second_node, run: second)
+    third, third_node = retried_run(second)
+
+    assert_equal %w[refused], states(start([ { "id" => "a" } ], step_run: third_node, run: third))
+  end
+
+  test "the same key with a changed value is refused while the earlier child is open" do
+    start([ { "id" => "a", "n" => 1 } ])
+    open_item_run
+    second, second_node = retried_run
+
+    assert_equal %w[refused], states(start([ { "id" => "a", "n" => 2 } ], step_run: second_node, run: second))
+    assert_empty second_node.child_runs
+  end
+
+  test "the same key with a changed body version is refused while the earlier child is open, and runs once it failed" do
+    start([ { "id" => "a" } ])
+    open_item_run
+    @body.update_columns(current_version_number: @body.reload.current_version_number + 1)
+    second, second_node = retried_run
+
+    assert_equal %w[refused], states(start([ { "id" => "a" } ], step_run: second_node, run: second))
+    close(child(0), "failed")
+    third, third_node = retried_run(second)
+    assert_equal %w[to_start], states(start([ { "id" => "a" } ], step_run: third_node, run: third))
+  end
+
+  test "without a key, an equal value under a changed body version is refused while the earlier child is open" do
+    settings(item_key: nil)
+    start([ { "n" => 1 } ])
+    open_item_run
+    @body.update_columns(current_version_number: @body.reload.current_version_number + 1)
+    second, second_node = retried_run
+
+    assert_equal %w[refused], states(start([ { "n" => 1 } ], step_run: second_node, run: second))
+  end
+
+  test "a pending child whose parent step run has ended does not block its item" do
+    start([ { "id" => "a" } ])
+    child(0).update_columns(state: "pending")
+    attempt = retry_attempt
+
+    assert_equal %w[to_start], states(start(step_run: attempt))
+  end
+
+  test "under fail_fast an item refused because it is still open does not stop the items after it" do
+    settings(on_item_failure: "fail_fast")
+    start([ { "id" => "a" }, { "id" => "b" } ])
+    open_item_run(0)
+    close(child(1), "failed")
+    attempt = retry_attempt
+
+    assert_equal %w[refused to_start], states(start(step_run: attempt))
+    assert_equal [ nil, nil ], items(attempt).pluck("stop")
+  end
+
+  test "an empty object and an empty list are different values" do
+    start([ { "id" => "a", "x" => {} } ])
+    close(child(0), "completed")
+    second, second_node = retried_run
+
+    assert_equal %w[to_start], states(start([ { "id" => "a", "x" => [] } ], step_run: second_node, run: second))
   end
 
   test "a re-delivered start of a retry reuses the rows it created" do

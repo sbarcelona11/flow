@@ -793,6 +793,35 @@ class WorkflowServiceTest < ActiveSupport::TestCase
     assert_equal "failed", step_run.reload.state
   end
 
+  test "a run that was already retried can't be retried again, only the newest one can" do
+    run = create(:workflow_run, :failed, workflow: @workflow, project: @project, user: @user)
+    step_run = create(:step_run, workflow_run: run, step: @step1, state: "failed")
+    TemporalService.stubs(:workflow_open?).returns(false)
+    TemporalWorkflowRegistry.stubs(:start_workflow_execution).returns(ok: true)
+
+    first = WorkflowService.retry_step(step_run: step_run)
+    assert first[:ok], first.inspect
+
+    again = nil
+    assert_no_difference("WorkflowRun.count") { again = WorkflowService.retry_step(step_run: step_run) }
+    assert_equal({ ok: false, error: "This run was already retried. Retry the latest run instead." }, again)
+
+    newest = first[:run]
+    newest.update_columns(state: "failed")
+    assert WorkflowService.retry_step(step_run: create(:step_run, workflow_run: newest, step: @step1, state: "failed"))[:ok]
+  end
+
+  test "enqueue refuses a second run that retries the same run" do
+    run = create(:workflow_run, :failed, workflow: @workflow, project: @project, user: @user)
+    first = WorkflowService.enqueue(workflow: @workflow, project: @project, user: @user, source: :retry, retried_from: run)
+    assert first.persisted?, first.errors.full_messages.to_sentence
+
+    second = WorkflowService.enqueue(workflow: @workflow, project: @project, user: @user, source: :retry, retried_from: run)
+
+    assert_not second.persisted?
+    assert_equal [ "This run was already retried. Retry the latest run instead." ], second.errors.full_messages
+  end
+
   test "retry_step reuses the original run's board_task on the new run" do
     board = create(:board, project: @project)
     column = create(:board_column, board: board)
