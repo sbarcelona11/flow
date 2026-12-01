@@ -96,7 +96,7 @@ class Workflows::ChildRunsLoopTest < ActiveSupport::TestCase
 
     assert_equal %w[refused to_start], result["items"].pluck("state")
     assert_nil result.dig("items", 0, "child_run_id")
-    assert_match(/Item: must be a JSON object/, items.first["error"])
+    assert_equal "Item: keys must not start with $ or __", items.first["error"]
     assert_nil items.second["error"]
     assert_equal child(1).id, items.second["run_id"]
     assert_nil @node_run.reload.error_message, "the node's own message is not used for an item's refusal"
@@ -113,7 +113,7 @@ class Workflows::ChildRunsLoopTest < ActiveSupport::TestCase
 
     assert_equal %w[to_start to_start refused], result["items"].pluck("state")
     assert_nil items[0]["error"]
-    assert_match(/must be a JSON object/, items[2]["error"])
+    assert_equal "Item: keys must not start with $ or __", items[2]["error"]
   end
 
   test "an input that can't be read refuses every item and names the input" do

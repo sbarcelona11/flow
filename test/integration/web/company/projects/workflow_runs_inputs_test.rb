@@ -55,6 +55,28 @@ class Web::Company::Projects::WorkflowRunsInputsTest < ActionDispatch::Integrati
     assert_equal "Customer: must be a JSON object", flash[:alert]
   end
 
+  test "an optional record sent as an array or a number is refused, not dropped" do
+    @workflow.update!(config: { "inputs" => INPUTS + [ { "name" => "customer", "label" => "Customer", "type" => "aixle/record@1", "required" => false } ] })
+
+    [ [ 1, 2 ], 5 ].each do |value|
+      assert_no_difference "WorkflowRun.count" do
+        post company_project_workflow_runs_path(@project), as: :json,
+             params: { workflow_run: { workflow_id: @workflow.id, inputs: { since: "2026-11-01", customer: value } } }
+      end
+      assert_equal "Customer: must be a JSON object", flash[:alert], value.inspect
+    end
+  end
+
+  test "a record default the form pretty-prints starts a run when sent back unchanged" do
+    object = { "rows" => Array.new(40) { |i| { "id" => i, "name" => "n" * 60 } } }
+    @workflow.update!(config: { "inputs" => INPUTS + [ { "name" => "customer", "label" => "Customer", "type" => "aixle/record@1", "required" => false, "default" => object } ] })
+
+    post company_project_workflow_runs_path(@project),
+         params: { workflow_run: { workflow_id: @workflow.id, inputs: { since: "2026-11-01", customer: JSON.pretty_generate(object) } } }
+
+    assert_equal object, WorkflowRun.order(:id).last.shared_context.dig("input", "customer")
+  end
+
   test "an undeclared name is not permitted through" do
     post company_project_workflow_runs_path(@project),
          params: { workflow_run: { workflow_id: @workflow.id, inputs: { since: "2026-11-01", sneaky: "1" } } }

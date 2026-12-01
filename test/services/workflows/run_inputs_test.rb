@@ -36,7 +36,7 @@ class Workflows::RunInputsTest < ActiveSupport::TestCase
     assert_equal [ {}, nil ], Workflows::RunInputs.coerce(input, " {} ")
     assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, { "text" => "x" * 4096 }).last
     assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, JSON.generate("text" => "x" * 4096)).last
-    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, "[#{'1,' * 3000}1]").last
+    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, "{\"a\": [#{'1,' * 3000}1]}").last
     assert_equal({ "input" => { "customer" => object } },
                  Workflows::RunInputs.resolve(build(:workflow, config: { "inputs" => [ input.to_h.stringify_keys ] }),
                                               { "customer" => JSON.generate(object) }).context)
@@ -44,13 +44,60 @@ class Workflows::RunInputsTest < ActiveSupport::TestCase
 
   test "an array or text is refused" do
     input = Workflows::RunInputs::Input.new(name: "customer", label: "Customer", type: "aixle/record@1", required: false, default: nil)
-    message = "must be a JSON object"
 
-    [ "[1]", "text", "42", "null", "{", [ 1 ], 5, true, '{"a": NaN}', '{"a": Infinity}', '{"a": 1e999}', '{"a": 1, "a": 2}',
-      '{"a": 1000000000000000000000}', '{"__proto__": 1}', '{"$ref": "x"}', '{"a": {"b": {"c": {"d": {"e": {"f": 1}}}}}}',
-      "{\"a\": \"b\u202Ec\"}", "{\"a\u202Eb\": 1}", { 1 => "x" }, { "a" => Float::NAN }, { "a" => Object.new } ].each do |raw|
-      assert_equal message, Workflows::RunInputs.coerce(input, raw).last, "#{raw.inspect} should be refused"
+    [ "[1]", "text", "42", "null", "{", '{"a": NaN}', '{"a": Infinity}', [ 1 ], 5, true, nil.to_s ].each do |raw|
+      assert_equal "must be a JSON object", Workflows::RunInputs.coerce(input, raw).last, "#{raw.inspect} should be refused"
     end
+  end
+
+  test "each rule that refuses a valid object names itself" do
+    input = Workflows::RunInputs::Input.new(name: "customer", label: "Customer", type: "aixle/record@1", required: false, default: nil)
+    deep = '{"a": {"b": {"c": {"d": {"e": {"f": 1}}}}}}'
+    refused = {
+      '{"$ref": "x"}' => "keys must not start with $ or __",
+      '{"a": {"__proto__": 1}}' => "keys must not start with $ or __",
+      '{"id": 9007199254740992}' => "numbers above 9007199254740991 are not exact: pass them as text",
+      '{"id": 1000000000000000000000}' => "numbers above 9007199254740991 are not exact: pass them as text",
+      '{"id": -9007199254740992}' => "numbers above 9007199254740991 are not exact: pass them as text",
+      '{"a": 1e999}' => "numbers must be finite",
+      deep => "must not nest deeper than 5 levels",
+      ("[" * 50) + ("]" * 50) => "must be a JSON object",
+      "{\"a\": #{'[' * 50}#{']' * 50}}" => "must not nest deeper than 5 levels",
+      "{\"a\": \"b\u202Ec\"}" => "must be plain text, without hidden or text-direction characters",
+      "{\"a\u202Eb\": 1}" => "must be plain text, without hidden or text-direction characters",
+      '{"a": 1, "a": 2}' => "must not repeat a key",
+      { 1 => "x" } => "keys must be text",
+      { "a" => Float::NAN } => "numbers must be finite",
+      { "a" => Object.new } => "must hold only JSON values",
+      { "a" => "bad\xFF".dup.force_encoding("UTF-8") } => "must be plain text, without hidden or text-direction characters",
+      "{\"a\": \"\xFF\"}".dup.force_encoding("UTF-8") => "must be plain text, without hidden or text-direction characters"
+    }
+    refused.each do |raw, message|
+      assert_equal message, Workflows::RunInputs.coerce(input, raw).last, "#{raw.inspect.truncate(60)} should say #{message}"
+    end
+    assert_equal [ { "id" => 9_007_199_254_740_991 }, nil ], Workflows::RunInputs.coerce(input, '{"id": 9007199254740991}')
+    assert_equal [ { "a" => { "b" => { "c" => { "d" => { "e" => 1 } } } } }, nil ],
+                 Workflows::RunInputs.coerce(input, '{"a": {"b": {"c": {"d": {"e": 1}}}}}')
+  end
+
+  test "a default the form pretty-prints is accepted when sent back unchanged" do
+    input = Workflows::RunInputs::Input.new(name: "customer", label: "Customer", type: "aixle/record@1", required: false, default: nil)
+    object = { "rows" => Array.new(40) { |i| { "id" => i, "name" => "n" * 60 } } }
+    compact = JSON.generate(object)
+    pretty = JSON.pretty_generate(object)
+
+    assert_operator compact.bytesize, :<=, 4096
+    assert_operator pretty.bytesize, :>, 4096
+    assert_equal [ object, nil ], Workflows::RunInputs.coerce(input, pretty)
+    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, JSON.pretty_generate("rows" => object["rows"] * 2)).last
+    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, "{\"a\": [#{'1,' * 9000}1]}").last
+  end
+
+  test "a Hash value over 4 KB is refused before anything walks it" do
+    input = Workflows::RunInputs::Input.new(name: "customer", label: "Customer", type: "aixle/record@1", required: false, default: nil)
+    big = { "$bad" => 1, "pad" => "x" * 5000 }
+
+    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, big).last
   end
 
   test "a record default is checked when declared" do

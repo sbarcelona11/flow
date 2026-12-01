@@ -260,7 +260,8 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     raw = params.require(:workflow_run)
     given = raw[:inputs].respond_to?(:permit) ? raw[:inputs] : ActionController::Parameters.new
     records = declared.select { |input| input.type == Modules::PortTypes::RECORD }.map(&:name)
-    { inputs: given.permit(*declared.map(&:name)).to_h.merge(given.permit(records.index_with { {} }).to_h) }
+    structured = given.to_unsafe_h.slice(*records)
+    { inputs: given.permit(*declared.map(&:name)).to_h.merge(structured) }
   end
 
   def workflow_run_params

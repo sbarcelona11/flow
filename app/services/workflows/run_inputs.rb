@@ -17,6 +17,14 @@ module Workflows
     DATE_FORMAT = /\A\d{4}-\d{2}-\d{2}\z/
     RECORD_DEPTH = 5
     RESERVED_KEY = /\A(__|\$)/
+    JS_SAFE_INTEGER = (2**53) - 1
+    RECORD_PARSE_NESTING = 100
+    RECORD_RAW_MAX = Modules::PortBindings::MAX_VALUE_BYTES * 4
+    RECORD_TEXT_REFUSAL = "must be plain text, without hidden or text-direction characters"
+    RECORD_SIZE_REFUSAL = "must be at most 4 KB"
+    RECORD_DEPTH_REFUSAL = "must not nest deeper than 5 levels"
+    RECORD_DUPLICATE_REFUSAL = "must not repeat a key"
+    RECORD_NUMBER_REFUSAL = "numbers above 9007199254740991 are not exact: pass them as text"
 
     Input = Data.define(:name, :label, :type, :required, :default)
     Result = Data.define(:context, :errors, :missing)
@@ -183,35 +191,66 @@ module Workflows
     end
 
     def coerce_record(raw)
-      return [ nil, "must be at most 4 KB" ] if raw.is_a?(String) && raw.bytesize > Modules::PortBindings::MAX_VALUE_BYTES
+      object, refusal = raw.is_a?(String) ? parse_record(raw) : [ raw, nil ]
+      return [ nil, refusal ] if refusal
+      return [ nil, "must be a JSON object" ] unless object.is_a?(Hash)
 
-      object = raw.is_a?(String) ? parse_record(raw) : raw
-      return [ nil, "must be a JSON object" ] unless object.is_a?(Hash) && record_safe?(object, 1)
-      return [ nil, "must be at most 4 KB" ] if object.to_json.bytesize > Modules::PortBindings::MAX_VALUE_BYTES
+      size = record_size(object)
+      return [ nil, RECORD_SIZE_REFUSAL ] if size && size > Modules::PortBindings::MAX_VALUE_BYTES
 
-      [ object, nil ]
+      problem = record_problem(object, 1)
+      problem ? [ nil, problem ] : [ object, nil ]
     end
 
     def parse_record(text)
-      return nil unless text.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      return [ nil, RECORD_TEXT_REFUSAL ] unless text.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      # The form pretty-prints a default, which is longer than the compact JSON the 4 KB cap measures.
+      return [ nil, RECORD_SIZE_REFUSAL ] if text.bytesize > RECORD_RAW_MAX
 
-      JSON.parse(text, max_nesting: RECORD_DEPTH, allow_duplicate_key: false)
-    rescue JSON::ParserError, EncodingError
+      [ JSON.parse(text, max_nesting: RECORD_PARSE_NESTING, allow_duplicate_key: false), nil ]
+    rescue JSON::NestingError
+      [ nil, RECORD_DEPTH_REFUSAL ]
+    rescue JSON::ParserError => e
+      [ nil, (RECORD_DUPLICATE_REFUSAL if e.message.include?("duplicate key")) ]
+    end
+
+    # Nil when the object cannot be written as JSON at all (invalid UTF-8, NaN, too deep); the walk then says why.
+    def record_size(object)
+      object.to_json.bytesize
+    rescue JSON::JSONError, EncodingError
       nil
     end
 
-    def record_safe?(value, depth)
+    def record_problem(value, depth)
       case value
-      when Hash
-        depth <= RECORD_DEPTH && value.all? do |key, item|
-          key.is_a?(String) && !key.match?(RESERVED_KEY) && !key.match?(Modules::Manifest::UNSAFE_TEXT) && record_safe?(item, depth + 1)
-        end
-      when Array then depth <= RECORD_DEPTH && value.all? { |item| record_safe?(item, depth + 1) }
-      when String then !value.match?(Modules::Manifest::UNSAFE_TEXT)
-      when Integer, Float then value.to_f.finite? && value.abs <= NUMBER_MAX
-      when true, false, nil then true
-      else false
+      when Hash then hash_problem(value, depth)
+      when Array
+        return RECORD_DEPTH_REFUSAL if depth > RECORD_DEPTH
+
+        value.each { |item| (problem = record_problem(item, depth + 1)) && (return problem) }
+        nil
+      when String then unsafe_text?(value) ? RECORD_TEXT_REFUSAL : nil
+      when Integer then value.abs > JS_SAFE_INTEGER ? RECORD_NUMBER_REFUSAL : nil
+      when Float then value.finite? ? (value.abs > JS_SAFE_INTEGER ? RECORD_NUMBER_REFUSAL : nil) : "numbers must be finite"
+      when true, false, nil then nil
+      else "must hold only JSON values"
       end
+    end
+
+    def unsafe_text?(text) = !text.valid_encoding? || text.match?(Modules::Manifest::UNSAFE_TEXT)
+
+    def hash_problem(hash, depth)
+      return RECORD_DEPTH_REFUSAL if depth > RECORD_DEPTH
+
+      hash.each do |key, item|
+        return "keys must be text" unless key.is_a?(String)
+        return "keys must not start with $ or __" if key.valid_encoding? && key.match?(RESERVED_KEY)
+        return RECORD_TEXT_REFUSAL if unsafe_text?(key)
+
+        problem = record_problem(item, depth + 1)
+        return problem if problem
+      end
+      nil
     end
   end
 end
