@@ -64,7 +64,7 @@ module Actions
           guards.none? { |guard| via.fetch(guard, Set.new).superset?(Set[[ id, "then" ], [ id, "else" ]]) }
       end
       if joined
-        return [ :send_on_join, "#{named} can't run after both branches of #{name_of.call(joined)} without an approval of its own after them: put it on one branch, or approve after the join." ]
+        return [ :send_on_join, "#{named} can't run after both branches of #{name_of.call(joined)} unless it is behind an approval that follows them: put it on one branch, or make it depend on an approval that follows the join." ]
       end
 
       uncovered = paths.find do |id, branch|

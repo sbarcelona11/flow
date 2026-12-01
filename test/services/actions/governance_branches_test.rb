@@ -59,7 +59,7 @@ class Actions::GovernanceBranchesTest < ActiveSupport::TestCase
     error.record
   end
 
-  JOIN = "A send action can't run after both branches of Is LinkedIn on without an approval of its own after them: put it on one branch, or approve after the join."
+  JOIN = "A send action can't run after both branches of Is LinkedIn on unless it is behind an approval that follows them: put it on one branch, or make it depend on an approval that follows the join."
   SAME = "A send action and its approval must be on the same branch of Is LinkedIn on, or the approval must come before it."
 
   test "a send after both branches is refused" do
@@ -152,11 +152,22 @@ class Actions::GovernanceBranchesTest < ActiveSupport::TestCase
     assert_nil Actions::Governance.verify!(@workflow)
   end
 
-  test "an approval on the outer join does not cover a send that joined the inner condition" do
+  test "an approval on the outer then branch does not cover a send that joined the inner condition" do
     inner = condition("Inner", deps: [ @then_work ])
     inner_then = step("Inner then", deps: [ inner ], branch: { inner => "then" })
     inner_else = step("Inner else", deps: [ inner ], branch: { inner => "else" })
     gate = approval("Then gate", deps: [ @then_approval ])
+    action("Send", deps: [ gate, inner_then, inner_else ])
+
+    assert_includes refusal.errors[:base], JOIN.sub("Is LinkedIn on", "Inner")
+  end
+
+  test "an approval that carries both outer branches but not the inner condition does not cover a send that joined the inner one" do
+    inner = condition("Inner", deps: [ @then_work ])
+    inner_then = step("Inner then", deps: [ inner ], branch: { inner => "then" })
+    inner_else = step("Inner else", deps: [ inner ], branch: { inner => "else" })
+    outer_join = step("Outer join", deps: [ @then_work, @else_work ])
+    gate = approval("Outer gate", deps: [ outer_join ])
     action("Send", deps: [ gate, inner_then, inner_else ])
 
     assert_includes refusal.errors[:base], JOIN.sub("Is LinkedIn on", "Inner")

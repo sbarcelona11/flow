@@ -5,7 +5,7 @@ require "test_helper"
 # Every door that writes a workflow's steps refuses a send or irreversible action that sits after both
 # branches of a condition (Actions::Governance, run by Versions on every workflow write).
 class WorkflowSendBranchSavePathsTest < ActionDispatch::IntegrationTest
-  JOIN = "A send action can't run after both branches of Is LinkedIn on without an approval of its own after them: put it on one branch, or approve after the join."
+  JOIN = "A send action can't run after both branches of Is LinkedIn on unless it is behind an approval that follows them: put it on one branch, or make it depend on an approval that follows the join."
   SEARCH_SCHEMA = { "type" => "object", "properties" => { "query" => { "type" => "string" } }, "required" => [ "query" ] }.freeze
 
   setup do
@@ -77,6 +77,20 @@ class WorkflowSendBranchSavePathsTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :success, response.body
+  end
+
+  test "the builder save accepts a send behind an approval that follows the join of both branches" do
+    sign_in_as(@owner)
+    join = { key: "new-1", name: "Join", kind: "agent", dependsOnStepIds: [ @then_work.id, @else_work.id ] }
+    gate = { key: "new-2", name: "Gate", kind: "approval", kindConfig: { "timeout_seconds" => 3600 }, dependsOnStepIds: [ "new-1" ] }
+    send_step = { key: "new-3", name: "Send", kind: "action", kindConfig: send_config, dependsOnStepIds: [ "new-2" ] }
+    enabled do
+      put api_v1_project_workflow_aggregate_path(@project, @workflow),
+          params: { base_version: @workflow.reload.current_version_number, aggregate: { name: "Branching", steps: existing_steps + [ join, gate, send_step ] } }, as: :json
+    end
+
+    assert_response :success, response.body
+    assert @workflow.steps.not_deleted.exists?(name: "Send")
   end
 
   test "the step API refuses a send after both branches" do

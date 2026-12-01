@@ -398,7 +398,7 @@ run or failed, both branches are skipped.
 action) can't run after both branches of a Condition unless an approval of its own sits after them (draft, join,
 approve, send is fine). Otherwise put it on one branch, after its own approval, or the save is refused (the message
 names the step and the Condition). An approval before the Condition does not count for a send after the join. A send
-and its approval must be on the same branch, or the approval must come before the Condition.
+on one branch needs an approval on that same branch, or one that comes before the Condition.
 
 Saving also warns (it does not refuse) when a step reads the output of a step that only runs on one branch and
 might find it missing.
