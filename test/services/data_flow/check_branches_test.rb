@@ -40,6 +40,17 @@ class DataFlow::CheckBranchesTest < ActiveSupport::TestCase
     assert_equal [ reader.id.to_s ], maybe_dead.map(&:step_key)
   end
 
+  test "the warning sits on the field that reads the output" do
+    make("Publish", deps: [ @else_step ], instructions: "Use {{output:#{@then_step.id}:post.md}}")
+    make("Fetch", deps: [ @else_step ], kind: "action", agent: nil,
+                  kind_config: { "target" => "transform", "expression" => "a", "output_name" => "t.json",
+                                 "arguments" => { "a" => "{{output:#{@then_step.id}:post.md}}" } })
+    make("Bound", deps: [ @else_step ], instructions: "Use {{port:text}}",
+                  port_bindings: { "text" => { "output" => { "step" => @then_step.id, "file" => "post.md" } } })
+
+    assert_equal [ "arguments", "bindings.text", "instructions" ], maybe_dead.map(&:field).sort
+  end
+
   test "a join reading both branches warns once per producer" do
     make("Publish", deps: [ @then_step, @else_step ],
                     instructions: "{{output:#{@then_step.id}:post.md}} {{output:#{@then_step.id}:post.md}} {{output:#{@else_step.id}:mail.md}}")

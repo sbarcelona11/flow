@@ -303,12 +303,12 @@ module DataFlow
     # that branch is not taken, and the file it would have written is not there.
     def maybe_dead_issues(node)
       reader_paths = @branch_paths.fetch(branch_key(node.key), Set.new)
-      producers_read(node).filter_map do |producer|
+      producers_read(node).filter_map do |producer, field|
         paths = @branch_paths.fetch(branch_key(producer.key), Set.new)
         id, branch = paths.sort_by(&:to_s).find { |pair| !reader_paths.include?(pair) || reader_paths.include?([ pair.first, opposite(pair.last) ]) }
         next unless id
 
-        issue(node, "warning", "output_maybe_dead", "arguments",
+        issue(node, "warning", "output_maybe_dead", field,
               "#{producer.name} runs only on the #{branch} branch of #{@by_key[id.to_s]&.name || 'a condition'}; this step may find its output missing.")
       end
     end
@@ -318,12 +318,16 @@ module DataFlow
     # Ids compare as integers where they are ids; a builder key such as `new-2` stays a string.
     def branch_key(key) = Integer(key.to_s, 10, exception: false)&.to_s || key.to_s
 
+    # Each producer this step reads, once, with the field that reads it: the first of instructions, arguments, bindings.<port>.
     def producers_read(node)
-      refs = InstructionReferences.scan(node.instructions).select { |ref| ref.valid? && ref.type == "output" }
-      refs += Actions::OutputInputs.references(node.arguments).select(&:valid?) if node.arguments
-      keys = refs.map(&:id).map(&:to_s)
-      keys += consumed_bindings(node).values.filter_map { |source| source.dig("output", "step").to_s if source["output"].is_a?(Hash) }
-      keys.uniq.filter_map { |key| @by_key[key] unless key == node.key }
+      fields = {}
+      InstructionReferences.scan(node.instructions).select { |ref| ref.valid? && ref.type == "output" }
+                           .each { |ref| fields[ref.id.to_s] ||= "instructions" }
+      Actions::OutputInputs.references(node.arguments).select(&:valid?).each { |ref| fields[ref.id.to_s] ||= "arguments" } if node.arguments
+      consumed_bindings(node).each do |port, source|
+        fields[source.dig("output", "step").to_s] ||= "bindings.#{port}" if source["output"].is_a?(Hash)
+      end
+      fields.filter_map { |key, field| [ @by_key[key], field ] if key != node.key && @by_key[key] }
     end
 
     # ---- block port bindings ----------------------------------------------------
