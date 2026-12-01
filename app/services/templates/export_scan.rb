@@ -81,6 +81,9 @@ module Templates
           step["port_bindings"].to_h.each do |port, binding|
             strings(binding.to_h["literal"], "#{base}.port_bindings.#{port}.literal") { |path, text| found.concat(yield(path, text)) }
           end
+          step["kind_config"].to_h["inputs"].to_h.each do |name, binding|
+            strings(binding.to_h["literal"], "#{base}.kind_config.inputs.#{name}.literal") { |path, text| found.concat(yield(path, text)) }
+          end
         end
       end
       found

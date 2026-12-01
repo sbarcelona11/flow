@@ -159,7 +159,7 @@ module Templates
           config = step["kind_config"]
           case config["target"]
           when "mcp_tool" then unknown_refs([ config["mcp_server"] ], keys("mcp_servers"), "#{label} action server")
-          when "rest_operation", "transform", "http_request" then nil
+          when "rest_operation", "transform", "http_request", "condition" then nil
           else unknown_refs([ config["tool"] ], keys("tools"), "#{label} action tool")
           end
           @errors.concat(@sections.action_step_errors(config, label))

@@ -175,4 +175,121 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
 
     assert_includes errors(candidate), "workflow monthly_report step write composite: block aixle/bogus@1 is neither built in nor in this package"
   end
+
+  # ---- Condition, branches and Run a workflow ---------------------------------------------------------------------
+
+  def body_workflow(key, steps: nil, run_inputs: nil)
+    { "key" => key, "name" => key.capitalize,
+      "run_inputs" => run_inputs || [ { "name" => "client", "label" => "Client", "type" => "aixle/string@1", "required" => true } ],
+      "steps" => steps || [ { "key" => "write", "name" => "Write", "kind" => "agent", "instructions" => "Write it.",
+                              "output_asset_specs" => [ { "name" => "report.md" } ] } ] }
+  end
+
+  def run_step(workflow: "report", **extra)
+    config = { "workflow" => workflow, "inputs" => { "client" => { "context" => "input.client" } },
+               "collect" => [ { "step_key" => "write", "output_name" => "report.md" } ] }.merge(extra.delete(:config).to_h)
+    { "key" => "run", "name" => "Run report", "kind" => "run_workflow", "depends_on" => [ "check" ], "kind_config" => config }.merge(extra.stringify_keys)
+  end
+
+  def condition_step
+    { "key" => "check", "name" => "Check", "kind" => "action", "depends_on" => [ "ga4" ],
+      "kind_config" => { "target" => "condition", "effect" => "read", "output_name" => "condition.json", "expression" => "a",
+                         "arguments" => { "a" => "{{output:ga4:report.json}}" } } }
+  end
+
+  def logic(run: run_step, bodies: [ body_workflow("report") ])
+    definition.tap do |d|
+      steps(d).concat([ condition_step, run ])
+      d["workflows"].concat(bodies)
+    end
+  end
+
+  def with_edges(map) = logic(run: run_step(branch_dependencies: map))
+
+  test "a Condition, branch edges and a Run a workflow step by key are a valid package" do
+    assert_empty errors(logic)
+    assert_empty errors(with_edges("check" => "then"))
+  end
+
+  test "hostile logic nodes are refused" do
+    nested_loop = logic(bodies: [ body_workflow("report", steps: [ { "key" => "write", "name" => "Write", "kind" => "agent", "instructions" => "x",
+                                                                   "output_asset_specs" => [ { "name" => "report.md" } ] },
+                                                                 { "key" => "again", "name" => "Again", "kind" => "run_workflow",
+                                                                   "kind_config" => { "workflow" => "inner", "for_each" => { "source" => "x" } } } ]),
+                                  body_workflow("inner") ])
+    cycle = logic(bodies: [ body_workflow("report", steps: [ { "key" => "write", "name" => "Write", "kind" => "agent", "instructions" => "x",
+                                                              "output_asset_specs" => [ { "name" => "report.md" } ] },
+                                                            { "key" => "back", "name" => "Back", "kind" => "run_workflow",
+                                                              "kind_config" => { "workflow" => "monthly_report", "inputs" => { "client" => { "literal" => "x" } } } } ]) ])
+    {
+      "body not in the package" => [ logic(run: run_step(workflow: "ghost"), bodies: []), "workflow monthly_report step run: runs workflow ghost, which is not in this package" ],
+      "a For each can't be nested" => [ nested_loop, "workflow report step again: inner repeats another workflow itself; a For each can't be nested" ],
+      "two workflows run each other" => [ cycle, "workflows monthly_report and report run each other" ],
+      "an edge from a step that is not a Condition" => [ with_edges("ga4" => "then"), "workflow monthly_report step run branch_dependencies: ga4 is not a Condition of this workflow" ],
+      "an edge from an unknown step" => [ with_edges("ghost" => "else"), "workflow monthly_report step run branch_dependencies: ghost is not a Condition of this workflow" ]
+    }.each do |label, (candidate, message)|
+      assert_includes errors(candidate), message, label
+    end
+  end
+
+  test "a workflow can't run itself" do
+    own = logic(run: run_step(workflow: "monthly_report", config: { "inputs" => { "client" => { "literal" => "x" } }, "collect" => [] }), bodies: [])
+
+    assert_includes errors(own), "workflow monthly_report step run: monthly_report can't run itself"
+  end
+
+  test "a chain of three workflows is refused at validate time" do
+    calls = ->(target) { [ { "key" => "call", "name" => "Call", "kind" => "run_workflow", "kind_config" => { "workflow" => target } } ] }
+    chain = [ body_workflow("middle", steps: calls.("deep"), run_inputs: []),
+              body_workflow("deep", steps: calls.("leaf"), run_inputs: []),
+              body_workflow("leaf", steps: [ { "key" => "x", "name" => "X", "kind" => "agent", "instructions" => "x" } ], run_inputs: []) ]
+    candidate = logic(run: run_step(workflow: "middle", config: { "inputs" => {}, "collect" => [] }), bodies: chain)
+
+    assert_includes errors(candidate), "workflow monthly_report step run: #{Workflows::RunWorkflowCheck::DEPTH}"
+  end
+
+  test "a branch edge needs the step to depend on its Condition" do
+    candidate = with_edges("check" => "then").tap { |d| step(d, "run")["depends_on"] = [ "ga4" ] }
+
+    assert_includes errors(candidate), "workflow monthly_report step run branch_dependencies: check must also be in depends_on"
+  end
+
+  test "a branch edge is then or else, by step key" do
+    assert_not_empty errors(with_edges("check" => "maybe"))
+    assert_not_empty errors(with_edges(7 => "then"))
+    assert_not_empty errors(with_edges("Check Step" => "then"))
+  end
+
+  test "run inputs and collected outputs are checked against the body in the package" do
+    {
+      "unknown input" => [ run_step(config: { "inputs" => { "client" => { "literal" => "x" }, "nope" => { "literal" => "x" } } }), "workflow monthly_report step run inputs: Report has no run input named nope" ],
+      "missing required input" => [ run_step(config: { "inputs" => {} }), "workflow monthly_report step run inputs: Report needs a value for the run input client" ],
+      "unknown step" => [ run_step(config: { "inputs" => { "client" => { "output" => { "step" => "ghost", "file" => "x.txt" } } } }), "workflow monthly_report step run inputs: client reads step ghost, which is not a step of this workflow" ],
+      "step that does not run before" => [ run_step(config: { "inputs" => { "client" => { "output" => { "step" => "run", "file" => "x.txt" } } } }), "workflow monthly_report step run inputs: client reads step run, which does not run before it" ],
+      "creates_dependency does not make a step upstream" => [ run_step(config: { "inputs" => { "client" => { "output" => { "step" => "run", "file" => "x.txt" }, "creates_dependency" => true } } }), "workflow monthly_report step run inputs: client reads step run, which does not run before it" ],
+      "context outside the catalog" => [ run_step(config: { "inputs" => { "client" => { "context" => "secrets.token" } } }), "workflow monthly_report step run inputs: client reads secrets.token, which neither a trigger of this workflow nor a run input provides" ],
+      "collect from a step the body lacks" => [ run_step(config: { "collect" => [ { "step_key" => "ghost", "output_name" => "report.md" } ] }), "workflow monthly_report step run collect: Report has no step ghost" ]
+    }.each do |label, (step, message)|
+      assert_includes errors(logic(run: step)), message, label
+    end
+  end
+
+  test "a workflow id in place of a key is refused by the schema" do
+    candidate = logic(run: run_step(config: { "workflow" => 12 }))
+
+    assert_not_empty errors(candidate)
+  end
+
+  test "a v1 package can't carry the new kind, a Condition or a branch edge" do
+    {
+      "kind" => { "key" => "run", "name" => "Run", "kind" => "run_workflow", "kind_config" => { "workflow" => "w" } },
+      "branch" => { "key" => "run", "name" => "Run", "instructions" => "x", "branch_dependencies" => { "a" => "then" } },
+      "condition" => { "key" => "run", "name" => "Run", "kind" => "action",
+                       "kind_config" => { "target" => "condition", "effect" => "read", "expression" => "a" } }
+    }.each do |label, entry|
+      v1 = Templates::Package.new(definition: { "format_version" => 1, "namespace" => "acme", "slug" => "x", "version" => 1, "name" => "X",
+                                                "workflows" => [ { "key" => "w", "name" => "W", "steps" => [ entry ] } ] })
+      assert_not_empty Templates::Validator.new(v1).errors, label
+    end
+  end
 end

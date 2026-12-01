@@ -29,7 +29,7 @@ module Templates
     CONFIG_ITEM_REF = /config_item:([A-Z][A-Z0-9_]*)/
     STEP_SETTINGS = Installer::STEP_SETTINGS
     BUILTIN_NAMESPACE = Packages::SectionCheck::RESERVED_NAMESPACE
-    V2_FEATURES = %i[run_inputs port_bindings block_instances action_targets approval_settings input_reads].freeze
+    V2_FEATURES = %i[run_inputs port_bindings block_instances action_targets approval_settings input_reads logic_nodes].freeze
     ConnectorEntry = Struct.new(:record, :key, :used_operation_ids)
     ModuleEntry = Struct.new(:definition, :ref)
     ResourceNamer = Struct.new(:agent_key, :row_key, :operation) do
@@ -115,6 +115,8 @@ module Templates
       steps.any? { |step| step.kind_approval? && (step.kind_config.to_h["reviewers"].present? || step.kind_config.to_h["notify"] == false) }
     end
 
+    def uses_logic_nodes?(_workflow, steps) = steps.any? { |step| step.kind_run_workflow? || step.branch_dependencies.present? }
+
     def uses_input_reads?(_workflow, steps) = steps.any? { |step| Actions::PortableTargets.reads_run_inputs?(step) }
 
     # The ref when a package can carry the block (a built-in one, or a project block that exports), else nil.
@@ -158,9 +160,35 @@ module Templates
 
     # ---- workflows --------------------------------------------------------
 
+    # The workflows asked for, then the ones they run (a Run a workflow step names its body by key in the package, so the
+    # body travels with it). A body the project can't give is reported where the step names it.
     def workflows_scope
-      scope = @project.workflows.active.not_drafts.order(:id)
-      @workflow_ids ? scope.where(id: @workflow_ids) : scope
+      @workflows_scope ||= begin
+        scope = project_workflows
+        selected = (@workflow_ids ? scope.where(id: @workflow_ids) : scope).to_a
+        add_run_workflow_bodies(selected)
+      end
+    end
+
+    def project_workflows = @project.workflows.active.not_drafts.order(:id)
+
+    def add_run_workflow_bodies(workflows)
+      pending = workflows.dup
+      while (workflow = pending.shift)
+        run_workflow_body_ids(workflow).each do |id|
+          next if workflows.any? { |known| known.id == id }
+
+          body = project_workflows.find_by(id: id) or next
+          @notes << "#{body.name} was added because #{workflow.name} runs it."
+          workflows << body
+          pending << body
+        end
+      end
+      workflows
+    end
+
+    def run_workflow_body_ids(workflow)
+      workflow.steps.not_deleted.select(&:kind_run_workflow?).filter_map { |step| step.kind_config.to_h["workflow_id"] }.select { |id| id.is_a?(Integer) }.uniq
     end
 
     def export_workflows
@@ -237,7 +265,8 @@ module Templates
         entry.delete("kind") if entry["kind"] == "agent"
         entry["kind_config"] = export_action_config(keep_ports ? step.kind_config : ported_config(step, where), step_keys, where) if step.action?
         entry["kind_config"] = approval_config(step) if step.kind_approval?
-        refuse_run_workflow(step, where)
+        entry["kind_config"] = export_run_workflow_config(step, step_keys, where) if step.kind_run_workflow?
+        entry["branch_dependencies"] = export_branches(step, step_keys, where) if step.branch_dependencies.present?
         if @v2
           entry.merge!(block)
           entry["port_bindings"] = export_bindings(step, step_keys, where) if keep_ports && !step.port_bindings.nil?
@@ -311,9 +340,44 @@ module Templates
       unresolved("#{where}: #{refusal}") if refusal
     end
 
-    def refuse_run_workflow(step, where)
-      refusal = Actions::PortableTargets.kind_refusal(step)
-      unresolved("#{where}: #{refusal}") if refusal
+    def export_branches(step, step_keys, where)
+      step.branch_dependencies.to_h.to_h do |id, branch|
+        [ step_keys[id.to_i] || unresolved("#{where} branches from a step outside this workflow"), branch ]
+      end
+    end
+
+    # The body is named by its package key and each collected output by the body step's key; the inputs read this
+    # workflow's steps by key like a block's port bindings do.
+    def export_run_workflow_config(step, step_keys, where)
+      config = step.kind_config.to_h
+      body = run_workflow_body(config["workflow_id"], where)
+      exported = config.except("workflow_id", "inputs", "collect")
+      return exported unless body
+
+      exported["workflow"] = key_for("workflows", body.id, body.name)
+      if config["inputs"].present?
+        exported["inputs"] = Modules::PortBindings.remap(config["inputs"]) do |id|
+          step_keys[Modules::PortBindings.normalize_step(id)] || unresolved("#{where} passes an input from a step outside this workflow")
+        end
+      end
+      exported["collect"] = Array(config["collect"]).map { |entry| collected_output(body, entry, where) } if config["collect"].present?
+      exported
+    end
+
+    def run_workflow_body(id, where)
+      return unresolved("#{where}: choose the workflow it runs before exporting") if id.nil?
+
+      workflows_scope.find { |workflow| workflow.id == id } || begin
+        name = @project.workflows.find_by(id: id)&.name
+        unresolved("#{where}: its workflow #{name ? "#{name} is not available to export" : 'is not in this project'}")
+      end
+    end
+
+    def collected_output(body, entry, where)
+      source = body.steps.not_deleted.find_by(id: entry["step_key"].to_i)
+      key = source && key_for("steps:#{body.id}", source.id, source.name)
+      key || unresolved("#{where}: it collects an output of a step its workflow no longer has")
+      { "step_key" => key, "output_name" => entry["output_name"] }
     end
 
     def refuse_data_target(step, where)

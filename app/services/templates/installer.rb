@@ -492,7 +492,8 @@ module Templates
     # ---- workflows --------------------------------------------------------
 
     def create_workflows
-      @package.section("workflows").each do |entry|
+      @step_ids = {}
+      bodies_first(@package.section("workflows")).each do |entry|
         base = entry["base"].to_h
         workflow = @project.workflows.new(
           name: install_name("workflows", entry["key"]), description: substitute(entry["description"]),
@@ -508,10 +509,26 @@ module Templates
         workflow.config = workflow.config.merge("inputs" => install_run_inputs(entry["run_inputs"])) if entry["run_inputs"].present?
         Versions.save!(workflow, actor: @actor) do
           workflow.save!
-          create_steps(workflow, entry["steps"])
+          @step_ids[entry["key"]] = create_steps(workflow, entry["steps"])
         end
         @ids["workflows"][entry["key"]] = workflow.id
       end
+    end
+
+    # A Run a workflow step is saved with the id of the workflow it runs, so every body is created before the workflow
+    # that runs it. The validator refuses a cycle; `seen` keeps a hostile one from looping.
+    def bodies_first(entries)
+      by_key = entries.index_by { |entry| entry["key"] }
+      ordered = []
+      seen = Set.new
+      visit = lambda do |entry|
+        next unless seen.add?(entry["key"])
+
+        Array(entry["steps"]).each { |step| (body = by_key[step.dig("kind_config", "workflow")]) && step["kind"] == "run_workflow" && visit.call(body) }
+        ordered << entry
+      end
+      entries.each(&visit)
+      ordered
     end
 
     def install_run_inputs(inputs)
@@ -527,6 +544,7 @@ module Templates
         settings = entry.slice(*STEP_SETTINGS)
         settings["kind_config"] = install_action_config(settings["kind_config"]) if entry["kind"] == "action"
         settings["kind_config"] = settings["kind_config"].to_h.except("reviewer_placeholder") if entry["kind"] == "approval"
+        settings["kind_config"] = settings["kind_config"].to_h.slice("budget_cents", "output_name", "for_each") if entry["kind"] == "run_workflow"
         if canvas && (composite = entry["composite"])
           check_installed_block!(composite["ref"]) unless Modules::Manifest.split_ref(composite["ref"])&.first == Modules::Registry::BUILTIN_NAMESPACE
           settings["composite"] = composite.merge("instance" => instances[composite["instance"]])
@@ -559,8 +577,27 @@ module Templates
         attrs[:instructions] = instructions if instructions != step.instructions
         installed = install_arguments(step.kind_config, step_ids) if step.action?
         attrs[:kind_config] = installed if installed && installed != step.kind_config
+        if canvas
+          attrs[:branch_dependencies] = entry["branch_dependencies"].to_h { |key, branch| [ step_ids.fetch(key).to_s, branch ] } if entry["branch_dependencies"].present?
+          attrs[:kind_config] = install_run_workflow_config(entry["kind_config"], step_ids) if entry["kind"] == "run_workflow"
+        end
         step.update!(attrs) if attrs.any?
       end
+      step_ids
+    end
+
+    # The body and the collected steps are in the package by key; the body was created first, so its ids are known.
+    def install_run_workflow_config(config, step_ids)
+      body_key = config["workflow"]
+      installed = config.except("workflow").merge("workflow_id" => @ids["workflows"].fetch(body_key))
+      if config["inputs"].present?
+        installed["inputs"] = Modules::PortBindings.remap(config["inputs"]) { |key| step_ids.fetch(key) }
+      end
+      if config["collect"].present?
+        body_steps = @step_ids.fetch(body_key)
+        installed["collect"] = config["collect"].map { |entry| entry.merge("step_key" => body_steps.fetch(entry["step_key"]).to_s) }
+      end
+      installed
     end
 
     # The reviewers of an approval are never installed; the person installing picks them afterwards.

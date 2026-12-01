@@ -126,6 +126,7 @@ module Templates
         platform_tools: resolve_platform_tools!(package), internal_servers: resolve_internal_servers!(package),
         packages: [], reused: {}, secret_bindings: {}, name_map: {}, errors: [], servers: []
       )
+      check_logic_nodes!(package, company)
       plan_packages(plan)
       plan_resources(plan)
       plan_board(plan)
@@ -138,6 +139,17 @@ module Templates
     private
 
     # ---- target and preconditions ----------------------------------------
+
+    def check_logic_nodes!(package, company)
+      return unless package.section("workflows").any? { |workflow| workflow["steps"].any? { |step| logic_step?(step) } }
+      return if Feature.enabled?(:workflow_control_nodes, company: company) && Feature.enabled?(:workflow_action_steps, company: company)
+
+      raise NotAllowed, "This package uses logic nodes (a Condition, a branch or Run a workflow), which are not enabled for this company."
+    end
+
+    def logic_step?(step)
+      step["kind"] == "run_workflow" || step["branch_dependencies"].present? || step.dig("kind_config", "target") == "condition"
+    end
 
     def check_installable!
       raise NotInstallable, "This template has been withdrawn: #{@source.revocation_reason}" if @source.revoked?

@@ -1390,7 +1390,8 @@
                     "agent",
                     "approval",
                     "wait",
-                    "action"
+                    "action",
+                    "run_workflow"
                   ]
                 },
                 "kind_config": {
@@ -1514,6 +1515,21 @@
                 "port_bindings": {
                   "type": "object",
                   "maxProperties": 64
+                },
+                "branch_dependencies": {
+                  "type": "object",
+                  "maxProperties": 20,
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$",
+                    "maxLength": 64
+                  },
+                  "additionalProperties": {
+                    "enum": [
+                      "then",
+                      "else"
+                    ]
+                  }
                 }
               },
               "required": [
@@ -1553,7 +1569,8 @@
                               "wrapper",
                               "rest_operation",
                               "transform",
-                              "http_request"
+                              "http_request",
+                              "condition"
                             ]
                           },
                           "mcp_server": {
@@ -1701,7 +1718,10 @@
                             "if": {
                               "properties": {
                                 "target": {
-                                  "const": "transform"
+                                  "enum": [
+                                    "transform",
+                                    "condition"
+                                  ]
                                 }
                               }
                             },
@@ -1740,6 +1760,80 @@
                             }
                           }
                         ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "kind": {
+                        "const": "run_workflow"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "kind_config"
+                    ],
+                    "properties": {
+                      "kind_config": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "workflow"
+                        ],
+                        "properties": {
+                          "workflow": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_]*$",
+                            "maxLength": 64
+                          },
+                          "inputs": {
+                            "type": "object",
+                            "maxProperties": 64
+                          },
+                          "collect": {
+                            "type": "array",
+                            "maxItems": 20,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "step_key",
+                                "output_name"
+                              ],
+                              "properties": {
+                                "step_key": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9_]*$",
+                                  "maxLength": 64
+                                },
+                                "output_name": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 255
+                                }
+                              }
+                            }
+                          },
+                          "budget_cents": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000000
+                          },
+                          "output_name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255
+                          },
+                          "for_each": {
+                            "type": "object"
+                          }
+                        }
                       }
                     }
                   }
