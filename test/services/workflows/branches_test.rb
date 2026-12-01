@@ -92,6 +92,15 @@ class Workflows::BranchesTest < ActiveSupport::TestCase
     assert_equal [ id(:c1) ] * 3, %i[a e after].map { |s| b.dead_cause(id(s)) }
   end
 
+  test "a branch edge with a blank value never fails open as an ordinary edge" do
+    [ nil, false, "" ].each do |blank|
+      graph = { "1" => { "deps" => [], "branches" => {}, "condition" => true, "name" => "c" },
+                "2" => { "deps" => [ 1 ], "branches" => { "1" => blank }, "condition" => false, "name" => "a" } }
+      b = Workflows::Branches.new(graph:, verdicts: { 1 => "then" })
+      assert_equal 1, b.dead_cause(2), "a #{blank.inspect} branch value must not run the step"
+    end
+  end
+
   test "a branch edge from a step that is not a condition kills the step" do
     b = Workflows::Branches.new(
       graph: { "1" => { "deps" => [], "branches" => {}, "condition" => false, "name" => "Plain" },

@@ -80,7 +80,7 @@ module Workflows
         branch = branches[dep]
         if dep_node.cause
           dead_causes << dep_node.cause
-        elsif branch
+        elsif branches.key?(dep)
           if @graph.dig(dep.to_s, "condition") && @verdicts[dep] == branch
             live_vias.concat(dep_node.via + [ [ dep, branch ] ])
           else
