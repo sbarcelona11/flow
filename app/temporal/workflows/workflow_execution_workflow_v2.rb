@@ -41,6 +41,8 @@ module Workflows
       @step_decisions[step_run_id] = :revised if step_run_id && revisions_handled?
     end
 
+    def self.child_execution_timeout(elapsed) = [ RUN_TIMEOUT - elapsed, 60 ].max
+
     private
 
     def execute_steps_parallel(steps)
@@ -325,8 +327,6 @@ module Workflows
         child_run_id
       end
     end
-
-    def self.child_execution_timeout(elapsed) = [ RUN_TIMEOUT - elapsed, 60 ].max
 
     def remaining_run_time
       self.class.child_execution_timeout(Temporalio::Workflow.now - Temporalio::Workflow.info.start_time)
