@@ -245,7 +245,85 @@ agent steps (`execute_steps_parallel` override).
   Approve is refused on wait steps; skip is allowed.
 
 Signals: `step_completed` (approval granted), `step_rejected` (new). Error
-categories: `approval_rejected`, `approval_timeout`, `wait_invalid_time`.
+categories: `approval_rejected`, `approval_timeout`, `wait_invalid_time`,
+`branch_not_taken` (a step on the branch a Condition did not take reached a start
+path, see "Condition and branches").
+
+#### Condition and branches
+
+*Built 2026-11-30 (P13b-1, local, no PR); design in
+`docs/superpowers/specs/2026-11-30-automations-p13b-control-flow-design.md`.*
+
+A **Condition** is an action step with target `condition` (`Connectors::Transports::Condition`, in
+`Step::ACTION_TARGETS` and `Nodes::Contract::DATA_TARGETS`, category **Logic**). It is a data node, effect `read`:
+no agent, no connection, no call. Its `kind_config` is a Transform's `arguments` (named inputs, up to 20) and
+`expression` (JMESPath over them, up to 4096 bytes); `output_name` defaults to `condition.json` and must end in
+`.json`. The expression must give a strict boolean. `true` and `false` write `{"result": true|false}`; anything else
+(`null`, the text `"true"`, `0`, `[]`) fails the step with `action_failed` ("The condition gave ... not true or
+false"). `StepRunOutcome.complete!` computes the verdict with an explicit `case` (true is `then`, false is `else`,
+anything else fails closed and writes nothing) and stores it in `step_runs.branch_verdict` in the same write as the
+completion; the action call is marked succeeded only after that check.
+
+The feature flag `workflow_control_nodes` gates **creation** only (a Condition target, or any `branch_dependencies`, is
+refused at save for a company without it, "Logic nodes are not enabled for this company."). Running is not gated: a
+saved Condition runs whatever the flag says.
+
+**`steps.branch_dependencies`** (jsonb, nil when empty) says which branch of a Condition a step runs on:
+`{"<condition step id>": "then" | "else"}`. Keys are canonical decimal strings (`"041"` becomes `"41"`; two keys for one
+step are refused, so a step has one edge per Condition), each key must also be in `depends_on_step_ids` (an edge
+without its dependency is refused, `branch_edge_without_dependency`), at most 20 edges, and the key must name a
+Condition (`Workflows::BranchCheck`, run by `Versions.verify!`). A branch edge is an ordinary dependency plus a branch.
+Every write path carries it: the builder aggregate save (`WorkflowAggregateSave`, `WorkflowStepSync`), the step API, the
+MCP tools `create_workflow_step`, `update_workflow_step`, `get_workflow_step`, `get_workflow`, workflow drafts
+(`WorkflowDrafts::Translation` remaps the keys), version snapshots and restore, `WorkflowDuplicator`, and the version
+diff. A step update that changes `depends_on_step_ids` without `branch_dependencies` is refused when it leaves an orphan
+edge (the builder prunes the edge itself). `Modules::Composite::Extractor` refuses a Condition and any step with branch
+edges ("... can't be put in a package or a block yet."), and the template exporter does not carry them yet: exporting a
+workflow with a Condition currently fails with a raw schema error (the v2 template work is in P13b-2).
+
+**`workflow_runs.step_graph`** is the run's frozen copy of the graph (`Workflows::RunGraph.snapshot`, written once by
+`WorkflowService.enqueue`; `attr_readonly`). It holds, per step id, its name, dependencies and branch edges, so editing
+the workflow while a run is in flight changes nothing about that run's branches. A run enqueued before this deploy has
+**no** `step_graph` and gets no branch logic at all (a departure from the proposal, which fell back to the live steps):
+every step of such a run behaves as before.
+
+**The dead/join rule** (`Workflows::Branches`, read from the frozen graph and the run's latest completed Condition
+verdicts): each step has a set of *dead causes* (the Condition whose untaken branch it sits on, inherited along
+dependencies) and a set of *live vias* (the `(Condition, branch)` pairs of the taken branch edges it is reached through).
+A step is dead when it has a dead cause that no live via rescues: a cause Condition `C` is rescued only when the step is
+also reached through a **taken** branch edge of the same `C` (the join: a step after both branches of `C` runs when
+either ran). A step that depends on a dead step and also on an unrelated live step stays dead. Only a path through a
+**taken** branch edge counts: an ordinary edge `C -> approval -> S` does not let `S` run on the branch not taken. A step
+missing from the frozen graph is dead ("Step not in this run's frozen graph"); a Condition with no verdict (not run,
+failed, skipped or itself dead) kills both branches. The reason is "Branch not taken (<Condition name>)".
+
+`StepSkipEvaluator` (the `CheckSkipActivity` skip check) runs the branch rule before `skip_policy`, so a dead step is
+skipped with that reason and the workflow code needs no change (no version bump, see
+[temporal-versioning.md](temporal-versioning.md)). The skip check is not the only door, so six guards
+(`Workflows::BranchGuard`, which raises on a database error rather than letting a step through) refuse a dead step at
+every start path: `PrepareStepActivity`, `LaunchStepSessionActivity`, `OpenApprovalActivity`, `StartWaitActivity` and
+`Actions::Pipeline#begin_attempt` (which covers `Pipeline.start`, `StartActionActivity` and `submit_queued`). A dead
+**action** ends `skipped`; a dead **agent, approval or wait** ends `failed` with `branch_not_taken`, which fails the
+run through the workflow failure path (`on_failure: fail`; an approval already skipped by a person on a dead branch is
+overridden to failed). In the inherited parallel agent path a failed prepare fails the run whatever `on_failure` says
+(pre-existing).
+
+**Save-time rules** (`Actions::Governance.verify_branches!`, through `Versions.verify!`, so every save path): a send
+(effect `send` or `irreversible`) may not run after both branches of one Condition (`send_on_join`: put the send on one
+branch, after its own approval), and a send and its approval must sit on the same branch, or the approval must come
+before the Condition (`send_approval_branch`). The `send_on_join` rule is **strict**: it refuses any send downstream of a
+join of both branches, even behind its own approval placed after the join (draft, join, approve, send is refused: put the
+send on one branch). Open product question: loosen it to accept the send when one of its direct blocking approvals itself
+carries both branches. `DataFlow::Check` adds the warning `output_maybe_dead` on the field that reads the output
+(`instructions`, `arguments` or `bindings.<port>`) when a step reads the output of a step that runs only on one branch
+and the reader is not on that same branch.
+
+UI: the canvas draws **then** and **else** source handles on a Condition (names "Then branch of <name>", with a visible
+text tag), a branch edge is labelled then/else, and the **Logic** palette section (only with the flag) adds a
+Condition. The editor's **Run after** list shows a "Branch of <Condition>" control (Either branch, Then, Else) for each
+Condition dependency, and a step that stops being a Condition loses the branch edges that pointed at it. The run page
+shows "Took then" or "Took else" on the Condition and the skip reason in the folded skipped row. Canvas run state for
+branches (which edge was taken) is not drawn; it waits for P15.
 
 #### Named reviewers
 
@@ -1766,14 +1844,14 @@ is shadowed inside `Api::V1::Projects::Workflows`.
 as one list of descriptors (`id`, `name`, `origin`, `category`, `in_ports`, `out_ports`, `settings`, `effect`), served
 by `GET /api/v1/projects/:project_id/nodes` (`NodeResource`; `requires_feature :workflow_action_steps`, so it is 404
 without the flag; policy `Api::V1::Projects::NodesPolicy`). Ids are `step:<kind>` for each of `Step::KINDS`,
-`action:transform` and `action:http_request` (`DATA_TARGETS`), and `block:<key>` for each built-in and project block
-(registry-invalid blocks are skipped). Categories (`Start AI Apps Data Review Delivery Media`) are derived by the contract, never
-stored in a manifest: `wait` is Review, the generic action kind is Apps, the two data targets are Data, an
+`action:transform`, `action:http_request` and `action:condition` (`DATA_TARGETS`), and `block:<key>` for each built-in and project block
+(registry-invalid blocks are skipped). Categories (`Start AI Apps Data Logic Review Delivery Media`) are derived by the contract, never
+stored in a manifest: `wait` is Review, the generic action kind is Apps, the transform and request targets are Data, the Condition is Logic, an
 `aixle/*` block comes from a fixed table (Review or AI), any other block with effect `send` or `irreversible` is Delivery
 and the rest are Apps. Start and Media have no node yet. A node's `effect` is the registry entry's: nil for the
 built-in composite blocks (every built-in is a composite and `Registry::Entry#effect` is nil without an operation), so a
 composite's effect is not derived from its action steps; that is deferred to the library UI (P15). The canvas palette
-fetches it once (`useNodes`) and lists the Data nodes in a **Data** section, only with the flag; the list view
+fetches it once (`useNodes`) and lists the Data nodes in a **Data** section, and the Condition in a **Logic** section only with `workflow_control_nodes`; the list view
 (`SessionTreeNav`) cannot add them. `Nodes::Contract.output_type` types a data step's output (a transform's JSON is
 `aixle/record@1`, its text `aixle/string@1`, a request's file `aixle/file@1`) for `DataFlow::Check`.
 Deferred: the `step:agent` and `step:action` `settings` schemas have empty `properties` with

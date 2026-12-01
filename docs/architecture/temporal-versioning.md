@@ -33,6 +33,11 @@ Safe without a patch, because it does not change which commands are issued:
 - Adding or changing a signal handler that only writes instance variables.
 - Removing code that no execution can reach.
 - Changing log lines.
+- The Condition node (P13b-1): it needs no workflow change. A condition is an
+  ordinary action step, and the branch verdict reaches the workflow only through
+  the existing skip check (`CheckSkipActivity`, which returns a different result
+  for a step on a branch not taken). The step graph a run decides by is frozen in
+  `workflow_runs.step_graph`, read by activities, never by workflow code.
 
 Needs a patch, because a recorded history would see different commands:
 

@@ -48,6 +48,14 @@ module Tools
       - Every id list on an update (`tool_ids`, `skill_ids`, `mcp_server_ids`,
         `depends_on_step_ids`, the workflow's `base_*` lists) REPLACES the
         current one. Read the current value first, then send the whole list.
+      - `depends_on_step_ids` says what a step runs after; `branch_dependencies`
+        (`{"<condition step id>": "then" | "else"}`) says which branch of a
+        Condition step it runs on. Each key must also be in
+        `depends_on_step_ids`: an edge without its dependency is refused, so
+        when an update drops a dependency, send `branch_dependencies` without it
+        in the same call. A step after both branches of a Condition runs when
+        either ran, and a send can't sit after both branches (put it on one
+        branch, after its own approval).
       - Ask the user before anything destructive: every `delete_*`,
         `uninstall_skill`, `cancel_workflow_run`, `skip_step_run`, `stop_session`.
       - A run that has gone quiet: `list_sessions` finds the session, then
@@ -368,7 +376,8 @@ module Tools
              prompt text your agents will follow.
           5. For each step: `create_workflow_step` takes the wiring in one call —
              name, instructions, agent_id, position, plus `tool_ids`, `skill_ids`,
-             `mcp_server_ids`, `depends_on_step_ids`, `bmad_enabled` and
+             `mcp_server_ids`, `depends_on_step_ids`, `branch_dependencies` (for a step
+             on a Condition's then or else branch), `bmad_enabled` and
              `allow_non_interactive`. Dependencies must already exist, so create
              the steps they point at first (or set them later with
              `update_workflow_step`).

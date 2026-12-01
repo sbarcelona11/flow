@@ -14,6 +14,7 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- **Workflows**: A **Condition** node checks a yes/no expression and sends the run down its *then* or *else* branch; steps on the other branch are skipped and say so. A step after both branches runs when either ran. A send can't sit after both branches: it goes on one branch after its own approval. Behind the `workflow_control_nodes` flag, which is needed to add one, not to run one.
 - **Templates**: A workflow exported as a template keeps its canvas: blocks and their wiring, run inputs, Transform data and Read a URL steps, and an approval's reviewer role. Older templates install as before.
 - **Templates**: Installing a template asks you to choose reviewers for its approvals and to connect each app it uses; its schedule can't be turned on until that is done.
 - **Templates**: A **Monthly report** template (one client per run, Google Analytics 4, Search Console, Google Docs and Slack) is available in the local catalog. Not verified against the live services yet.
@@ -68,6 +69,7 @@ governance, community health — carry none.
 - **Workflows**: Drag a block from the library onto the canvas to insert it where you drop it.
 
 ### Changed
+- **Workflows**: Operators run `bin/rails db:migrate` for the new migration that adds `steps.branch_dependencies`, `step_runs.branch_verdict` and `workflow_runs.step_graph`. A run that was already queued before the deploy has no branches and runs as before.
 - **Templates**: Publishing a template stops when a secret value of the project appears anywhere in the package (an agent's text, a skill or a block's definition as well as the steps), not only in the workflows.
 - **Templates**: Installing a template lists **Connect ...** only for the apps a step of its workflow calls; an app the package merely ships no longer keeps the schedule off.
 - **Templates**: The **Monthly report** schedule runs on the 3rd of the month at 07:00 (it was the 1st), once GA4 and Search Console have the month's last days; its top pages are the 10 busiest pages of last month, and a client with no GA4 data in a month reports zero instead of failing.

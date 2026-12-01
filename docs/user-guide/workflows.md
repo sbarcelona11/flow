@@ -367,7 +367,46 @@ file, with the effect **read**. It is behind the `workflow_action_steps` flag an
 exact match, at most 50. Anyone who can change the project can edit it. A step with a secret for a host that
 is not on the list is refused when you save it and again when it runs. Copying a workflow to another project
 keeps the secret only if that project has an item with the same name and allows the host. Packages and
-saved blocks don't carry Transform data or Read a URL steps, or any step that reads a run input, yet; exporting them is refused.
+saved blocks don't carry Transform data or Read a URL steps, Condition steps, or any step that reads a run input, yet; exporting them is refused.
+
+### Condition and branches
+
+A **Condition** step checks a yes/no expression and sends the run down its **then** or its **else**
+branch. It needs no agent and is an action step with the effect **read**. Add it from the **Logic** list in
+the canvas palette, behind the `workflow_control_nodes` flag (the flag is needed to add one; a Condition already
+saved still runs without it).
+
+- **Inputs** work as in Transform data: names you choose, each filled with `{{output:<step>:<file>}}` or
+  `{{context:key}}`.
+- **Condition** is a [JMESPath](https://jmespath.org) expression (up to 4 KB) that uses the input names, with the
+  same functions as Transform data. It must give exactly `true` or `false`. Anything else (nothing, the text
+  `"true"`, `0`, a list) fails the step instead of guessing, and the steps after it do not run.
+- **Branches**: connect the **then** and **else** handles on the canvas to the steps that run on each branch.
+  In the step editor, the **Run after** list has a **Branch of <Condition>** control for each Condition the step
+  runs after: Either branch, Then or Else. A step has one choice per Condition.
+
+The steps on the branch not taken are skipped and say why on the run page ("Branch not taken (<Condition>)"); the
+Condition shows **Took then** or **Took else**. A step after both branches (a join) runs when either branch ran. Steps
+after a skipped step are skipped too, unless they also run on the other branch of the same Condition (that is what a join is). An ordinary
+dependency does not carry a step over to the branch not taken: a step that runs after an approval on the **then**
+branch, with no branch of its own, is still skipped when the **else** branch was taken. An approval or a wait on a branch
+not taken is not opened, and an agent step on it is not started; they end as failed with **Branch not taken** and fail
+the run, so put those on a branch only when the other branch is the one you expect. If the Condition itself did not
+run or failed, both branches are skipped.
+
+**A send goes on one branch.** A step that sends something (an email, a post, an irreversible action) can't run after
+both branches of a Condition: put it on one branch, after its own approval, or the save is refused (the message
+names the step and the Condition). This holds even when the approval sits after the join (draft, join, approve,
+send is refused too), because the rule is deliberately strict. A send and its approval must be on the same branch,
+or the approval must come before the Condition.
+
+Saving also warns (it does not refuse) when a step reads the output of a step that only runs on one branch and
+might find it missing.
+
+A run keeps the graph it started with: editing the workflow while a run is in progress does not change its branches.
+Runs that started before this feature was released have no branches and run as before. The canvas does not yet
+show which branch a run took; the run page does. Templates, packages and saved blocks don't carry a Condition or
+branches yet; exporting a workflow that has one is refused.
 
 ## Adding REST services and blocks
 
