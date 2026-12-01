@@ -84,6 +84,8 @@ class SessionService
     # `restored_from_session`.
     def restore_step(origin)
       step_run = origin.step_run
+      raise NotASessionStep, NO_SESSION_MESSAGE unless step_run.step.runs_session?
+
       session = ActiveRecord::Base.transaction do
         step_run.lock!
         unless step_run.terminal_session_id == origin.id && step_run.suspended?

@@ -63,6 +63,17 @@ module Activities
 
         assert_equal sessions, TerminalSession.count
       end
+
+      test "restoring a suspended session builds nothing for a step that is not an agent step" do
+        origin = create(:terminal_session, :agent_session, project: @project, user: @user, state: "suspended")
+        @node_run.update_columns(terminal_session_id: origin.id, state: "suspended")
+        sessions = TerminalSession.count
+
+        assert_raises(SessionService::NotASessionStep) { SessionService.restore_step(origin) }
+
+        assert_equal sessions, TerminalSession.count
+        assert_equal "suspended", @node_run.reload.state
+      end
     end
   end
 end
