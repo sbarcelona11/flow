@@ -273,8 +273,10 @@ module Workflows
     end
 
     # The children of a For each run in a window of `max_parallel`. `closed` is asked for a child before the next one starts
-    # (it is the budget and fail_fast check) and never after a stop or a cancel; a stop starts no item still queued, and
-    # the children already handed to Temporal are cancelled through their handles as well as in the database.
+    # (it is the budget and fail_fast check) and never after a stop or a cancel; a stop starts no item still queued. Children
+    # already started get the row and the signal from cancel_children and run their own stop path; the ones whose start was not
+    # confirmed when the stop was decided (they can miss the signal) also get a Temporal cancel request, and the activity guard
+    # of Workflows::RunGuard keeps a child that starts on a cancelled row from beginning work.
     def run_children(step_data, step_run_id)
       (@control_step_run_ids ||= []) << step_run_id
       plan = start_children(step_run_id)
@@ -303,8 +305,9 @@ module Workflows
           stopped ||= "stopped" if closed["stop"]
         end
         if stopped && running.any?
+          unconfirmed = running.keys.reject { |index| started[index] }
           cancel_children(step_run_id, stopped)
-          running.each_key { |index| cancels[index].call unless started[index] }
+          unconfirmed.each { |index| cancels[index].call }
           await_children(running.values)
           running.clear
         end

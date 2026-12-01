@@ -393,8 +393,8 @@ module Workflows
       end
     end
 
-    # Called from the parent's closed activity: the parent's history already holds the completions, so the parent sees them
-    # in the same task as this activity's result.
+    # Called from the parent's closed activity: the completions are in the parent's history before this activity's result, so
+    # the parent has seen the children close when the activity returns.
     def await_child_completions(count)
       context = Temporalio::Activity::Context.current
       handle = context.client.workflow_handle(context.info.workflow_id)

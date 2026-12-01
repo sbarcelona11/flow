@@ -161,6 +161,12 @@ module Actions
       end
       return outcome.done(@step_run) if outcome.terminal?(@step_run)
 
+      if Workflows::RunGuard.stopped?(@step_run)
+        @queued_job&.fail!(CANCELLED_UNSENT)
+        @step_run.mark_cancelled!(Workflows::RunGuard::MESSAGE)
+        return outcome.done(@step_run)
+      end
+
       if (branch_reason = Workflows::BranchGuard.reason(@step_run))
         @queued_job&.fail!(branch_reason)
         return outcome.skip!(@step_run, branch_reason)
