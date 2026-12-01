@@ -63,8 +63,9 @@ run one.
   [the manual checklist](operations/canvas-browser-checklist.md), as are layout, screen readers, touch and other browsers.
 - `BrowserConsole` fails a journey on any browser error (`console.error`, an error log entry, an uncaught exception);
   allow a message only by adding its exact text to `BrowserConsole::ALLOWED` with a comment saying why. `test/lib/system_test_console_gate_test.rb` fails a builder system test that does not include the gate.
-- The suite is at its 10-spec budget (10 of 10). A new canvas gesture extends a journey; a finding's RED is an extra
-  assertion, or a Vitest or request test. Raise the cap here, with the reason, before adding an eleventh.
+- The suite is at its 11-spec budget (11 of 11; the cap went from 10 to 11 for the Condition branch journey). A new
+  canvas gesture extends a journey; a finding's RED is an extra assertion, or a Vitest or request test. Raise the cap
+  here, with the reason, before adding a twelfth.
 
 ## 3. Mocking rules (R1–R8)
 
