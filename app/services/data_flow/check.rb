@@ -16,10 +16,11 @@ module DataFlow
     # `target` is an action step's kind_config.
     # `port_bindings` and `composite` are a block instance's stored port map (nil for a legacy step) and its `{ref, instance, node}`.
     # `branches` is a step's `branch_dependencies` (dependency key => "then" or "else"), nil for a step on no branch.
+    # `run_inputs` is a Run a workflow step's `inputs` (body input name => binding), nil on any other step.
     Node = Data.define(:key, :name, :instructions, :depends_on, :asset_ids, :attached, :inputs, :outputs, :block, :arguments,
-                       :budget_cents, :runtime, :target, :port_bindings, :composite, :branches) do
+                       :budget_cents, :runtime, :target, :port_bindings, :composite, :branches, :run_inputs) do
       def initialize(block: nil, arguments: nil, budget_cents: nil, runtime: nil, target: nil, port_bindings: nil, composite: nil,
-                     branches: nil, **attributes) = super
+                     branches: nil, run_inputs: nil, **attributes) = super
     end
 
     # A reference to a resource a session is entitled to the way
@@ -70,7 +71,8 @@ module DataFlow
                  block: (block_of(step.kind_config) if step.action?), arguments: (arguments_of(step.kind_config) if step.action?),
                  budget_cents: (step.budget_cents if step.kind_agent?), runtime: (step.required_agent_runtime.presence if step.kind_agent?),
                  target: (step.kind_config.to_h.stringify_keys if step.action?),
-                 port_bindings: step.port_bindings, composite: step.composite, branches: step.branch_dependencies)
+                 port_bindings: step.port_bindings, composite: step.composite, branches: step.branch_dependencies,
+                 run_inputs: (step.kind_config.to_h["inputs"] if step.kind_run_workflow?))
       end
       new(project: project, nodes: nodes, config: workflow.linked_config, run_input_asset_ids: run_input_asset_ids,
           context_keys: context_keys, context_types: context_types)
@@ -91,7 +93,8 @@ module DataFlow
                  budget_cents: (step["budget_cents"] if step["kind"].blank? || step["kind"] == "agent"),
                  runtime: (step["required_agent_runtime"].presence if step["kind"].blank? || step["kind"] == "agent"),
                  target: (step["kind_config"].to_h.stringify_keys if step["kind"] == "action"),
-                 port_bindings: step["port_bindings"], composite: step["composite"], branches: step["branch_dependencies"])
+                 port_bindings: step["port_bindings"], composite: step["composite"], branches: step["branch_dependencies"],
+                 run_inputs: (step["kind_config"].to_h["inputs"] if step["kind"] == "run_workflow"))
       end
       new(project: project, nodes: nodes, config: workflow.linked_config.merge(payload["config"].to_h),
           context_keys: context_keys, context_types: context_types)
@@ -145,7 +148,7 @@ module DataFlow
         reference_issues(node, upstream) + argument_reference_issues(node, upstream) + brace_issues(node) + spec_issues(node) +
           input_issues(node, upstream) + collision_issues(node, upstream) + type_issues(node) + budget_issues(node) + credential_issues(node) +
           awaiting_review_issues(node) + revocation_issues(node) + binding_issues(node, upstream) + binding_type_issues(node) +
-          block_unavailable_issues(node) + unbound_port_issues(node) + optional_input_issues(node) + maybe_dead_issues(node)
+          run_input_issues(node, upstream) + block_unavailable_issues(node) + unbound_port_issues(node) + optional_input_issues(node) + maybe_dead_issues(node)
       end
     end
 
@@ -157,8 +160,10 @@ module DataFlow
     # What a save refuses about wired blocks: a binding to a step that is gone, not upstream, undeclared or its own, a cycle,
     # and a type the port rule refuses.
     def binding_reference_issues
-      @nodes.flat_map { |node| binding_issues(node, @graph.upstream(node.key)) + binding_type_issues(node) }
-            .select { |found| found.error? && found.code.in?(BINDING_SAVE_CODES) }
+      @nodes.flat_map do |node|
+        upstream = @graph.upstream(node.key)
+        binding_issues(node, upstream) + binding_type_issues(node) + run_input_issues(node, upstream)
+      end.select { |found| found.error? && found.code.in?(BINDING_SAVE_CODES) }
     end
 
     def errors = issues.select(&:error?)
@@ -345,6 +350,17 @@ module DataFlow
         else
           []
         end
+      end
+    end
+
+    # The files a Run a workflow step feeds its body's inputs from: the step must run before it and declare the file. A step
+    # reference that is not a step of this workflow (a draft key left over, another workflow's id) is a missing step.
+    def run_input_issues(node, upstream)
+      return [] unless node.run_inputs.is_a?(Hash)
+
+      node.run_inputs.filter_map do |name, source|
+        output = source["output"] if source.is_a?(Hash)
+        output_binding_issue(node, upstream, "inputs.#{name}", output) if output.is_a?(Hash)
       end
     end
 

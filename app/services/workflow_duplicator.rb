@@ -235,14 +235,15 @@ class WorkflowDuplicator
     end
   end
 
-  # A body and the outputs collected from it are ids of the source project's workflows and steps, so another project's
-  # copy keeps its inputs and cap and is asked to choose the workflow again.
+  # A body is an id of the source project's workflows, so another project's copy keeps its inputs, collected outputs and cap
+  # and is asked to choose the workflow again. The collected outputs stay so what reads them downstream still resolves; a body
+  # chosen later is checked against its own step ids, which a step id of the source project can't match.
   def carried_run_workflow_config(step)
     config = step.kind_config
     return config if duplicating_within_source_project?
 
     @dep_copier.report_run_workflow(step.name)
-    config.except("workflow_id", "collect")
+    config.except("workflow_id")
   end
 
   # The bindings that read a step follow the copied steps; one naming a step that was not copied is left as it is, so the

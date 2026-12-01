@@ -11,6 +11,10 @@ module Activities
         session = SessionService.create_for_workflow_step(step_run: step_run)
 
         { "terminal_session_id" => session.id, "step_run_id" => step_run.id }
+      rescue SessionService::NotASessionStep => e
+        step_run.with_lock { step_run.mark_failed!(e.message) if step_run.pending? || step_run.running? }
+        raise Temporalio::Error::ApplicationError.new(e.message, type: "NotASessionStep", non_retryable: true,
+                                                      category: TemporalExceptions::BENIGN)
       rescue AgentCredential::PreflightError => e
         step_run.mark_failed!(e.message)
         # The owner reads this on the step; renewing the login is theirs to do.

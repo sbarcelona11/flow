@@ -16,11 +16,11 @@ class Workflows::RunWorkflowCheckTest < ActiveSupport::TestCase
 
   def workflow(name, scope: @project) = create(:workflow, scope: scope, name: name)
 
-  def runs(parent, body, name: "Run #{body.name}", **config)
+  def runs(parent, body, name: "Run #{body.name}", depends_on: [], **config)
     step = nil
     enabled do
       Versions.save!(parent, actor: @actor) do
-        step = parent.steps.create!(name: name, kind: "run_workflow", kind_config: { "workflow_id" => body.id }.merge(config.stringify_keys))
+        step = parent.steps.create!(name: name, kind: "run_workflow", depends_on_step_ids: depends_on, kind_config: { "workflow_id" => body.id }.merge(config.stringify_keys))
       end
     end
     step
@@ -139,11 +139,11 @@ class Workflows::RunWorkflowCheckTest < ActiveSupport::TestCase
     parent = workflow("Parent")
     body = create(:workflow, scope: @project, name: "Report", config: { "inputs" => [ { "name" => "client", "label" => "Client", "type" => "aixle/string@1", "required" => true } ] })
     other = create(:step, workflow: workflow("Elsewhere"), name: "Elsewhere")
-    own = create(:step, workflow: parent, name: "Own", position: 1)
+    own = create(:step, workflow: parent, name: "Own", position: 1, output_asset_specs: [ { "name" => "x.txt" } ])
     binding = ->(step) { { "client" => { "output" => { "step" => step.id, "file" => "x.txt" } } } }
 
     assert_includes refusal(parent, body, inputs: binding.call(other)), "inputs read steps that are not in this workflow: #{other.id}"
-    assert_nothing_raised { runs(parent, body, name: "Fine", inputs: binding.call(own)) }
+    assert_nothing_raised { runs(parent, body, name: "Fine", depends_on: [ own.id ], inputs: binding.call(own)) }
   end
 
   test "an unset body is not an error at save" do

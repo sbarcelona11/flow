@@ -6,6 +6,10 @@ class SessionService
   # stored value may have changed since, so we re-check before dialing.
   class UnsafeMcpUrlError < StandardError; end
 
+  # A step that is not an agent step has no session to build: a kind this path does not know must not launch an agent.
+  NO_SESSION_MESSAGE = "This step can't start a session."
+  class NotASessionStep < StandardError; end
+
   # What a launch preflight refuses with: something the session's user has to
   # renew or fix, and is told about on the session.
   PREFLIGHT_REFUSALS = [
@@ -132,6 +136,8 @@ class SessionService
     # launch from building twice; the run is re-checked under the writer lock,
     # which is where a cancel writes its stop marker.
     def create_for_workflow_step(step_run:)
+      raise NotASessionStep, NO_SESSION_MESSAGE unless step_run.step.runs_session?
+
       session = ActiveRecord::Base.transaction do
         step_run.lock!
         step_run.terminal_session || begin

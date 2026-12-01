@@ -74,10 +74,27 @@ class Workflows::RunWorkflowCarryTest < ActiveSupport::TestCase
       step = copy.steps.not_deleted.find_by!(name: "Run report")
 
       assert_not step.kind_config.key?("workflow_id")
-      assert_not step.kind_config.key?("collect")
+      assert_equal config["collect"], step.kind_config["collect"]
       assert_equal "reports", step.kind_config["output_name"]
       assert_equal 500, step.kind_config["budget_cents"]
       assert_includes duplicator.summary[:needs_setup], "Choose the workflow Run report runs."
+    end
+  end
+
+  test "duplicate in another project keeps the outputs a downstream step reads" do
+    around_flags do
+      Versions.save!(@workflow, actor: @actor) do
+        @workflow.steps.create!(name: "Reader", kind: "action", depends_on_step_ids: [ @run.id ],
+                                kind_config: { "target" => "transform", "expression" => "rows",
+                                               "arguments" => { "rows" => "{{output:#{@run.id}:reports/report.md}}" } })
+      end
+
+      copy = WorkflowDuplicator.new(@workflow, target_scope: @other, reviewer: web_reviewer).duplicate!
+      node = copy.steps.not_deleted.find_by!(name: "Run report")
+      reader = copy.steps.not_deleted.find_by!(name: "Reader")
+
+      assert_equal [ { "name" => "reports/report.md" } ], node.output_asset_specs
+      assert_equal "{{output:#{node.id}:reports/report.md}}", reader.kind_config.dig("arguments", "rows")
     end
   end
 
