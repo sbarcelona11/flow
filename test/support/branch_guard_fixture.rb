@@ -26,7 +26,7 @@ module BranchGuardFixture
         @send = then_step(name: "Send", position: 2, kind: "action", agent: nil, kind_config: STEP_SEND_CONFIG)
         @send.update!(depends_on_step_ids: [ @condition.id, @gate.id ])
         @agent = then_step(name: "Agent", position: 3, kind: "agent")
-        @approval = then_step(name: "Approve", position: 4, kind: "approval", agent: nil, kind_config: { "timeout_seconds" => 3600 })
+        @approval = then_step(name: "Approve", position: 4, kind: "approval", agent: nil, kind_config: { "timeout_seconds" => 3600, "reviewers" => [ { "type" => "user", "id" => @user.id } ] })
         @wait = then_step(name: "Wait", position: 5, kind: "wait", agent: nil, kind_config: { "delay_seconds" => 60 })
       end
     end
