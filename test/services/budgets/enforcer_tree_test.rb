@@ -125,6 +125,22 @@ class Budgets::EnforcerTreeTest < ActiveSupport::TestCase
     assert_equal "budget_exceeded", root.reload.failure_reason
   end
 
+  test "the runs of the tree are marked one at a time, lowest id first" do
+    _root, _child, _grandchild, session = sessionless_tree(root_cap: 100)
+    updates = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+      updates << payload if payload[:sql].start_with?('UPDATE "workflow_runs" SET "failure_reason"')
+    end
+
+    Budgets::Enforcer.enforce(session)
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+
+    assert_empty updates.select { |update| update[:sql].include?("WITH RECURSIVE") }, "one statement over the whole subtree locks its rows in no set order"
+    ids = updates.filter_map { |update| update[:sql].include?('"workflow_runs"."id" = $2') ? update[:type_casted_binds][1] : nil }
+    assert_operator ids.size, :>=, 2
+    assert_equal ids.drop(1).sort, ids.drop(1)
+  end
+
   test "Watch enqueues the enforcer when a child's own cap is crossed by what it started" do
     _root, _child, _grandchild, session = sessionless_tree(root_cap: nil, child_cap: 100)
 

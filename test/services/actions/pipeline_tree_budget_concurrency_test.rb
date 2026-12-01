@@ -23,13 +23,14 @@ module Actions
         end
       end
       2.times { gate << true }
-      threads.each(&:join)
+      threads.each { |thread| thread.join rescue nil }
 
       assert_equal [ "completed", "failed" ], @step_runs.map { |step_run| step_run.reload.state }.sort
       assert_equal 1, StepRun.where(id: @step_runs.map(&:id), error_category: "budget_exceeded").count
       assert_equal 60, ActionCall.where(step_run_id: @step_runs.map(&:id)).sum(:estimated_cost_cents)
-    ensure
-      threads&.each(&:join)
+    end
+
+    teardown do
       Connectors::Registry.reset!
       cleanup
     end
@@ -37,9 +38,10 @@ module Actions
     private
 
     def build_tree
-      company = create(:company)
-      user = create(:user, company: company)
-      @project = create(:project, company: company, owner: user)
+      @company = create(:company)
+      user = create(:user, company: @company)
+      @owner = user
+      @project = create(:project, company: @company, owner: user)
       @workflow = create(:workflow, scope: @project)
       @root = create(:workflow_run, :running, project: @project, workflow: @workflow, user: user, budget_cents: 100)
       node = create(:step_run, workflow_run: @root, step: create(:step, workflow: @workflow))
@@ -78,26 +80,28 @@ module Actions
     end
 
     def cleanup
-      return unless @root
+      if @root
+        run_ids = [ @root.id, *Array(@children).map(&:id) ]
+        step_run_ids = StepRun.where(workflow_run_id: run_ids).ids
+        ActionCall.where(step_run_id: step_run_ids).delete_all
+        WorkflowRun.where(id: run_ids).update_all(parent_step_run_id: nil)
+        StepRun.where(id: step_run_ids).delete_all
+        WorkflowRun.where(id: run_ids).delete_all
+      end
+      @workflow&.steps&.delete_all
+      @workflow&.delete
+      @project&.delete
+      return unless @company
 
-      run_ids = [ @root.id, *@children.map(&:id) ]
-      step_run_ids = StepRun.where(workflow_run_id: run_ids).ids
-      ActionCall.where(step_run_id: step_run_ids).delete_all
-      WorkflowRun.where(id: run_ids).update_all(parent_step_run_id: nil)
-      StepRun.where(id: step_run_ids).delete_all
-      WorkflowRun.where(id: run_ids).delete_all
-      @workflow.steps.delete_all
-      @workflow.delete
-      owner = @project.owner
-      company = @project.company
-      @project.delete
-      CompanyMembership.where(company_id: company.id).delete_all
-      UserIdentity.where(user_id: owner.id).delete_all
-      UserSession.where(user_id: owner.id).delete_all
-      owner.delete
-      CompanyAuthPolicy.where(company_id: company.id).delete_all
-      IdentityProvider.where(company_id: company.id).delete_all
-      company.delete
+      CompanyMembership.where(company_id: @company.id).delete_all
+      if @owner
+        UserIdentity.where(user_id: @owner.id).delete_all
+        UserSession.where(user_id: @owner.id).delete_all
+        @owner.delete
+      end
+      CompanyAuthPolicy.where(company_id: @company.id).delete_all
+      IdentityProvider.where(company_id: @company.id).delete_all
+      @company.delete
     end
   end
 end

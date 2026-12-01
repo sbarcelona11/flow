@@ -28,6 +28,14 @@ module Sessions
         assert BudgetCap.applies_to?(session_with(cap: nil))
       end
 
+      test "applies when only an ancestor run has a cap" do
+        parent_run = create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, budget_cents: 100)
+        node = create(:step_run, workflow_run: parent_run, step: create(:step, workflow: @workflow, position: 2))
+        @run.update_columns(parent_step_run_id: node.id)
+
+        assert BudgetCap.applies_to?(session_with(cap: nil))
+      end
+
       test "does not apply without a cap, without a container, once ended or off a workflow step" do
         refute BudgetCap.applies_to?(session_with(cap: nil))
         refute BudgetCap.applies_to?(session_with(cap: 100, container_id: nil))

@@ -11,7 +11,7 @@ module Sessions
         return false unless session.workflow_step? && session.container_up? && session.container_id.present?
 
         step_run = session.step_run
-        step_run.present? && (step_run.budget_cents.present? || step_run.workflow_run.budget_cents.present?)
+        step_run.present? && (step_run.budget_cents.present? || step_run.workflow_run.lineage.any?(&:budget_cents))
       end
 
       def self.parts = [].freeze

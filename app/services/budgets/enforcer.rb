@@ -74,7 +74,8 @@ module Budgets
     def mark_open_runs(verdict, ledger)
       return unless ledger.subtree_spent_cents(verdict.run_id) >= verdict.cap_cents
 
-      WorkflowRun.subtree_of(verdict.run_id).active.where(failure_reason: nil).update_all(failure_reason: "budget_exceeded")
+      ids = WorkflowRun.subtree_of(verdict.run_id).active.where(failure_reason: nil).order(:id).pluck(:id)
+      ids.each { |id| WorkflowRun.where(id: id, failure_reason: nil).update_all(failure_reason: "budget_exceeded") }
     end
 
     def fail_if(session, verdict, states)
