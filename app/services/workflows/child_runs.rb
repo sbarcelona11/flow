@@ -7,7 +7,7 @@ module Workflows
   module ChildRuns
     DISABLED = "Run a workflow steps are not enabled for this company."
     UNSET = "Choose the workflow this step runs."
-    OPEN_STATES = %w[pending running paused].freeze
+    NO_REASON = "no reason was recorded."
 
     module_function
 
@@ -36,13 +36,15 @@ module Workflows
       open_children(step_run).to_a.each { |child| WorkflowService.cancel(run: child) }.size
     end
 
+    # Call it only once every child has closed, or after cancel_running when the run was stopped: a child still open here
+    # ends the node "ended running".
     def finish(step_run, stopped: nil)
       return { "outcome" => step_run.state } if %w[completed failed cancelled].include?(step_run.state)
       return cancelled(step_run) if stopped == "cancelled"
 
       child = step_run.child_runs.find_by(item_index: 0)
-      return failed(step_run, "#{body_name(step_run)} ended refused: #{step_run.error_message}") unless child
-      return failed(step_run, "#{child.workflow.name} ended #{child.state}: #{reason_of(child)}") unless child.completed?
+      return failed(step_run, "#{body_name(step_run)} ended refused: #{step_run.error_message.presence || NO_REASON}") unless child
+      return failed(step_run, "#{child.workflow.name} ended #{child.state}: #{reason_of(child).presence || NO_REASON}") unless child.completed?
 
       collect(step_run, child)
     end
@@ -82,6 +84,7 @@ module Workflows
       child ||= create_child(step_run, body, index, key)
       return refused(index, step_run, child) unless child.persisted?
 
+      step_run.update_columns(error_message: nil) if step_run.error_message.present?
       { "index" => index, "child_run_id" => child.id, "state" => child.pending? ? "to_start" : "reused" }
     end
 
@@ -131,7 +134,7 @@ module Workflows
     end
 
     def output_value(run, output)
-      ref = InstructionReferences.scan("{{output:#{output['step']}:#{output['file']}}}").first
+      ref = InstructionReferences::Ref.new(type: "output", id: output["step"].to_s, name: output["file"].to_s, text: "")
       loaded = Actions::OutputInputs.load(workflow_run: run, refs: [ ref ]).values.first
       loaded.text ? [ loaded.text, nil ] : [ nil, "the file #{output['file']} is not available: #{loaded.reason}" ]
     end
@@ -148,10 +151,10 @@ module Workflows
       child.failure_reason.presence || child.step_runs.where(state: "failed").order(:id).pick(:error_message).to_s
     end
 
-    def open_children(step_run) = step_run.child_runs.where(state: OPEN_STATES)
+    def open_children(step_run) = step_run.child_runs.active
 
     def body_name(step_run)
-      Workflow.find_by(id: step_run.step.kind_config["workflow_id"])&.name || "The workflow"
+      Workflow.find_by(id: step_run.step.kind_config["workflow_id"], scope_type: "Project", scope_id: step_run.workflow_run.project_id)&.name || "The workflow"
     end
 
     def skip(step_run, reason)

@@ -64,6 +64,7 @@ class WorkflowService
       runner_picked = !runner_id.equal?(RUNNER_NOT_PICKED)
       parent = parent_step_run&.workflow_run
       if parent
+        originating_run = parent
         project, user, team, mode, source, task = parent.project, parent.user, parent.team, parent.mode, :parent_step, nil
         agent_runtime ||= parent.agent_runtime
         shared_context = child_shared_context(parent).merge(shared_context.to_h.stringify_keys)

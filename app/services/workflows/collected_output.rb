@@ -5,6 +5,9 @@ module Workflows
   # parent run produced by the step. The bytes are copied by the storage (an S3 object copy, never read into the app),
   # because a stored object is deleted with the asset that points at it and a shared one would lose its bytes with
   # whichever run is deleted first.
+  #
+  # Safe to run again: every source is found before anything is copied, a name the step already holds is skipped, and a
+  # copy that fails takes the objects it stored with it.
   module CollectedOutput
     Missing = Class.new(StandardError)
 
@@ -12,13 +15,27 @@ module Workflows
 
     def single!(step_run, child_run)
       config = step_run.step.kind_config.to_h
-      body = child_run.workflow.name
-      Array(config["collect"]).each do |entry|
+      sources = Array(config["collect"]).map do |entry|
         source = source_asset(child_run, entry)
-        raise Missing, "#{body} finished without #{entry['output_name']}." unless source
+        raise Missing, "#{child_run.workflow.name} finished without #{entry['output_name']}." unless source&.file
 
-        copy!(step_run, source, "#{config['output_name']}/#{entry['output_name']}")
+        [ "#{config['output_name']}/#{entry['output_name']}", source ]
       end
+      copy_all!(step_run, sources)
+    end
+
+    def copy_all!(step_run, sources)
+      stored = []
+      WorkflowRunAsset.transaction do
+        sources.each do |name, source|
+          next if step_run.workflow_run.workflow_run_assets.exists?(name: name, produced_by_step_run_id: step_run.id)
+
+          copy!(step_run, source, name, stored)
+        end
+      end
+    rescue StandardError
+      stored.each { |file| file.delete rescue nil }
+      raise
     end
 
     def source_asset(child_run, entry)
@@ -26,16 +43,16 @@ module Workflows
       child_run.workflow_run_assets.where(produced_by_step_run_id: step_run_ids, name: entry["output_name"]).order(:id).last
     end
 
-    def copy!(step_run, source, name)
-      run = step_run.workflow_run
-      asset = run.workflow_run_assets.new(
-        name: name, produced_by_step_run: step_run, content_type: source.content_type, file_size: source.file_size,
-        provenance: source.provenance, s3_key: "workflow_runs/#{run.id}/steps/#{step_run.id}/#{name}"
+    def copy!(step_run, source, name, stored)
+      asset = step_run.workflow_run.workflow_run_assets.new(
+        name: name, produced_by_step_run: step_run, content_type: source.content_type, file_size: source.file_size, provenance: source.provenance
       )
       asset.file_attacher.attach(source.file)
+      stored << asset.file
+      asset.s3_key = asset.file.id
       asset.save!
     end
 
-    private_class_method :source_asset, :copy!
+    private_class_method :copy_all!, :source_asset, :copy!
   end
 end

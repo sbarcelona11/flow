@@ -25,7 +25,7 @@ class Workflows::ChildRunsTest < ActiveSupport::TestCase
   end
 
   def node_config(**more)
-    { "workflow_id" => @body.id, "inputs" => { "client" => { "literal" => "Acme" } },
+    { "workflow_id" => @body.id, "output_name" => "run", "inputs" => { "client" => { "literal" => "Acme" } },
       "collect" => [ { "step_key" => @write.id.to_s, "output_name" => "report.md" } ] }.merge(more.stringify_keys)
   end
 
@@ -244,6 +244,15 @@ class Workflows::ChildRunsTest < ActiveSupport::TestCase
     assert_equal "Report ended failed: It broke", @node_run.reload.error_message
   end
 
+  test "a failed child with no reason at all still gives one" do
+    start
+    finish_child(state: "failed", file: nil)
+
+    ChildRuns.finish(@node_run)
+
+    assert_equal "Report ended failed: no reason was recorded.", @node_run.reload.error_message
+  end
+
   test "finish is idempotent once the node has ended" do
     start
     finish_child
@@ -276,5 +285,145 @@ class Workflows::ChildRunsTest < ActiveSupport::TestCase
     assert_equal 1, ChildRuns.cancel_running(@node_run, "Run cancelled")
     assert_equal "cancelled", child.reload.state
     assert_equal 0, ChildRuns.cancel_running(@node_run, "Run cancelled")
+  end
+
+  test "a child of an impersonated run is impersonated and may not mint public file links" do
+    @run.update_columns(impersonated: true)
+    start
+
+    child = @node_run.child_runs.sole
+    assert child.impersonated?
+    assert_raises(Actions::FileLinks::Refused) do
+      Actions::FileLinks.prepare({ "u" => { "$link" => "{{output:#{@write.id}:report.md}}" } }, workflow_run: child, project: @project)
+    end
+  end
+
+  test "a child of an ordinary run is not impersonated" do
+    start
+
+    assert_not @node_run.child_runs.sole.impersonated?
+  end
+
+  test "enqueue takes project, user, team and mode from the parent whatever the caller passes" do
+    other_project = create(:project, company: @company, owner: @user)
+    stranger = create(:user, company: @company)
+    create(:agent_credential, user: stranger, company: @company)
+    @run.update_columns(mode: "interactive")
+
+    child = WorkflowService.enqueue(workflow: @body, project: other_project, user: stranger, source: :web, mode: :non_interactive,
+                                    inputs: { "client" => "Acme" }, parent_step_run: @node_run, item_index: 0)
+
+    assert child.persisted?, child.errors.full_messages.to_sentence
+    assert_equal [ @project.id, @user.id, "parent_step", "interactive" ], [ child.project_id, child.user_id, child.source, child.mode ]
+  end
+
+  test "the RecordNotUnique rescue returns the child a concurrent start created" do
+    start
+    existing = @node_run.child_runs.sole
+
+    assert_no_difference("WorkflowRun.count") do
+      assert_equal existing, ChildRuns.send(:create_child, @node_run, @body, 0, nil)
+    end
+  end
+
+  test "a redelivered start that now succeeds clears the old refusal text" do
+    config = @node.kind_config
+    @node.update_columns(kind_config: node_config(inputs: {}))
+    assert_equal "refused", start.dig("items", 0, "state")
+    assert @node_run.reload.error_message.present?
+
+    @node.update_columns(kind_config: config)
+
+    assert_equal "to_start", start.dig("items", 0, "state")
+    assert_nil @node_run.reload.error_message
+  end
+
+  test "finish with no child and no recorded reason still says why" do
+    start
+    @node_run.child_runs.destroy_all
+    @node_run.update_columns(error_message: nil)
+
+    ChildRuns.finish(@node_run)
+
+    assert_equal "Report ended refused: no reason was recorded.", @node_run.reload.error_message
+  end
+
+  test "finish names a body from another project generically" do
+    foreign = create(:workflow, scope: create(:project, company: @company, owner: @user), name: "Elsewhere")
+    @node.update_columns(kind_config: node_config(workflow_id: foreign.id))
+    @node_run.update_columns(state: "running", error_message: "boom")
+
+    ChildRuns.finish(@node_run)
+
+    assert_equal "The workflow ended refused: boom", @node_run.reload.error_message
+  end
+
+  test "an output binding whose file name cannot be a reference refuses the item instead of raising" do
+    @node.update_columns(kind_config: node_config(inputs: { "client" => { "output" => { "step" => @node.id, "file" => "a\nb" } } }))
+
+    assert_equal "refused", start.dig("items", 0, "state")
+    assert_match(/\Aclient: the file a\nb is not available/, @node_run.reload.error_message)
+  end
+
+  test "cancel_running keeps its reason for the cancelled node" do
+    start
+
+    ChildRuns.cancel_running(@node_run, "Run cancelled")
+
+    assert_equal "Run cancelled", @node_run.reload.error_message
+    ChildRuns.finish(@node_run, stopped: "cancelled")
+    assert_equal "Run cancelled", @node_run.reload.error_message
+  end
+
+  test "closed reports a cancelled parent run even without a stop request" do
+    start
+    @run.update_columns(state: "cancelled", stop_requested_at: nil)
+
+    assert_equal({ "stop" => false, "cancelled" => true }, ChildRuns.closed(@node_run, @node_run.child_runs.sole.id))
+  end
+
+  test "a later missing collect entry leaves nothing attached" do
+    @node.update_columns(kind_config: node_config(collect: [ { "step_key" => @write.id.to_s, "output_name" => "report.md" }, { "step_key" => @write.id.to_s, "output_name" => "gone.md" } ]))
+    start
+    finish_child
+
+    assert_no_difference("WorkflowRunAsset.count") { assert_equal({ "outcome" => "failed" }, ChildRuns.finish(@node_run)) }
+    assert_equal "Report finished without gone.md.", @node_run.reload.error_message
+  end
+
+  test "collecting twice adds nothing the second time" do
+    start
+    child = finish_child
+    Workflows::CollectedOutput.single!(@node_run, child)
+
+    assert_no_difference("WorkflowRunAsset.count") { Workflows::CollectedOutput.single!(@node_run, child) }
+  end
+
+  test "a copy that fails part way leaves no asset and no stored object behind" do
+    other = create(:step, workflow: @body, name: "Other", position: 2, output_asset_specs: [ { "name" => "second.md" } ])
+    @node.update_columns(kind_config: node_config(collect: [ { "step_key" => @write.id.to_s, "output_name" => "report.md" }, { "step_key" => other.id.to_s, "output_name" => "second.md" } ]))
+    start
+    child = finish_child
+    run = create(:step_run, workflow_run: child, step: other, state: "completed")
+    broken = child.workflow_run_assets.create!(name: "second.md", produced_by_step_run: run, content_type: "text/markdown", file_size: 1,
+                                               s3_key: "workflow_runs/#{child.id}/steps/#{run.id}/second.md", file: StringIO.new("x"))
+    broken.update_columns(file_data: broken.file_data.merge("metadata" => broken.file_data["metadata"].merge("size" => 2.gigabytes)))
+    store = Shrine.storages[:store].instance_variable_get(:@store)
+    before = store.size
+
+    assert_no_difference("WorkflowRunAsset.count") do
+      assert_raises(ActiveRecord::RecordInvalid) { Workflows::CollectedOutput.single!(@node_run, child) }
+    end
+    assert_equal before, store.size
+  end
+
+  test "the copy's key is where the uploader stores it" do
+    start
+    finish_child
+    ChildRuns.finish(@node_run)
+
+    asset = @run.workflow_run_assets.find_by!(name: "run/report.md")
+    assert_match(%r{\Aworkflow_runs/#{@run.id}/steps/#{@node_run.id}/}, asset.file.id)
+    assert_equal asset.file.id, asset.s3_key
   end
 end
