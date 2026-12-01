@@ -38,6 +38,25 @@ Safe without a patch, because it does not change which commands are issued:
   the existing skip check (`CheckSkipActivity`, which returns a different result
   for a step on a branch not taken). The step graph a run decides by is frozen in
   `workflow_runs.step_graph`, read by activities, never by workflow code.
+- The Run a workflow node (P13b-2): `WorkflowExecutionWorkflowV2` gained a
+  `run_children` branch without a patch. No execution started before it has a
+  `run_workflow` step (the kind could not be saved), so none reaches the new code,
+  the same reasoning as the approval, wait and action steps below. The diff against
+  the previous version is additions only: `run_workflow` in `SESSIONLESS_KINDS`,
+  two constants, one `when "run_workflow"` in `execute_step`, and new private
+  methods (`run_children`, `child_future`, `await_children`, `start_children`,
+  `child_closed`, `cancel_children`, `finish_children`, `remaining_run_time`) plus
+  the class method `child_execution_timeout`. The node starts a **child workflow**
+  (`start_child_workflow`) of the same class, with id
+  `workflow-execution-<run id>` (deterministic, so a replay or a reset of the
+  parent addresses the same child), `parent_close_policy` REQUEST_CANCEL and id
+  reuse policy REJECT_DUPLICATE. The four activities it calls
+  (`workflow_start_children_activity`, `workflow_child_closed_activity`,
+  `workflow_cancel_children_activity`, `workflow_finish_children_activity`) are
+  registered in `app/temporal/workflows.yml` and take and return ids and small
+  words only, so no input, output or message of the child is recorded in the
+  parent's history. The child's result is never read in workflow code: what the
+  child did is read from the database by `child_closed`.
 
 Needs a patch, because a recorded history would see different commands:
 
@@ -134,6 +153,21 @@ The label says which code recorded the history:
 - `2026-11-25`: `approval_revised_then_approved` of `WorkflowExecutionWorkflowV2`,
   a revise answered by a new version of the agent step and then an approval, with
   the `review-revise` marker.
+- `2026-12-01`: the Run a workflow node (six scenarios, each recorded for the
+  new code only: `run_workflow_child_completed`, `run_workflow_child_failed`,
+  `run_workflow_child_approval` (the child waits on an approval),
+  `run_workflow_parent_cancelled` (a cancel through `WorkflowService.cancel`: the
+  signal, `cancel_children` and `finish_children` run), `run_workflow_refused_before_start`
+  and `run_workflow_child_cancel_request`). In the last one, a Temporal cancel of
+  the parent raises `CanceledError` in `wait_condition`: the parent execution ends
+  cancelled, `cancel_children` and `finish_children` are not called, Temporal
+  delivers the cancel to the child, and neither side writes a "cancelled" status.
+  The database is healed by `Workflows::ChildRunReconciler`, not by workflow code.
+  Production cancels go through `WorkflowService.cancel` plus the signal.
+  Replay checks command types, not their attributes, so the policy, id reuse and
+  timeout of the child are pinned by `workflow_execution_workflow_v2_children_test`
+  (it reads them from the recorded start-child events) and not by replay. No
+  patch guards the node.
 
 ### When you change workflow code
 

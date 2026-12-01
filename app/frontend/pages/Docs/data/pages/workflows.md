@@ -366,8 +366,8 @@ file, with the effect **read**. It is behind the `workflow_action_steps` flag an
 **Hosts that may receive secrets.** The allow-list is in **Project settings**, one host per line,
 exact match, at most 50. Anyone who can change the project can edit it. A step with a secret for a host that
 is not on the list is refused when you save it and again when it runs. Copying a workflow to another project
-keeps the secret only if that project has an item with the same name and allows the host. Packages and
-saved blocks don't carry Transform data or Read a URL steps, Condition steps, or any step that reads a run input, yet; exporting them is refused.
+keeps the secret only if that project has an item with the same name and allows the host. Saved
+blocks don't carry Transform data or Read a URL steps, Condition steps, Run a workflow steps, or any step that reads a run input, yet; exporting them is refused. Workflow templates and packages carry all of these (see [Templates](/docs/templates)).
 
 ### Condition and branches
 
@@ -405,8 +405,44 @@ might find it missing.
 
 A run keeps the graph it started with: editing the workflow while a run is in progress does not change its branches.
 Runs that started before this feature was released have no branches and run as before. The canvas does not yet
-show which branch a run took; the run page does. Templates, packages and saved blocks don't carry a Condition or
-branches yet; exporting a workflow that has one is refused.
+show which branch a run took; the run page does. A template or package carries a Condition and its branches (see
+[Templates](/docs/templates)); a saved block does not yet, and saving a group of steps with one as a block is refused.
+
+### Run a workflow
+
+A **Run a workflow** step starts another workflow of the same project once, passes it values, waits for it to
+finish and gives the steps after it the outputs you choose. Use it to reuse a workflow as a building block, such as
+one that makes the report while this one sends it. It needs no agent of its own. Add it from the **Logic** list in
+the canvas palette. Adding one needs both the `workflow_action_steps` and `workflow_control_nodes` flags, and a run
+that reaches one when either flag is off fails the step ("Run a workflow steps are not enabled for this company.").
+
+- **Workflow to run** lists the active workflows of this project (not drafts, not this workflow). Choosing one that
+  would run this workflow again, directly or through others, or that is already two levels down, is refused.
+- **Inputs**: for each run input of that workflow, choose where its value comes from, an earlier step's file or a value
+  of this run's start, and fill it in. A value typed here is stored with the workflow, so keep secrets in Secrets
+  & Variables.
+- **Outputs to use**: pick up to 20 outputs of the workflow you run. They appear on this step as files later steps can
+  read, with their declared types.
+- **Budget cap (USD)**: optional, and it covers the started run and every run that one starts. Empty uses the
+  cap of the workflow you run.
+
+The started run belongs to the same project and is started as the same person, in the same mode, as this run.
+Running it in someone else's name (a support session acting as a customer) carries over: a workflow run that way
+makes no public file links. It does not show in the runs list, on the board or in the run counts of the analytics
+(what it spends still counts), but this run's page shows it under the step with a link, and its own page says
+**Started by <workflow> (run #n)**. The workflow you run still shows its runs in its own run count.
+
+What counts and what stops. The run's budget covers everything below it: when a run, or a Run a workflow step's cap,
+is spent, everything under it stops, and the message says "the run tree has spent $X of its $Y cap". Cancelling this run
+cancels the one it started, and what it already sent (an email, a post) is not undone. Retrying the started run on its own
+is refused ("Retry this item from its parent run."); retry the step or the run that started it. If the started run
+fails, this step fails and says how it ended.
+
+Archiving a workflow that another one runs is refused until that step is changed, and restoring an archived workflow
+whose workflow to run was archived meanwhile is refused too. Copying a workflow to another project keeps the step but
+asks you to choose its workflow again ("Choose the workflow <step> runs."), because workflows don't cross projects.
+
+A Run a workflow step is not an agent step: it can never start an agent session ("This step can't start a session.").
 
 ## Adding REST services and blocks
 
@@ -746,6 +782,7 @@ one that is already running.
 retries. The run cap covers every step. Spend is what the agent sessions used plus the declared
 cost of each action call that was attempted (set on the REST operation as "Cost per call", or on
 the block, or a price per unit times the quantity in the call). Flow does not measure what an action really cost.
+A run started by a Run a workflow step counts too: a cap on a run covers every run it starts, and a Run a workflow step's own cap covers the run it started and what that run started (see "Run a workflow").
 
 **What happens at the cap.** When spend reaches the cap, the step ends as "budget exceeded" with
 what it spent, and nothing more starts for it: no new session, no retry and no paid action call.

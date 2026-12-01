@@ -140,6 +140,17 @@ whoever reviews each approval (never the people). A package with such a workflow
 uses template format 2; every other package stays on format 1, and both install.
 A package that names reviewers is refused in either format.
 
+A workflow with a **Condition** (and the then or else branch each step runs on) travels in
+the package too, in format 2. So does a workflow with a **Run a workflow** step: the
+workflow it runs, its **body**, is added to the package automatically, with a note
+("<body> was added because <parent> runs it."), up to two levels deep, and the step's
+inputs and chosen outputs are kept. Installing creates the bodies first and connects the
+step to the copy it made in your project. A workflow that runs one that is missing,
+archived or in another project can't be exported. A package with a Condition, or a Run
+a workflow step, can't be installed in a company that does not have the logic nodes
+turned on, and one with a Run a workflow step also needs action steps; the install says
+which. **For each** is not available yet. Saved blocks do not carry any of these.
+
 When you publish, the dialog asks for each approval's reviewer role. The export
 stops, naming the field, if a secret value of the project appears anywhere in the
 package: a step, an argument, a default, an agent's text, a skill or a block's definition. A secret kept in a header with a custom name or in a URL's

@@ -211,13 +211,14 @@ no self-reference); `root?` steps have no dependencies.
 
 #### Control steps
 
-`Step#kind` is `agent` (default), `approval`, `wait` or `action` (see below); `kind_config` (jsonb)
-holds the kind's settings:
+`Step#kind` is `agent` (default), `approval`, `wait`, `action` or `run_workflow` (see below and "Run a workflow and
+child runs"); `kind_config` (jsonb) holds the kind's settings:
 
 | Kind | `kind_config` |
 | --- | --- |
 | `approval` | `timeout_seconds` 60..518_400 (default 86_400); `on_timeout` `fail` (default) or `skip`; optional `reviewers` (`[{ "type": "user" \| "team", "id": N }]`) and `notify` (default true), see "Named reviewers" |
 | `wait` | `delay_seconds` 1..518_400, or `until_context_key` — a dotted snake_case key into the run's `shared_context` holding an ISO 8601 time |
+| `run_workflow` | `workflow_id`, `inputs`, `collect`, `budget_cents`, `output_name`; see "Run a workflow and child runs" |
 
 `Step::CONTROL_STEP_MAX_SECONDS` (518_400, 6 days) keeps a gate below the 7-day
 run timeout, so a gate expires before the run does.
@@ -278,8 +279,8 @@ MCP tools `create_workflow_step`, `update_workflow_step`, `get_workflow_step`, `
 (`WorkflowDrafts::Translation` remaps the keys), version snapshots and restore, `WorkflowDuplicator`, and the version
 diff. A step update that changes `depends_on_step_ids` without `branch_dependencies` is refused when it leaves an orphan
 edge (the builder prunes the edge itself). `Modules::Composite::Extractor` refuses a Condition and any step with branch
-edges ("... can't be put in a package or a block yet."), and the template exporter does not carry them yet: exporting a
-workflow with a Condition currently fails with a raw schema error (the v2 template work is in P13b-2).
+edges ("... can't be put in a package or a block yet."). The template exporter and installer carry a Condition and its
+branch edges by step key (template format 2, see "Run a workflow and child runs", Templates).
 
 **`workflow_runs.step_graph`** is the run's frozen copy of the graph (`Workflows::RunGraph.snapshot`, written once by
 `WorkflowService.enqueue`; `attr_readonly`). It holds, per step id, its name, dependencies and branch edges, so editing
@@ -328,6 +329,150 @@ Condition. The editor's **Run after** list shows a "Branch of <Condition>" contr
 Condition dependency, and a step that stops being a Condition loses the branch edges that pointed at it. The run page
 shows "Took then" or "Took else" on the Condition and the skip reason in the folded skipped row. Canvas run state for
 branches (which edge was taken) is not drawn; it waits for P15.
+
+#### Run a workflow and child runs
+
+*P13b-2 built 2026-12-01 (local, no PR); design in
+`docs/superpowers/specs/2026-11-30-automations-p13b-control-flow-design.md`, section 2.*
+
+A **Run a workflow** step (`kind: run_workflow`, node `step:run_workflow`, category **Logic**) starts another workflow of
+the same project once as a **child run**, waits for it and hands chosen outputs of that run to the steps after it. It
+launches no agent session (it is in `WorkflowExecutionWorkflowV2::SESSIONLESS_KINDS`) and is a sessionless step in
+every sense `Step#runs_session?` cares about. Repeating it for each item (`for_each`) is slice P13b-3: the key is in the
+schema and the template validator, and the model refuses it ("For each is not available yet.").
+
+**`kind_config`** (keys outside this list are dropped): `workflow_id` (an active, non-draft workflow of the same
+project; may be absent until chosen, a run then refuses it with "Choose the workflow this step runs."), `inputs` (body
+run input name to one source: `{literal}`, `{context}` or `{output: {step, file}}`, checked against the body's declared
+run inputs, literals coerced to the input's type; an output must belong to an upstream step of this workflow and
+declare the file; `DataFlow::Check` and `Actions::OutputReferences` check it on every write), `collect` (at most 20
+`{step_key, output_name}`: an output of the body to expose; **`step_key` is the body step's id as text**, the step has
+no other key, translated by key only in template packages), `budget_cents` (1..1,000,000, a cap for the child that
+falls back to the body's own cap) and `output_name` (default `run`). The step's declared files are
+`<output_name>/<collect output_name>`, so later steps read a collected file like any other step output. Effect:
+derived from the body (`BodyEstimate` also feeds an estimate in the builder). `Step` validations, `RunWorkflowCheck`
+(run by `Versions.verify!` on every write path) and the template validator refuse a body that is not active, a
+workflow that runs itself, a cycle through other workflows (the message names the path), a chain deeper than two
+levels ("A workflow run by another one can run one more workflow, not a third level."), a `for_each` where loops would
+nest, and a `collect` entry the body does not declare.
+
+**Feature flags.** Creation needs `workflow_action_steps` **and** `workflow_control_nodes` (message "Logic nodes are
+not enabled for this company." or the action-steps one; checked when the kind or its config changes). Unlike the
+Condition, the **run-time start of a child also fails closed** when either flag is off: `ChildRuns.start` fails the
+step with "Run a workflow steps are not enabled for this company." This departs from the proposal's "running is not
+gated" and is the safe direction for a company whose flag was switched off with such a step saved.
+
+**Child run model.** `workflow_runs` gained (migration `20261130130000_add_child_runs_to_workflow_runs`; run
+`bin/rails db:migrate`): `parent_step_run_id` (FK to `step_runs`, `on_delete: nullify`, indexed), `root_run_id` (the
+top-level run of the tree, indexed, **no foreign key**: a child whose root row is gone counts as top-level under a dead
+root), `item_index` (integer) and `item_key` (string), and a partial unique index on `(parent_step_run_id, item_index)
+WHERE parent_step_run_id IS NOT NULL`, which is what makes starting a child idempotent per node and item (a repeated
+start finds the row, a race loses on `RecordNotUnique`). `WorkflowRun#parent_step_run`, `root_run`, `child?`,
+`top_level`, `root_id` and `tree_run_ids` read the tree; `source` gained `parent_step`. A child run is enqueued by
+`WorkflowService.enqueue(parent_step_run:, item_index:, item_key:)`: its project, user, team, mode and agent runtime
+come from the parent run (the parent's starter must be allowed to run the body: the same policy and
+`Workflow.editable_for_project` check as a manual start), `board_task` is nil, `relay_state` is "dispatched" so
+`WorkflowRunRelay` never dispatches it (the parent starts it), its budget is the node's `budget_cents` or the body's,
+and its `shared_context` is the mapped `input.*` plus the parent's requested model, period and `fired_at`. Every other
+`enqueue` validation runs unchanged. A refused start has no run row: the refusal message is kept in the step run's
+`error_message` and the node fails "<body> ended refused: <message>". The message names the input, never a value.
+
+**A child inherits impersonation.** `originating_run` of a child is its parent, so `impersonated` is copied and a
+grandchild inherits it too: a tree started by an impersonated session mints no public file links
+(`Actions::FileLinks` checks the run itself). Inside an activity `Current.originating_run` is nil, which is why the
+parent is passed explicitly.
+
+**Outputs by copy.** When the child completes, `Workflows::CollectedOutput` copies each collected file into this step run
+by a Shrine attach of the stored file (a storage-side copy, the bytes are never read into the app); it is not shared by
+asset id, because the uploader deletes the stored object with its asset. It resolves every source first, copies in one
+transaction under the step run's lock (two overlapping attempts cannot commit duplicates), skips a name the step run
+already holds (retry-safe), and removes the objects it stored if the copy fails before the commit (a failure of the
+commit itself leaves them: its outcome is unknown).
+
+**Guards.** The dead-branch guard applies: a `run_workflow` on a dead branch ends `skipped` (like a dead action). A
+step that is not `runs_session?` can never start an agent session: `PrepareStepActivity` and
+`LaunchStepSessionActivity` fail it ("This step can't start a session.") and `SessionService` raises
+`NotASessionStep` from `create_for_workflow_step` and `restore_step`; no `TerminalSession` is created. Archiving a
+workflow that another one runs raises `Versions::InUse`, and restoring an archived parent whose body was
+archived meanwhile is refused. A cross-project duplicate (`WorkflowDuplicator`) drops `workflow_id`, keeps `collect`
+(checked against whichever body is chosen later) and says "Choose the workflow <step> runs.". Saving through the web
+does not warn about a credential typed into an `inputs` literal; the template exporter's secret scan does stop on one.
+
+**Temporal.** `WorkflowExecutionWorkflowV2` gained the `run_children` branch: the `SESSIONLESS_KINDS` entry, one
+`when "run_workflow"`, and new private methods only (see [temporal-versioning.md](temporal-versioning.md)). The node
+runs four activities that pass ids only (`workflow_start_children_activity`, `workflow_child_closed_activity`,
+`workflow_cancel_children_activity`, `workflow_finish_children_activity`, registered in `app/temporal/workflows.yml`;
+`Workflows::ChildRuns` is their Rails side): nothing from the child (an input, an output, a message) enters Temporal
+history. The child is a Temporal **child workflow** of the same class with id `workflow-execution-<run id>`,
+`parent_close_policy` REQUEST_CANCEL (only a backstop for a parent that closes first), id reuse policy
+REJECT_DUPLICATE (a child that already ran, for example after a reset of the parent, is not started again; its run is
+read from the database) and an execution timeout of the parent's remaining time (`RUN_TIMEOUT`, 40 days, minus the
+elapsed time, at least 60 s). What the child did is read from the database by `child_closed`, never from the child's
+result. A cancel of the parent cancels the node's children and waits up to 300 s (`CHILD_CANCEL_GRACE_SECONDS`) before
+`finish_children`; a child still open then ends the node "ended running".
+
+**Start order** (`ChildRuns.start`): an already-ended step is returned as is; a run that is cancelled or has
+`stop_requested_at` ends the node cancelled; the branch guard (dead: skipped); the two flags; an unset workflow; the
+`RunWorkflowCheck` errors; `Governance.verify!` of the body (so a body whose send-on-join or approval rule is broken is
+refused); the starter policy; then the step is marked running and the item is created.
+
+**Cancel cascade.** `WorkflowService.cancel` and `repair_cancellation` cancel descendants depth-first, pending
+children included, and are idempotent. Cancelling does **not** undo anything a child already did: an action that sent
+something stays sent. `Workflows::ChildRunReconciler`, run from `SessionAdmissionReconciler.run` (the same Temporal
+schedule), is the backstop for a child nothing cancelled: it cancels every active or pending child whose parent run
+ended, has `stop_requested_at` (a lost cancel signal), or whose parent Temporal execution is closed or not found. It
+filters the first two in SQL and asks Temporal once per distinct live parent; an unknown Temporal state (or Temporal
+off) counts as alive.
+
+**Retry.** A closed child run cannot be retried on its own: `retry_step` refuses it ("Retry this item from its parent
+run."), so no detached top-level run exists and no impersonation question arises. A child still open retries a step in
+place as any run does; the parent's own retry starts a new child.
+
+**Budget: the cap covers the run tree.** Every run on a run's lineage (itself and its ancestors) that has a cap is
+enforced against its **subtree** spend, so a `run_workflow` node's `budget_cents` covers the child and everything it
+starts (`WorkflowRun.subtree_of`, a recursive SQL over the step runs that started each run, UNION so nothing counts
+twice; `Ledger#run_verdict`, `subtree_spent_cents`). Check-then-spend is serialised by **one advisory lock on the top
+root's id** for the whole tree (`Pipeline`, taken inside the step run's lock, when any run on the lineage has a cap).
+`Budgets::Enforcer` stops the sessions of the capped subtree and marks **every open run** of it `budget_exceeded`,
+including runs with no live session (a session-less run is stopped by refusal: its next start is refused, nothing is
+cancelled); `PrepareStepActivity` and `Pipeline` refuse and mark the lineage up to the capped run, `Budgets::Watch`
+enqueues enforcement on the tree cap, and `Sessions::Checks::BudgetCap` applies when any run on the lineage has a cap
+(the monitor backstop). The message is "the run tree has spent $X of its $Y cap". A run marked `budget_exceeded` keeps
+that reason even if it later completes (the `failure_reason` lifecycle above has this one exception to "complete clears
+it"). Marking is ordered by id.
+
+**Hidden from lists.** Child runs are not top-level: the runs list and feed (`SessionsRunsFeed`, `include_child_runs`
+filter), the board, `Chat::RecentRuns`, `list_workflow_runs` and the analytics run **count** skip them; analytics
+**spend** still counts, because it comes from sessions. `Workflow.load_run_stats` (workflow list and builder run count,
+last run, last state) still counts the child runs of a body workflow, and the admin run list shows everything. A child
+is reached from the parent run page, which links it from the node (`Ran <body>`), and its own page has a breadcrumb
+(`Started by <parent> (run #id)`). `StepRunResource#child_runs` is only present for `run_workflow` steps and is
+preloaded by the run controller.
+
+**Templates.** Template format 2 was **extended, not bumped** (nothing was published; if the remote
+`AixleHQ/flow-templates` repository already holds a v2 package, this extension would have to be format 3: a follow-up
+the project owner has to check). The v2 schema adds step `kind` (including `run_workflow`), `branch_dependencies` (step
+key to then|else), the Condition target and a `run_workflow` `kind_config` (`workflow` by key, `inputs`, `collect` with
+`step_key` the body step's key, `budget_cents`, `output_name`, `for_each`). The exporter adds the bodies automatically
+(to depth 2, with the note "<body> was added because <parent> runs it."), writes bodies and Condition edges by key and
+refuses a missing, archived or foreign body with a message that never names another project's workflow; the installer
+creates bodies first (topologically, cycle-safe) and remaps `workflow_id`, inputs, `collect.step_key` (to the body
+step's id as text) and branch keys in its second pass inside `Versions.save!`, in one transaction. The validator is held
+to the installer's rules (a collect output the body does not declare, an uncoercible literal, a Condition without
+`.json`, an unparsable expression, a send breaking `send_on_join` or `send_approval_branch` through the shared
+`Actions::Governance.branch_rule`), and refuses `for_each` until slice 3. `Planner` refuses a package with a Condition or
+branch into a company without `workflow_control_nodes`, and one with a Run a workflow step without
+`workflow_action_steps` or the logic flag, with a message per flag. `Modules::Composite::Extractor` (saved blocks)
+still refuses Condition, branch edges and Run a workflow. Known gap: `{{output:...}}` tokens in a Condition or Transform
+expression are not rewritten to keys on export (the installer rewrites them back).
+
+**UI.** The builder gets the deferred prop `runnable_workflows` (`Workflows::RunnableOptions`: the project's active,
+non-draft workflows, never the workflow itself or the live one of a draft, at most 100, with each one's run inputs, its
+plain declared outputs and their types, effect and estimate). The **Logic** palette lists Run a workflow (flag-gated).
+The settings panel has **Workflow to run**, a source and typed value for each body input (an earlier step's file or a
+start value), **Outputs to use** (at most 20), **Budget cap (USD)**, the effect from the body and an estimated cost,
+with server messages per input. The node shows the body's name, the effect and the collected outputs as chips with
+their declared types. The run page lists the child run on the step run.
 
 #### Named reviewers
 
@@ -1260,6 +1405,10 @@ reports cost (`totalCents` is 0), so its spend is not counted at all. `DataFlow:
 `budget_not_enforced` on a capped agent step pinned to a runtime with `reports_cost: false`, worded for those
 two cases. It is a warning: Save and Run are not blocked.
 
+**Child runs.** A run started by a Run a workflow step counts against the tree: a cap on the top run covers every run
+nested under it, and a `run_workflow` node's `budget_cents` covers the runs nested under that node. See "Run a workflow
+and child runs".
+
 **The cap is a stop line, not a guarantee.** Overshoot is bounded by how fast the stop lands: seconds through the
 fast path, up to a minute through the monitor, and for runtimes without live cost until the cost lands.
 
@@ -1850,12 +1999,12 @@ by `GET /api/v1/projects/:project_id/nodes` (`NodeResource`; `requires_feature :
 without the flag; policy `Api::V1::Projects::NodesPolicy`). Ids are `step:<kind>` for each of `Step::KINDS`,
 `action:transform`, `action:http_request` and `action:condition` (`DATA_TARGETS`), and `block:<key>` for each built-in and project block
 (registry-invalid blocks are skipped). Categories (`Start AI Apps Data Logic Review Delivery Media`) are derived by the contract, never
-stored in a manifest: `wait` is Review, the generic action kind is Apps, the transform and request targets are Data, the Condition is Logic, an
+stored in a manifest: `wait` is Review, the generic action kind is Apps, the transform and request targets are Data, the Condition and Run a workflow are Logic, an
 `aixle/*` block comes from a fixed table (Review or AI), any other block with effect `send` or `irreversible` is Delivery
 and the rest are Apps. Start and Media have no node yet. A node's `effect` is the registry entry's: nil for the
 built-in composite blocks (every built-in is a composite and `Registry::Entry#effect` is nil without an operation), so a
 composite's effect is not derived from its action steps; that is deferred to the library UI (P15). The canvas palette
-fetches it once (`useNodes`) and lists the Data nodes in a **Data** section, and the Condition in a **Logic** section only with `workflow_control_nodes`; the list view
+fetches it once (`useNodes`) and lists the Data nodes in a **Data** section, and the Condition and Run a workflow in a **Logic** section only with `workflow_control_nodes`; the list view
 (`SessionTreeNav`) cannot add them. `Nodes::Contract.output_type` types a data step's output (a transform's JSON is
 `aixle/record@1`, its text `aixle/string@1`, a request's file `aixle/file@1`) for `DataFlow::Check`.
 Deferred: the `step:agent` and `step:action` `settings` schemas have empty `properties` with
@@ -1993,6 +2142,8 @@ class WorkflowRun < ApplicationRecord
   # shared_context: jsonb (accumulated from step notes, injected into CLI context files)
   # started_at: datetime
   # completed_at: datetime
+  #
+  # parent_step_run_id, root_run_id, item_index, item_key: set on a child run (see "Run a workflow and child runs")
 
   def can_run_non_interactive?
     workflow.steps.not_deleted.all?(&:allow_non_interactive)
