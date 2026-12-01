@@ -12,7 +12,8 @@ module Workflows
     module_function
 
     def start(step_run)
-      return ended_result(step_run) if %w[failed skipped].include?(step_run.state)
+      return ended_result(step_run) if %w[failed skipped cancelled].include?(step_run.state)
+      return stopped_start(step_run) if step_run.workflow_run.reload.then { |run| run.stop_requested_at.present? || run.cancelled? }
 
       reason = BranchGuard.reason(step_run)
       return skip(step_run, reason) if reason
@@ -177,12 +178,17 @@ module Workflows
       { "outcome" => "cancelled" }
     end
 
+    def stopped_start(step_run)
+      step_run.mark_cancelled!
+      ended_result(step_run)
+    end
+
     def ended_result(step_run)
       { "outcome" => step_run.state, "max_parallel" => 1, "items" => [] }
     end
 
     private_class_method :start_refusal, :governance_refusal, :starter_refusal, :item_for, :create_child, :refusal_run, :refused,
                          :input_values, :binding_value, :output_value, :collect, :reason_of, :open_children, :body_name, :skip,
-                         :fail_start, :failed, :cancelled, :ended_result
+                         :fail_start, :failed, :cancelled, :stopped_start, :ended_result
   end
 end

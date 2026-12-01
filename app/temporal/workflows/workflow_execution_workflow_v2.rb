@@ -297,6 +297,7 @@ module Workflows
           running.clear
         end
       end
+      stopped = "cancelled" if @cancelled
       finished = finish_children(step_run_id, stopped == "cancelled" ? "cancelled" : nil)
       action_outcome(step_data, step_run_id, finished["outcome"])
     end
@@ -304,13 +305,18 @@ module Workflows
     # The future yields the child's run id once the child closed, however it
     # closed: what the child did is read from the database by child_closed, never
     # from the child's result. REQUEST_CANCEL is only a backstop for a parent that
-    # closes first; cancel_children is what ends a child on a stop.
+    # closes first; cancel_children is what ends a child on a stop. The id is never
+    # reused (as for a run's own execution), so a child that already ran, such as
+    # after a reset of the parent, is not started again: WorkflowAlreadyStartedError
+    # means it exists, and child_closed and finish read its run from the database.
+    # One still open then ends the node "ended running" rather than run unsupervised.
     def child_future(child_run_id)
       Temporalio::Workflow::Future.new do
         Temporalio::Workflow.start_child_workflow(
           WorkflowExecutionWorkflowV2, { workflow_run_id: child_run_id },
           id: "workflow-execution-#{child_run_id}",
           parent_close_policy: Temporalio::Workflow::ParentClosePolicy::REQUEST_CANCEL,
+          id_reuse_policy: Temporalio::WorkflowIDReusePolicy::REJECT_DUPLICATE,
           execution_timeout: remaining_run_time
         ).result
         child_run_id

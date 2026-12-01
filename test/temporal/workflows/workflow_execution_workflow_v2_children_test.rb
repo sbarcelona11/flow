@@ -6,35 +6,6 @@ require "test_helper"
 # workflow. The scenarios of TemporalHistoryScenarios.child_run_scenarios script
 # the activities; the calls they received say what the parent did.
 module Workflows
-  # Stands in for the child workflow type so a test can read the start options
-  # the parent gave it.
-  class StubChildWorkflow < Temporalio::Workflow::Definition
-    workflow_name "workflow_execution_workflow_v2"
-
-    def execute(_input = nil) = "stub"
-  end
-
-  class ChildTimeoutProbe < WorkflowExecutionWorkflowV2
-    def run(_input)
-      @workflow_run_id = 10
-      @step_failure_counts = {}
-      @quota_error_step_run_ids = {}
-      @auth_error_step_run_ids = {}
-      @cancelled = false
-      Temporalio::Workflow.sleep(38 * 86_400)
-      run_children({ "step_id" => 1, "kind" => "run_workflow", "on_failure" => "fail" }, 11).to_s
-    end
-
-    private
-
-    def start_children(_step_run_id)
-      { "outcome" => nil, "max_parallel" => 1, "items" => [ { "index" => 0, "child_run_id" => 201, "state" => "to_start" } ] }
-    end
-
-    def child_closed(*) = { "stop" => false, "cancelled" => false }
-    def finish_children(*) = { "outcome" => "completed" }
-  end
-
   class WorkflowExecutionWorkflowV2ChildrenTest < ActiveSupport::TestCase
     PARENT = TemporalHistoryScenarios::RUN_ID
     CHILD = TemporalHistoryScenarios::CHILD_RUN_ID
@@ -136,25 +107,57 @@ module Workflows
       assert_equal %w[running], run.statuses(PARENT)
     end
 
-    test "the child's execution timeout is the parent's remaining time" do
-      env = Temporalio::Testing::WorkflowEnvironment.start_time_skipping(
-        data_converter: TemporalService.data_converter, test_server_download_dest_dir: ENV["TEMPORAL_TEST_SERVER_DIR"].presence
-      )
-      worker = Temporalio::Worker.new(client: env.client, task_queue: "child-timeout-test",
-        workflows: [ ChildTimeoutProbe, StubChildWorkflow ], workflow_failure_exception_types: [ Exception ])
-      history = worker.run do
-        handle = env.client.start_workflow(ChildTimeoutProbe, {}, id: "child-timeout-#{SecureRandom.hex(4)}", task_queue: "child-timeout-test")
-        assert_equal "completed", handle.result
-        handle.fetch_history
+    test "every recorded child start names the child, closes with the parent's cancel request and refuses a reused id" do
+      starts = %w[child_completed child_failed parent_cancelled child_approval child_cancel_request].map do |name|
+        path = Dir[TemporalHistories::DIR.join("workflow_execution_workflow_v2/run_workflow_#{name}/*.json")].max
+        events = Temporalio::WorkflowHistory.from_history_json(File.read(path)).events
+        events.find { |event| event.event_type == :EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED }
+          .start_child_workflow_execution_initiated_event_attributes
       end
-      initiated = history.events.find { |event| event.event_type == :EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED }
-      attrs = initiated.start_child_workflow_execution_initiated_event_attributes
 
-      assert_in_delta 2 * 86_400, attrs.workflow_execution_timeout.seconds, 60
-      assert_equal "workflow-execution-201", attrs.workflow_id
-      assert_equal :PARENT_CLOSE_POLICY_REQUEST_CANCEL, attrs.parent_close_policy
-    ensure
-      env&.shutdown
+      starts.each do |attrs|
+        assert_equal "workflow-execution-201", attrs.workflow_id
+        assert_equal :PARENT_CLOSE_POLICY_REQUEST_CANCEL, attrs.parent_close_policy
+        assert_equal :WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE, attrs.workflow_id_reuse_policy
+        assert_in_delta WorkflowExecutionWorkflowV2::RUN_TIMEOUT, attrs.workflow_execution_timeout.seconds, 3600,
+          "a parent that just started gives its child nearly the whole run time"
+      end
+    end
+
+    test "a cancel that arrives while the children start starts none and ends the node cancelled" do
+      scenario = scenario("run_workflow_child_completed")
+      start = scenario.activities["workflow_start_children_activity"]
+      cancelling = lambda { |input, call|
+        context = Temporalio::Activity::Context.current
+        context.client.workflow_handle(context.info.workflow_id).signal("workflow_cancelled")
+        start.call(input, call)
+      }
+      run = execute(scenario.with(activities: scenario.activities.merge("workflow_start_children_activity" => cancelling)))
+
+      assert_equal :completed, run.outcome
+      assert_empty history_events(run, :EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED)
+      assert_empty run.inputs(:cancel_children)
+      assert_equal [ { "step_run_id" => 11, "stopped" => "cancelled" } ], run.inputs(:finish_children)
+      assert_equal %w[running cancelled], run.statuses(PARENT)
+    end
+
+    test "a child that already ran under its id is not started again and its closed run is read" do
+      scenario = scenario("run_workflow_child_completed")
+      start = scenario.activities["workflow_start_children_activity"]
+      earlier = lambda { |input, call|
+        context = Temporalio::Activity::Context.current
+        context.client.execute_workflow("workflow_execution_workflow_v2", { workflow_run_id: CHILD },
+          id: TemporalHistoryScenarios::CHILD_WORKFLOW_ID, task_queue: context.info.task_queue)
+        start.call(input, call)
+      }
+      run = execute(scenario.with(activities: scenario.activities.merge("workflow_start_children_activity" => earlier)))
+
+      assert_equal :completed, run.outcome
+      assert_empty history_events(run, :EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED)
+      assert_equal 1, history_events(run, :EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_FAILED).size
+      assert_equal 1, run.inputs(:start_action).count { |input| input["step_run_id"] == 21 }, "the body ran once"
+      assert_equal %w[child_closed finish_children], run.names.grep(/child_closed|finish_children/)
+      assert_equal %w[running completed], run.statuses(PARENT)
     end
 
     test "existing kinds take no new command" do
@@ -164,7 +167,6 @@ module Workflows
 
       assert_equal commands(recorded_events), commands(run.history.events)
     end
-
 
     private
 

@@ -100,6 +100,23 @@ class Workflows::ChildRunsTest < ActiveSupport::TestCase
     assert_no_difference("WorkflowRun.count") { assert_equal({ "outcome" => "failed", "max_parallel" => 1, "items" => [] }, start) }
   end
 
+  test "a start for a node that was cancelled enqueues nothing and reports it cancelled" do
+    @node_run.update_columns(state: "cancelled")
+
+    assert_no_difference("WorkflowRun.count") do
+      assert_equal({ "outcome" => "cancelled", "max_parallel" => 1, "items" => [] }, start)
+    end
+  end
+
+  test "a start for a run that was asked to stop enqueues nothing and ends the node cancelled" do
+    @run.update_columns(stop_requested_at: Time.current)
+
+    assert_no_difference("WorkflowRun.count") do
+      assert_equal({ "outcome" => "cancelled", "max_parallel" => 1, "items" => [] }, start)
+    end
+    assert_equal "cancelled", @node_run.reload.state
+  end
+
   test "a re-delivered start creates nothing twice" do
     first = start
 

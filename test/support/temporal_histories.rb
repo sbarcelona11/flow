@@ -36,14 +36,15 @@ module TemporalHistories
       EVENT_TYPE_WORKFLOW_EXECUTION_TIMED_OUT
     ].freeze
 
-    def initialize(handle, client = nil)
+    def initialize(handle, client = nil, wait_for_start: false)
       @handle = handle
       @client = client
+      @wait_for_start = wait_for_start
     end
 
     # A driver for another execution of the same server, such as a child workflow.
     # It waits through the child not having started yet.
-    def workflow(id) = self.class.new(@client.workflow_handle(id), @client)
+    def workflow(id) = self.class.new(@client.workflow_handle(id), @client, wait_for_start: true)
 
     # Blocks until the execution has started its count-th timer: the workflow
     # is now parked waiting, not still reacting to what came before.
@@ -66,7 +67,7 @@ module TemporalHistories
     def fetch_events
       @handle.fetch_history.events
     rescue Temporalio::Error::RPCError => e
-      raise unless e.code == Temporalio::Error::RPCError::Code::NOT_FOUND
+      raise unless @wait_for_start && e.code == Temporalio::Error::RPCError::Code::NOT_FOUND
     end
 
     def timers(events) = events.count { |event| event.event_type == :EVENT_TYPE_TIMER_STARTED }
