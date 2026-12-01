@@ -83,10 +83,6 @@ class StepRunWorkflowTest < ActiveSupport::TestCase
     assert_empty messages(run_step(output_name: "reports"))
   end
 
-  test "for each is refused until it ships" do
-    assert_includes messages(run_step(for_each: { "items" => { "context" => "input.list" } })), "For each is not available yet."
-  end
-
   test "inputs must be the body's run inputs" do
     assert_includes messages(run_step(inputs: { "client" => { "literal" => "Acme" }, "region" => { "literal" => "EU" } })),
                     "inputs: Report has no run input named region"

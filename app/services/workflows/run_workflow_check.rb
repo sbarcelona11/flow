@@ -46,12 +46,19 @@ module Workflows
       nil
     end
 
-    # An input may read a file of this workflow's own steps only. Checked here, over the saved steps, because a copy writes
-    # its steps before it can rewrite the step ids its bindings name.
+    # An input, or the list a For each repeats over, may read a file of this workflow's own steps only. Checked here, over the
+    # saved steps, because a copy writes its steps before it can rewrite the step ids its bindings name.
     def input_step_errors(step)
-      ids = Modules::PortBindings.output_step_refs(step.kind_config.to_h["inputs"]).grep(Integer).uniq
-      foreign = ids - Step.where(workflow_id: step.workflow_id).not_deleted.where(id: ids).pluck(:id)
-      foreign.empty? ? [] : [ "inputs read steps that are not in this workflow: #{foreign.sort.join(', ')}" ]
+      config = step.kind_config.to_h
+      inputs = Modules::PortBindings.output_step_refs(config["inputs"]).grep(Integer)
+      items = Modules::PortBindings.output_step_refs(Workflows::ForEach.items_map(config)).grep(Integer)
+      own = Step.where(workflow_id: step.workflow_id).not_deleted.where(id: (inputs + items).uniq).pluck(:id)
+      found = []
+      foreign = inputs.uniq - own
+      found << "inputs read steps that are not in this workflow: #{foreign.sort.join(', ')}" if foreign.any?
+      foreign = items.uniq - own
+      found << "For each items read steps that are not in this workflow: #{foreign.sort.join(', ')}" if foreign.any?
+      found
     end
 
     def unset?(step) = step.kind_run_workflow? && step.kind_config.to_h["workflow_id"].nil?

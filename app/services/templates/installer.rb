@@ -544,7 +544,7 @@ module Templates
         settings = entry.slice(*STEP_SETTINGS)
         settings["kind_config"] = install_action_config(settings["kind_config"]) if entry["kind"] == "action"
         settings["kind_config"] = settings["kind_config"].to_h.except("reviewer_placeholder") if entry["kind"] == "approval"
-        settings["kind_config"] = settings["kind_config"].to_h.slice("budget_cents", "output_name", "for_each") if entry["kind"] == "run_workflow"
+        settings["kind_config"] = settings["kind_config"].to_h.slice("budget_cents", "output_name") if entry["kind"] == "run_workflow"
         if canvas && (composite = entry["composite"])
           check_installed_block!(composite["ref"]) unless Modules::Manifest.split_ref(composite["ref"])&.first == Modules::Registry::BUILTIN_NAMESPACE
           settings["composite"] = composite.merge("instance" => instances[composite["instance"]])
@@ -586,13 +586,11 @@ module Templates
       step_ids
     end
 
-    # The body and the collected steps are in the package by key; the body was created first, so its ids are known.
+    # The body, the collected steps and the steps the inputs and a For each's list read are in the package by key; the body was
+    # created first, so its ids are known.
     def install_run_workflow_config(config, step_ids)
       body_key = config["workflow"]
-      installed = config.except("workflow").merge("workflow_id" => @ids["workflows"].fetch(body_key))
-      if config["inputs"].present?
-        installed["inputs"] = Modules::PortBindings.remap(config["inputs"]) { |key| step_ids.fetch(key) }
-      end
+      installed = Workflows::ForEach.remap(config.except("workflow")) { |key| step_ids.fetch(key) }.merge("workflow_id" => @ids["workflows"].fetch(body_key))
       if config["collect"].present?
         body_steps = @step_ids.fetch(body_key)
         installed["collect"] = config["collect"].map { |entry| entry.merge("step_key" => body_steps.fetch(entry["step_key"]).to_s) }

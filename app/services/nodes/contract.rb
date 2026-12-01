@@ -16,20 +16,34 @@ module Nodes
 
     OBJECT = { "type" => "object", "additionalProperties" => false }.freeze
 
+    RUN_WORKFLOW_PROPERTIES = {
+      "workflow_id" => { "type" => "integer" },
+      "inputs" => { "type" => "object" },
+      "collect" => {
+        "type" => "array", "maxItems" => Step::RUN_WORKFLOW_COLLECT_MAX,
+        "items" => OBJECT.merge("properties" => { "step_key" => { "type" => "string" }, "output_name" => { "type" => "string" } },
+                                "required" => %w[step_key output_name])
+      },
+      "budget_cents" => { "type" => "integer", "minimum" => 1, "maximum" => Budgets::MAX_CENTS },
+      "output_name" => { "type" => "string" }
+    }.freeze
+
+    FOR_EACH_SETTINGS = OBJECT.merge(
+      "properties" => {
+        "items" => { "type" => "object" },
+        "item_key" => { "type" => "string", "maxLength" => Workflows::ForEach::ITEM_KEY_MAX_BYTES },
+        "max_items" => { "type" => "integer", "minimum" => 1, "maximum" => Step::FOR_EACH_MAX_ITEMS, "default" => Step::FOR_EACH_DEFAULT_ITEMS },
+        "max_parallel" => { "type" => "integer", "minimum" => 1, "maximum" => Step::FOR_EACH_MAX_PARALLEL, "default" => Step::FOR_EACH_DEFAULT_PARALLEL },
+        "on_item_failure" => { "type" => "string", "enum" => Workflows::ForEach::ON_ITEM_FAILURE, "default" => "continue" }
+      },
+      "required" => %w[items]
+    ).freeze
+
     SETTINGS = {
       "step:agent" => OBJECT.merge("properties" => {}),
       "step:action" => OBJECT.merge("properties" => {}),
-      "step:run_workflow" => OBJECT.merge("properties" => {
-        "workflow_id" => { "type" => "integer" },
-        "inputs" => { "type" => "object" },
-        "collect" => {
-          "type" => "array", "maxItems" => Step::RUN_WORKFLOW_COLLECT_MAX,
-          "items" => OBJECT.merge("properties" => { "step_key" => { "type" => "string" }, "output_name" => { "type" => "string" } },
-                                  "required" => %w[step_key output_name])
-        },
-        "budget_cents" => { "type" => "integer", "minimum" => 1, "maximum" => Budgets::MAX_CENTS },
-        "output_name" => { "type" => "string" }
-      }),
+      "step:run_workflow" => OBJECT.merge("properties" => RUN_WORKFLOW_PROPERTIES),
+      "step:for_each" => OBJECT.merge("properties" => RUN_WORKFLOW_PROPERTIES.merge("for_each" => FOR_EACH_SETTINGS), "required" => %w[for_each]),
       "step:wait" => OBJECT.merge("properties" => {
         "delay_seconds" => { "type" => "integer", "minimum" => Step::WAIT_DELAY_SECONDS.min, "maximum" => Step::WAIT_DELAY_SECONDS.max },
         "until_context_key" => { "type" => "string" }
@@ -108,7 +122,8 @@ module Nodes
         node("step:approval", "Approval", "Review"),
         node("step:wait", "Wait", "Review"),
         node("step:action", "Action", "Apps"),
-        node("step:run_workflow", "Run a workflow", "Logic")
+        node("step:run_workflow", "Run a workflow", "Logic"),
+        node("step:for_each", "For each item", "Logic")
       ]
     end
 

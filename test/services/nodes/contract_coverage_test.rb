@@ -30,7 +30,7 @@ class Nodes::ContractCoverageTest < ActiveSupport::TestCase
 
   test "every step kind is described and approval settings name reviewers" do
     ids = Nodes::Contract.for_project(@project).map(&:id)
-    assert_equal Step::KINDS.map { |kind| "step:#{kind}" }, ids.grep(/\Astep:/)
+    assert_equal Step::KINDS.map { |kind| "step:#{kind}" } + [ "step:for_each" ], ids.grep(/\Astep:/)
     approval = Nodes::Contract.for_project(@project).find { |node| node.id == "step:approval" }
     assert_includes approval.settings["properties"].keys, "reviewers"
   end

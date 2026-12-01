@@ -84,7 +84,7 @@ class DataFlow::CheckTypesTest < ActiveSupport::TestCase
 
     issue = mismatches.sole
 
-    assert_includes issue.message, "needs a For each (not available yet)"
+    assert_includes issue.message, "needs a For each item step"
     assert_nil issue.fix
   end
 

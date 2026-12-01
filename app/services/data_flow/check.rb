@@ -17,10 +17,11 @@ module DataFlow
     # `port_bindings` and `composite` are a block instance's stored port map (nil for a legacy step) and its `{ref, instance, node}`.
     # `branches` is a step's `branch_dependencies` (dependency key => "then" or "else"), nil for a step on no branch.
     # `run_inputs` is a Run a workflow step's `inputs` (body input name => binding), nil on any other step.
+    # `loop` is a For each step's `{ "items" => binding, "workflow_id" => the body }`, nil on any other step.
     Node = Data.define(:key, :name, :instructions, :depends_on, :asset_ids, :attached, :inputs, :outputs, :block, :arguments,
-                       :budget_cents, :runtime, :target, :port_bindings, :composite, :branches, :run_inputs) do
+                       :budget_cents, :runtime, :target, :port_bindings, :composite, :branches, :run_inputs, :loop) do
       def initialize(block: nil, arguments: nil, budget_cents: nil, runtime: nil, target: nil, port_bindings: nil, composite: nil,
-                     branches: nil, run_inputs: nil, **attributes) = super
+                     branches: nil, run_inputs: nil, loop: nil, **attributes) = super
     end
 
     # A reference to a resource a session is entitled to the way
@@ -50,7 +51,7 @@ module DataFlow
 
     # The checks a step's own launch repeats (PrepareStepActivity): a reference
     # that cannot be honoured fails the step before its session starts.
-    REFERENCE_CODES = %w[ref_missing ref_not_attached output_not_upstream output_undeclared].freeze
+    REFERENCE_CODES = %w[ref_missing ref_not_attached output_not_upstream output_undeclared body_output_not_collected].freeze
 
     # What a save refuses about a block instance's wiring, on top of the reference codes.
     BINDING_SAVE_CODES = (REFERENCE_CODES + %w[binding_cycle type_mismatch]).freeze
@@ -72,7 +73,8 @@ module DataFlow
                  budget_cents: (step.budget_cents if step.kind_agent?), runtime: (step.required_agent_runtime.presence if step.kind_agent?),
                  target: (step.kind_config.to_h.stringify_keys if step.action?),
                  port_bindings: step.port_bindings, composite: step.composite, branches: step.branch_dependencies,
-                 run_inputs: (step.kind_config.to_h["inputs"] if step.kind_run_workflow?))
+                 run_inputs: (step.kind_config.to_h["inputs"] if step.kind_run_workflow?),
+                 loop: (loop_of(step.kind_config) if step.kind_run_workflow?))
       end
       new(project: project, nodes: nodes, config: workflow.linked_config, run_input_asset_ids: run_input_asset_ids,
           context_keys: context_keys, context_types: context_types)
@@ -94,10 +96,17 @@ module DataFlow
                  runtime: (step["required_agent_runtime"].presence if step["kind"].blank? || step["kind"] == "agent"),
                  target: (step["kind_config"].to_h.stringify_keys if step["kind"] == "action"),
                  port_bindings: step["port_bindings"], composite: step["composite"], branches: step["branch_dependencies"],
-                 run_inputs: (step["kind_config"].to_h["inputs"] if step["kind"] == "run_workflow"))
+                 run_inputs: (step["kind_config"].to_h["inputs"] if step["kind"] == "run_workflow"),
+                 loop: (loop_of(step["kind_config"]) if step["kind"] == "run_workflow"))
       end
       new(project: project, nodes: nodes, config: workflow.linked_config.merge(payload["config"].to_h),
           context_keys: context_keys, context_types: context_types)
+    end
+
+    def self.loop_of(kind_config)
+      config = kind_config.to_h.stringify_keys
+      items = config["for_each"]["items"] if config["for_each"].is_a?(Hash)
+      { "items" => items, "workflow_id" => config["workflow_id"] } if items.is_a?(Hash)
     end
 
     def self.block_of(kind_config)
@@ -233,7 +242,8 @@ module DataFlow
     def output_issue(node, ref, upstream)
       producer = @by_key[ref.id]
       unless producer
-        return issue(node, "error", "ref_missing", "instructions",
+        return body_output_issue(node, ref.id, "instructions", ref) ||
+               issue(node, "error", "ref_missing", "instructions",
                      "#{quote(node)} references an output of a session that is no longer in this workflow.", ref)
       end
       name = AssetSpec.normalize_name(ref.name)
@@ -263,7 +273,8 @@ module DataFlow
 
         producer = @by_key[ref.id]
         if producer.nil?
-          issue(node, "error", "ref_missing", "arguments", "#{quote(node)} reads an output of a step that is no longer in this workflow.", ref)
+          body_output_issue(node, ref.id, "arguments", ref) ||
+            issue(node, "error", "ref_missing", "arguments", "#{quote(node)} reads an output of a step that is no longer in this workflow.", ref)
         elsif producer.key == node.key
           issue(node, "error", "output_not_upstream", "arguments", "#{quote(node)} reads its own output #{ref.name}, which a step can't do.", ref)
         elsif producer.outputs.none? { |spec| spec.plain? && spec.name == ref.name }
@@ -356,19 +367,56 @@ module DataFlow
     # The files a Run a workflow step feeds its body's inputs from: the step must run before it and declare the file. A step
     # reference that is not a step of this workflow (a draft key left over, another workflow's id) is a missing step.
     def run_input_issues(node, upstream)
-      return [] unless node.run_inputs.is_a?(Hash)
-
-      node.run_inputs.filter_map do |name, source|
+      node.run_inputs.to_h.filter_map do |name, source|
         output = source["output"] if source.is_a?(Hash)
         output_binding_issue(node, upstream, "inputs.#{name}", output) if output.is_a?(Hash)
+      end + loop_items_issues(node, upstream)
+    end
+
+    # The list a For each repeats over: read from an earlier step like a run input, and a list whose items the body takes.
+    def loop_items_issues(node, upstream)
+      source = node.loop&.dig("items")
+      return [] unless source.is_a?(Hash)
+
+      if source["output"].is_a?(Hash)
+        found = output_binding_issue(node, upstream, "for_each.items", source["output"])
+        return [ found ] if found
+      elsif source["context"].is_a?(String)
+        warnings = context_binding_issues(node, "for_each.items", source["context"])
       end
+      Array(warnings) + loop_items_type_issues(node, source)
+    end
+
+    def loop_items_type_issues(node, source)
+      type = producer_type(source)
+      return [] if type.nil? || [ Modules::PortTypes::FILE, Modules::PortTypes::RECORD ].include?(type)
+
+      element = Modules::Manifest.unwrap_list(type)
+      if element == type
+        producer = @by_key[source.dig("output", "step").to_s] if source["output"].is_a?(Hash)
+        what = producer ? quote(producer) : source["context"].to_s
+        return [ issue(node, "error", "type_mismatch", "for_each.items", "#{what} is #{Modules::PortTypes.friendly(type)}, not a list, so #{quote(node)} can't repeat over it.") ]
+      end
+
+      body = loop_body(node)
+      declared = body && Workflows::RunInputs.declared(body).find { |input| input.name == Workflows::ForEach::ITEM_INPUT }
+      return [] if declared.nil? || Modules::PortTypes.check(element, declared.type).ok
+
+      [ issue(node, "error", "type_mismatch", "for_each.items",
+              "The workflow you repeat needs a run input named #{Workflows::ForEach::ITEM_INPUT} that takes a #{Modules::PortTypes.friendly(element)}.") ]
+    end
+
+    def loop_body(node)
+      id = node.loop["workflow_id"]
+      @project && id.is_a?(Integer) ? Workflow.find_by(id: id, scope_type: "Project", scope_id: @project.id) : nil
     end
 
     def output_binding_issue(node, upstream, field, output)
       producer = @by_key[output["step"].to_s]
       file = output["file"].to_s
       if producer.nil?
-        issue(node, "error", "ref_missing", field, "#{quote(node)} reads an output of a step that is no longer in this workflow.")
+        body_output_issue(node, output["step"], field) ||
+          issue(node, "error", "ref_missing", field, "#{quote(node)} reads an output of a step that is no longer in this workflow.")
       elsif producer.key == node.key
         issue(node, "error", "output_not_upstream", field, "#{quote(node)} reads its own output #{file}, which a step can't do.")
       elsif same_instance?(node, producer)
@@ -383,6 +431,17 @@ module DataFlow
         issue(node, "error", "output_not_upstream", field,
               "#{quote(node)} reads #{file} from #{quote(producer)}, which does not run before it.", fix: dependency_fix(node, producer))
       end
+    end
+
+    # A step of a workflow this one repeats is not a step of this workflow: what its runs wrote reaches the parent only
+    # through the For each step's collected output.
+    def body_output_issue(node, step_id, field, ref = nil)
+      bodies = @nodes.filter_map { |candidate| candidate.loop&.dig("workflow_id") }.grep(Integer)
+      return unless bodies.any? && step_id.to_s.match?(InstructionReferences::ID)
+
+      inner = Step.unscoped.not_deleted.where(workflow_id: bodies).find_by(id: step_id.to_i) or return
+      issue(node, "error", "body_output_not_collected", field,
+            "#{quote(node)} reads #{quote(inner)}'s output from inside #{inner.workflow.name}; use the For each step's collected output instead.", ref)
     end
 
     def context_binding_issues(node, field, key)
@@ -724,7 +783,7 @@ module DataFlow
     def type_issue(node, argument, ref, produced, expected)
       producer = @by_key[ref.id]
       detail = if produced == "list<#{expected}>"
-        "#{quote(producer)} produces a list of #{expected} and #{quote(node)} takes one: it needs a For each (not available yet)."
+        "#{quote(producer)} produces a list of #{expected} and #{quote(node)} takes one: it needs a For each item step."
       else
         "#{quote(node)} expects #{expected} for #{argument}, but #{quote(producer)} produces #{produced}."
       end

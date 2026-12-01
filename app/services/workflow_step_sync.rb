@@ -135,13 +135,13 @@ class WorkflowStepSync
     Step.where(id: id).update_all(kind_config: config.merge("arguments" => arguments)) if arguments != config["arguments"]
   end
 
-  # A Run a workflow step binds its body's inputs to earlier steps' files the same way.
+  # A Run a workflow step binds its body's inputs, and the list of its For each, to earlier steps' files the same way.
   def rewrite_draft_inputs(id, key_map)
     config = Step.where(id: id).pick(:kind_config)
-    return unless config.is_a?(Hash) && config["inputs"].is_a?(Hash)
+    return unless config.is_a?(Hash)
 
-    inputs = Modules::PortBindings.remap(config["inputs"]) { |ref| key_map[ref.to_s] || ref }
-    Step.where(id: id).update_all(kind_config: config.merge("inputs" => inputs)) if inputs != config["inputs"]
+    rewritten = Workflows::ForEach.remap(config) { |ref| key_map[ref.to_s] || ref }
+    Step.where(id: id).update_all(kind_config: rewritten) if rewritten != config
   end
 
   def rewrite_draft_port_bindings(id, bindings, key_map)

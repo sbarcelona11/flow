@@ -249,9 +249,7 @@ class WorkflowDuplicator
   # The bindings that read a step follow the copied steps; one naming a step that was not copied is left as it is, so the
   # copy's save refuses it as unknown instead of reading a step of the source workflow.
   def carried_run_workflow_inputs(config, step_id_map)
-    return config unless config["inputs"].is_a?(Hash)
-
-    config.merge("inputs" => Modules::PortBindings.remap(config["inputs"]) { |ref| step_id_map[ref.to_i] || ref })
+    Workflows::ForEach.remap(config) { |ref| step_id_map[ref.to_i] || ref }
   end
 
   # Reviewers are people of the source project, so they stay behind with a note; notify is a plain setting and stays.

@@ -9,7 +9,8 @@ class StepResource < ApplicationResource
                      "expression?: string; outputFormat?: 'json' | 'text'; method?: 'GET'; secretId?: number; secretHeader?: string; " \
                      "secretPrefix?: string; maxBytes?: number; workflowId?: number; budgetCents?: number; " \
                      "inputs?: Record<string, { literal?: string; output?: { step: number | string; file: string }; context?: string }>; " \
-                     "collect?: { stepKey: string; outputName: string }[] }"
+                     "collect?: { stepKey: string; outputName: string }[]; " \
+                     "forEach?: { items: { output?: { step: number | string; file: string }; context?: string }; itemKey?: string; maxItems?: number; maxParallel?: number; onItemFailure?: 'continue' | 'fail_fast' } }"
 
   # `arguments` are named by the tool and `inputs` by the body's run inputs: they leave verbatim, not camelized.
   def self.kind_config_for(config)

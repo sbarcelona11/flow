@@ -215,7 +215,7 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
     nested_loop = logic(bodies: [ body_workflow("report", steps: [ { "key" => "write", "name" => "Write", "kind" => "agent", "instructions" => "x",
                                                                    "output_asset_specs" => [ { "name" => "report.md" } ] },
                                                                  { "key" => "again", "name" => "Again", "kind" => "run_workflow",
-                                                                   "kind_config" => { "workflow" => "inner", "for_each" => { "source" => "x" } } } ]),
+                                                                   "kind_config" => { "workflow" => "inner", "for_each" => { "items" => { "context" => "input.client" } } } } ]),
                                   body_workflow("inner") ])
     cycle = logic(bodies: [ body_workflow("report", steps: [ { "key" => "write", "name" => "Write", "kind" => "agent", "instructions" => "x",
                                                               "output_asset_specs" => [ { "name" => "report.md" } ] },
@@ -315,11 +315,81 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
                                 "workflow monthly_report step run: output_name must be a plain relative file name" ],
       "literal of the wrong type" => [ logic(run: run_step(config: { "inputs" => { "client" => { "literal" => "abc" } } }), bodies: [ number_body ]),
                                        "workflow monthly_report step run inputs: client must be a number" ],
-      "for each" => [ logic(run: run_step(config: { "for_each" => { "items" => "x" } })),
-                      "workflow monthly_report step run: For each is not available yet." ]
+      "for each with a bad key expression" => [ logic(run: run_step(config: { "for_each" => { "items" => { "context" => "input.client" }, "item_key" => "a[" } })),
+                                                "workflow monthly_report step run: For each item_key: The expression can't be read at character 3: type missmatch." ]
     }.each do |label, (candidate, message)|
       assert_includes errors(candidate), message, label
     end
+  end
+
+  # ---- For each: the validator is as strict as Step ---------------------------------------------------------------
+
+  def item_body(type: "aixle/record@1", name: "item") = body_workflow("report", run_inputs: [ { "name" => name, "label" => "Item", "type" => type, "required" => true } ])
+
+  def loop_package(settings = {}, body: item_body, config: {})
+    items = { "output" => { "step" => "ga4", "file" => "report.json" } }
+    logic(run: run_step(config: { "for_each" => { "items" => items }.merge(settings), "inputs" => {}, "collect" => [] }.merge(config)), bodies: [ body ])
+  end
+
+  test "a For each by step key is a valid package" do
+    assert_empty errors(loop_package)
+    assert_empty errors(loop_package({ "items" => { "context" => "input.client" }, "item_key" => "id", "max_items" => 100, "max_parallel" => 10, "on_item_failure" => "fail_fast" }))
+    assert_empty errors(loop_package({}, body: item_body(type: "aixle/string@1")))
+  end
+
+  test "the settings of a For each are held to the model's rules, by the schema or by the checks behind it" do
+    {
+      "max_items 0" => { "max_items" => 0 },
+      "max_items 101" => { "max_items" => 101 },
+      "max_parallel 0" => { "max_parallel" => 0 },
+      "max_parallel 11" => { "max_parallel" => 11 },
+      "on_item_failure" => { "on_item_failure" => "ignore" },
+      "item_key too long" => { "item_key" => "x" * 257 },
+      "item_key blank" => { "item_key" => "" },
+      "unknown setting" => { "extra" => 1 },
+      "no list" => { "items" => nil },
+      "typed text" => { "items" => { "literal" => "a" } },
+      "creates_dependency" => { "items" => { "context" => "input.client", "creates_dependency" => true } },
+      "not a .json file" => { "items" => { "output" => { "step" => "ga4", "file" => "report.txt" } } }
+    }.each do |label, settings|
+      assert_not_empty errors(loop_package(settings)), label
+    end
+  end
+
+  test "what the schema can't say is checked by the shared rules with the model's wording" do
+    messages = errors(loop_package({ "item_key" => "a[" }))
+
+    assert(messages.any? { |message| message.start_with?("workflow monthly_report step run: For each item_key: The expression can't be read") }, messages.inspect)
+    assert_equal [ "For each items must read a .json file" ], Workflows::ForEach.errors({ "items" => { "output" => { "step" => "ga4", "file" => "x.txt" } } }, package: true)
+  end
+
+  test "the body of a For each needs an item input that takes a record, and the step can't set it" do
+    sentence = "workflow monthly_report step run: The workflow you repeat needs a run input named item that takes a record."
+    assert_includes errors(loop_package({}, body: item_body(name: "row"))), sentence
+    assert_includes errors(loop_package({}, body: item_body(type: "aixle/integer@1"))), sentence
+    assert_includes errors(loop_package({}, config: { "inputs" => { "item" => { "literal" => "x" } } })),
+                    "workflow monthly_report step run: inputs: item is filled in for each item by the For each, so it can't be set here"
+    assert_empty errors(loop_package({}, config: { "inputs" => {} }))
+  end
+
+  test "the list of a For each must come from a step that runs before it or a context key the workflow provides" do
+    {
+      "unknown step" => [ { "items" => { "output" => { "step" => "ghost", "file" => "a.json" } } }, "workflow monthly_report step run for_each: items reads step ghost, which is not a step of this workflow" ],
+      "a step that does not run before" => [ { "items" => { "output" => { "step" => "run", "file" => "a.json" } } }, "workflow monthly_report step run for_each: items reads step run, which does not run before it" ],
+      "context outside the catalog" => [ { "items" => { "context" => "secrets.token" } }, "workflow monthly_report step run for_each: items reads secrets.token, which neither a trigger of this workflow nor a run input provides" ]
+    }.each do |label, (settings, message)|
+      assert_includes errors(loop_package(settings)), message, label
+    end
+  end
+
+  test "the schema keeps a step id and a bare value out of the list" do
+    numeric = { "items" => { "output" => { "step" => 12, "file" => "report.json" } } }
+    text = { "items" => "report" }
+
+    assert_not_empty errors(loop_package(numeric))
+    assert_not_empty errors(loop_package(text))
+    assert_not_empty errors(loop_package({ "max_items" => "5" }))
+    assert_not_empty errors(loop_package({ "items" => { "output" => { "step" => "ga4", "file" => "report.txt" } } }))
   end
 
   test "a collected output the body step declares passes, even a default one" do

@@ -40,6 +40,10 @@ class Step < ApplicationRecord
   RUN_WORKFLOW_CONFIG_KEYS = %w[workflow_id inputs collect budget_cents output_name for_each].freeze
   RUN_WORKFLOW_DEFAULT_OUTPUT_NAME = "run"
   RUN_WORKFLOW_COLLECT_MAX = 20
+  FOR_EACH_MAX_ITEMS = 100
+  FOR_EACH_DEFAULT_ITEMS = 25
+  FOR_EACH_MAX_PARALLEL = 10
+  FOR_EACH_DEFAULT_PARALLEL = 3
   KIND_CONFIG_KEYS = (ACTION_CONFIG_KEYS + APPROVAL_CONFIG_KEYS + WAIT_CONFIG_KEYS + RUN_WORKFLOW_CONFIG_KEYS).uniq.freeze
   HTTP_REQUEST_KEYS = %w[method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
   HTTP_REQUEST_DEFAULT_TIMEOUT_SECONDS = 30
@@ -286,7 +290,8 @@ class Step < ApplicationRecord
   def normalized_run_workflow_config(config)
     normalized = config.slice(*RUN_WORKFLOW_CONFIG_KEYS).compact
     %w[inputs collect for_each].each { |key| normalized[key] = normalized[key].deep_stringify_keys if normalized[key].is_a?(Hash) }
-    normalized["inputs"] = Modules::PortBindings.remap(normalized["inputs"]) { |ref| Modules::PortBindings.normalize_step(ref) } if normalized["inputs"].is_a?(Hash)
+    normalized = Workflows::ForEach.remap(normalized) { |ref| Modules::PortBindings.normalize_step(ref) }
+    normalized["for_each"] = Workflows::ForEach.normalize(normalized["for_each"]) if normalized.key?("for_each")
     normalized["collect"] = normalized["collect"].map { |entry| entry.is_a?(Hash) ? entry.stringify_keys : entry } if normalized["collect"].is_a?(Array)
     normalized["output_name"] = RUN_WORKFLOW_DEFAULT_OUTPUT_NAME if normalized["output_name"].blank?
     normalized
@@ -394,10 +399,20 @@ class Step < ApplicationRecord
       errors.add(:kind_config, "budget_cents must be an integer between 1 and #{Budgets::MAX_CENTS}")
     end
     errors.add(:kind_config, "output_name must be a plain relative file name") unless SafeRelativePath.valid?(config["output_name"])
-    errors.add(:kind_config, "For each is not available yet.") if config.key?("for_each")
     body = run_workflow_body(config)
+    validate_for_each(config, body)
     validate_run_workflow_inputs(config["inputs"], body)
     validate_run_workflow_collect(config["collect"], body)
+  end
+
+  def validate_for_each(config, body)
+    return unless config.key?("for_each")
+
+    messages = Workflows::ForEach.errors(config["for_each"])
+    messages.each { |message| errors.add(:kind_config, message) }
+    return unless body && messages.empty?
+
+    Workflows::ForEach.body_errors(Workflows::RunInputs.declared(body), config["inputs"]).each { |message| errors.add(:kind_config, message) }
   end
 
   def run_workflow_body(config)
@@ -419,6 +434,8 @@ class Step < ApplicationRecord
     declared.each do |input|
       binding = inputs[input.name]
       if binding.nil?
+        next if input.name == Workflows::ForEach::ITEM_INPUT && kind_config.key?("for_each")
+
         errors.add(:kind_config, "inputs: #{body.name} needs a value for the run input #{input.name}") if input.required && input.default.nil?
       elsif binding.key?("literal")
         _, error = Workflows::RunInputs.coerce(input, binding["literal"])

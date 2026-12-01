@@ -114,9 +114,9 @@ module Modules
 
     def reason_for(from, to)
       if Manifest.unwrap_list(from) == to
-        "This output is a #{friendly(from)} and the input takes one. It needs a For each, which is not available yet."
+        "This output is a #{friendly(from)} and the input takes one. It needs a For each item step."
       elsif from.start_with?("list<")
-        "This output is a #{friendly(from)}, which a #{friendly(to)} input can't take as a whole. It needs a For each, which is not available yet."
+        "This output is a #{friendly(from)}, which a #{friendly(to)} input can't take as a whole. It needs a For each item step."
       elsif from == FILE && to == STRING
         "This output is a file that isn't text (.md, .txt or .json), so it can't feed a text input."
       elsif from == RECORD && to == FILE

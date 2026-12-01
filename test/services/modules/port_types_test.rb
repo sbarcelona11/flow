@@ -43,7 +43,7 @@ class Modules::PortTypesTest < ActiveSupport::TestCase
 
   test "a list does not feed a single value" do
     assert_verdict check("list<aixle/record@1>", "aixle/record@1"), ok: false,
-      reason: "This output is a list of records and the input takes one. It needs a For each, which is not available yet."
+      reason: "This output is a list of records and the input takes one. It needs a For each item step."
   end
 
   test "a file that is not text is refused for a string" do
@@ -90,7 +90,7 @@ class Modules::PortTypesTest < ActiveSupport::TestCase
 
   test "a list of numbers does not feed a text input" do
     assert_verdict check("list<aixle/integer@1>", "aixle/string@1"), ok: false,
-      reason: "This output is a list of whole numbers, which a text input can't take as a whole. It needs a For each, which is not available yet."
+      reason: "This output is a list of whole numbers, which a text input can't take as a whole. It needs a For each item step."
   end
 
   test "a list of lists is an unknown type" do

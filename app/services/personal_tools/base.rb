@@ -45,7 +45,8 @@ module PersonalTools
 
       config = kind_config.to_h
       problem = Authoring::ToolText.credential_problem(config["arguments"], "the action arguments") ||
-                Authoring::ToolText.credential_problem(config["inputs"], "the run inputs")
+                Authoring::ToolText.credential_problem(config["inputs"], "the run inputs") ||
+                Authoring::ToolText.credential_problem(config["for_each"], "the For each settings")
       problem && "#{problem}; name a Config Item and reference it instead"
     end
 

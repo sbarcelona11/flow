@@ -126,6 +126,22 @@ class Workflows::RunWorkflowCheckTest < ActiveSupport::TestCase
     assert_includes Workflows::RunWorkflowCheck.errors(step.reload), "A workflow repeated for each item can't repeat another workflow itself."
   end
 
+  test "a For each saved for real follows the same loop rules" do
+    inputs = [ { "name" => "item", "label" => "Item", "type" => "aixle/record@1", "required" => true } ]
+    each = create(:workflow, scope: @project, name: "Per item", config: { "inputs" => inputs })
+    loop_config = { for_each: { "items" => { "context" => "input.list" } } }
+    parent = workflow("Parent")
+    body = workflow("Body")
+    runs(parent, body)
+
+    assert_includes refusal(body, each, **loop_config), "A workflow repeated for each item can't repeat another workflow itself."
+    assert_nothing_raised { runs(workflow("Alone"), each, **loop_config) }
+    top = workflow("Top")
+    nested = workflow("Nested")
+    runs(nested, each, **loop_config)
+    assert_includes refusal(top, nested), "A workflow repeated for each item can't repeat another workflow itself."
+  end
+
   test "a loop in a workflow nobody runs is allowed" do
     body = workflow("Body")
     inner = workflow("Inner")

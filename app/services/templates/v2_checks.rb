@@ -112,14 +112,28 @@ module Templates
       return [ "#{label}: runs workflow #{config['workflow']}, which is not in this package" ] unless body
 
       found = []
-      found << "#{label}: For each is not available yet." if config.key?("for_each")
       found << "#{label}: output_name must be a plain relative file name" if config.key?("output_name") && !SafeRelativePath.valid?(config["output_name"])
       inputs = config["inputs"].to_h
       shape = Modules::PortBindings.errors(inputs, package: true)
       found.concat(shape.map { |message| "#{label} inputs: #{message}" })
       found.concat(run_input_binding_errors(label, step, body, inputs, context)) if shape.empty?
+      found.concat(for_each_errors(label, step, body, config, context))
       found.concat(collect_errors(label, body, config["collect"]))
       found
+    end
+
+    # The rules Step#validate_for_each applies, over the package's step keys.
+    def for_each_errors(label, step, body, config, context)
+      return [] unless config.key?("for_each")
+
+      settings = config["for_each"]
+      shape = Workflows::ForEach.errors(settings, package: true)
+      found = shape.map { |message| "#{label}: #{message}" }
+      return found if shape.any?
+
+      found.concat(source_errors(label, step["key"], "items", settings["items"], context).map { |message| message.sub("#{label} port_bindings: ", "#{label} for_each: ") })
+      declared = Workflows::RunInputs.declared("inputs" => Array(body["run_inputs"]))
+      found.concat(Workflows::ForEach.body_errors(declared, config["inputs"]).map { |message| "#{label}: #{message}" })
     end
 
     def run_input_binding_errors(label, step, body, inputs, context)
@@ -127,6 +141,7 @@ module Templates
       found = (inputs.keys - declared.pluck("name")).map { |name| "#{label} inputs: #{body['name']} has no run input named #{name}" }
       declared.each do |input|
         next unless input["required"] && !input.key?("default") && !inputs.key?(input["name"])
+        next if input["name"] == Workflows::ForEach::ITEM_INPUT && step["kind_config"].to_h.key?("for_each")
 
         found << "#{label} inputs: #{body['name']} needs a value for the run input #{input['name']}"
       end

@@ -62,6 +62,12 @@ module Tools
         body outputs to hand on, `{step_key, output_name}`, `step_key` being the
         body step's id as text). A workflow can't run itself or one that runs it,
         a chain is at most two levels deep, and it needs Logic nodes enabled.
+        Add `for_each` (`items`: `{output: {step, file}}` for a `.json` file of an
+        earlier step or `{context: key}`; optional `item_key`, `max_items` 1 to 100
+        (default 25), `max_parallel` 1 to 10 (default 3), `on_item_failure`
+        `continue` or `fail_fast`) to run the workflow once per item. The workflow
+        needs a run input named `item` that takes a record; a list longer than
+        `max_items` fails the step before anything starts.
       - Ask the user before anything destructive: every `delete_*`,
         `uninstall_skill`, `cancel_workflow_run`, `skip_step_run`, `stop_session`.
       - A run that has gone quiet: `list_sessions` finds the session, then

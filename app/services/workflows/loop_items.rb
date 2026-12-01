@@ -1,0 +1,119 @@
+# frozen_string_literal: true
+
+module Workflows
+  # The items a For each step repeats over, fixed on the step run the first time the loop starts: later attempts, retries and
+  # re-delivered activities read this snapshot, never the list again, so an item can't appear or change between them.
+  # A refusal names what is wrong with the list, never an item's value. The snapshot is the only place the values live;
+  # nothing that goes into Temporal history carries them.
+  module LoopItems
+    Refused = Class.new(StandardError)
+
+    MAX_LIST_BYTES = 1.megabyte
+    MAX_ITEM_BYTES = 4.kilobytes
+    LIST_NESTING = 20
+
+    module_function
+
+    # [ { "index", "key", "value", "run_id", "reused_from", "body_version", "error" } ], stored on the step run.
+    def snapshot!(step_run)
+      return step_run.loop_items if step_run.loop_items.is_a?(Array)
+
+      step_run.with_lock do
+        next step_run.loop_items if step_run.loop_items.is_a?(Array)
+
+        built = build(step_run)
+        step_run.update_columns(loop_items: built)
+        built
+      end
+    end
+
+    # Records what became of the items (their run, the body version they ran, why one was refused or not started) in one
+    # write. `changes` maps an item's index to the fields to set; the other items are left as they are.
+    def record!(step_run, changes)
+      return if changes.empty?
+
+      step_run.with_lock do
+        items = step_run.loop_items.map(&:dup)
+        changes.each { |index, fields| items.fetch(index).merge!(fields) }
+        step_run.update_columns(loop_items: items)
+      end
+    end
+
+    def build(step_run)
+      config = step_run.step.kind_config
+      list = read_list(step_run.workflow_run, config.dig("for_each", "items"))
+      raise Refused, "The list to repeat over isn't a JSON array." unless list.is_a?(Array)
+
+      max = ForEach.max_items(config)
+      raise Refused, "The list has #{list.size} items, more than this For each's limit of #{max}. Nothing was started." if list.size > max
+
+      items = list.each_with_index.map { |value, index| entry(config, value, index) }
+      assert_unique_keys!(items)
+      items
+    end
+
+    def entry(config, value, index)
+      raise Refused, "Item #{index + 1} is larger than 4 KB." if value.to_json.bytesize > MAX_ITEM_BYTES
+
+      { "index" => index, "key" => key_of(config.dig("for_each", "item_key"), value, index), "value" => value,
+        "run_id" => nil, "reused_from" => nil, "body_version" => nil, "error" => nil }
+    end
+
+    def key_of(expression, value, index)
+      return index.to_s unless expression
+
+      outcome = Transforms::Evaluator.call(expression: expression, inputs: value, format: "json")
+      key = outcome.value
+      raise Refused, "The key of item #{index + 1} isn't text or a number." if outcome.error || !(key.is_a?(String) || key.is_a?(Numeric)) || key == ""
+      raise Refused, "The key of item #{index + 1} isn't text or a number." if key.is_a?(Float) && !key.finite?
+
+      key.to_s
+    end
+
+    def assert_unique_keys!(items)
+      first_seen = {}
+      items.each do |item|
+        earlier = first_seen[item["key"]]
+        raise Refused, "Items #{earlier + 1} and #{item['index'] + 1} have the same key; keys must be unique." if earlier
+
+        first_seen[item["key"]] = item["index"]
+      end
+    end
+
+    # A context key's value, or the text of a file an earlier step of this run wrote. Anything else is for the caller to refuse.
+    def read_list(run, binding)
+      binding = binding.to_h
+      if binding.key?("context")
+        value = run.shared_context.to_h.dig(*binding["context"].split("."))
+        raise Refused, "The list is larger than 1 MB." if value.to_json.bytesize > MAX_LIST_BYTES
+
+        value
+      elsif binding["output"].is_a?(Hash)
+        parse(file_text(run, binding["output"]))
+      end
+    end
+
+    def file_text(run, output)
+      ref = InstructionReferences::Ref.new(type: "output", id: output["step"].to_s, name: output["file"].to_s, text: "")
+      asset, reason = Actions::OutputInputs.find_asset(run, ref)
+      raise Refused, "The list to repeat over is not available: #{reason}." unless asset
+      raise Refused, "The list is larger than 1 MB." if asset.file_size.to_i > MAX_LIST_BYTES
+      raise Refused, "The list to repeat over is not available: the file has no content." unless asset.file
+
+      text = asset.file.open { |io| io.read(MAX_LIST_BYTES + 1) }.to_s
+      raise Refused, "The list is larger than 1 MB." if text.bytesize > MAX_LIST_BYTES
+
+      text.force_encoding(Encoding::UTF_8)
+    end
+
+    def parse(text)
+      return nil unless text.valid_encoding?
+
+      JSON.parse(text, max_nesting: LIST_NESTING)
+    rescue JSON::ParserError, EncodingError
+      nil
+    end
+
+    private_class_method :build, :entry, :key_of, :assert_unique_keys!, :read_list, :file_text, :parse
+  end
+end

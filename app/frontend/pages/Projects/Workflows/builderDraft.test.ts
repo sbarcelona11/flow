@@ -763,6 +763,20 @@ describe('a Run a workflow step in the draft', () => {
     expect(payload.steps[0]).toMatchObject({ kind: 'run_workflow', kindConfig, budgetCents: null });
   });
 
+  it('sends the For each settings as they are, the list naming a draft step by its key', () => {
+    const forEach = {
+      items: { output: { step: 'new-3', file: 'list.json' } },
+      itemKey: 'id',
+      maxItems: 40,
+      maxParallel: 2,
+      onItemFailure: 'fail_fast' as const,
+    };
+    const payload = aggregatePayload(workflow, [
+      buildStep({ id: 1, kind: 'run_workflow', kindConfig: { workflowId: 7, forEach } }),
+    ]);
+    expect(payload.steps[0].kindConfig).toEqual({ workflowId: 7, forEach });
+  });
+
   it('runs no session, so a new one takes no agent and a changed one is cleared', () => {
     const fresh = draftStep([], '', 'run_workflow');
     expect(fresh).toMatchObject({

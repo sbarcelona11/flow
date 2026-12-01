@@ -68,12 +68,56 @@ class WorkflowRunWorkflowHttpTest < ActionDispatch::IntegrationTest
     assert_empty @workflow.steps.not_deleted.where(kind: "run_workflow")
   end
 
-  test "the builder save refuses for_each until it ships" do
+  def loop_body
+    inputs = [ { "name" => "item", "label" => "Item", "type" => "aixle/record@1", "required" => true } ]
+    @loop_body ||= create(:workflow, scope: @project, name: "Per item", config: { "inputs" => inputs })
+  end
+
+  test "the builder save keeps the For each settings, rewrites the list's draft step key and returns them camelized" do
+    sign_in_as(@owner)
+    enabled do
+      save([ { key: "new-1", name: "List", kind: "agent", outputAssetSpecs: [ { name: "list.json" } ] },
+             { key: "new-2", name: "Each", kind: "run_workflow", dependsOnStepIds: [ "new-1" ],
+               kindConfig: { workflowId: loop_body.id,
+                             forEach: { items: { output: { step: "new-1", file: "list.json" } }, itemKey: "id", maxItems: 40, maxParallel: 2, onItemFailure: "fail_fast" } } } ])
+    end
+
+    assert_response :success, response.body
+    list = @workflow.steps.not_deleted.find_by!(name: "List")
+    each = @workflow.steps.not_deleted.find_by!(name: "Each")
+    assert_equal({ "items" => { "output" => { "step" => list.id, "file" => "list.json" } }, "item_key" => "id", "max_items" => 40, "max_parallel" => 2, "on_item_failure" => "fail_fast" },
+                 each.kind_config["for_each"])
+    returned = response.parsed_body["steps"].find { |s| s["name"] == "Each" }
+    assert_equal({ "items" => { "output" => { "step" => list.id, "file" => "list.json" } }, "itemKey" => "id", "maxItems" => 40, "maxParallel" => 2, "onItemFailure" => "fail_fast" },
+                 returned.dig("kindConfig", "forEach"))
+  end
+
+  test "the builder save refuses a For each whose body has no item input or whose cap is out of range" do
     sign_in_as(@owner)
     enabled { save([ { key: "new-1", name: "Run", kind: "run_workflow", kindConfig: { workflowId: @body.id, inputs: { client_name: { literal: "x" } }, forEach: { items: { context: "input.list" } } } } ]) }
 
     assert_response :unprocessable_entity
-    assert_match(/For each is not available yet/, response.body)
+    assert_match(/needs a run input named item that takes a record/, response.body)
+
+    enabled { save([ { key: "new-1", name: "Run", kind: "run_workflow", kindConfig: { workflowId: loop_body.id, forEach: { items: { context: "input.list" }, maxItems: 101 } } } ]) }
+
+    assert_response :unprocessable_entity
+    assert_match(/max_items must be a whole number from 1 to 100/, response.body)
+  end
+
+  test "MCP create_workflow_step carries for_each and refuses a credential in it" do
+    config = { workflow_id: loop_body.id, for_each: { items: { context: "input.list" }, item_key: "id" } }.deep_stringify_keys
+    created = enabled { call_tool("create_workflow_step", project_id: @project.id, workflow_id: @workflow.id, name: "Each", kind: "run_workflow", kind_config: config) }
+
+    assert_not error?(created), created.to_s
+    assert_equal({ "items" => { "context" => "input.list" }, "item_key" => "id", "max_items" => 25, "max_parallel" => 3, "on_item_failure" => "continue" },
+                 Step.find(payload(created)["id"]).kind_config["for_each"])
+
+    leaked = enabled do
+      call_tool("create_workflow_step", project_id: @project.id, workflow_id: @workflow.id, name: "Each 2", kind: "run_workflow",
+                                        kind_config: config.deep_merge("for_each" => { "item_key" => "`\"sk-ant-api03-#{'a' * 40}\"`" }))
+    end
+    assert error?(leaked), leaked.to_s
   end
 
   test "the single step API takes and returns the settings" do
@@ -125,10 +169,12 @@ class WorkflowRunWorkflowHttpTest < ActionDispatch::IntegrationTest
       assert_includes schema.dig("kind", "enum"), "run_workflow"
       assert_match(/run_workflow step takes workflow_id/, schema.dig("kind_config", "description"))
       assert_match(/workflow_id/, schema.dig("kind_config", "description"))
+      assert_match(/for_each \(\{items:/, schema.dig("kind_config", "description"))
     end
   end
 
   test "the personal MCP guide documents the kind" do
     assert_match(/run_workflow/, Tools::PersonalMCPGuides::INSTRUCTIONS)
+    assert_match(/`for_each`/, Tools::PersonalMCPGuides::INSTRUCTIONS)
   end
 end

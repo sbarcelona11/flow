@@ -85,11 +85,11 @@ module WorkflowDrafts
       config.merge("arguments" => Actions::OutputInputs.map_strings(config["arguments"]) { |text| rewrite(text, keys, %w[output]) })
     end
 
-    # The steps a Run a workflow step binds its inputs to; the body and the collected outputs name another workflow's steps.
+    # The steps a Run a workflow step binds its inputs and the list of its For each to; the body and the collected outputs name another workflow's steps.
     def run_workflow_config(config, keys)
-      return config unless config.is_a?(Hash) && config["inputs"].is_a?(Hash)
+      return config unless config.is_a?(Hash)
 
-      config.merge("inputs" => Modules::PortBindings.remap(config["inputs"]) { |ref| typed(keys.fetch(ref.to_s, ref.to_s)) })
+      Workflows::ForEach.remap(config) { |ref| typed(keys.fetch(ref.to_s, ref.to_s)) }
     end
 
     def typed(key)

@@ -78,7 +78,10 @@ module PersonalTools
                          "never this workflow or one that runs it), inputs ({\"<run input name>\": {literal|context|output}} for the inputs " \
                          "the workflow declares) and collect (up to 20 {step_key: the body step's id as text, output_name} files to hand " \
                          "on, saved under output_name, default run); it needs Logic nodes enabled, and the workflow it runs can't be " \
-                         "nested more than two levels. Replaces the whole object."
+                         "nested more than two levels. for_each ({items: {output: {step, file}} for a .json file of an earlier step, or {context: key}, " \
+                         "item_key an optional JMESPath naming each item, max_items 1 to 100 default 25, max_parallel 1 to 10 default 3, " \
+                         "on_item_failure continue|fail_fast}) runs the workflow once per item; the workflow needs a run input named item " \
+                         "that takes a record, and nothing starts when the list is longer than max_items. Replaces the whole object."
       param :skip_policy, type: :string, description: "When to skip this step.", enum: Step.skip_policy.values
       param :config_item_ids, type: :array,
             description: "Config item ids (secrets / environment variables) this step's agent may read with " \

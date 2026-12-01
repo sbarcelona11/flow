@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -2137,6 +2137,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_130000) do
     t.jsonb "reviewer_user_ids"
     t.jsonb "approval_snapshot"
     t.string "branch_verdict"
+    t.jsonb "loop_items"
     t.index ["revision_of_step_run_id"], name: "index_step_runs_on_revision_of_step_run_id"
     t.index ["step_id"], name: "index_step_runs_on_step_id"
     t.index ["terminal_session_id"], name: "index_step_runs_on_terminal_session_id"

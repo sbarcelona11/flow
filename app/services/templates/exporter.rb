@@ -346,20 +346,20 @@ module Templates
       end
     end
 
-    # The body is named by its package key and each collected output by the body step's key; the inputs read this
-    # workflow's steps by key like a block's port bindings do.
+    # The body is named by its package key and each collected output by the body step's key; the inputs and the list a For
+    # each repeats over read this workflow's steps by key like a block's port bindings do.
     def export_run_workflow_config(step, step_keys, where)
       config = step.kind_config.to_h
       body = run_workflow_body(config["workflow_id"], where)
-      exported = config.except("workflow_id", "inputs", "collect")
+      exported = config.except("workflow_id", "inputs", "collect", "for_each")
       return exported unless body
 
       exported["workflow"] = key_for("workflows", body.id, body.name)
-      if config["inputs"].present?
-        exported["inputs"] = Modules::PortBindings.remap(config["inputs"]) do |id|
-          step_keys[Modules::PortBindings.normalize_step(id)] || unresolved("#{where} passes an input from a step outside this workflow")
-        end
+      keyed = Workflows::ForEach.remap(config.slice("inputs", "for_each")) do |id|
+        step_keys[Modules::PortBindings.normalize_step(id)] || unresolved("#{where} passes an input from a step outside this workflow")
       end
+      exported["inputs"] = keyed["inputs"] if config["inputs"].present?
+      exported["for_each"] = keyed["for_each"] if config.key?("for_each")
       exported["collect"] = Array(config["collect"]).map { |entry| collected_output(body, entry, where) } if config["collect"].present?
       exported
     end

@@ -37,6 +37,9 @@ class WorkflowAggregateSave
       inputs = config["inputs"] if step["kind"] == "run_workflow" && config.is_a?(Hash)
       loose_inputs = Modules::PortBindings.output_step_refs(inputs).map(&:to_s) - keys
       raise Invalid, "#{step['name']} binds an input to a step that is not in the workflow" if loose_inputs.any?
+
+      items = Workflows::ForEach.output_step_refs(config.slice("for_each")) if step["kind"] == "run_workflow" && config.is_a?(Hash)
+      raise Invalid, "#{step['name']} repeats over a list from a step that is not in the workflow" if items.to_a.map(&:to_s).difference(keys).any?
     end
     if @payload.key?("runner_id") && (error = Runners::Selection.workflow_error(@workflow, @payload["runner_id"]))
       raise Invalid, error
