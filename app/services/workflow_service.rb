@@ -59,15 +59,26 @@ class WorkflowService
     # or trigger author who caused it — with every step failed on the reason, and
     # #dispatch! ends it without an execution (docs/design/project-teams.md).
     def enqueue(workflow:, project:, user:, source:, task: nil, mode: :interactive, overrides: {}, input_asset_ids: [], repository_ids: [], agent_runtime: nil, requested_model: nil, shared_context: {},
-                retried_from: nil, idempotency_key: nil, runner_id: RUNNER_NOT_PICKED, team: nil, originating_run: Current.originating_run, inputs: nil)
+                retried_from: nil, idempotency_key: nil, runner_id: RUNNER_NOT_PICKED, team: nil, originating_run: Current.originating_run, inputs: nil,
+                parent_step_run: nil, item_index: nil, item_key: nil)
       runner_picked = !runner_id.equal?(RUNNER_NOT_PICKED)
-      pick = team && ProjectTeams::Picker.call(team: team, workflow: workflow, agent_runtime: agent_runtime)
+      parent = parent_step_run&.workflow_run
+      if parent
+        project, user, team, mode, source, task = parent.project, parent.user, parent.team, parent.mode, :parent_step, nil
+        agent_runtime ||= parent.agent_runtime
+        shared_context = child_shared_context(parent).merge(shared_context.to_h.stringify_keys)
+      end
+      pick = team && !parent && ProjectTeams::Picker.call(team: team, workflow: workflow, agent_runtime: agent_runtime)
       user = pick.user if pick&.picked?
       run = project.workflow_runs.new(
+        parent_step_run: parent_step_run,
+        root_run_id: parent&.root_id,
+        item_index: item_index,
+        item_key: item_key,
         team: team,
         runner_id: runner_picked ? runner_id.presence : (retried_from ? retried_from.runner_id : workflow.runner_id),
         workflow: workflow,
-        budget_cents: workflow.budget_cents,
+        budget_cents: parent_step_run&.step&.kind_config.to_h.dig("budget_cents") || workflow.budget_cents,
         step_graph: Workflows::RunGraph.snapshot(workflow),
         user: user,
         source: source,
@@ -113,7 +124,7 @@ class WorkflowService
       # Enrol the run in the outbox in the very write that creates it. From here
       # on a dispatch that never lands is a row the relay can find, instead of a
       # run indistinguishable from one the worker simply has not reached yet.
-      run.relay_state = "pending"
+      run.relay_state = parent_step_run ? "dispatched" : "pending"
       run.failure_reason = TEAM_UNAVAILABLE if pick && !pick.picked?
       run.failure_reason ||= MISSING_INPUT if resolved.missing.any?
       return run unless run.save
@@ -510,6 +521,11 @@ class WorkflowService
       end
 
       { ok: true, run: new_run }
+    end
+
+    # A child run reads the parent's period and fire time, and the model the starter asked for.
+    def child_shared_context(parent)
+      parent.shared_context.to_h.slice("requested_model", "period", "fired_at")
     end
 
     def manual_period(workflow, source)
