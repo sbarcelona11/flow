@@ -156,10 +156,16 @@ module Workflows
     test "a child that already ran under its id is not started again and its closed run is read" do
       scenario = scenario("run_workflow_child_completed")
       start = scenario.activities["workflow_start_children_activity"]
+      # The time-skipping server can fire this activity's start-to-close timeout while the earlier child runs in real
+      # time, and the retry would run the body a second time: the earlier child runs on the first attempt only.
+      ran_earlier = Queue.new
       earlier = lambda { |input, call|
         context = Temporalio::Activity::Context.current
-        context.client.execute_workflow("workflow_execution_workflow_v2", { workflow_run_id: CHILD },
-          id: TemporalHistoryScenarios::CHILD_WORKFLOW_ID, task_queue: context.info.task_queue)
+        if ran_earlier.empty?
+          ran_earlier << true
+          context.client.execute_workflow("workflow_execution_workflow_v2", { workflow_run_id: CHILD },
+            id: TemporalHistoryScenarios::CHILD_WORKFLOW_ID, task_queue: context.info.task_queue)
+        end
         start.call(input, call)
       }
       run = execute(scenario.with(activities: scenario.activities.merge("workflow_start_children_activity" => earlier)))
