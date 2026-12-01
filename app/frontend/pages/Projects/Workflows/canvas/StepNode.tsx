@@ -88,6 +88,8 @@ function summary({ step, blockLabel }: StepNodeData, reviewerOptions: ReviewerOp
   }
   if (step.kind === 'action')
     return blockLabel ?? config.block ?? config.tool ?? dataSummary(config) ?? 'No target yet';
+  if (step.kind === 'run_workflow')
+    return config.workflowId == null ? 'No workflow yet' : (blockLabel ?? `Workflow ${config.workflowId}`);
   const firstLine = (step.instructions ?? '').split('\n').find((line) => line.trim());
   return step.requiredAgentRuntime ?? firstLine?.trim() ?? 'No instructions yet';
 }
@@ -215,6 +217,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   useRemeasureHandles(id, ports ? [...ports.in, ...ports.out].map((port) => port.name).join('|') : '');
   const effect = step.kind === 'action' ? step.kindConfig.effect : undefined;
   const risky = effect === 'send' || effect === 'irreversible';
+  const bodyEffect = step.kind === 'run_workflow' ? step.derivedEffect : null;
   const condition = isCondition(step);
   const capped = step.kind === 'agent' || step.kind === 'action';
   const capCents = capped ? step.budgetCents : null;
@@ -264,6 +267,15 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
           {kindLabel}
         </span>
         {risky && effect && <span className={classes.effect}>{EFFECT_LABELS[effect]}</span>}
+        {bodyEffect && (
+          <span
+            className={classes.effect}
+            role="group"
+            aria-label={`Effect of the workflow it runs: ${EFFECT_LABELS[bodyEffect]}`}
+          >
+            {EFFECT_LABELS[bodyEffect]}
+          </span>
+        )}
         {subSteps > 0 && (
           <span className={classes.count}>
             {subSteps} {subSteps === 1 ? 'step' : 'steps'}
@@ -322,7 +334,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
               bound={false}
               step={step}
               bindable={false}
-              connectable={editable}
+              connectable={editable && step.kind !== 'run_workflow'}
               selected={selected}
             />
           ))}

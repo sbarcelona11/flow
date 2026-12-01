@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ModuleBlock, Step } from '@/types/generated';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
+import { buildRunnableWorkflow } from 'test/factories/runnableWorkflow';
 
 import { draftBlockStep, draftDataStep, draftStep } from '../builderDraft';
 import type { WorkflowIssue } from '../dataFlow';
@@ -88,6 +89,21 @@ describe('toCanvasGraph', () => {
     expect(byId.get('dep:1->4')).toMatchObject({ sourceHandle: 'branch:then', data: { branch: 'then' } });
     expect(byId.get('dep:1->3')?.className).not.toBe(byId.get('dep:1->4')?.className);
     expect(nodes[0].ariaLabel).toContain('Condition Condition');
+  });
+
+  it('names the workflow a Run a workflow node runs and draws its collected outputs as out ports', () => {
+    const run = withId(draftStep([], 'Build the report', 'run_workflow'), 1, {
+      kindConfig: { workflowId: 7, collect: [{ stepKey: '12', outputName: 'report.md' }] },
+    });
+    const plain = withId(draftStep([], 'Empty', 'run_workflow'), 2, { kindConfig: { workflowId: 8 } });
+    const { nodes } = toCanvasGraph(input([run, plain], { runnableWorkflows: [buildRunnableWorkflow({ id: 7 })] }));
+
+    expect(nodes[0].data).toMatchObject({
+      kindLabel: 'Run a workflow',
+      blockLabel: 'Client report',
+      ports: { in: [], out: [{ name: 'report.md', type: null, invalid: false }] },
+    });
+    expect(nodes[1].data).toMatchObject({ blockLabel: null, ports: null });
   });
 
   it('makes one node per step of every kind', () => {

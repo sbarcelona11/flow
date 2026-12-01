@@ -1,6 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
 
-import type { ModuleBlock, Node as ContractNode, Step } from '@/types/generated';
+import type { ModuleBlock, Node as ContractNode, RunnableWorkflow, Step } from '@/types/generated';
 
 import { scanReferences } from 'shared/lib/references';
 
@@ -89,6 +89,8 @@ export interface CanvasGraphInput {
   startOutputs?: StartOutput[];
   /** The outputs failed to load: the Start node is drawn with that message and no context edges. */
   startError?: boolean;
+  /** The workflows a Run a workflow node can run: the node says which one it runs. */
+  runnableWorkflows?: RunnableWorkflow[];
   /** Precomputed `resolvePositions(steps)`, so a caller can memoise the layout on `layoutKey`. */
   positions?: Map<number, { x: number; y: number }>;
 }
@@ -139,6 +141,19 @@ function portChips(ports: Record<string, string> | undefined, invalid: Set<strin
   return Object.entries(ports ?? {}).map(([name, type]) => ({ name, type: type ?? null, invalid: invalid.has(name) }));
 }
 
+/** A Run a workflow node's out ports are the outputs it collects from its body: shown by name, never connectable. */
+function collectedPorts(step: Step): StepNodeData['ports'] {
+  const collect = step.kindConfig.collect ?? [];
+  return collect.length === 0
+    ? null
+    : { in: [], out: collect.map((entry) => ({ name: entry.outputName, type: null, invalid: false })) };
+}
+
+const runBodyName = (step: Step, runnable: RunnableWorkflow[]) =>
+  step.kind === 'run_workflow'
+    ? (runnable.find((workflow) => workflow.id === step.kindConfig.workflowId)?.name ?? null)
+    : null;
+
 function ariaLabel(step: Step, kindLabel: string, steps: Step[], problems: number): string {
   const after = step.dependsOnStepIds
     .map((id) => steps.find((s) => s.id === id)?.name)
@@ -158,6 +173,7 @@ export function toCanvasGraph({
   expanded = new Set<string>(),
   startOutputs,
   startError = false,
+  runnableWorkflows = [],
   positions: given,
 }: CanvasGraphInput): {
   /** The steps drawn as nodes: all of them, except the ones inside a collapsed instance. */
@@ -225,14 +241,14 @@ export function toCanvasGraph({
       step,
       kindLabel,
       problems,
-      blockLabel: block?.label ?? null,
+      blockLabel: block?.label ?? runBodyName(step, runnableWorkflows),
       connection: connectionByBlock.get(`block:${step.kindConfig.block}`) ?? null,
       ports: block
         ? {
             in: portChips(block.ports.in, invalidArgs.get(key) ?? new Set()),
             out: portChips(block.ports.out, new Set()),
           }
-        : null,
+        : collectedPorts(step),
       binding: block
         ? {
             bound: [...(bound.get(key) ?? [])],

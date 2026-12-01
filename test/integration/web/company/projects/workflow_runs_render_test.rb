@@ -92,4 +92,28 @@ class Web::Company::Projects::WorkflowRunsRenderTest < ActionDispatch::Integrati
         props[:run][:stepRuns].all? { |sr| sr[:budgetCents].nil? && sr[:budgetStop].nil? }
     end
   end
+
+  test "show links the child run a Run a workflow node started and names the parent on the child's page" do
+    body = create(:workflow, scope: @project, name: "Client report")
+    step = with_feature(:workflow_action_steps, true, company: @company) do
+      with_feature(:workflow_control_nodes, true, company: @company) do
+        create(:step, workflow: @workflow, name: "Run report", kind: "run_workflow", kind_config: { "workflow_id" => body.id })
+      end
+    end
+    run = create(:workflow_run, :running, workflow: @workflow, project: @project, user: @user)
+    node = create(:step_run, workflow_run: run, step: step, state: "running")
+    child = create(:workflow_run, :running, workflow: body, project: @project, user: @user, parent_step_run: node,
+                                            root_run_id: run.id, source: "parent_step")
+
+    get company_project_workflow_run_path(@project, run)
+    assert_inertia_props do |props|
+      props[:run][:stepRuns].first[:childRuns] == [ { "id" => child.id, "workflowName" => "Client report", "state" => "running" } ]
+    end
+
+    get company_project_workflow_run_path(@project, child)
+    assert_inertia_props do |props|
+      props[:run][:parent] == { "runId" => run.id, "workflowName" => @workflow.name, "stepName" => "Run report", "itemIndex" => nil,
+                                "itemKey" => nil, "itemsTotal" => nil }
+    end
+  end
 end

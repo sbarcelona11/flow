@@ -34,7 +34,7 @@ import {
   useState,
 } from 'react';
 
-import type { CompanyBlock, ModuleBlock, Node, Step } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock, Node, RunnableWorkflow, Step } from '@/types/generated';
 
 import { withoutPortBinding, withPortBinding } from '../actionArguments';
 import type { ReviewerOptions } from '../ApprovalReviewersField';
@@ -109,6 +109,7 @@ import type { StartOutput } from './useStartOutputs';
 import classes from './WorkflowCanvas.module.css';
 
 const NO_NODES: Node[] = [];
+const NO_RUNNABLE: RunnableWorkflow[] = [];
 
 const nodeTypes: NodeTypes = { step: StepNodeComponent, composite: CompositeNodeComponent, start: StartNodeComponent };
 const NO_START: StartOutput[] = [];
@@ -142,6 +143,8 @@ interface Props {
   dataNodes?: Node[];
   /** The company has Logic nodes (Condition); the palette lists them only then. */
   logicEnabled?: boolean;
+  /** The workflows a Run a workflow node can run, so a node can name the one it runs. */
+  runnableWorkflows?: RunnableWorkflow[];
   /** Starts installing a company block; `insert` adds it where the person picked it, once the install is ready. */
   onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
   actionsEnabled?: boolean;
@@ -226,6 +229,7 @@ function Canvas({
   library,
   dataNodes = NO_NODES,
   logicEnabled = false,
+  runnableWorkflows = NO_RUNNABLE,
   onInstallBlock,
   actionsEnabled = false,
   onWantBlocks = noop,
@@ -285,6 +289,7 @@ function Canvas({
         issues,
         blocks,
         contractNodes: dataNodes,
+        runnableWorkflows,
         selectedId,
         readOnly: !editable,
         expanded,
@@ -292,7 +297,19 @@ function Canvas({
         startOutputs,
         startError,
       }),
-    [steps, issues, blocks, dataNodes, selectedId, editable, expanded, positions, startOutputs, startError],
+    [
+      steps,
+      issues,
+      blocks,
+      dataNodes,
+      runnableWorkflows,
+      selectedId,
+      editable,
+      expanded,
+      positions,
+      startOutputs,
+      startError,
+    ],
   );
 
   // Event handlers read the latest values here, so the context and callbacks below keep their identity.

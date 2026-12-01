@@ -1,0 +1,54 @@
+import { Anchor, Badge, Group, Paper, Stack, Text } from '@mantine/core';
+
+import type StepRun from 'types/generated/StepRun';
+
+const STATE_LABELS: Record<string, string> = {
+  pending: 'Pending',
+  running: 'Running',
+  completed: 'Completed',
+  failed: 'Failed',
+  skipped: 'Skipped',
+  cancelled: 'Cancelled',
+};
+
+const ENDED = new Set(['completed', 'failed', 'cancelled']);
+
+interface Props {
+  step: StepRun;
+  basePath: string;
+}
+
+/** A Run a workflow node: it has no session, so it says which run it started and where to open it. */
+export function RunWorkflowPanel({ step, basePath }: Props) {
+  const name = step.stepName ?? 'Run a workflow';
+  return (
+    <Paper component="section" aria-label={`Run a workflow: ${name}`} withBorder p="md" radius={0}>
+      <Stack gap="xs">
+        <Group justify="space-between">
+          <Text fw={600}>{name}</Text>
+          <Badge variant="light" color={step.state === 'failed' ? 'red' : 'gray'}>
+            {STATE_LABELS[step.state] ?? step.state}
+          </Badge>
+        </Group>
+        {step.childRuns.map((child) => (
+          <Group key={child.id} gap="xs">
+            <Anchor size="sm" href={`${basePath}/workflow_runs/${child.id}`}>
+              {`${ENDED.has(child.state) ? 'Ran' : 'Running'} ${child.workflowName ?? 'a workflow'}`}
+            </Anchor>
+            <Text size="sm" c="dimmed">{`Run #${child.id}`}</Text>
+          </Group>
+        ))}
+        {step.state === 'failed' && step.errorMessage && (
+          <Text size="sm" c="dimmed">
+            {step.errorMessage}
+          </Text>
+        )}
+        {step.state === 'skipped' && step.skipReason && (
+          <Text size="sm" c="dimmed">
+            {step.skipReason}
+          </Text>
+        )}
+      </Stack>
+    </Paper>
+  );
+}

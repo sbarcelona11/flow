@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Node, Step } from '@/types/generated';
 import { buildBlock } from 'test/factories/moduleBlock';
+import { buildRunnableWorkflow } from 'test/factories/runnableWorkflow';
+import { buildStep } from 'test/factories/step';
 import { renderPage, screen, userEvent } from 'test/renderPage';
 
 import { draftBlockStep } from '../builderDraft';
@@ -82,5 +84,31 @@ describe('Projects/Workflows/canvas/StepNode', () => {
     show({ connectorId: 5, connectorName: 'CRM', state: 'needs_secret', connectPath: null });
 
     expect(screen.getByText('CRM: Needs a secret')).toBeInTheDocument();
+  });
+
+  it('shows the workflow a Run a workflow node runs, its derived effect and the outputs it collects', () => {
+    const run: Step = {
+      ...buildStep({ id: 3, name: 'Build the report', position: 1, kind: 'run_workflow' }),
+      kindConfig: { workflowId: 7, collect: [{ stepKey: '12', outputName: 'report.md' }] },
+      derivedEffect: 'send',
+    };
+    renderPage(
+      <div style={{ width: 1200, height: 600 }}>
+        <WorkflowCanvas
+          steps={[run]}
+          issues={[]}
+          blocks={[]}
+          runnableWorkflows={[buildRunnableWorkflow({ id: 7 })]}
+          selection={null}
+          readOnly
+          onSelect={vi.fn()}
+        />
+      </div>,
+    );
+
+    expect(screen.getByText('Run a workflow')).toBeInTheDocument();
+    expect(screen.getByText('Client report')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Effect of the workflow it runs: Send' })).toHaveTextContent('Send');
+    expect(screen.getByRole('group', { name: 'Output report.md, type any' })).toBeInTheDocument();
   });
 });

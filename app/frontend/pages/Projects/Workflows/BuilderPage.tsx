@@ -13,6 +13,7 @@ import type {
   ModuleBlock,
   Picker,
   Project,
+  RunnableWorkflow,
   RunnerSummary,
   SkillPicker,
   Step,
@@ -110,6 +111,8 @@ interface Props {
   awsOidcRoles?: AwsOidcRolePicker[];
   agentModels?: AgentModelsEntry[];
   runners?: RunnerSummary[];
+  /** The project's other workflows a Run a workflow node can pick; deferred. */
+  runnableWorkflows?: RunnableWorkflow[];
   readOnly: boolean;
   configuredAgents: string[];
   defaultAgentRuntime?: string | null;
@@ -152,6 +155,7 @@ const BuilderPage = () => {
     awsOidcRoles: rawAwsOidcRoles,
     agentModels: rawAgentModels,
     runners: rawRunners,
+    runnableWorkflows: rawRunnable,
     readOnly,
     configuredAgents,
     defaultAgentRuntime,
@@ -178,6 +182,7 @@ const BuilderPage = () => {
   const awsOidcRoles = rawAwsOidcRoles ?? [];
   const agentModels = rawAgentModels ?? [];
   const runners = rawRunners ?? [];
+  const runnableWorkflows = useMemo(() => rawRunnable ?? [], [rawRunnable]);
   const catalogLoading = [rawAssets, rawMcpServers, rawTools, rawSkills, rawConfigItems].some((p) => p === undefined);
 
   const projectId = project?.id ?? null;
@@ -862,6 +867,7 @@ const BuilderPage = () => {
                         onInstallBlock={installBlockAt}
                         actionsEnabled={actionsEnabled}
                         logicEnabled={logicEnabled}
+                        runnableWorkflows={runnableWorkflows}
                         onWantBlocks={wantBlocks}
                         selection={selection}
                         readOnly={readOnly}
@@ -942,6 +948,8 @@ const BuilderPage = () => {
                     blocks={known}
                     projectId={projectId}
                     stepUpgrade={stepUpgrade}
+                    runnableWorkflows={runnableWorkflows}
+                    startOutputs={start.outputs}
                     onStepFieldChange={updateStepField}
                     onKindChange={changeStepKind}
                     onAssetSpecsChange={handleAssetSpecsChange}

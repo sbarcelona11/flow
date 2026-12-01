@@ -60,4 +60,43 @@ class Web::Company::Projects::WorkflowsRenderTest < ActionDispatch::IntegrationT
     assert_inertia_page "Projects/Workflows/BuilderPage"
     assert_inertia_props defaultAgentRuntime: "claude_code"
   end
+
+  test "the builder lists runnable workflows with their inputs and outputs" do
+    workflow = create(:workflow, scope: @project, name: "Parent")
+    inputs = [ { "name" => "client_name", "label" => "Client", "type" => "aixle/string@1", "required" => true } ]
+    body = create(:workflow, scope: @project, name: "Client report", config: { "inputs" => inputs })
+    report = create(:step, workflow: body, name: "Write", position: 1,
+                           output_asset_specs: [ { "name" => "report.md", "asset_type" => "file", "required" => true } ])
+    create(:step, workflow: body, name: "Pick any", position: 2,
+                  output_asset_specs: [ { "name_pattern" => "chart-.*", "asset_type" => "file", "required" => false } ])
+    create(:workflow, scope: @project, name: "Client report", draft_of: body)
+    create(:workflow, scope: @project, name: "Archived body", deleted_at: Time.current)
+    create(:workflow, scope: create(:project, company: @company, owner: @user), name: "Elsewhere")
+
+    get builder_company_project_workflow_path(@project, workflow)
+    inertia_load_deferred_props("resources")
+
+    assert_inertia_props do |props|
+      listed = props[:runnableWorkflows]
+      assert_equal [ "Client report" ], listed.pluck(:name)
+      entry = listed.first
+      assert_equal body.id, entry[:id]
+      assert_equal [ { "name" => "client_name", "label" => "Client", "type" => "aixle/string@1", "required" => true, "default" => nil } ], entry[:inputs]
+      assert_equal [ { "stepKey" => report.id.to_s, "stepName" => "Write", "outputName" => "report.md", "type" => "aixle/string@1" } ], entry[:outputs]
+      assert_equal "read", entry[:effect]
+      assert_equal({ "cents" => 0, "agents" => true }, entry[:estimate])
+      true
+    end
+  end
+
+  test "a draft does not offer its live workflow or itself" do
+    live = create(:workflow, scope: @project, name: "Live")
+    create(:workflow, scope: @project, name: "Other")
+    create(:workflow, scope: @project, name: "Live", draft_of: live)
+
+    get draft_company_project_workflow_path(@project, live)
+    inertia_load_deferred_props("resources")
+
+    assert_inertia_props { |props| props[:runnableWorkflows].pluck(:name) == [ "Other" ] }
+  end
 end

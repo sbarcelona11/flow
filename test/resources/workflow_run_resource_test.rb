@@ -188,8 +188,26 @@ class WorkflowRunResourceTest < ActiveSupport::TestCase
     child = create(:workflow_run, project: @project, workflow: create(:workflow, scope: @project), user: @owner,
                                   parent_step_run: node, root_run_id: @run.id, source: "parent_step", item_index: 2, item_key: "acme")
 
-    assert_equal({ "runId" => @run.id, "stepName" => "Run report", "itemIndex" => 2, "itemKey" => "acme", "itemsTotal" => nil },
+    assert_equal({ "runId" => @run.id, "workflowName" => @workflow.name, "stepName" => "Run report", "itemIndex" => 2, "itemKey" => "acme",
+                   "itemsTotal" => nil },
                  WorkflowRunResource.new(child.reload).to_h["parent"])
+  end
+
+  test "the node that started a run lists it with the workflow it ran" do
+    body = create(:workflow, scope: @project, name: "Client report")
+    step = with_feature(:workflow_action_steps, true, company: @project.company) do
+      with_feature(:workflow_control_nodes, true, company: @project.company) do
+        create(:step, workflow: @workflow, name: "Run report", kind: "run_workflow", kind_config: { "workflow_id" => body.id })
+      end
+    end
+    node = create(:step_run, workflow_run: @run, step: step)
+    assert_equal [], StepRunResource.new(node).to_h["childRuns"]
+
+    child = create(:workflow_run, :completed, project: @project, workflow: body, user: @owner,
+                                              parent_step_run: node, root_run_id: @run.id, source: "parent_step")
+
+    assert_equal [ { "id" => child.id, "workflowName" => "Client report", "state" => "completed" } ],
+                 StepRunResource.new(node.reload).to_h["childRuns"]
   end
 
   private

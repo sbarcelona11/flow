@@ -37,6 +37,8 @@ interface Props extends Pick<
   | 'blocks'
   | 'projectId'
   | 'stepUpgrade'
+  | 'runnableWorkflows'
+  | 'startOutputs'
   | 'onInsertReference'
 > {
   stepCount: number;

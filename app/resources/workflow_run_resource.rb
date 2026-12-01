@@ -100,12 +100,12 @@ class WorkflowRunResource < ApplicationResource
   end
 
   # The node that started this run, when another run did (a Run a workflow step); null for a top-level run.
-  typelize "{ runId: number; stepName: string; itemIndex: number | null; itemKey: string | null; itemsTotal: number | null } | null"
+  typelize "{ runId: number; workflowName: string | null; stepName: string; itemIndex: number | null; itemKey: string | null; itemsTotal: number | null } | null"
   attribute :parent do |run|
     node = run.parent_step_run
     next nil unless node
 
-    { run_id: node.workflow_run_id, step_name: node.step.name, item_index: run.item_index, item_key: run.item_key,
+    { run_id: node.workflow_run_id, workflow_name: node.workflow_run.workflow&.name, step_name: node.step.name, item_index: run.item_index, item_key: run.item_key,
       items_total: node.try(:loop_items)&.size }
   end
 

@@ -94,6 +94,24 @@ describe('Projects/Workflows/canvas/CanvasPalette', () => {
     expect(screen.getByRole('list', { name: 'Data' })).not.toHaveTextContent('Condition');
   });
 
+  it('lists Run a workflow under Logic and adds a step of that kind', async () => {
+    const dataNodes = [
+      node('action:condition', 'Condition', 'Logic'),
+      node('step:run_workflow', 'Run a workflow', 'Logic'),
+    ];
+    show({ dataNodes });
+    expect(screen.queryByRole('button', { name: 'Run a workflow' })).not.toBeInTheDocument();
+    cleanup();
+
+    const on = show({ dataNodes, logicEnabled: true });
+    expect(screen.getByRole('list', { name: 'Steps' })).not.toHaveTextContent('Run a workflow');
+    await userEvent.click(
+      within(screen.getByRole('list', { name: 'Logic' })).getByRole('button', { name: 'Run a workflow' }),
+    );
+    expect(on.onAdd).toHaveBeenCalledWith('run_workflow');
+    expect(on.onAddData).not.toHaveBeenCalled();
+  });
+
   it('lists the step kinds as buttons, with Action only when action steps are enabled', () => {
     show();
     const steps = screen.getByRole('list', { name: 'Steps' });

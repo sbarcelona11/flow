@@ -21,7 +21,8 @@ export interface WorkflowIssue {
     | 'dependsOnStepIds'
     | 'budgetCents'
     | `arguments.${string}`
-    | `bindings.${string}`;
+    | `bindings.${string}`
+    | `inputs.${string}`;
   message: string;
   token?: string;
   fix?: IssueFix;

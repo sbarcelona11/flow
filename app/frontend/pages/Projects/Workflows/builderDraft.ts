@@ -64,10 +64,25 @@ export const KIND_LABELS: Record<StepKind, string> = {
   run_workflow: 'Run a workflow',
 };
 
+export const RUN_WORKFLOW_OUTPUT_FOLDER = 'run';
+export const RUN_WORKFLOW_COLLECT_MAX = 20;
+
+/** The files a Run a workflow node hands on: each collected output, under the node's output folder. */
+export function runWorkflowOutputSpecs(config: Step['kindConfig']): Step['outputAssetSpecs'] {
+  const folder = config.outputName || RUN_WORKFLOW_OUTPUT_FOLDER;
+  return (config.collect ?? []).map((entry) => ({
+    name: `${folder}/${entry.outputName}`,
+    assetType: 'file',
+    required: true,
+    namePattern: null,
+  }));
+}
+
 export function defaultKindConfig(kind: StepKind): Step['kindConfig'] {
   if (kind === 'approval') return { timeoutSeconds: APPROVAL_DEFAULT_SECONDS, onTimeout: 'fail' };
   if (kind === 'wait') return { delaySeconds: WAIT_DEFAULT_SECONDS };
   if (kind === 'action') return { arguments: {}, effect: 'write', outputName: ACTION_OUTPUT_DEFAULT };
+  if (kind === 'run_workflow') return { inputs: {}, collect: [], outputName: RUN_WORKFLOW_OUTPUT_FOLDER };
   return {};
 }
 

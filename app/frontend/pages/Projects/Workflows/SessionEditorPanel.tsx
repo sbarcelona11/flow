@@ -10,11 +10,12 @@ import {
   IconListTree,
   IconMaximize,
   IconMinimize,
+  IconPlayerPlay,
   IconShield,
 } from '@tabler/icons-react';
 import { useRef, useState } from 'react';
 
-import type { AwsOidcRolePicker, ConfigItemPicker, Step } from '@/types/generated';
+import type { AwsOidcRolePicker, ConfigItemPicker, RunnableWorkflow, Step } from '@/types/generated';
 
 import { AssetPicker, type AssetPickerItem } from 'shared/components/AssetPicker';
 import { ReasoningEffortSelect } from 'shared/components/ReasoningEffortSelect';
@@ -38,11 +39,13 @@ import {
 } from './builderDraft';
 import classes from './BuilderPage.module.css';
 import { branchOf } from './canvas/graph';
+import type { StartOutput } from './canvas/useStartOutputs';
 import { ConditionStepFields } from './ConditionStepFields';
 import { type IssueFix, normalizeSpecName, type WorkflowIssue } from './dataFlow';
 import { HttpRequestStepFields } from './HttpRequestStepFields';
 import { IssueList } from './IssueList';
 import { type AvailableInput, REFERENCE_GROUPS } from './referenceCatalog';
+import { RunWorkflowStepFields } from './RunWorkflowStepFields';
 import { TransformStepFields } from './TransformStepFields';
 import type { ActionTargets } from './useActionTargets';
 import type { Blocks } from './useBlocks';
@@ -116,6 +119,7 @@ const STEP_KIND_OPTIONS: { value: StepKind; label: string }[] = [
   { value: 'wait', label: 'Wait' },
 ];
 const ACTION_KIND_OPTION: { value: StepKind; label: string } = { value: 'action', label: 'Action' };
+const RUN_WORKFLOW_KIND_OPTION: { value: StepKind; label: string } = { value: 'run_workflow', label: 'Run a workflow' };
 
 const MAX_HOURS = CONTROL_STEP_MAX_SECONDS / 3600;
 
@@ -511,6 +515,10 @@ interface SessionEditorPanelProps {
   projectId: number | null;
   onAddApprovalBefore: () => void;
   stepUpgrade?: StepUpgradeContext;
+  /** The project's other workflows a Run a workflow node can pick; deferred. */
+  runnableWorkflows?: RunnableWorkflow[];
+  /** What the workflow's triggers provide, for a Run a workflow input to read. */
+  startOutputs?: StartOutput[];
 }
 
 export function SessionEditorPanel({
@@ -544,6 +552,8 @@ export function SessionEditorPanel({
   projectId,
   onAddApprovalBefore,
   stepUpgrade,
+  runnableWorkflows = [],
+  startOutputs = [],
 }: SessionEditorPanelProps) {
   const issuesFor = (field: WorkflowIssue['field']) => issues.filter((issue) => issue.field === field);
   const issueFix = readOnly ? () => null : fixLabel;
@@ -551,7 +561,12 @@ export function SessionEditorPanel({
   const isControl = isControlKind(step.kind);
   const isAction = step.kind === 'action';
   const isSession = runsSession(step.kind);
-  const kindOptions = actionsEnabled || isAction ? [...STEP_KIND_OPTIONS, ACTION_KIND_OPTION] : STEP_KIND_OPTIONS;
+  const isRunWorkflow = step.kind === 'run_workflow';
+  const kindOptions = [
+    ...STEP_KIND_OPTIONS,
+    ...(actionsEnabled || isAction ? [ACTION_KIND_OPTION] : []),
+    ...(isRunWorkflow ? [RUN_WORKFLOW_KIND_OPTION] : []),
+  ];
   const hasApproval = allSteps.some(
     (s) =>
       step.dependsOnStepIds.includes(s.id) &&
@@ -652,7 +667,7 @@ export function SessionEditorPanel({
           />
         </div>
 
-        {!isAction && (
+        {!isAction && !isRunWorkflow && (
           <div style={{ marginTop: 12 }}>
             <label className={classes.fieldLabel}>
               Instructions
@@ -1005,6 +1020,21 @@ export function SessionEditorPanel({
           ) : (
             <WaitSettings step={step} readOnly={readOnly} onFieldChange={onFieldChange} />
           )}
+        </div>
+      )}
+
+      {isRunWorkflow && (
+        <div className={classes.edSection}>
+          <SectionLabel label="Run a workflow" icon={<IconPlayerPlay size={14} />} />
+          <RunWorkflowStepFields
+            step={step}
+            allSteps={allSteps}
+            runnable={runnableWorkflows}
+            startOutputs={startOutputs}
+            issues={issues}
+            readOnly={readOnly}
+            onFieldChange={onFieldChange}
+          />
         </div>
       )}
 

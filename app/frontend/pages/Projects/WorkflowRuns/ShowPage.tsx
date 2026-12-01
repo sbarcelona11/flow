@@ -54,7 +54,9 @@ import {
 import { persistentProjectLayoutNoPadding, setPageLayout } from '../ProjectLayout';
 
 import { ActionStepPanel } from './ActionStepPanel';
+import { ChildRunBreadcrumb } from './ChildRunBreadcrumb';
 import { ApprovalPanel, type EditableAsset } from './ControlStepPanels';
+import { RunWorkflowPanel } from './RunWorkflowPanel';
 import classes from './ShowPage.module.css';
 import { SkippedSessions } from './SkippedSessions';
 import { waitLabel } from './waitLabel';
@@ -407,6 +409,8 @@ const WorkflowRunShowPage = () => {
       />
     ) : entry.step.stepKind === 'action' ? (
       <ActionStepPanel key={entry.step.id} step={entry.step} assets={assets} />
+    ) : entry.step.stepKind === 'run_workflow' ? (
+      <RunWorkflowPanel key={entry.step.id} step={entry.step} basePath={basePath} />
     ) : (
       <SessionCard
         key={entry.step.id}
@@ -528,6 +532,7 @@ const WorkflowRunShowPage = () => {
     <>
       <Head title={`Run #${run.id} — ${project.name}`} />
       <div className={classes.root}>
+        {run.parent && <ChildRunBreadcrumb parent={run.parent} basePath={basePath} />}
         <DetailHeader
           crumbs={[
             { label: 'Sessions & Runs', href: `${basePath}/sessions` },

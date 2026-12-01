@@ -7,7 +7,7 @@ class StepResource < ApplicationResource
                      "apiOperationId?: number; " \
                      "arguments?: Record<string, unknown>; effect?: 'read' | 'write' | 'send' | 'irreversible'; outputName?: string; block?: string; " \
                      "expression?: string; outputFormat?: 'json' | 'text'; method?: 'GET'; secretId?: number; secretHeader?: string; " \
-                     "secretPrefix?: string; maxBytes?: number; workflowId?: number; " \
+                     "secretPrefix?: string; maxBytes?: number; workflowId?: number; budgetCents?: number; " \
                      "inputs?: Record<string, { literal?: string; output?: { step: number | string; file: string }; context?: string }>; " \
                      "collect?: { stepKey: string; outputName: string }[] }"
 

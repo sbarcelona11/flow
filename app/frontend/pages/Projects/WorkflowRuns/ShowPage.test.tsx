@@ -380,6 +380,69 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
     expect(screen.getByText('Branch not taken (Check the totals)')).toBeInTheDocument();
   });
 
+  it('links the child run', () => {
+    const run = makeRun({
+      state: 'running',
+      stepRuns: [
+        buildStepRun({
+          id: 1,
+          stepName: 'Build the client report',
+          stepPosition: 1,
+          stepKind: 'run_workflow',
+          stepKindConfig: { workflowId: 7 },
+          state: 'completed',
+          childRuns: [{ id: 41, workflowName: 'Client report', state: 'completed' }],
+        }),
+        buildStepRun({
+          id: 2,
+          stepName: 'Build the second report',
+          stepPosition: 2,
+          stepKind: 'run_workflow',
+          stepKindConfig: { workflowId: 8 },
+          state: 'failed',
+          errorMessage: 'Client report ended refused: This workflow has no steps.',
+          childRuns: [],
+        }),
+      ],
+    });
+    renderAuthedPage(<ShowPage />, { props: seed({ run }) });
+
+    const link = screen.getByRole('link', { name: 'Ran Client report' });
+    expect(link).toHaveAttribute('href', '/company/projects/7/workflow_runs/41');
+    expect(
+      within(screen.getByRole('region', { name: 'Run a workflow: Build the client report' })).getByText('Completed'),
+    ).toBeInTheDocument();
+    const failed = screen.getByRole('region', { name: 'Run a workflow: Build the second report' });
+    expect(within(failed).getByText('Client report ended refused: This workflow has no steps.')).toBeInTheDocument();
+    expect(within(failed).queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('shows the breadcrumb on a child run', () => {
+    const run = makeRun({
+      parent: {
+        runId: 40,
+        workflowName: 'Weekly digest',
+        stepName: 'Build the client report',
+        itemIndex: null,
+        itemKey: null,
+        itemsTotal: null,
+      },
+    });
+    renderAuthedPage(<ShowPage />, { props: seed({ run }) });
+
+    const nav = screen.getByRole('navigation', { name: 'Parent run' });
+    expect(within(nav).getByRole('link', { name: 'Started by Weekly digest (run #40)' })).toHaveAttribute(
+      'href',
+      '/company/projects/7/workflow_runs/40',
+    );
+  });
+
+  it('has no breadcrumb on a top-level run', () => {
+    renderAuthedPage(<ShowPage />, { props: seed() });
+
+    expect(screen.queryByRole('navigation', { name: 'Parent run' })).not.toBeInTheDocument();
+  });
+
   it('keeps a session skipped after it ran as a full card that says why', () => {
     const run = makeRun({
       state: 'completed',

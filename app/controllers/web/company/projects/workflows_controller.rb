@@ -150,7 +150,10 @@ class Web::Company::Projects::WorkflowsController < Web::Company::Projects::Appl
       agent_models: InertiaRails.defer(group: "resources") {
         current_project_membership&.agent_models_for_props || []
       },
-      runners: InertiaRails.defer(group: "resources") { runner_options(including: workflow.owned_runner) }
+      runners: InertiaRails.defer(group: "resources") { runner_options(including: workflow.owned_runner) },
+      runnable_workflows: InertiaRails.defer(group: "resources") {
+        Workflows::RunnableOptions.for(current_project, workflow).map { |option| RunnableWorkflowResource.new(option).to_h }
+      }
     }
   end
 

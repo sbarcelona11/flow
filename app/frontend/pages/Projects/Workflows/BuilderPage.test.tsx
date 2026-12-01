@@ -10,6 +10,7 @@ import { buildAssetPicker } from 'test/factories/assetPicker';
 import { buildAwsOidcRolePicker } from 'test/factories/awsOidc';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
+import { buildRunnableWorkflow } from 'test/factories/runnableWorkflow';
 import { buildRunnerSummary } from 'test/factories/runner';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
 import { visitHeld } from 'test/inertiaVisit';
@@ -1882,6 +1883,42 @@ describe('Projects/Workflows/BuilderPage', () => {
 
     expect(aggregate.steps[0].dependsOnStepIds).toEqual(['2']);
     expect(aggregate.steps[0].branchDependencies).toBeNull();
+  });
+
+  it('picks the workflow a Run a workflow step runs, maps its input and saves the settings', async () => {
+    const { bodies } = answerSave();
+    renderAuthedPage(<BuilderPage />, {
+      props: projectProps({
+        runnableWorkflows: [buildRunnableWorkflow()],
+        steps: [
+          makeStep({
+            id: 1,
+            name: 'Build the report',
+            position: 1,
+            kind: 'run_workflow',
+            kindConfig: { inputs: {}, collect: [], outputName: 'run' },
+          }),
+        ],
+      }),
+    });
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Workflow to run' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Client report' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Client value' }), 'Acme');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Write the report: report.md' }));
+    const aggregate = await save(bodies);
+
+    expect(aggregate.steps[0]).toMatchObject({
+      kind: 'run_workflow',
+      budgetCents: null,
+      kindConfig: {
+        workflowId: 7,
+        inputs: { client_name: { literal: 'Acme' } },
+        collect: [{ stepKey: '12', outputName: 'report.md' }],
+        outputName: 'run',
+      },
+      outputAssetSpecs: [{ name: 'run/report.md', assetType: 'file', required: true, namePattern: null }],
+    });
   });
 
   it('a sub-step added via the tree nav ghost row is sent as a new sub-step on Save', async () => {

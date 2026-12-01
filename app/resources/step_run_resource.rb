@@ -179,6 +179,14 @@ class StepRunResource < ApplicationResource
     { state: job.state, deadline_at: job.deadline_at, polls: job.polls, queued: job.state == "queued" }
   end
 
+  # The run a Run a workflow node started, to open from the parent's page.
+  typelize "Array<{ id: number; workflowName: string | null; state: string }>"
+  attribute :child_runs do |sr|
+    next [] unless sr.step&.kind_run_workflow?
+
+    sr.child_runs.sort_by(&:id).map { |child| { id: child.id, workflow_name: child.workflow&.name, state: child.displayed_state.to_s } }
+  end
+
   typelize "'then' | 'else' | null"
   attribute :branch_verdict do |sr|
     sr.branch_verdict

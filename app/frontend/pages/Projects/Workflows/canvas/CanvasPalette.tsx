@@ -10,6 +10,8 @@ import { type Blocks, isCompositeBlock } from '../useBlocks';
 
 import classes from './WorkflowCanvas.module.css';
 
+const RUN_WORKFLOW_NODE = 'step:run_workflow';
+
 const isDataTarget = (target: string): target is DataTarget =>
   target === 'transform' || target === 'http_request' || target === 'condition';
 
@@ -63,7 +65,11 @@ export function CanvasPalette({
 
   const logic =
     actionsEnabled && logicEnabled
-      ? dataNodes.filter((node) => node.category === 'Logic' && isDataTarget(node.id.replace(/^action:/, '')))
+      ? dataNodes.filter(
+          (node) =>
+            node.category === 'Logic' &&
+            (node.id === RUN_WORKFLOW_NODE || isDataTarget(node.id.replace(/^action:/, ''))),
+        )
       : [];
 
   const kinds: StepKind[] = actionsEnabled ? ['agent', 'approval', 'wait', 'action'] : ['agent', 'approval', 'wait'];
@@ -124,7 +130,11 @@ export function CanvasPalette({
                     <button
                       type="button"
                       className={classes.paletteEntry}
-                      onClick={() => onAddData(node.id.replace(/^action:/, '') as DataTarget)}
+                      onClick={() =>
+                        node.id === RUN_WORKFLOW_NODE
+                          ? onAdd('run_workflow')
+                          : onAddData(node.id.replace(/^action:/, '') as DataTarget)
+                      }
                     >
                       {node.name}
                     </button>

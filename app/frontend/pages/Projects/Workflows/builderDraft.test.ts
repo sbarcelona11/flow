@@ -17,6 +17,7 @@ import {
   snapshotOf,
   ungroup,
   withBranchChoice,
+  runWorkflowOutputSpecs,
   withKind,
   withBranchDependency,
   withDependency,
@@ -777,5 +778,29 @@ describe('a Run a workflow step in the draft', () => {
       preferredModel: null,
       allowNonInteractive: true,
     });
+  });
+});
+
+describe('Run a workflow defaults', () => {
+  it('starts with no workflow, no inputs and the run output folder', () => {
+    expect(draftStep([], '', 'run_workflow').kindConfig).toEqual({ inputs: {}, collect: [], outputName: 'run' });
+    expect(withKind(buildStep({ id: 2 }), 'run_workflow').kindConfig).toEqual({
+      inputs: {},
+      collect: [],
+      outputName: 'run',
+    });
+  });
+
+  it('names the files it hands on under its output folder', () => {
+    const collect = [
+      { stepKey: '12', outputName: 'report.md' },
+      { stepKey: '13', outputName: 'data.json' },
+    ];
+    expect(runWorkflowOutputSpecs({ collect, outputName: 'reports' }).map((spec) => spec.name)).toEqual([
+      'reports/report.md',
+      'reports/data.json',
+    ]);
+    expect(runWorkflowOutputSpecs({ collect }).map((spec) => spec.name)).toEqual(['run/report.md', 'run/data.json']);
+    expect(runWorkflowOutputSpecs({})).toEqual([]);
   });
 });
