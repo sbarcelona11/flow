@@ -125,12 +125,15 @@ module Workflows
     end
 
     def binding_value(run, binding)
+      binding = binding.to_h
       if binding.key?("literal")
         [ binding["literal"], nil ]
       elsif binding.key?("context")
         [ run.shared_context.to_h.dig(*binding["context"].split(".")), nil ]
-      else
+      elsif binding["output"].is_a?(Hash)
         output_value(run, binding["output"])
+      else
+        [ nil, "no value is set" ]
       end
     end
 

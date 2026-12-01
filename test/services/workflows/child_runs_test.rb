@@ -443,4 +443,47 @@ class Workflows::ChildRunsTest < ActiveSupport::TestCase
     assert_match(%r{\Aworkflow_runs/#{@run.id}/steps/#{@node_run.id}/}, asset.file.id)
     assert_equal asset.file.id, asset.s3_key
   end
+
+  test "an input bound to nothing refuses the item and names the input instead of raising" do
+    [ {}, nil, { "output" => nil } ].each do |binding|
+      @node.update_columns(kind_config: node_config(inputs: { "client" => binding }))
+      @node_run.update_columns(state: "pending", error_message: nil)
+
+      result = start
+
+      assert_equal "refused", result.dig("items", 0, "state")
+      assert_match(/\Aclient: no value is set/, @node_run.reload.error_message)
+    end
+    assert_equal 0, @node_run.child_runs.count
+  end
+
+  test "a failure of the commit itself keeps the files the copy stored" do
+    start
+    child = finish_child
+    WorkflowRunAsset.after_commit(:fail_after_commit_for_test)
+    WorkflowRunAsset.define_method(:fail_after_commit_for_test) { raise "connection lost after commit" }
+
+    assert_raises(RuntimeError) { Workflows::CollectedOutput.single!(@node_run, child) }
+
+    copied = @run.workflow_run_assets.find_by!(name: "run/report.md")
+    assert copied.file.exists?
+  ensure
+    WorkflowRunAsset.skip_callback(:commit, :after, :fail_after_commit_for_test)
+    WorkflowRunAsset.remove_method(:fail_after_commit_for_test)
+  end
+
+  test "collecting locks the step run inside its transaction so an overlapping attempt waits for it" do
+    start
+    child = finish_child
+    statements = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| statements << payload[:sql] }
+
+    Workflows::CollectedOutput.single!(@node_run, child)
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+
+    lock = statements.index { |sql| sql.include?('FROM "step_runs"') && sql.include?("FOR UPDATE") }
+    insert = statements.index { |sql| sql.include?('INSERT INTO "workflow_run_assets"') }
+    assert lock, "no row lock on the step run"
+    assert_operator lock, :<, insert
+  end
 end

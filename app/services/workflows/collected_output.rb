@@ -24,18 +24,24 @@ module Workflows
       copy_all!(step_run, sources)
     end
 
+    # The cleanup sits inside the transaction block: it runs only for a failure that rolls the copies back. A failure of
+    # the COMMIT itself has an unknown outcome, and deleting the objects then would leave committed assets without bytes.
+    # The step run row lock makes an overlapping attempt wait, then find the names this one committed.
     def copy_all!(step_run, sources)
-      stored = []
       WorkflowRunAsset.transaction do
-        sources.each do |name, source|
-          next if step_run.workflow_run.workflow_run_assets.exists?(name: name, produced_by_step_run_id: step_run.id)
+        StepRun.where(id: step_run.id).lock.pick(:id)
+        stored = []
+        begin
+          sources.each do |name, source|
+            next if step_run.workflow_run.workflow_run_assets.exists?(name: name, produced_by_step_run_id: step_run.id)
 
-          copy!(step_run, source, name, stored)
+            copy!(step_run, source, name, stored)
+          end
+        rescue StandardError
+          stored.each { |file| file.delete rescue nil }
+          raise
         end
       end
-    rescue StandardError
-      stored.each { |file| file.delete rescue nil }
-      raise
     end
 
     def source_asset(child_run, entry)
