@@ -326,9 +326,10 @@ module Workflows
       end
     end
 
+    def self.child_execution_timeout(elapsed) = [ RUN_TIMEOUT - elapsed, 60 ].max
+
     def remaining_run_time
-      elapsed = Temporalio::Workflow.now - Temporalio::Workflow.info.start_time
-      [ RUN_TIMEOUT - elapsed, 60 ].max
+      self.class.child_execution_timeout(Temporalio::Workflow.now - Temporalio::Workflow.info.start_time)
     end
 
     def await_children(futures)

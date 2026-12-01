@@ -40,6 +40,18 @@ module Workflows
       assert_equal %w[running completed], run.statuses(PARENT)
       assert_operator run.names.index("child_closed"), :>, run.calls.rindex { |name, input| name.include?("update_workflow_run_status") && input["workflow_run_id"] == CHILD },
         "the node is closed only after the child's run ended"
+      start = history_events(run, :EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED).sole.start_child_workflow_execution_initiated_event_attributes
+      assert_equal :PARENT_CLOSE_POLICY_REQUEST_CANCEL, start.parent_close_policy
+      assert_in_delta WorkflowExecutionWorkflowV2::RUN_TIMEOUT, start.workflow_execution_timeout.seconds, 3600
+    end
+
+    test "a child gets what is left of the run time, never less than a minute" do
+      full = WorkflowExecutionWorkflowV2::RUN_TIMEOUT
+      day = 86_400
+
+      assert_equal full, WorkflowExecutionWorkflowV2.child_execution_timeout(0)
+      assert_equal full - (38 * day), WorkflowExecutionWorkflowV2.child_execution_timeout(38 * day)
+      assert_equal 60, WorkflowExecutionWorkflowV2.child_execution_timeout(41 * day)
     end
 
     test "a failed child goes to the node's on_failure" do
