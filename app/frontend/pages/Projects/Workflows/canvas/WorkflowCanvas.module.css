@@ -178,7 +178,7 @@
 }
 
 .branchElse path {
-  stroke: var(--app-warning-fg, var(--app-border-strong));
+  stroke: var(--app-warning-fg);
   stroke-dasharray: 2 4;
 }
 

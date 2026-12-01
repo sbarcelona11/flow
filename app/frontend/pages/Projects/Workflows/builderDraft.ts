@@ -526,6 +526,28 @@ export function pruneBranches(
   return kept.length > 0 ? Object.fromEntries(kept) : null;
 }
 
+/** The steps with the branch edges of steps that are no longer Conditions dropped; their dependencies stay. */
+export function withoutOrphanBranches(steps: Step[]): Step[] {
+  const conditions = new Set(steps.filter(isCondition).map((s) => s.id));
+  return steps.map((s) => {
+    if (s.branchDependencies == null) return s;
+    const kept = Object.entries(s.branchDependencies).filter(([dep]) => conditions.has(Number(dep)));
+    if (kept.length === Object.keys(s.branchDependencies).length) return s;
+    return { ...s, branchDependencies: kept.length > 0 ? Object.fromEntries(kept) : null };
+  });
+}
+
+/** The branch edges with the one from `conditionId` set to `branch`, or removed for null (run either way). */
+export function withBranchChoice(
+  branches: Step['branchDependencies'],
+  conditionId: number,
+  branch: 'then' | 'else' | null,
+): Step['branchDependencies'] {
+  const others = Object.entries(branches ?? {}).filter(([dep]) => Number(dep) !== conditionId);
+  const next = branch ? [...others, [String(conditionId), branch]] : others;
+  return next.length > 0 ? Object.fromEntries(next) : null;
+}
+
 export function withoutDependency(steps: Step[], stepId: number, dependencyId: number): Step[] {
   return steps.map((s) =>
     s.id === stepId && s.dependsOnStepIds.includes(dependencyId)

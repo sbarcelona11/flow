@@ -16,10 +16,13 @@ import {
   pruneBranches,
   snapshotOf,
   ungroup,
+  withBranchChoice,
+  withKind,
   withBranchDependency,
   withDependency,
   withoutBranchDependency,
   withoutDependency,
+  withoutOrphanBranches,
   withApprovalBefore,
   withoutStep,
   withPositions,
@@ -700,5 +703,45 @@ describe('withBranchDependency', () => {
     const edges = { '1': 'then', '2': 'else' } as Step['branchDependencies'];
     expect(pruneBranches(edges, [2])).toEqual({ '2': 'else' });
     expect(pruneBranches(edges, [])).toBeNull();
+  });
+});
+
+describe('withoutOrphanBranches', () => {
+  const check = buildStep({ id: 1, kind: 'action', kindConfig: { target: 'condition' } });
+  const post = buildStep({
+    id: 3,
+    position: 3,
+    dependsOnStepIds: [1, 2],
+    branchDependencies: { '1': 'then', '2': 'else' },
+  });
+  const other = buildStep({ id: 2, position: 2, kind: 'action', kindConfig: { target: 'condition' } });
+
+  it('keeps the edges of Conditions and the step identity when nothing changes', () => {
+    const steps = [check, other, post];
+    expect(withoutOrphanBranches(steps)[2]).toBe(post);
+  });
+
+  it('drops the edges from a step that stopped being a Condition and keeps its dependency', () => {
+    const plain = buildStep({ id: 2, position: 2 });
+    expect(withoutOrphanBranches([check, plain, post])[2]).toMatchObject({
+      dependsOnStepIds: [1, 2],
+      branchDependencies: { '1': 'then' },
+    });
+    const all = withoutOrphanBranches([buildStep({ id: 1 }), plain, post]);
+    expect(all[2].branchDependencies).toBeNull();
+  });
+
+  it('turns a Condition into another kind without leaving edges behind', () => {
+    const steps = [withKind(check, 'wait'), other, post];
+    expect(withoutOrphanBranches(steps)[2].branchDependencies).toEqual({ '2': 'else' });
+  });
+});
+
+describe('withBranchChoice', () => {
+  it('sets, switches and clears one condition and leaves the others', () => {
+    expect(withBranchChoice(null, 1, 'then')).toEqual({ '1': 'then' });
+    expect(withBranchChoice({ '1': 'then', '2': 'else' }, 1, 'else')).toEqual({ '2': 'else', '1': 'else' });
+    expect(withBranchChoice({ '1': 'then', '2': 'else' }, 1, null)).toEqual({ '2': 'else' });
+    expect(withBranchChoice({ '1': 'then' }, 1, null)).toBeNull();
   });
 });

@@ -28,8 +28,16 @@ import { fileSources } from './actionArguments';
 import { ActionStepFields, type StepUpgradeContext } from './ActionStepFields';
 import { ApprovalReviewersField, type ReviewerOptions } from './ApprovalReviewersField';
 import { BudgetCapField } from './BudgetCapField';
-import { CONTROL_STEP_MAX_SECONDS, isControlKind, runsSession, type StepKind } from './builderDraft';
+import {
+  CONTROL_STEP_MAX_SECONDS,
+  isCondition,
+  isControlKind,
+  runsSession,
+  type StepKind,
+  withBranchChoice,
+} from './builderDraft';
 import classes from './BuilderPage.module.css';
+import { branchOf } from './canvas/graph';
 import { ConditionStepFields } from './ConditionStepFields';
 import { type IssueFix, normalizeSpecName, type WorkflowIssue } from './dataFlow';
 import { HttpRequestStepFields } from './HttpRequestStepFields';
@@ -65,6 +73,7 @@ type SessionStep = Pick<
   | 'budgetCents'
   | 'bmadEnabled'
   | 'dependsOnStepIds'
+  | 'branchDependencies'
   | 'toolIds'
   | 'mcpServerIds'
   | 'skillIds'
@@ -1057,6 +1066,34 @@ export function SessionEditorPanel({
             input: { background: 'transparent', border: '1px solid var(--border)', borderRadius: 4, fontSize: 13 },
           }}
         />
+        {allSteps
+          .filter((s) => step.dependsOnStepIds.includes(s.id) && isCondition(s))
+          .map((condition) => (
+            <div key={condition.id} style={{ marginTop: 8 }}>
+              <label className={classes.fieldLabel}>{`Runs after ${condition.name} on`}</label>
+              <SegmentedControl
+                size="xs"
+                aria-label={`Branch of ${condition.name}`}
+                value={branchOf(step, condition.id) ?? 'either'}
+                disabled={readOnly}
+                data={[
+                  { value: 'either', label: 'Either branch' },
+                  { value: 'then', label: 'Then' },
+                  { value: 'else', label: 'Else' },
+                ]}
+                onChange={(value) =>
+                  onFieldChange(
+                    'branchDependencies',
+                    withBranchChoice(
+                      step.branchDependencies,
+                      condition.id,
+                      value === 'either' ? null : (value as 'then' | 'else'),
+                    ),
+                  )
+                }
+              />
+            </div>
+          ))}
         <IssueList
           issues={issuesFor('dependsOnStepIds')}
           fixLabel={issueFix}

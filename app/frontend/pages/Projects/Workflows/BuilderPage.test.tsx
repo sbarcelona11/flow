@@ -1822,6 +1822,68 @@ describe('Projects/Workflows/BuilderPage', () => {
     expect(aggregate.steps[0].branchDependencies).toEqual({ '2': 'then' });
   });
 
+  const conditionKind = { target: 'condition', expression: 'ok', arguments: {} };
+
+  it('changing a Condition into another kind drops the branch edges that left it', async () => {
+    const { bodies } = answerSave();
+    renderAuthedPage(<BuilderPage />, {
+      props: projectProps({
+        steps: [
+          makeStep({ id: 1, name: 'Check', position: 1, kind: 'action', kindConfig: conditionKind }),
+          makeStep({ id: 2, name: 'Post', position: 2, dependsOnStepIds: [1], branchDependencies: { '1': 'then' } }),
+        ],
+      }),
+    });
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Step type' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Approval' }));
+    const aggregate = await save(bodies);
+
+    expect(aggregate.steps[1].dependsOnStepIds).toEqual(['1']);
+    expect(aggregate.steps[1].branchDependencies).toBeNull();
+  });
+
+  it('sets then, else or either way for each Condition a step runs after, from the editor', async () => {
+    const { bodies } = answerSave();
+    renderAuthedPage(<BuilderPage />, {
+      props: projectProps({
+        steps: [
+          makeStep({ id: 1, name: 'Post', position: 1, dependsOnStepIds: [2] }),
+          makeStep({ id: 2, name: 'Check', position: 2, kind: 'action', kindConfig: conditionKind }),
+        ],
+      }),
+    });
+
+    const branch = screen.getByRole('radiogroup', { name: 'Branch of Check' });
+    expect(within(branch).getByRole('radio', { name: 'Either branch' })).toBeChecked();
+    await userEvent.click(within(branch).getByRole('radio', { name: 'Else' }));
+    expect(within(branch).getByRole('radio', { name: 'Else' })).toBeChecked();
+    await userEvent.click(within(branch).getByRole('radio', { name: 'Then' }));
+    const aggregate = await save(bodies);
+
+    expect(aggregate.steps[0].branchDependencies).toEqual({ '2': 'then' });
+  });
+
+  it('puts a step back to either branch', async () => {
+    const { bodies } = answerSave();
+    renderAuthedPage(<BuilderPage />, {
+      props: projectProps({
+        steps: [
+          makeStep({ id: 1, name: 'Post', position: 1, dependsOnStepIds: [2], branchDependencies: { '2': 'else' } }),
+          makeStep({ id: 2, name: 'Check', position: 2, kind: 'action', kindConfig: conditionKind }),
+        ],
+      }),
+    });
+
+    const branch = screen.getByRole('radiogroup', { name: 'Branch of Check' });
+    expect(within(branch).getByRole('radio', { name: 'Else' })).toBeChecked();
+    await userEvent.click(within(branch).getByRole('radio', { name: 'Either branch' }));
+    const aggregate = await save(bodies);
+
+    expect(aggregate.steps[0].dependsOnStepIds).toEqual(['2']);
+    expect(aggregate.steps[0].branchDependencies).toBeNull();
+  });
+
   it('a sub-step added via the tree nav ghost row is sent as a new sub-step on Save', async () => {
     const { bodies } = answerSave();
     renderAuthedPage(<BuilderPage />, {

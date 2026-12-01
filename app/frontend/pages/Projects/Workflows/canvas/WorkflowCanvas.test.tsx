@@ -713,6 +713,24 @@ describe('Projects/Workflows/canvas/WorkflowCanvas connecting by drag', () => {
     expect(await screen.findByLabelText('Extra runs after Check on the else branch')).toBeInTheDocument();
   });
 
+  it('explains a repeated branch through the drop, not as a second edit', async () => {
+    const check = step(5, 'Check', {
+      kind: 'action',
+      kindConfig: { target: 'condition', expression: 'ok', arguments: {} },
+    });
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    const taken = step(4, 'Extra', { dependsOnStepIds: [5], branchDependencies: { '5': 'then' } });
+    renderPage(
+      <Host initial={[...steps, taken, check]} actionsEnabled onStepsChange={onStepsChange} announce={announce} />,
+    );
+
+    await drag('handle:5:branch:then', 'handle:4:in');
+
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Extra already runs after Check'));
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
   it('refuses a then branch that would loop and edits nothing', async () => {
     const check = step(5, 'Check', {
       kind: 'action',

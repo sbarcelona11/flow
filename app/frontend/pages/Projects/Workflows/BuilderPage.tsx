@@ -52,6 +52,7 @@ import {
   withApprovalBefore,
   withDependency,
   withKind,
+  withoutOrphanBranches,
   withoutStep,
   stepKey,
 } from './builderDraft';
@@ -350,19 +351,20 @@ const BuilderPage = () => {
   );
 
   const changeStepKind = useCallback((stepId: number, kind: StepKind) => {
-    setSteps((prev) => prev.map((s) => (s.id === stepId ? withKind(s, kind) : s)));
+    setSteps((prev) => withoutOrphanBranches(prev.map((s) => (s.id === stepId ? withKind(s, kind) : s))));
   }, []);
 
   const updateStepField = useCallback((stepId: number, field: string, value: unknown) => {
-    setSteps((prev) =>
-      prev.map((s) => {
+    setSteps((prev) => {
+      const next = prev.map((s) => {
         if (s.id !== stepId) return s;
-        const next = { ...s, [field]: value };
+        const changed = { ...s, [field]: value };
         return field === 'dependsOnStepIds'
-          ? { ...next, branchDependencies: pruneBranches(s.branchDependencies, value as number[]) }
-          : next;
-      }),
-    );
+          ? { ...changed, branchDependencies: pruneBranches(s.branchDependencies, value as number[]) }
+          : changed;
+      });
+      return field === 'kindConfig' ? withoutOrphanBranches(next) : next;
+    });
   }, []);
 
   // --- Sub-step management ---

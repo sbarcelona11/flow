@@ -64,6 +64,14 @@ const issue = (patch: Partial<WorkflowIssue>): WorkflowIssue => ({
 });
 
 describe('toCanvasGraph', () => {
+  it('draws a branch edge only from a Condition', () => {
+    const steps = [agent(1), { ...agent(2, [1]), branchDependencies: { '1': 'then' } as Step['branchDependencies'] }];
+    const { edges } = toCanvasGraph(input(steps));
+
+    expect(edges.find((e) => e.id === 'dep:1->2')).toMatchObject({ sourceHandle: 'out' });
+    expect(edges.find((e) => e.id === 'dep:1->2')?.data).toBeUndefined();
+  });
+
   it('draws a branch edge from the condition handle with its label', () => {
     const condition = withId(draftDataStep([], 'condition'), 1);
     const steps = [

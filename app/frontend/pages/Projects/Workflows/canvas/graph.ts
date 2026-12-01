@@ -269,11 +269,12 @@ export function toCanvasGraph({
     startKeys: startOutputs ? startOutputs.map((o) => o.key) : null,
   });
   const ids = new Set(steps.map((s) => s.id));
+  const conditions = new Set(steps.filter(isCondition).map((s) => s.id));
   const dependencyEdges: Edge[] = steps.flatMap((to) =>
     to.dependsOnStepIds
       .filter((from) => ids.has(from) && !joined.has(`${from}->${to.id}`) && !justified.has(`${from}->${to.id}`))
       .map((from) => {
-        const branch = branchOf(to, from);
+        const branch = conditions.has(from) ? branchOf(to, from) : null;
         return {
           id: `dep:${from}->${to.id}`,
           source: String(from),
