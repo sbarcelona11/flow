@@ -61,7 +61,7 @@ module Actions
       assert_equal [ "completed", "failed" ], [ first.reload.state, second.reload.state ]
       assert_equal 1, StepRun.where(error_category: "budget_exceeded").count
       assert_equal 1, @calls.size
-      assert_includes second.error_message, "the runs it started"
+      assert_includes second.error_message, "the run tree has $0.40 left of its $1.00 cap"
     end
 
     test "a refusal at the root's cap fails the child run and the root run" do
@@ -92,6 +92,20 @@ module Actions
       ActiveSupport::Notifications.subscribed(record, "sql.active_record") { start(child_step_run(@children[0])) }
 
       assert_empty statements
+    end
+
+    test "an action of a grandchild is held to a capped child under an uncapped root, and marks the runs up to it" do
+      @root.update_columns(budget_cents: nil)
+      @children[0].update_columns(budget_cents: 100)
+      grandchild = create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, source: "parent_step",
+                                                   parent_step_run: child_step_run(@children[0]), root_run: @root)
+      start(child_step_run(@children[0]))
+      refused = child_step_run(grandchild)
+
+      start(refused)
+
+      assert_equal "budget_exceeded", refused.reload.error_category
+      assert_equal [ "budget_exceeded", "budget_exceeded", nil ], [ grandchild, @children[0], @root ].map { |run| run.reload.failure_reason }
     end
   end
 end

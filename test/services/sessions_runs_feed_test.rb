@@ -412,4 +412,20 @@ class SessionsRunsFeedTest < ActiveSupport::TestCase
 
     assert_equal [ @user.id, @other.id ].sort, feed.user_options.pluck(:id).sort
   end
+
+  test "child runs are hidden from the list and its count by default, and listed with include_child_runs" do
+    root = create(:workflow_run, :running, workflow: @workflow, project: @project, user: @user)
+    node = create(:step_run, workflow_run: root, step: create(:step, workflow: @workflow, position: 1))
+    child = create(:workflow_run, :running, workflow: @workflow, project: @project, user: @user, source: "parent_step",
+                                            parent_step_run: node, root_run: root)
+
+    default = feed(type: "run")
+    assert_equal [ root.id ], default.entries(offset: 0, limit: 20).map { |e| e.record.id }
+    assert_equal 1, default.count
+
+    with_children = feed(type: "run", filters: { include_child_runs: "true" })
+    assert_equal [ root.id, child.id ].sort, with_children.entries(offset: 0, limit: 20).map { |e| e.record.id }.sort
+    assert_equal 2, with_children.count
+    assert_equal 1, feed(type: "run", filters: { include_child_runs: "false" }).count
+  end
 end

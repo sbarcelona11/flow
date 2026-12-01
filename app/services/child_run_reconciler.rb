@@ -8,46 +8,52 @@
 # pass finds nothing to do. Run from SessionAdmissionReconciler, which already repairs cancellations in flight.
 class ChildRunReconciler
   GONE = %i[closed not_found].freeze
+  ENDED_STATES = %w[completed failed cancelled].freeze
 
   # @return [Integer] how many child runs it cancelled
   def self.run(limit: 100) = new.run(limit: limit)
 
-  def initialize
-    @parent_gone = {}
-  end
-
   def run(limit: 100)
-    cancelled = 0
-    candidates(limit).each do |child|
-      next unless orphaned?(child)
-
-      WorkflowService.cancel(run: child)
-      cancelled += 1
-    rescue StandardError => e
-      Rails.logger.warn("[ChildRunReconciler] child run ##{child.id} not cancelled: #{e.class}: #{e.message}")
-    end
+    cancelled = cancel_all(decided_by_the_database(limit)) + cancel_all(decided_by_temporal(limit))
     Rails.logger.info("[ChildRunReconciler] cancelled #{cancelled} orphaned child run(s)") if cancelled.positive?
     cancelled
   end
 
   private
 
-  def candidates(limit)
-    WorkflowRun.active.where.not(parent_step_run_id: nil).includes(parent_step_run: :workflow_run).order(:id).limit(limit)
+  def cancel_all(children)
+    children.sum do |child|
+      WorkflowService.cancel(run: child)
+      1
+    rescue StandardError => e
+      Rails.logger.warn("[ChildRunReconciler] child run ##{child.id} not cancelled: #{e.class}: #{e.message}")
+      0
+    end
   end
 
-  def orphaned?(child)
-    parent = child.parent_step_run&.workflow_run
-    return true unless parent
+  def active_children = WorkflowRun.active.where.not(parent_step_run_id: nil)
 
-    @parent_gone.fetch(parent.id) { @parent_gone[parent.id] = parent_gone?(parent) }
+  # The parent ended or was asked to stop (or is gone): decided in SQL, before any limit, so children of live parents
+  # never crowd an orphan out of the batch.
+  def decided_by_the_database(limit)
+    active_children
+      .joins("LEFT JOIN step_runs parent_nodes ON parent_nodes.id = workflow_runs.parent_step_run_id " \
+             "LEFT JOIN workflow_runs parents ON parents.id = parent_nodes.workflow_run_id")
+      .where("parents.id IS NULL OR parents.state IN (?) OR parents.stop_requested_at IS NOT NULL", ENDED_STATES)
+      .order(:id).limit(limit).to_a
   end
 
-  # An execution Temporal cannot be asked about (:unknown, or Temporal off) is alive: a child is only cancelled on
-  # evidence.
-  def parent_gone?(parent)
-    return true if parent.ended? || parent.stop_requested?
+  # The live parents, each asked about once. An execution Temporal cannot be asked about (:unknown, or Temporal off) is
+  # alive: a child is only cancelled on evidence.
+  def decided_by_temporal(limit)
+    gone = live_parents.select { |parent| TemporalService.execution_state(parent.execution_workflow_id).in?(GONE) }
+    return [] if gone.empty?
 
-    TemporalService.execution_state(parent.execution_workflow_id).in?(GONE)
+    active_children.where(parent_step_run_id: StepRun.where(workflow_run_id: gone.map(&:id)).select(:id)).order(:id).limit(limit).to_a
+  end
+
+  def live_parents
+    WorkflowRun.active.not_stop_requested
+               .where(id: StepRun.where(id: active_children.select(:parent_step_run_id)).select(:workflow_run_id))
   end
 end

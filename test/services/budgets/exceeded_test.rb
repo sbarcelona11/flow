@@ -38,6 +38,16 @@ class Budgets::ExceededTest < ActiveSupport::TestCase
                  exceeded(:step, 1_000_000, 10_000_000).message(:running)
   end
 
+  test "a tree cap reads as the run tree's, in every message" do
+    assert_equal "Budget exceeded: the run tree spent $5.10 of its $5.00 cap.", exceeded(:tree, 500, 510).message(:running)
+    assert_equal "Budget exceeded: the run tree has spent $5.10 of its $5.00 cap, so it was not started again.",
+                 exceeded(:tree, 500, 510).message(:refused_start)
+    assert_equal "Budget exceeded: the run tree has spent $5.10 of its $5.00 cap, so the call was not sent.",
+                 exceeded(:tree, 500, 510).message(:refused_action)
+    assert_equal "Budget exceeded: this call is estimated at $0.60 and the run tree has $0.40 left of its $1.00 cap, so it was not sent.",
+                 exceeded(:tree, 100, 60, 60).message(:refused_action)
+  end
+
   test "an unknown kind is refused" do
     assert_raises(ArgumentError) { exceeded(:step, 100, 102).message(:other) }
   end

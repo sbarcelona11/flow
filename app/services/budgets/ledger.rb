@@ -32,8 +32,9 @@ module Budgets
       new(StepRun.new(workflow_run_id: workflow_run_id)).run_spent_cents
     end
 
-    def self.tree_spent_cents(workflow_run_id)
-      new(StepRun.new(workflow_run_id: workflow_run_id)).tree_spent_cents
+    # Whether any cap above or on this run has been reached by it and what it started.
+    def self.run_cap_reached?(workflow_run_id)
+      new(StepRun.new(workflow_run_id: workflow_run_id)).run_verdict.present?
     end
 
     def initialize(step_run)
@@ -49,44 +50,45 @@ module Budgets
     end
 
     # The run and every run it started, whatever the depth: the number a cap on the root is held to.
+    # The root run and every run below it.
     def tree_spent_cents
-      spent(tree: true)
+      subtree_spent_cents(root_id)
     end
 
-    # The step cap is checked before the run cap. A running session stops when it has spent the cap; a start is also
-    # refused when the estimate would pass it. A run's own cap is held to its own spend, or to the whole tree under it
-    # when it is the root; a run below a root is last held to the root's cap over the whole tree.
+    def subtree_spent_cents(run_id)
+      spent(subtree_of: run_id)
+    end
+
+    # The step cap first, then each run's cap from this run up to the root.
     def verdict(estimate_cents: 0, starting: false)
       estimate_cents = estimate_cents.to_i
-      run = @step_run.workflow_run
-      exceeded = check(:step, @step_run.budget_cents, estimate_cents, starting) { step_spent_cents }
-      exceeded ||= check(:run, run.budget_cents, estimate_cents, starting) { run.root_run_id ? run_spent_cents : tree_spent_cents }
-      exceeded || tree_verdict(run, estimate_cents, starting)
+      check(:step, @step_run.budget_cents, estimate_cents, starting) { step_spent_cents } || run_verdict(estimate_cents: estimate_cents, starting: starting)
+    end
+
+    # Every run holds the spend of the runs it started to its own cap: this run's as :run, the runs above it as :tree.
+    def run_verdict(estimate_cents: 0, starting: false)
+      @step_run.workflow_run.lineage.each_with_index do |run, depth|
+        exceeded = check(depth.zero? ? :run : :tree, run.budget_cents, estimate_cents.to_i, starting, run_id: run.id) { subtree_spent_cents(run.id) }
+        return exceeded if exceeded
+      end
+      nil
     end
 
     private
 
-    def tree_verdict(run, estimate_cents, starting)
-      return unless run.root_run_id
-
-      cap = WorkflowRun.where(id: run.root_run_id).pick(:budget_cents)
-      check(:tree, cap, estimate_cents, starting) { tree_spent_cents }
-    end
-
-    def check(scope, cap, estimate, starting)
+    def check(scope, cap, estimate, starting, run_id: nil)
       return unless cap
 
       spent = yield
       return unless spent >= cap || (starting && estimate.positive? && spent + estimate > cap)
 
-      Exceeded.new(scope: scope, cap_cents: cap, spent_cents: spent, estimate_cents: starting ? estimate : 0)
+      Exceeded.new(scope: scope, cap_cents: cap, spent_cents: spent, estimate_cents: starting ? estimate : 0, run_id: run_id)
     end
 
-    def spent(step_id: nil, tree: false)
-      scope = tree ? "workflow_run_id IN (SELECT id FROM workflow_runs WHERE id = :root_id OR root_run_id = :root_id)" : "workflow_run_id = :run_id"
+    def spent(step_id: nil, subtree_of: nil)
+      scope = subtree_of ? "workflow_run_id IN (#{WorkflowRun.subtree_of(subtree_of).select(:id).to_sql})" : "workflow_run_id = :run_id"
       runs = "SELECT id, terminal_session_id FROM step_runs WHERE #{scope}#{' AND step_id = :step_id' if step_id}"
-      values = { run_id: @step_run.workflow_run_id, step_id: step_id, root_id: tree ? root_id : nil }
-      sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, values ])
+      sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { run_id: @step_run.workflow_run_id, step_id: step_id } ])
         SELECT
           (SELECT COALESCE(SUM(cost_cents), 0) FROM usage_statistics
             WHERE terminal_session_id IN (SELECT terminal_session_id FROM (#{runs}) usage_runs))

@@ -85,7 +85,7 @@ module Activities
         result = run_activity(PrepareStepActivity, { "step_run_id" => step_run.id })
 
         assert result["failed"]
-        assert_equal "Budget exceeded: this run and the runs it started has spent $5.10 of its $5.00 cap, so it was not started again.",
+        assert_equal "Budget exceeded: the run tree has spent $5.10 of its $5.00 cap, so it was not started again.",
                      step_run.reload.error_message
         assert_equal [ "budget_exceeded" ] * 2, [ child, @run ].map { |run| run.reload.failure_reason }
       end

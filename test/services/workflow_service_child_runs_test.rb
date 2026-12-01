@@ -84,20 +84,19 @@ class WorkflowServiceChildRunsTest < ActiveSupport::TestCase
     assert_not_equal "Retry this item from its parent run.", result[:error]
   end
 
-  test "child runs are not listed, counted or charted by default" do
-    assert_equal [ @root.id ], SessionsRunsFeed.new(project: @project, viewer: @user, type: "run").entries(offset: 0, limit: 20).map { |e| e.record.id }
+  test "child runs are not counted or charted by default" do
     assert_equal 1, WorkflowRunStatsService.new(@company, project: @project).call.in_progress
     assert_equal 1, WorkflowRunStatsService.new(@company).call.in_progress
     assert_equal 1, ProjectAnalyticsService.new(project: @project, user: @user, scope: "project", period: "30d").call.workflows_run
-    assert_equal({}, WorkflowRun.recent_by_task([ 0 ], limit: 5))
-    assert_nil @child.board_task_id
   end
 
-  test "include child runs lists them" do
-    feed = SessionsRunsFeed.new(project: @project, viewer: @user, type: "run", filters: { include_child_runs: "true" })
+  test "a child run has no task, so the board's recent runs never carry it" do
+    board = create(:board, project: @project)
+    task = create(:board_task, board: board, board_column: create(:board_column, board: board))
+    @root.update_columns(board_task_id: task.id)
 
-    assert_equal [ @root.id, @child.id, @grandchild.id ].sort, feed.entries(offset: 0, limit: 20).map { |e| e.record.id }.sort
-    assert_equal 3, feed.count
+    assert_nil @child.board_task_id
+    assert_equal [ @root.id ], WorkflowRun.recent_by_task([ task.id ], limit: 5).fetch(task.id).map(&:id)
   end
 
   test "the chat's recent runs skip child runs" do

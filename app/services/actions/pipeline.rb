@@ -51,7 +51,7 @@ module Actions
         outputs = read_outputs
         attempt = @step_run.with_lock { begin_attempt(depends_on, outputs) }
       end
-      mark_budget_failed if @run_budget_refused
+      @run_budget_refused&.mark_failed(workflow_run)
       return attempt if attempt.is_a?(Hash)
 
       return call_job(attempt) if attempt.job && attempt.transport.async_for?(attempt.connection)
@@ -266,7 +266,7 @@ module Actions
       lock_run_budget
       exceeded = Budgets::Ledger.new(@step_run).verdict(estimate_cents: estimate, starting: true)
       if exceeded
-        @run_budget_refused = exceeded.scope if exceeded.scope.in?(%i[run tree])
+        @run_budget_refused = exceeded if exceeded.run_id
         return Refusal.new(:budget_exceeded, exceeded.message(:refused_action))
       end
 
@@ -298,7 +298,7 @@ module Actions
                     rate_limit_key: transport.rate_limit(connection)&.key)
     end
 
-    def capped? = @step_run.budget_cents.present? || workflow_run.budget_cents.present? || root_run.budget_cents.present?
+    def capped? = @step_run.budget_cents.present? || lineage_capped?
 
     # A block's cost can only raise what the operation declares, as its effect can. It is read only when a cap
     # exists, before the step run's row lock is taken.
@@ -310,25 +310,20 @@ module Actions
 
     # Parallel action steps of one run lock different step runs, so without this each would read the same
     # committed spend and all pass. The transaction-scoped lock is held until the attempt (and its estimate)
-    # is committed, which makes the check and the record atomic per run. Runs without a cap take none.
+    # is committed, which makes the check and the record atomic per tree. Trees without a cap take none.
     #
     # The lock is on the ROOT run, so the runs of one tree (a child's action and its parent's) wait on each other: each
-    # reads the whole tree's spend against the root's cap.
+    # reads the spend of the runs below every cap above it.
     def lock_run_budget
-      return unless workflow_run.budget_cents || root_run.budget_cents
+      return unless lineage_capped?
 
       ApplicationRecord.connection.execute(
         ApplicationRecord.sanitize_sql_array([ "SELECT pg_advisory_xact_lock(?, ?)", RUN_BUDGET_LOCK, workflow_run.root_id % 2_147_483_647 ])
       )
     end
 
-    def root_run = workflow_run.root_run || workflow_run
-
-    # The root fails with the tree's budget, as a run does with its own.
-    def mark_budget_failed
-      workflow_run.mark_budget_failed!
-      root_run.mark_budget_failed! if @run_budget_refused == :tree
-    end
+    # A cap on this run or on any run above it.
+    def lineage_capped? = workflow_run.lineage.any? { |run| run.budget_cents.present? }
 
     def preparing_label(resolved)
       resolved ? resolved.transport.label(resolved.connection, resolved.operation) : "the action's tool"

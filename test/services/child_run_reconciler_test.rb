@@ -132,4 +132,47 @@ class ChildRunReconcilerTest < ActiveSupport::TestCase
 
     assert_equal "cancelled", child.reload.state
   end
+
+  test "a hundred live children do not hide an orphan with a higher id" do
+    node = create(:step_run, workflow_run: @root, step: @step, state: "running")
+    101.times do |index|
+      create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, source: "parent_step", parent_step_run: node,
+                                      root_run: @root, item_index: index)
+    end
+    ended = create(:workflow_run, :completed, project: @project, workflow: @workflow, user: @user)
+    orphan = child_of(ended)
+    execution(@root, :running)
+
+    assert_equal 1, ChildRunReconciler.run(limit: 100)
+
+    assert_equal "cancelled", orphan.reload.state
+    assert_equal 101, @root.step_runs.flat_map(&:child_runs).count { |run| run.state == "running" }
+  end
+
+  test "a hundred live children do not hide an orphan whose parent's execution closed" do
+    node = create(:step_run, workflow_run: @root, step: @step, state: "running")
+    101.times do |index|
+      create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, source: "parent_step", parent_step_run: node,
+                                      root_run: @root, item_index: index)
+    end
+    closed = create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user)
+    orphan = child_of(closed)
+    execution(@root, :running)
+    execution(closed, :closed)
+
+    ChildRunReconciler.run(limit: 100)
+
+    assert_equal "cancelled", orphan.reload.state
+  end
+
+  test "Temporal is asked once per live parent, however many children it has" do
+    node = create(:step_run, workflow_run: @root, step: @step, state: "running")
+    3.times do |index|
+      create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, source: "parent_step", parent_step_run: node,
+                                      root_run: @root, item_index: index)
+    end
+    TemporalService.expects(:execution_state).with(@root.execution_workflow_id).once.returns(:running)
+
+    ChildRunReconciler.run
+  end
 end

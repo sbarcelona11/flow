@@ -68,7 +68,30 @@ class WorkflowRun < ApplicationRecord
 
   scope :top_level, -> { where(parent_step_run_id: nil) }
 
+  # A run and every run below it, through the step runs that started them.
+  SUBTREE_SQL = <<~SQL.squish
+    WITH RECURSIVE subtree(id) AS (
+      SELECT CAST(:run_id AS bigint)
+      UNION
+      SELECT children.id FROM workflow_runs children
+        JOIN step_runs nodes ON nodes.id = children.parent_step_run_id
+        JOIN subtree ON subtree.id = nodes.workflow_run_id)
+    SELECT id FROM subtree
+  SQL
+  scope :subtree_of, ->(run_id) { where("workflow_runs.id IN (#{sanitize_sql_array([ SUBTREE_SQL, { run_id: run_id } ])})") }
+
   def root_id = root_run_id || id
+
+  MAX_DEPTH = 8
+
+  # This run, then the run that started it, up to the root: the runs whose caps this run's spend counts toward.
+  def lineage
+    runs = [ self ]
+    while runs.size < MAX_DEPTH && (parent = runs.last.parent_step_run&.workflow_run)
+      runs << parent
+    end
+    runs
+  end
 
   def child? = parent_step_run_id.present?
 

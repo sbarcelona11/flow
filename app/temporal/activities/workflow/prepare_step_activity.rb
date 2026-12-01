@@ -45,9 +45,7 @@ module Activities
       # bounds retries without the workflow having to know about budgets.
       def refuse_for_budget(step_run, verdict)
         message = verdict.message(:refused_start)
-        run = step_run.workflow_run
-        run.mark_budget_failed! if verdict.scope.in?(%i[run tree])
-        run.root_run.mark_budget_failed! if verdict.scope == :tree && run.root_run
+        verdict.mark_failed(step_run.workflow_run)
         fail_step(step_run, nil, [ message ], message: message, error_category: :budget_exceeded)
       end
 

@@ -54,12 +54,12 @@ class Budgets::EnforcerTreeTest < ActiveSupport::TestCase
     assert_equal %w[ready ready ready], [ @root_session, @child_session, @grandchild_session ].map { |s| s.reload.state }
   end
 
-  test "a child's own cap stops that child alone" do
+  test "a child's own cap stops that child and what it started, not the root" do
     @root.update_columns(budget_cents: nil)
     @child.update_columns(budget_cents: 30)
 
     assert_equal :stopped, Budgets::Enforcer.enforce(@child_session)
-    assert_equal %w[ready failed ready], [ @root_session, @child_session, @grandchild_session ].map { |s| s.reload.state }
+    assert_equal %w[ready failed failed], [ @root_session, @child_session, @grandchild_session ].map { |s| s.reload.state }
   end
 
   test "a child session under a capped root with no cap of its own is enforced" do
@@ -74,5 +74,60 @@ class Budgets::EnforcerTreeTest < ActiveSupport::TestCase
     @root.update_columns(budget_cents: 101)
 
     assert_no_enqueued_jobs(only: Budgets::EnforceJob) { Budgets::Watch.recorded(@grandchild_session, 1) }
+  end
+
+  def sessionless_node(run) = create(:step_run, workflow_run: run, step: create(:step, workflow: @workflow, position: 10 + Step.count), state: "running")
+
+  def sessionless_tree(root_cap:, child_cap: nil)
+    root = create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, budget_cents: root_cap)
+    child = create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, source: "parent_step",
+                                            parent_step_run: sessionless_node(root), root_run: root, budget_cents: child_cap)
+    grandchild = create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, source: "parent_step",
+                                                 parent_step_run: sessionless_node(child), root_run: root)
+    [ root, child, grandchild, live_session(grandchild, 100) ]
+  end
+
+  test "a root waiting on its session-less node is marked when a grandchild crosses the cap" do
+    root, child, grandchild, session = sessionless_tree(root_cap: 100)
+
+    assert_equal :stopped, Budgets::Enforcer.enforce(session)
+
+    assert_equal "failed", session.reload.state
+    assert_equal [ "budget_exceeded" ] * 3, [ root, child, grandchild ].map { |run| run.reload.failure_reason }
+  end
+
+  test "a capped child is stopped over everything it started, with an uncapped root, and the root is left alone" do
+    root, child, grandchild, session = sessionless_tree(root_cap: nil, child_cap: 100)
+
+    assert_equal :stopped, Budgets::Enforcer.enforce(session)
+
+    assert_equal "failed", session.reload.state
+    assert_equal [ nil, "budget_exceeded", "budget_exceeded" ], [ root, child, grandchild ].map { |run| run.reload.failure_reason }
+  end
+
+  test "a tighter middle cap stops the middle's subtree only" do
+    root, child, grandchild, session = sessionless_tree(root_cap: 10_000, child_cap: 100)
+    root_session = live_session(root, 1)
+
+    assert_equal :stopped, Budgets::Enforcer.enforce(session)
+
+    assert_equal %w[ready failed], [ root_session, session ].map { |s| s.reload.state }
+    assert_equal [ nil, "budget_exceeded", "budget_exceeded" ], [ root, child, grandchild ].map { |run| run.reload.failure_reason }
+  end
+
+  test "a run of the tree that already ended is not marked" do
+    root, child, _grandchild, session = sessionless_tree(root_cap: 100)
+    child.update_columns(state: "completed")
+
+    Budgets::Enforcer.enforce(session)
+
+    assert_nil child.reload.failure_reason
+    assert_equal "budget_exceeded", root.reload.failure_reason
+  end
+
+  test "Watch enqueues the enforcer when a child's own cap is crossed by what it started" do
+    _root, _child, _grandchild, session = sessionless_tree(root_cap: nil, child_cap: 100)
+
+    assert_enqueued_with(job: Budgets::EnforceJob) { Budgets::Watch.recorded(session, 1) }
   end
 end
