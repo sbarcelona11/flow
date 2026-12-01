@@ -28,7 +28,7 @@ export const isCondition = (step: Pick<Step, 'kind' | 'kindConfig'> | undefined)
   step?.kind === 'action' && step.kindConfig.target === 'condition';
 
 export const isControlKind = (kind: StepKind) => kind === 'approval' || kind === 'wait';
-export const runsSession = (kind: StepKind) => !isControlKind(kind) && kind !== 'action';
+export const runsSession = (kind: StepKind) => !isControlKind(kind) && kind !== 'action' && kind !== 'run_workflow';
 
 export const ACTION_OUTPUT_DEFAULT = 'result.json';
 
@@ -61,6 +61,7 @@ export const KIND_LABELS: Record<StepKind, string> = {
   approval: 'Approval',
   wait: 'Wait',
   action: 'Action',
+  run_workflow: 'Run a workflow',
 };
 
 export function defaultKindConfig(kind: StepKind): Step['kindConfig'] {
@@ -193,6 +194,7 @@ export function draftStep(
     repositoryIds: [],
     dependsOnStepIds: [],
     branchDependencies: null,
+    derivedEffect: null,
     inputAssetSpecs: [],
     outputAssetSpecs: defaultOutputSpecs(kind),
     agentId: null,

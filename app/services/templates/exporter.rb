@@ -237,6 +237,7 @@ module Templates
         entry.delete("kind") if entry["kind"] == "agent"
         entry["kind_config"] = export_action_config(keep_ports ? step.kind_config : ported_config(step, where), step_keys, where) if step.action?
         entry["kind_config"] = approval_config(step) if step.kind_approval?
+        refuse_run_workflow(step, where)
         if @v2
           entry.merge!(block)
           entry["port_bindings"] = export_bindings(step, step_keys, where) if keep_ports && !step.port_bindings.nil?
@@ -307,6 +308,11 @@ module Templates
 
     def refuse_run_inputs(step, where)
       refusal = Actions::PortableTargets.input_refusal(step)
+      unresolved("#{where}: #{refusal}") if refusal
+    end
+
+    def refuse_run_workflow(step, where)
+      refusal = Actions::PortableTargets.kind_refusal(step)
       unresolved("#{where}: #{refusal}") if refusal
     end
 

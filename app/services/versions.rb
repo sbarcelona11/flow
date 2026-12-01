@@ -104,6 +104,7 @@ module Versions
 
     Actions::Governance.verify!(record)
     Workflows::BranchCheck.verify!(record)
+    Workflows::RunWorkflowCheck.verify!(record)
     Modules::PortBindings.verify!(record)
     Actions::OutputReferences.verify!(record)
     Approvals::RevisionRule.verify!(record)

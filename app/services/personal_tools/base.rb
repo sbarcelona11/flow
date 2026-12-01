@@ -43,7 +43,9 @@ module PersonalTools
       kind_config = params[:kind_config]
       return nil unless kind_config.respond_to?(:to_h) && !kind_config.is_a?(String)
 
-      problem = Authoring::ToolText.credential_problem(kind_config.to_h["arguments"], "the action arguments")
+      config = kind_config.to_h
+      problem = Authoring::ToolText.credential_problem(config["arguments"], "the action arguments") ||
+                Authoring::ToolText.credential_problem(config["inputs"], "the run inputs")
       problem && "#{problem}; name a Config Item and reference it instead"
     end
 

@@ -32,6 +32,11 @@ class WorkflowAggregateSave
       raise Invalid, "#{step['name']} has a branch edge from a step that is not in the workflow" if loose.any?
       unbound = Modules::PortBindings.output_step_refs(step["port_bindings"]).map(&:to_s) - keys
       raise Invalid, "#{step['name']} binds a port to a step that is not in the workflow" if unbound.any?
+
+      config = step["kind_config"]
+      inputs = config["inputs"] if step["kind"] == "run_workflow" && config.is_a?(Hash)
+      loose_inputs = Modules::PortBindings.output_step_refs(inputs).map(&:to_s) - keys
+      raise Invalid, "#{step['name']} binds an input to a step that is not in the workflow" if loose_inputs.any?
     end
     if @payload.key?("runner_id") && (error = Runners::Selection.workflow_error(@workflow, @payload["runner_id"]))
       raise Invalid, error

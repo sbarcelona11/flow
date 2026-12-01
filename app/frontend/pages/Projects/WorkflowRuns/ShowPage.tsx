@@ -192,6 +192,7 @@ const SKIP_LABELS: Record<StepRun['stepKind'], string> = {
   wait: 'Skip wait',
   approval: 'Skip step',
   action: 'Skip action',
+  run_workflow: 'Skip workflow',
 };
 
 const WorkflowRunShowPage = () => {

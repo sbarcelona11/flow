@@ -68,7 +68,7 @@ module Modules
         raise Invalid, "#{wrapper.name} is a Wrapper action, which a block can't hold. Leave it out." if wrapper
 
         @steps.each do |step|
-          refusal = step.action? && Actions::PortableTargets.refusal(step.kind_config)
+          refusal = (step.action? && Actions::PortableTargets.refusal(step.kind_config)) || Actions::PortableTargets.kind_refusal(step)
           raise Invalid, "#{step.name}: #{refusal}" if refusal
 
           branch = Actions::PortableTargets.branch_refusal(step)

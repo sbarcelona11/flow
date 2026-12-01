@@ -99,6 +99,16 @@ class WorkflowRunResource < ApplicationResource
     run.board_task && { number: run.board_task.number, title: run.board_task.title }
   end
 
+  # The node that started this run, when another run did (a Run a workflow step); null for a top-level run.
+  typelize "{ runId: number; stepName: string; itemIndex: number | null; itemKey: string | null; itemsTotal: number | null } | null"
+  attribute :parent do |run|
+    node = run.parent_step_run
+    next nil unless node
+
+    { run_id: node.workflow_run_id, step_name: node.step.name, item_index: run.item_index, item_key: run.item_key,
+      items_total: node.try(:loop_items)&.size }
+  end
+
   # May the viewer steer this run (cancel / approve / retry / skip)? Mirrors
   # WorkflowRunsPolicy so the buttons match what the POST would actually do;
   # the policy is the enforcement, this is only what the page renders. Pass

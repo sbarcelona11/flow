@@ -25,6 +25,7 @@ export const buildStep = (overrides: Partial<Step> = {}): Step => ({
   repositoryIds: [],
   dependsOnStepIds: [],
   branchDependencies: null,
+  derivedEffect: null,
   inputAssetSpecs: [],
   outputAssetSpecs: [],
   agentId: null,

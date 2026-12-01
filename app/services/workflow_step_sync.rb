@@ -113,6 +113,7 @@ class WorkflowStepSync
       end
       rewrite_draft_arguments(id, key_map) if spec["kind"] == "action" && spec["kind_config"].to_json.include?(":new-")
       rewrite_draft_port_bindings(id, spec["port_bindings"], key_map)
+      rewrite_draft_inputs(id, key_map) if spec["kind"] == "run_workflow" && spec["kind_config"].to_json.include?("new-")
     end
   end
 
@@ -132,6 +133,15 @@ class WorkflowStepSync
 
     arguments = Actions::OutputInputs.map_strings(config["arguments"]) { |text| rewrite_draft_tokens(text, key_map, %w[output]) }
     Step.where(id: id).update_all(kind_config: config.merge("arguments" => arguments)) if arguments != config["arguments"]
+  end
+
+  # A Run a workflow step binds its body's inputs to earlier steps' files the same way.
+  def rewrite_draft_inputs(id, key_map)
+    config = Step.where(id: id).pick(:kind_config)
+    return unless config.is_a?(Hash) && config["inputs"].is_a?(Hash)
+
+    inputs = Modules::PortBindings.remap(config["inputs"]) { |ref| key_map[ref.to_s] || ref }
+    Step.where(id: id).update_all(kind_config: config.merge("inputs" => inputs)) if inputs != config["inputs"]
   end
 
   def rewrite_draft_port_bindings(id, bindings, key_map)

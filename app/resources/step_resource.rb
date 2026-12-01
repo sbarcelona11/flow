@@ -1,20 +1,22 @@
 # frozen_string_literal: true
 
 class StepResource < ApplicationResource
-  KIND_TYPE = "'agent' | 'approval' | 'wait' | 'action'"
+  KIND_TYPE = "'agent' | 'approval' | 'wait' | 'action' | 'run_workflow'"
   KIND_CONFIG_TYPE = "{ timeoutSeconds?: number; onTimeout?: 'fail' | 'skip'; allowEdit?: boolean; maxRevisions?: number; reviewers?: { type: 'user' | 'team'; id: number }[]; notify?: boolean; delaySeconds?: number; untilContextKey?: string; " \
                      "target?: 'mcp_tool' | 'wrapper' | 'rest_operation' | 'transform' | 'http_request' | 'condition'; mcpServerId?: number; tool?: string; toolId?: number; " \
                      "apiOperationId?: number; " \
                      "arguments?: Record<string, unknown>; effect?: 'read' | 'write' | 'send' | 'irreversible'; outputName?: string; block?: string; " \
                      "expression?: string; outputFormat?: 'json' | 'text'; method?: 'GET'; secretId?: number; secretHeader?: string; " \
-                     "secretPrefix?: string; maxBytes?: number }"
+                     "secretPrefix?: string; maxBytes?: number; workflowId?: number; " \
+                     "inputs?: Record<string, { literal?: string; output?: { step: number | string; file: string }; context?: string }>; " \
+                     "collect?: { stepKey: string; outputName: string }[] }"
 
-  # `arguments` are named by the tool: they leave verbatim, not camelized.
+  # `arguments` are named by the tool and `inputs` by the body's run inputs: they leave verbatim, not camelized.
   def self.kind_config_for(config)
     config = (config || {}).to_h
-    return config unless config["arguments"].is_a?(Hash)
-
-    config.merge("arguments" => DeepKeyCamelizer.verbatim(config["arguments"]))
+    config = config.merge("arguments" => DeepKeyCamelizer.verbatim(config["arguments"])) if config["arguments"].is_a?(Hash)
+    config = config.merge(DeepKeyCamelizer::PRESERVE_MARKER => [ "inputs" ]) if config["inputs"].is_a?(Hash)
+    config
   end
 
   attributes :id, :name, :instructions, :position,
@@ -56,6 +58,9 @@ class StepResource < ApplicationResource
   attribute :branch_dependencies do |step|
     DeepKeyCamelizer.verbatim(step.branch_dependencies) unless step.branch_dependencies.nil?
   end
+
+  typelize "'read' | 'write' | 'send' | 'irreversible' | null"
+  attribute :derived_effect, &:derived_effect
 
   typelize "number[]"
   attribute :repository_ids do |step|

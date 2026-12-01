@@ -32,6 +32,7 @@ class WorkflowDuplicator
         config_items: [],   # config_item:NAME refs the workflow relies on
         aws_oidc_roles: [], # names of the source project's AWS roles the copy dropped
         reviewers: [],      # approval steps whose reviewers stayed behind
+        run_workflows: [],  # Run a workflow steps whose body stayed behind
         gated_tools: [],    # copied tools hidden until an integration is connected
         assets: false,      # assets intentionally not copied
         repositories: false, # repositories intentionally not copied
@@ -114,6 +115,8 @@ class WorkflowDuplicator
         messages << "Choose reviewers for #{names} in each approval's settings; until then the person who starts the run or a company admin decides."
       end
 
+      @not_copied[:run_workflows].each { |name| messages << "Choose the workflow #{name} runs." }
+
       messages << "Secrets, assets, repositories and integrations are not copied — add/connect them in the project as needed."
 
       { needs_setup: messages }
@@ -122,6 +125,10 @@ class WorkflowDuplicator
     # A config item the copy can't use, so the summary asks for it to be set up in the project.
     def report_config_item(name)
       collect_config_item_names([ name ])
+    end
+
+    def report_run_workflow(step_name)
+      @not_copied[:run_workflows] << step_name
     end
 
     def report_reviewers(step_name)

@@ -18,6 +18,7 @@ module Versions
         column = LINK_COLUMNS.fetch(record.class.base_class.name)
         step_usages(live_steps.where(id: StepResourceLink.where(column => record.id).select(:step_id))) +
           workflow_usages(Workflow.active.where(id: WorkflowResourceLink.where(column => record.id).select(:workflow_id)))
+      when Workflow then step_usages(live_steps.where(kind: "run_workflow").where("steps.kind_config ->> 'workflow_id' = ?", record.id.to_s))
       else []
       end
     end

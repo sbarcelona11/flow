@@ -26,5 +26,10 @@ module Actions
       name = NAMES[kind_config.to_h["target"]]
       "#{name} steps can't be put in a package or a block yet." if name
     end
+
+    # A step of a kind a package or a block can't hold yet: Run a workflow names a workflow and step ids of its own project.
+    def kind_refusal(step)
+      "Run a workflow steps can't be put in a package or a block yet." if step.kind_run_workflow?
+    end
   end
 end

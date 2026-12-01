@@ -19,6 +19,17 @@ module Nodes
     SETTINGS = {
       "step:agent" => OBJECT.merge("properties" => {}),
       "step:action" => OBJECT.merge("properties" => {}),
+      "step:run_workflow" => OBJECT.merge("properties" => {
+        "workflow_id" => { "type" => "integer" },
+        "inputs" => { "type" => "object" },
+        "collect" => {
+          "type" => "array", "maxItems" => Step::RUN_WORKFLOW_COLLECT_MAX,
+          "items" => OBJECT.merge("properties" => { "step_key" => { "type" => "string" }, "output_name" => { "type" => "string" } },
+                                  "required" => %w[step_key output_name])
+        },
+        "budget_cents" => { "type" => "integer", "minimum" => 1, "maximum" => Budgets::MAX_CENTS },
+        "output_name" => { "type" => "string" }
+      }),
       "step:wait" => OBJECT.merge("properties" => {
         "delay_seconds" => { "type" => "integer", "minimum" => Step::WAIT_DELAY_SECONDS.min, "maximum" => Step::WAIT_DELAY_SECONDS.max },
         "until_context_key" => { "type" => "string" }
@@ -96,7 +107,8 @@ module Nodes
         node("step:agent", "Agent step", "AI", out: { "output" => Modules::PortTypes::FILE }),
         node("step:approval", "Approval", "Review"),
         node("step:wait", "Wait", "Review"),
-        node("step:action", "Action", "Apps")
+        node("step:action", "Action", "Apps"),
+        node("step:run_workflow", "Run a workflow", "Logic")
       ]
     end
 

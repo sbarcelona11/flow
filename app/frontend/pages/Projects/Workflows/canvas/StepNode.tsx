@@ -32,6 +32,7 @@ const ICONS: Record<Step['kind'], ReactNode> = {
   approval: <IconHandStop size={14} aria-hidden />,
   wait: <IconClockHour4 size={14} aria-hidden />,
   action: <IconPlayerPlay size={14} aria-hidden />,
+  run_workflow: <IconPlayerPlay size={14} aria-hidden />,
 };
 
 function duration(seconds: number): string {

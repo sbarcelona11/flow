@@ -76,6 +76,7 @@ class WorkflowDuplicator
       text = ported(source_step, source_step.instructions, dropped, whole: false, agent: true)
       attrs[:instructions] = carried_instructions(text, step_id_map) if text
       carried = carried_arguments(ported_arguments(new_step.kind_config, source_step, dropped), step_id_map) if new_step.action?
+      carried = carried_run_workflow_inputs(new_step.kind_config, step_id_map) if new_step.kind_run_workflow?
       attrs[:kind_config] = carried if carried && carried != new_step.kind_config
       new_step.update!(attrs) if attrs.any?
     end
@@ -216,6 +217,7 @@ class WorkflowDuplicator
   def carried_kind_config(step)
     config = step.kind_config
     return carried_approval_config(step) if step.kind_approval?
+    return carried_run_workflow_config(step) if step.kind_run_workflow?
     return config unless step.action?
 
     # A block names a module of the source project; another project may not have it.
@@ -231,6 +233,24 @@ class WorkflowDuplicator
     else
       config
     end
+  end
+
+  # A body and the outputs collected from it are ids of the source project's workflows and steps, so another project's
+  # copy keeps its inputs and cap and is asked to choose the workflow again.
+  def carried_run_workflow_config(step)
+    config = step.kind_config
+    return config if duplicating_within_source_project?
+
+    @dep_copier.report_run_workflow(step.name)
+    config.except("workflow_id", "collect")
+  end
+
+  # The bindings that read a step follow the copied steps; one naming a step that was not copied is left as it is, so the
+  # copy's save refuses it as unknown instead of reading a step of the source workflow.
+  def carried_run_workflow_inputs(config, step_id_map)
+    return config unless config["inputs"].is_a?(Hash)
+
+    config.merge("inputs" => Modules::PortBindings.remap(config["inputs"]) { |ref| step_id_map[ref.to_i] || ref })
   end
 
   # Reviewers are people of the source project, so they stay behind with a note; notify is a plain setting and stays.

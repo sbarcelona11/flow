@@ -50,6 +50,10 @@ class WorkflowRun < ApplicationRecord
   belongs_to :board_task, optional: true, touch: true
   belongs_to :failed_agent_credential, class_name: "AgentCredential", optional: true
   belongs_to :retried_from_run, class_name: "WorkflowRun", optional: true
+  # Set on a run that another run started for one of its steps (a Run a workflow node); `root_run` is the top-level
+  # run of the whole tree, nil on the root itself.
+  belongs_to :parent_step_run, class_name: "StepRun", optional: true, inverse_of: :child_runs
+  belongs_to :root_run, class_name: "WorkflowRun", optional: true
   # The team the run's owner was picked from (docs/design/project-teams.md).
   belongs_to :team, class_name: "ProjectTeam", optional: true, inverse_of: :workflow_runs
 
@@ -60,7 +64,16 @@ class WorkflowRun < ApplicationRecord
   enumerize :mode, in: %i[interactive non_interactive mixed], default: :interactive, predicates: true
   # How the run was launched. A `trigger` run's event and binding are on its
   # TriggerDispatch; runs created before this column existed have none.
-  enumerize :source, in: %i[web mcp retry trigger]
+  enumerize :source, in: %i[web mcp retry trigger parent_step]
+
+  scope :top_level, -> { where(parent_step_run_id: nil) }
+
+  def root_id = root_run_id || id
+
+  def child? = parent_step_run_id.present?
+
+  # The root and every run below it, whatever the depth.
+  def tree_run_ids = self.class.where(id: root_id).or(self.class.where(root_run_id: root_id))
 
   def runner_project = project
 

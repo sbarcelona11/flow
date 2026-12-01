@@ -16,7 +16,7 @@ class Step < ApplicationRecord
   COMPOSITE_KEYS = %w[ref instance node].freeze
   COMPOSITE_INSTANCE = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
   COMPOSITE_NODE = /\A[a-z][a-z0-9_]{0,63}\z/
-  KINDS = %w[agent approval wait action].freeze
+  KINDS = %w[agent approval wait action run_workflow].freeze
   CONTROL_KINDS = %w[approval wait].freeze
   # Below TemporalWorkflowRegistry::RUN_TIMEOUT (7 days), so the gate ends before the server ends its run.
   CONTROL_STEP_MAX_SECONDS = 518_400
@@ -37,7 +37,10 @@ class Step < ApplicationRecord
   APPROVAL_CONFIG_DEFAULTS = { "timeout_seconds" => APPROVAL_DEFAULT_TIMEOUT_SECONDS, "on_timeout" => "fail", "allow_edit" => false,
                                "max_revisions" => 0 }.freeze
   WAIT_CONFIG_KEYS = %w[delay_seconds until_context_key].freeze
-  KIND_CONFIG_KEYS = (ACTION_CONFIG_KEYS + APPROVAL_CONFIG_KEYS + WAIT_CONFIG_KEYS).uniq.freeze
+  RUN_WORKFLOW_CONFIG_KEYS = %w[workflow_id inputs collect budget_cents output_name for_each].freeze
+  RUN_WORKFLOW_DEFAULT_OUTPUT_NAME = "run"
+  RUN_WORKFLOW_COLLECT_MAX = 20
+  KIND_CONFIG_KEYS = (ACTION_CONFIG_KEYS + APPROVAL_CONFIG_KEYS + WAIT_CONFIG_KEYS + RUN_WORKFLOW_CONFIG_KEYS).uniq.freeze
   HTTP_REQUEST_KEYS = %w[method secret_id secret_header secret_prefix timeout_seconds max_bytes].freeze
   HTTP_REQUEST_DEFAULT_TIMEOUT_SECONDS = 30
   HTTP_REQUEST_DEFAULT_MAX_BYTES = 1_048_576
@@ -91,6 +94,7 @@ class Step < ApplicationRecord
   validate :control_step_fields, if: :control?
   validate :action_steps_enabled, if: :action_target_changed?
   validate :logic_nodes_enabled, if: :condition_target_changed?
+  validate :run_workflow_enabled, if: :run_workflow_changed?
   validate :action_target_valid, if: :action_target_changed?
   validate :canvas_position_valid
   validate :composite_valid
@@ -114,6 +118,7 @@ class Step < ApplicationRecord
   before_validation :materialize_left_ports
   before_validation :normalize_control_step, if: :control?
   before_validation :normalize_action_step, if: :action?
+  before_validation :normalize_run_workflow_step, if: :kind_run_workflow?
   before_validation :normalize_asset_specs
   before_validation :retry_at_least_once
   before_validation :round_canvas_position
@@ -135,6 +140,14 @@ class Step < ApplicationRecord
   end
 
   def runs_session? = kind_agent?
+
+  # What the workflow this step runs can do, shown on the node: the strictest effect among the body's steps.
+  def derived_effect
+    return unless kind_run_workflow?
+
+    body = Workflows::RunWorkflowCheck.body_of(workflow, kind_config.to_h["workflow_id"])
+    body && Workflows::BodyEstimate.of(body)[:effect]
+  end
 
   def soft_delete!
     update_column(:deleted_at, Time.current)
@@ -263,9 +276,20 @@ class Step < ApplicationRecord
         config.slice(*WAIT_CONFIG_KEYS).compact
       when "action"
         normalized_action_config(config)
+      when "run_workflow"
+        normalized_run_workflow_config(config)
       else
         {}
       end
+  end
+
+  def normalized_run_workflow_config(config)
+    normalized = config.slice(*RUN_WORKFLOW_CONFIG_KEYS).compact
+    %w[inputs collect for_each].each { |key| normalized[key] = normalized[key].deep_stringify_keys if normalized[key].is_a?(Hash) }
+    normalized["inputs"] = Modules::PortBindings.remap(normalized["inputs"]) { |ref| Modules::PortBindings.normalize_step(ref) } if normalized["inputs"].is_a?(Hash)
+    normalized["collect"] = normalized["collect"].map { |entry| entry.is_a?(Hash) ? entry.stringify_keys : entry } if normalized["collect"].is_a?(Array)
+    normalized["output_name"] = RUN_WORKFLOW_DEFAULT_OUTPUT_NAME if normalized["output_name"].blank?
+    normalized
   end
 
   def normalized_approval_config(config)
@@ -297,6 +321,30 @@ class Step < ApplicationRecord
     self.on_failure = "fail" if on_failure == "retry"
     self.skip_policy = "never"
     self.output_asset_specs = [ { "name" => kind_config["output_name"] } ]
+  end
+
+  def normalize_run_workflow_step
+    clear_sessionless_fields
+    self.budget_cents = nil
+    self.input_asset_specs = []
+    self.agent_id = nil
+    self.required_agent_runtime = nil
+    self.preferred_model = nil
+    self.reasoning_effort = nil
+    self.skip_policy = "never"
+    self.output_asset_specs = run_workflow_output_specs
+  end
+
+  # The files the node hands on: each collected output, under the node's output folder.
+  def run_workflow_output_specs
+    collect = kind_config.to_h["collect"]
+    return [] unless collect.is_a?(Array) && collect.size <= RUN_WORKFLOW_COLLECT_MAX
+
+    folder = kind_config["output_name"]
+    names = collect.filter_map { |entry| entry["output_name"] if entry.is_a?(Hash) && entry["output_name"].is_a?(String) }
+    return [] unless SafeRelativePath.valid?(folder)
+
+    names.uniq.map { |name| { "name" => "#{folder}/#{name}" } }
   end
 
   def clear_sessionless_fields
@@ -335,7 +383,75 @@ class Step < ApplicationRecord
     when "approval" then validate_approval_config
     when "wait" then validate_wait_config
     when "action" then validate_action_config
+    when "run_workflow" then validate_run_workflow_config
     end
+  end
+
+  def validate_run_workflow_config
+    config = kind_config
+    errors.add(:kind_config, "workflow_id must be an integer") if config.key?("workflow_id") && !config["workflow_id"].is_a?(Integer)
+    unless !config.key?("budget_cents") || (config["budget_cents"].is_a?(Integer) && (1..Budgets::MAX_CENTS).cover?(config["budget_cents"]))
+      errors.add(:kind_config, "budget_cents must be an integer between 1 and #{Budgets::MAX_CENTS}")
+    end
+    errors.add(:kind_config, "output_name must be a plain relative file name") unless SafeRelativePath.valid?(config["output_name"])
+    errors.add(:kind_config, "For each is not available yet.") if config.key?("for_each")
+    body = run_workflow_body(config)
+    validate_run_workflow_inputs(config["inputs"], body)
+    validate_run_workflow_collect(config["collect"], body)
+  end
+
+  def run_workflow_body(config)
+    return unless workflow&.scope_type == "Project" && config["workflow_id"].is_a?(Integer)
+
+    Workflow.find_by(id: config["workflow_id"], scope_type: "Project", scope_id: workflow.scope_id)
+  end
+
+  def validate_run_workflow_inputs(inputs, body)
+    inputs = {} if inputs.nil?
+    return errors.add(:kind_config, "inputs must be an object of run input names to bindings") unless inputs.is_a?(Hash)
+
+    port_errors = Modules::PortBindings.errors(inputs)
+    port_errors.each { |message| errors.add(:kind_config, message) }
+    return unless body && port_errors.empty?
+
+    declared = Workflows::RunInputs.declared(body)
+    (inputs.keys - declared.map(&:name)).each { |name| errors.add(:kind_config, "inputs: #{body.name} has no run input named #{name}") }
+    declared.each do |input|
+      binding = inputs[input.name]
+      if binding.nil?
+        errors.add(:kind_config, "inputs: #{body.name} needs a value for the run input #{input.name}") if input.required && input.default.nil?
+      elsif binding.key?("literal")
+        _, error = Workflows::RunInputs.coerce(input, binding["literal"])
+        errors.add(:kind_config, "inputs: #{input.name} #{error}") if error
+      end
+    end
+  end
+
+  def validate_run_workflow_collect(collect, body)
+    return if collect.nil?
+
+    unless collect.is_a?(Array) && collect.all? { |entry| collect_entry?(entry) }
+      return errors.add(:kind_config, "collect must be a list of {step_key, output_name}")
+    end
+    errors.add(:kind_config, "collect can name at most #{RUN_WORKFLOW_COLLECT_MAX} outputs") if collect.size > RUN_WORKFLOW_COLLECT_MAX
+    names = collect.map { |entry| entry["output_name"] }
+    names.tally.each { |name, count| errors.add(:kind_config, "collect names #{name} twice") if count > 1 }
+    return unless body
+
+    steps = body.steps.not_deleted.index_by { |step| step.id.to_s }
+    collect.each do |entry|
+      step = steps[entry["step_key"]]
+      if step.nil?
+        errors.add(:kind_config, "collect: #{body.name} has no step #{entry['step_key']}")
+      elsif step.output_specs.map(&:name).exclude?(entry["output_name"])
+        errors.add(:kind_config, "collect: #{body.name} has no output #{entry['output_name']} on that step")
+      end
+    end
+  end
+
+  def collect_entry?(entry)
+    entry.is_a?(Hash) && entry.keys.sort == %w[output_name step_key] && entry.values.all? { |value| value.is_a?(String) && value.present? } &&
+      SafeRelativePath.valid?(entry["output_name"])
   end
 
   def validate_action_config
@@ -435,6 +551,16 @@ class Step < ApplicationRecord
     return if Feature.enabled?(:workflow_control_nodes, company: Company.find_by(id: workflow&.company_id))
 
     errors.add(:kind, "Logic nodes are not enabled for this company.")
+  end
+
+  def run_workflow_enabled
+    company = Company.find_by(id: workflow&.company_id)
+    errors.add(:kind, "Action steps are not enabled for this company.") unless Feature.enabled?(:workflow_action_steps, company: company)
+    errors.add(:kind, "Logic nodes are not enabled for this company.") unless Feature.enabled?(:workflow_control_nodes, company: company)
+  end
+
+  def run_workflow_changed?
+    kind_run_workflow? && (new_record? || will_save_change_to_kind? || will_save_change_to_kind_config?)
   end
 
   def condition_target_changed?

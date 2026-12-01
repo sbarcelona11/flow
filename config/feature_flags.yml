@@ -40,7 +40,7 @@ external_runners:
   remove_by: 2027-06-30    # a review checkpoint, not a planned removal date (docs/design/agent-runtimes/DESIGN.md §12.1)
 
 workflow_control_nodes:
-  description: Logic nodes in workflows — a Condition that sends the run down a then or else branch.
+  description: Logic nodes in workflows — a Condition that sends the run down a then or else branch, and a step that runs another workflow.
   owner: "@AixleHQ/platform"
   kind: release
   scope: company

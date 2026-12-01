@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -2808,11 +2808,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
     t.integer "budget_cents"
     t.boolean "impersonated", default: false, null: false
     t.jsonb "step_graph"
+    t.bigint "parent_step_run_id"
+    t.bigint "root_run_id"
+    t.integer "item_index"
+    t.string "item_key"
     t.index ["board_task_id"], name: "index_workflow_runs_on_board_task_id"
     t.index ["failed_agent_credential_id"], name: "index_workflow_runs_on_failed_agent_credential_id"
+    t.index ["parent_step_run_id", "item_index"], name: "index_workflow_runs_on_parent_step_run_and_item_index", unique: true, where: "(parent_step_run_id IS NOT NULL)"
+    t.index ["parent_step_run_id"], name: "index_workflow_runs_on_parent_step_run_id"
     t.index ["project_id"], name: "index_workflow_runs_on_project_id"
     t.index ["relay_state", "created_at"], name: "index_workflow_runs_pending_relay", where: "((relay_state)::text = 'pending'::text)"
     t.index ["retried_from_run_id"], name: "index_workflow_runs_on_retried_from_run_id"
+    t.index ["root_run_id"], name: "index_workflow_runs_on_root_run_id"
     t.index ["runner_id"], name: "index_workflow_runs_on_runner_id"
     t.index ["state"], name: "index_workflow_runs_on_state"
     t.index ["team_id"], name: "index_workflow_runs_on_team_id"
@@ -3232,6 +3239,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
   add_foreign_key "workflow_runs", "project_teams", column: "team_id", on_delete: :nullify
   add_foreign_key "workflow_runs", "projects", on_delete: :cascade
   add_foreign_key "workflow_runs", "runners"
+  add_foreign_key "workflow_runs", "step_runs", column: "parent_step_run_id", on_delete: :nullify
   add_foreign_key "workflow_runs", "users", on_delete: :nullify
   add_foreign_key "workflow_runs", "workflow_runs", column: "retried_from_run_id", on_delete: :nullify
   add_foreign_key "workflow_runs", "workflows", on_delete: :cascade

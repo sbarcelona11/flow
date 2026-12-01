@@ -56,6 +56,12 @@ module Tools
         in the same call. A step after both branches of a Condition runs when
         either ran, and a send can't sit after both branches (put it on one
         branch, after its own approval).
+      - A `run_workflow` step runs another workflow of the same project once, as a
+        child run: `kind_config` takes `workflow_id`, `inputs` (the body's run
+        inputs, each a `literal`, `context` or `output` binding) and `collect` (the
+        body outputs to hand on, `{step_key, output_name}`, `step_key` being the
+        body step's id as text). A workflow can't run itself or one that runs it,
+        a chain is at most two levels deep, and it needs Logic nodes enabled.
       - Ask the user before anything destructive: every `delete_*`,
         `uninstall_skill`, `cancel_workflow_run`, `skip_step_run`, `stop_session`.
       - A run that has gone quiet: `list_sessions` finds the session, then

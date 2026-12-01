@@ -29,8 +29,17 @@ class Nodes::ContractTest < ActiveSupport::TestCase
     node = nodes.find { |candidate| candidate.id == "action:condition" }
 
     assert_equal [ "Condition", "Logic", "read", { "result" => Modules::PortTypes::BOOLEAN } ], [ node.name, node.category, node.effect, node.out_ports ]
-    assert_equal %w[action:condition], nodes.select { |n| n.category == "Logic" }.map(&:id)
+    assert_equal %w[step:run_workflow action:condition], nodes.select { |n| n.category == "Logic" }.map(&:id)
     assert_equal 4096, node.settings.dig("properties", "expression", "maxLength")
+  end
+
+  test "Logic lists Run a workflow" do
+    node = nodes.find { |candidate| candidate.id == "step:run_workflow" }
+
+    assert_equal [ "Run a workflow", "Logic", nil, {} ], [ node.name, node.category, node.effect, node.out_ports ]
+    assert_equal %w[workflow_id inputs collect budget_cents output_name], node.settings["properties"].keys
+    assert_equal 20, node.settings.dig("properties", "collect", "maxItems")
+    assert_not node.settings["properties"].key?("for_each")
   end
 
   test "categories come from the table, then the effect, then Apps" do

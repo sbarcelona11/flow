@@ -745,3 +745,37 @@ describe('withBranchChoice', () => {
     expect(withBranchChoice({ '1': 'then' }, 1, null)).toBeNull();
   });
 });
+
+describe('a Run a workflow step in the draft', () => {
+  const kindConfig = {
+    workflowId: 7,
+    inputs: { client_name: { output: { step: 3, file: 'client.txt' } } },
+    collect: [{ stepKey: '12', outputName: 'report.md' }],
+    budgetCents: 300,
+    outputName: 'reports',
+  };
+
+  it('sends its settings as they are, with no step cap of its own', () => {
+    const payload = aggregatePayload(workflow, [
+      buildStep({ id: 1, kind: 'run_workflow', kindConfig, budgetCents: 150, derivedEffect: 'send' }),
+    ]);
+    expect(payload.steps[0]).toMatchObject({ kind: 'run_workflow', kindConfig, budgetCents: null });
+  });
+
+  it('runs no session, so a new one takes no agent and a changed one is cleared', () => {
+    const fresh = draftStep([], '', 'run_workflow');
+    expect(fresh).toMatchObject({
+      kind: 'run_workflow',
+      name: 'Run a workflow 1',
+      allowNonInteractive: true,
+      derivedEffect: null,
+    });
+    const changed = withKind(buildStep({ id: 2, agentId: 4, preferredModel: 'x' }), 'run_workflow');
+    expect(changed).toMatchObject({
+      kind: 'run_workflow',
+      agentId: null,
+      preferredModel: null,
+      allowNonInteractive: true,
+    });
+  });
+});

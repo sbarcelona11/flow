@@ -64,7 +64,8 @@ module PersonalTools
             description: "How many times a failed step starts again when on_failure is retry. " \
                          "With retry, 0 is saved as 1.")
         .merge!("minimum" => 0, "maximum" => Step::MAX_RETRIES)
-      param :kind, type: :string, description: "What the step does: agent runs an agent, approval waits for a person to approve, wait pauses the run.", enum: Step::KINDS
+      param :kind, type: :string, description: "What the step does: agent runs an agent, approval waits for a person to approve, wait pauses the run, " \
+                         "run_workflow runs another workflow of the project once as a child run.", enum: Step::KINDS
       param :kind_config, type: :object,
             description: "Settings of an approval step (timeout_seconds, on_timeout fail|skip, allow_edit true|false " \
                          "to let the approver edit the output, max_revisions 0 to 5 for how many times the approver can send " \
@@ -73,7 +74,11 @@ module PersonalTools
                          "(exactly one of delay_seconds or until_context_key). " \
                          "An action step takes target transform (Transform data), http_request (Read a URL) or condition (Condition: " \
                          "expression and arguments give true or false, and steps on its then or else branch say so in branch_dependencies); all are reads, " \
-                         "so their effect is read. Replaces the whole object."
+                         "so their effect is read. A run_workflow step takes workflow_id (an active workflow of this project that is not a draft; " \
+                         "never this workflow or one that runs it), inputs ({\"<run input name>\": {literal|context|output}} for the inputs " \
+                         "the workflow declares) and collect (up to 20 {step_key: the body step's id as text, output_name} files to hand " \
+                         "on, saved under output_name, default run); it needs Logic nodes enabled, and the workflow it runs can't be " \
+                         "nested more than two levels. Replaces the whole object."
       param :skip_policy, type: :string, description: "When to skip this step.", enum: Step.skip_policy.values
       param :config_item_ids, type: :array,
             description: "Config item ids (secrets / environment variables) this step's agent may read with " \

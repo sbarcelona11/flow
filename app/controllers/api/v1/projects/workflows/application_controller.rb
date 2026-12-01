@@ -6,8 +6,8 @@ module Api
       module Workflows
         class ApplicationController < Api::V1::Projects::ApplicationController
           KIND_CONFIG_FIELDS = [
-            *(Step::KIND_CONFIG_KEYS - %w[arguments reviewers]).map(&:to_sym),
-            { arguments: {}, reviewers: %i[type id] }
+            *(Step::KIND_CONFIG_KEYS - %w[arguments reviewers inputs collect for_each]).map(&:to_sym),
+            { arguments: {}, reviewers: %i[type id], inputs: {}, collect: %i[step_key output_name], for_each: {} }
           ].freeze
 
           # Step keys a client clears by sending null ("back to auto-layout", "no cap").

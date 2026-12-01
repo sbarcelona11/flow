@@ -31,7 +31,7 @@ interface RunWorkflowStep {
   id: number;
   name: string;
   position: number;
-  kind?: 'agent' | 'approval' | 'wait' | 'action';
+  kind?: 'agent' | 'approval' | 'wait' | 'action' | 'run_workflow';
   allowNonInteractive: boolean;
   dependsOnStepIds: number[];
 }

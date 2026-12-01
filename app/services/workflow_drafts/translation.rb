@@ -35,6 +35,7 @@ module WorkflowDrafts
           translated["branch_dependencies"] = spec["branch_dependencies"].to_h { |dep, branch| [ keys.fetch(dep.to_s, dep.to_s), branch ] }
         end
         translated["kind_config"] = action_config(spec["kind_config"], keys) if spec["kind"] == "action"
+        translated["kind_config"] = run_workflow_config(spec["kind_config"], keys) if spec["kind"] == "run_workflow"
         preview ? translated.except("key") : translated.merge("key" => key)
       end
     end
@@ -82,6 +83,13 @@ module WorkflowDrafts
       return config unless config.is_a?(Hash)
 
       config.merge("arguments" => Actions::OutputInputs.map_strings(config["arguments"]) { |text| rewrite(text, keys, %w[output]) })
+    end
+
+    # The steps a Run a workflow step binds its inputs to; the body and the collected outputs name another workflow's steps.
+    def run_workflow_config(config, keys)
+      return config unless config.is_a?(Hash) && config["inputs"].is_a?(Hash)
+
+      config.merge("inputs" => Modules::PortBindings.remap(config["inputs"]) { |ref| typed(keys.fetch(ref.to_s, ref.to_s)) })
     end
 
     def typed(key)

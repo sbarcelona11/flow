@@ -181,6 +181,17 @@ class WorkflowRunResourceTest < ActiveSupport::TestCase
     assert_equal 0, queries
   end
 
+  test "a run started by a node names its parent, a top-level run has none" do
+    assert_nil WorkflowRunResource.new(@run).to_h["parent"]
+
+    node = create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow, name: "Run report"))
+    child = create(:workflow_run, project: @project, workflow: create(:workflow, scope: @project), user: @owner,
+                                  parent_step_run: node, root_run_id: @run.id, source: "parent_step", item_index: 2, item_key: "acme")
+
+    assert_equal({ "runId" => @run.id, "stepName" => "Run report", "itemIndex" => 2, "itemKey" => "acme", "itemsTotal" => nil },
+                 WorkflowRunResource.new(child.reload).to_h["parent"])
+  end
+
   private
 
   def capture_ledger_queries(&block)
