@@ -56,6 +56,15 @@ module Actions
       assert_nil @send_run.action_attempted_at
     end
 
+    test "a send whose approval sits upstream of the condition never goes out on the dead branch" do
+      assert_equal "send", SEND_CONFIG["effect"]
+      assert_includes @send.depends_on_step_ids, @gate.id
+      assert @run.step_runs.where(step: @gate, state: "completed", decision: "approved").exists?
+
+      assert_equal "skipped", start["outcome"]
+      assert_empty @calls
+    end
+
     test "a queued job of a dead-branch step is failed unsent" do
       job = ActionJob.create!(step_run: @send_run, state: "queued", deadline_at: 1.hour.from_now, kind_config: SEND_CONFIG,
                               target_type: "branch_guard_probe_operation", depends_on_step_ids: [ @condition.id ], rate_limit_key: "k")

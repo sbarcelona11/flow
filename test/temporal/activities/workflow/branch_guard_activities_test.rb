@@ -77,6 +77,8 @@ module Activities
         assert_equal "waiting_input", @approval_run.reload.state
         assert_equal({ "seconds" => 60 }, StartWaitActivity.new.execute("step_run_id" => @wait_run.id, "kind_config" => @wait.kind_config))
         assert_equal "running", @wait_run.reload.state
+        run_activity(LaunchStepSessionActivity, { "step_run_id" => @agent_run.id })
+        assert_not_equal "branch_not_taken", @agent_run.reload.error_category
       end
     end
   end
