@@ -116,4 +116,35 @@ class Web::Company::Projects::WorkflowRunsRenderTest < ActionDispatch::Integrati
                                 "itemKey" => nil, "itemsTotal" => nil }
     end
   end
+
+  test "show reads the same number of rows however many child runs a node started" do
+    body = create(:workflow, scope: @project, name: "Client report")
+    body_step = create(:step, workflow: body, name: "Write")
+    step = with_feature(:workflow_action_steps, true, company: @company) do
+      with_feature(:workflow_control_nodes, true, company: @company) do
+        create(:step, workflow: @workflow, name: "Run report", kind: "run_workflow", kind_config: { "workflow_id" => body.id })
+      end
+    end
+    run_with = lambda do |children|
+      run = create(:workflow_run, :running, workflow: @workflow, project: @project, user: @user)
+      node = create(:step_run, workflow_run: run, step: step, state: "running")
+      children.times do
+        child = create(:workflow_run, :running, workflow: body, project: @project, user: @user, parent_step_run: node, root_run_id: run.id, source: "parent_step")
+        session = create(:terminal_session, :agent_session, project: @project, user: @user, state: "ready")
+        create(:step_run, workflow_run: child, step: body_step, terminal_session: session)
+      end
+      run
+    end
+    queries = lambda do |run|
+      count = 0
+      counter = ->(*, payload) { count += 1 unless %w[SCHEMA TRANSACTION].include?(payload[:name]) || payload[:cached] }
+      ActiveSupport::Notifications.subscribed(counter, "sql.active_record") { get company_project_workflow_run_path(@project, run) }
+      count
+    end
+    queries.call(run_with.call(1))
+    one = queries.call(run_with.call(1))
+    four = queries.call(run_with.call(4))
+
+    assert_equal one, four
+  end
 end

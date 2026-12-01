@@ -6,9 +6,11 @@ import { buildStep } from 'test/factories/step';
 
 import {
   bindingsOf,
+  clipToBytes,
   isLegacyInstance,
   portBindingsPayload,
   producerHandle,
+  sourceGroups,
   withoutBindingsTo,
   withoutStoredBinding,
   withStoredBinding,
@@ -309,5 +311,29 @@ describe('portBindings', () => {
         c: { literal: 'z' },
       });
     });
+  });
+});
+
+describe('clipToBytes', () => {
+  it('keeps a value within the 4 KB the server accepts and cuts one over it on a character boundary', () => {
+    expect(clipToBytes('abc')).toBe('abc');
+    expect(clipToBytes('a'.repeat(5000))).toHaveLength(4096);
+    const clipped = clipToBytes('é'.repeat(3000));
+    expect(clipped).toHaveLength(2048);
+    expect(new TextEncoder().encode(clipped).length).toBeLessThanOrEqual(4096);
+  });
+});
+
+describe('sourceGroups', () => {
+  const earlier = [{ value: 'out:1:a.txt', label: 'Draft: a.txt' }];
+  const start = [{ value: 'ctx:input.x', label: 'Start: X' }];
+
+  it('lists the groups that have options, in the order earlier steps then Start', () => {
+    expect(sourceGroups(earlier, start)).toEqual([
+      { group: 'Earlier steps', items: earlier },
+      { group: 'Start', items: start },
+    ]);
+    expect(sourceGroups([], start)).toEqual([{ group: 'Start', items: start }]);
+    expect(sourceGroups([], [])).toEqual([]);
   });
 });

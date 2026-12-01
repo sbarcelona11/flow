@@ -20,7 +20,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
                      )
                      .find(params[:id])
     ActiveRecord::Associations::Preloader.new(records: run.step_runs.select { |sr| sr.step&.kind_run_workflow? },
-                                              associations: { child_runs: :workflow }).call
+                                              associations: { child_runs: [ :workflow, { step_runs: :terminal_session } ] }).call
 
     render inertia: "Projects/WorkflowRuns/ShowPage", props: {
       project: project_props,

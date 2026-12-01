@@ -98,7 +98,7 @@ describe('Projects/Workflows/canvas/StepNode', () => {
           steps={[run]}
           issues={[]}
           blocks={[]}
-          runnableWorkflows={[buildRunnableWorkflow({ id: 7 })]}
+          runnableWorkflows={[buildRunnableWorkflow({ id: 7, effect: 'send' })]}
           selection={null}
           readOnly
           onSelect={vi.fn()}
@@ -109,6 +109,29 @@ describe('Projects/Workflows/canvas/StepNode', () => {
     expect(screen.getByText('Run a workflow')).toBeInTheDocument();
     expect(screen.getByText('Client report')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Effect of the workflow it runs: Send' })).toHaveTextContent('Send');
-    expect(screen.getByRole('group', { name: 'Output report.md, type any' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Output report.md, type aixle/string@1' })).toBeInTheDocument();
+  });
+
+  it('shows the effect of the workflow it runs now, not the one saved with the step', () => {
+    const run: Step = {
+      ...buildStep({ id: 3, name: 'Build the report', position: 1, kind: 'run_workflow' }),
+      kindConfig: { workflowId: 7 },
+      derivedEffect: 'read',
+    };
+    renderPage(
+      <div style={{ width: 1200, height: 600 }}>
+        <WorkflowCanvas
+          steps={[run]}
+          issues={[]}
+          blocks={[]}
+          runnableWorkflows={[buildRunnableWorkflow({ id: 7, effect: 'send' })]}
+          selection={null}
+          readOnly
+          onSelect={vi.fn()}
+        />
+      </div>,
+    );
+
+    expect(screen.getByRole('group', { name: 'Effect of the workflow it runs: Send' })).toBeInTheDocument();
   });
 });

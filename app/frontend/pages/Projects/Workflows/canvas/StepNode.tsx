@@ -213,11 +213,10 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
 
 function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   const { editable, addApprovalBefore, reviewerOptions } = useCanvasActions();
-  const { step, kindLabel, problems, ports, binding, connection } = data;
+  const { step, kindLabel, problems, ports, binding, connection, bodyEffect } = data;
   useRemeasureHandles(id, ports ? [...ports.in, ...ports.out].map((port) => port.name).join('|') : '');
   const effect = step.kind === 'action' ? step.kindConfig.effect : undefined;
   const risky = effect === 'send' || effect === 'irreversible';
-  const bodyEffect = step.kind === 'run_workflow' ? step.derivedEffect : null;
   const condition = isCondition(step);
   const capped = step.kind === 'agent' || step.kind === 'action';
   const capCents = capped ? step.budgetCents : null;

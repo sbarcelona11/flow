@@ -101,9 +101,34 @@ describe('toCanvasGraph', () => {
     expect(nodes[0].data).toMatchObject({
       kindLabel: 'Run a workflow',
       blockLabel: 'Client report',
-      ports: { in: [], out: [{ name: 'report.md', type: null, invalid: false }] },
+      ports: { in: [], out: [{ name: 'report.md', type: 'aixle/string@1', invalid: false }] },
     });
     expect(nodes[1].data).toMatchObject({ blockLabel: null, ports: null });
+  });
+
+  it("types the collected outputs with what the body declares and shows the body's current effect", () => {
+    const run = withId(draftStep([], 'Build the report', 'run_workflow'), 1, {
+      kindConfig: {
+        workflowId: 7,
+        collect: [
+          { stepKey: '12', outputName: 'report.md' },
+          { stepKey: '99', outputName: 'gone.md' },
+        ],
+      },
+      derivedEffect: 'send',
+    });
+    const body = buildRunnableWorkflow({ id: 7, effect: 'read' });
+    const { nodes } = toCanvasGraph(input([run], { runnableWorkflows: [body] }));
+
+    expect(nodes[0].data.ports?.out).toEqual([
+      { name: 'report.md', type: 'aixle/string@1', invalid: false },
+      { name: 'gone.md', type: null, invalid: false },
+    ]);
+    expect(nodes[0].data.bodyEffect).toBe('read');
+    expect(
+      toCanvasGraph(input([run], { runnableWorkflows: [{ ...body, effect: 'write' }] })).nodes[0].data.bodyEffect,
+    ).toBe('write');
+    expect(toCanvasGraph(input([run])).nodes[0].data.bodyEffect).toBe('send');
   });
 
   it('makes one node per step of every kind', () => {

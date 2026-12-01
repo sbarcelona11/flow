@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import { Anchor, Badge, Group, Paper, Stack, Text } from '@mantine/core';
 
 import type StepRun from 'types/generated/StepRun';
@@ -11,7 +12,13 @@ const STATE_LABELS: Record<string, string> = {
   cancelled: 'Cancelled',
 };
 
-const ENDED = new Set(['completed', 'failed', 'cancelled']);
+/** What the link to a child run says before its workflow's name; a run that ended reads "Ran". */
+const CHILD_VERBS: Record<string, string> = {
+  running: 'Running',
+  paused: 'Paused',
+  queued: 'Waiting for a slot:',
+  pending: 'Waiting to start:',
+};
 
 interface Props {
   step: StepRun;
@@ -32,8 +39,8 @@ export function RunWorkflowPanel({ step, basePath }: Props) {
         </Group>
         {step.childRuns.map((child) => (
           <Group key={child.id} gap="xs">
-            <Anchor size="sm" href={`${basePath}/workflow_runs/${child.id}`}>
-              {`${ENDED.has(child.state) ? 'Ran' : 'Running'} ${child.workflowName ?? 'a workflow'}`}
+            <Anchor component={Link} size="sm" href={`${basePath}/workflow_runs/${child.id}`}>
+              {`${CHILD_VERBS[child.state] ?? 'Ran'} ${child.workflowName ?? 'a workflow'}`}
             </Anchor>
             <Text size="sm" c="dimmed">{`Run #${child.id}`}</Text>
           </Group>

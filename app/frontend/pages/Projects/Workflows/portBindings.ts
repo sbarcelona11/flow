@@ -12,6 +12,33 @@ import { groupNodeId, instancesOf, membersOf } from './composites';
 
 export type PortSource = NonNullable<Step['portBindings']>[string];
 
+/** The server caps a typed value at 4 KB of bytes, not characters. */
+const LITERAL_MAX_BYTES = 4096;
+const encoder = new TextEncoder();
+
+export function clipToBytes(value: string): string {
+  if (encoder.encode(value).length <= LITERAL_MAX_BYTES) return value;
+  let clipped = '';
+  let used = 0;
+  for (const char of value) {
+    used += encoder.encode(char).length;
+    if (used > LITERAL_MAX_BYTES) break;
+    clipped += char;
+  }
+  return clipped;
+}
+
+interface SourceOption {
+  value: string;
+  label: string;
+}
+
+/** The option groups of a "where does this input come from" picker: earlier steps' files, then the Start's values. */
+export const sourceGroups = (earlier: SourceOption[], start: SourceOption[]) => [
+  ...(earlier.length > 0 ? [{ group: 'Earlier steps', items: earlier }] : []),
+  ...(start.length > 0 ? [{ group: 'Start', items: start }] : []),
+];
+
 /**
  * An instance made before bindings were stored: its text is pasted in, so its ports cannot be re-bound. A step
  * without the field counts the same as one with null, so `bindingsOf` and this agree.

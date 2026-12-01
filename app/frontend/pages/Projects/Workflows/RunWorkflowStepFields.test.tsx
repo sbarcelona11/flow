@@ -261,4 +261,13 @@ describe('Projects/Workflows/RunWorkflowStepFields', () => {
     expect(screen.getByRole('checkbox', { name: 'Write: file-20.md' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: 'Write: file-0.md' })).toBeEnabled();
   });
+
+  it('labels the outputs group with a legend that holds text only, not a paragraph', () => {
+    renderPage(
+      <Harness initial={node({ kindConfig: { workflowId: 7, inputs: {}, collect: [] } })} onChange={vi.fn()} />,
+    );
+
+    expect(screen.getByRole('group', { name: 'Outputs to use' })).toBeInTheDocument();
+    expect(screen.getByText('Outputs to use').tagName).toBe('SPAN');
+  });
 });

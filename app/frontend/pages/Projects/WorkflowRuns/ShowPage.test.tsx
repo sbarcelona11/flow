@@ -417,6 +417,32 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
     expect(within(failed).queryByRole('link')).not.toBeInTheDocument();
   });
 
+  it('says what a child run that has not finished is doing, not that it is running', () => {
+    const run = makeRun({
+      state: 'running',
+      stepRuns: [
+        buildStepRun({
+          id: 1,
+          stepName: 'Build the client report',
+          stepPosition: 1,
+          stepKind: 'run_workflow',
+          stepKindConfig: { workflowId: 7 },
+          state: 'running',
+          childRuns: [
+            { id: 41, workflowName: 'Client report', state: 'running' },
+            { id: 42, workflowName: 'Second report', state: 'queued' },
+            { id: 43, workflowName: 'Third report', state: 'pending' },
+          ],
+        }),
+      ],
+    });
+    renderAuthedPage(<ShowPage />, { props: seed({ run }) });
+
+    expect(screen.getByRole('link', { name: 'Running Client report' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Waiting for a slot: Second report' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Waiting to start: Third report' })).toBeInTheDocument();
+  });
+
   it('shows the breadcrumb on a child run', () => {
     const run = makeRun({
       parent: {

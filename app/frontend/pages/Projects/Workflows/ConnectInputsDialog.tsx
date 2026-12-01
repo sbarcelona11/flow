@@ -7,23 +7,7 @@ import { plainLine } from 'shared/resources/connectors/reviewText';
 
 import { agentFileOptions, type BindingOption } from './canvas/connections';
 import type { StartOutput } from './canvas/useStartOutputs';
-import { type PortSource, producerRef } from './portBindings';
-
-/** The server caps a typed value at 4 KB of bytes, not characters. */
-const LITERAL_MAX_BYTES = 4096;
-const encoder = new TextEncoder();
-
-function clipToBytes(value: string): string {
-  if (encoder.encode(value).length <= LITERAL_MAX_BYTES) return value;
-  let clipped = '';
-  let used = 0;
-  for (const char of value) {
-    used += encoder.encode(char).length;
-    if (used > LITERAL_MAX_BYTES) break;
-    clipped += char;
-  }
-  return clipped;
-}
+import { clipToBytes, type PortSource, producerRef, sourceGroups } from './portBindings';
 
 const outputValue = (option: BindingOption) => `out:${option.stepId}:${option.port}`;
 const contextValue = (output: StartOutput) => `ctx:${output.key}`;
@@ -75,30 +59,16 @@ export function ConnectInputsDialog({
         return source ? [[name, source]] : [];
       }),
     );
-  const data = [
-    ...(sources.length > 0
-      ? [
-          {
-            group: 'Earlier steps',
-            items: sources.map((option) => ({
-              value: outputValue(option),
-              label: `${plainLine(option.stepName, 80)}: ${plainLine(option.port, 60)} (${option.type ?? 'any'})`,
-            })),
-          },
-        ]
-      : []),
-    ...(startOutputs.length > 0
-      ? [
-          {
-            group: 'Start',
-            items: startOutputs.map((output) => ({
-              value: contextValue(output),
-              label: `Start: ${plainLine(output.label, 80)} (${output.type ?? 'any'})`,
-            })),
-          },
-        ]
-      : []),
-  ];
+  const data = sourceGroups(
+    sources.map((option) => ({
+      value: outputValue(option),
+      label: `${plainLine(option.stepName, 80)}: ${plainLine(option.port, 60)} (${option.type ?? 'any'})`,
+    })),
+    startOutputs.map((output) => ({
+      value: contextValue(output),
+      label: `Start: ${plainLine(output.label, 80)} (${output.type ?? 'any'})`,
+    })),
+  );
 
   return (
     <Modal opened onClose={onClose} title={`Connect inputs of ${plainLine(block.label, 80)}`} size="lg">

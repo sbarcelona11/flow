@@ -13,27 +13,11 @@ import type { WorkflowIssue } from './dataFlow';
 import { upstreamIds } from './dataFlow';
 import { INPUT_STYLES } from './inputStyles';
 import { IssueList } from './IssueList';
-import { producerRef } from './portBindings';
+import { clipToBytes, producerRef, sourceGroups } from './portBindings';
 
 type Config = Step['kindConfig'];
 type Binding = NonNullable<Config['inputs']>[string];
 type SourceStep = Pick<Step, 'id' | 'name' | 'kind' | 'dependsOnStepIds' | 'outputAssetSpecs'>;
-
-/** The server caps a typed value at 4 KB of bytes, not characters. */
-const LITERAL_MAX_BYTES = 4096;
-const encoder = new TextEncoder();
-
-function clipToBytes(value: string): string {
-  if (encoder.encode(value).length <= LITERAL_MAX_BYTES) return value;
-  let clipped = '';
-  let used = 0;
-  for (const char of value) {
-    used += encoder.encode(char).length;
-    if (used > LITERAL_MAX_BYTES) break;
-    clipped += char;
-  }
-  return clipped;
-}
 
 const outputValue = (step: number | string, file: string) => `out:${step}:${file}`;
 const contextValue = (key: string) => `ctx:${key}`;
@@ -108,28 +92,16 @@ export function RunWorkflowStepFields({
     );
 
   const sourceData = (current: string | null, file: string | undefined) => [
-    ...(files.length > 0
-      ? [
-          {
-            group: 'Earlier steps',
-            items: files.map((option) => ({
-              value: option.value,
-              label: `${plainLine(option.stepName, 80)}: ${plainLine(option.file, 60)}`,
-            })),
-          },
-        ]
-      : []),
-    ...(startOutputs.length > 0
-      ? [
-          {
-            group: 'Start',
-            items: startOutputs.map((output) => ({
-              value: contextValue(output.key),
-              label: `Start: ${plainLine(output.label, 80)}`,
-            })),
-          },
-        ]
-      : []),
+    ...sourceGroups(
+      files.map((option) => ({
+        value: option.value,
+        label: `${plainLine(option.stepName, 80)}: ${plainLine(option.file, 60)}`,
+      })),
+      startOutputs.map((output) => ({
+        value: contextValue(output.key),
+        label: `Start: ${plainLine(output.label, 80)}`,
+      })),
+    ),
     ...(current &&
     !files.some((option) => option.value === current) &&
     !startOutputs.some((o) => contextValue(o.key) === current)
@@ -260,7 +232,7 @@ export function RunWorkflowStepFields({
       {body && (
         <fieldset style={{ border: 0, padding: 0, margin: '0 0 12px' }}>
           <legend style={{ padding: 0 }}>
-            <Text size="sm" fw={500} mb={4}>
+            <Text component="span" size="sm" fw={500} mb={4}>
               Outputs to use
             </Text>
           </legend>

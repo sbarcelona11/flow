@@ -31,6 +31,8 @@ export interface StepNodeData extends Record<string, unknown> {
   binding: { bound: string[]; bindable: boolean } | null;
   blockLabel: string | null;
   connection: NodeConnection | null;
+  /** A Run a workflow node's effect: the body's current one when the workflow is loaded, else the one saved with the step. */
+  bodyEffect: Step['derivedEffect'];
 }
 
 export type StepNode = Node<StepNodeData, 'step'>;
@@ -118,6 +120,7 @@ const sameData = (a: StepNodeData, b: StepNodeData) =>
       a.binding.bound.join() === b.binding.bound.join()) &&
   a.kindLabel === b.kindLabel &&
   a.blockLabel === b.blockLabel &&
+  a.bodyEffect === b.bodyEffect &&
   a.connection?.state === b.connection?.state &&
   a.connection?.connectPath === b.connection?.connectPath &&
   a.connection?.connectorName === b.connection?.connectorName &&
@@ -142,17 +145,23 @@ function portChips(ports: Record<string, string> | undefined, invalid: Set<strin
 }
 
 /** A Run a workflow node's out ports are the outputs it collects from its body: shown by name, never connectable. */
-function collectedPorts(step: Step): StepNodeData['ports'] {
+function collectedPorts(step: Step, body: RunnableWorkflow | undefined): StepNodeData['ports'] {
   const collect = step.kindConfig.collect ?? [];
   return collect.length === 0
     ? null
-    : { in: [], out: collect.map((entry) => ({ name: entry.outputName, type: null, invalid: false })) };
+    : {
+        in: [],
+        out: collect.map((entry) => ({
+          name: entry.outputName,
+          type:
+            body?.outputs.find((o) => o.stepKey === entry.stepKey && o.outputName === entry.outputName)?.type ?? null,
+          invalid: false,
+        })),
+      };
 }
 
-const runBodyName = (step: Step, runnable: RunnableWorkflow[]) =>
-  step.kind === 'run_workflow'
-    ? (runnable.find((workflow) => workflow.id === step.kindConfig.workflowId)?.name ?? null)
-    : null;
+const runBody = (step: Step, runnable: RunnableWorkflow[]) =>
+  step.kind === 'run_workflow' ? runnable.find((workflow) => workflow.id === step.kindConfig.workflowId) : undefined;
 
 function ariaLabel(step: Step, kindLabel: string, steps: Step[], problems: number): string {
   const after = step.dependsOnStepIds
@@ -241,14 +250,16 @@ export function toCanvasGraph({
       step,
       kindLabel,
       problems,
-      blockLabel: block?.label ?? runBodyName(step, runnableWorkflows),
+      blockLabel: block?.label ?? runBody(step, runnableWorkflows)?.name ?? null,
+      bodyEffect:
+        step.kind === 'run_workflow' ? (runBody(step, runnableWorkflows)?.effect ?? step.derivedEffect) : null,
       connection: connectionByBlock.get(`block:${step.kindConfig.block}`) ?? null,
       ports: block
         ? {
             in: portChips(block.ports.in, invalidArgs.get(key) ?? new Set()),
             out: portChips(block.ports.out, new Set()),
           }
-        : collectedPorts(step),
+        : collectedPorts(step, runBody(step, runnableWorkflows)),
       binding: block
         ? {
             bound: [...(bound.get(key) ?? [])],
