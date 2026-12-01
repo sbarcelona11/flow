@@ -352,10 +352,16 @@ class Templates::ValidatorV2Test < ActiveSupport::TestCase
     end
   end
 
-  test "a send after both branches of a Condition is refused" do
-    both = governed("send", depends_on: [ %w[left right], %w[ok] ], branches: {})
+  test "a send behind an approval that follows both branches of a Condition passes" do
+    after_join = governed("send", depends_on: [ %w[left right], %w[ok] ], branches: {})
 
-    assert_includes errors(both), "workflow monthly_report step push: A send action can't run after both branches of Check: put it on one branch, after its own approval."
+    assert_not_includes errors(after_join).join, "can't run after both branches"
+  end
+
+  test "a send after both branches of a Condition without an approval after them is refused" do
+    both = governed("send", depends_on: [ %w[ga4], %w[left right ok] ], branches: {})
+
+    assert_includes errors(both), "workflow monthly_report step push: A send action can't run after both branches of Check without an approval of its own after them: put it on one branch, or approve after the join."
   end
 
   test "a send whose approval is not on its branch is refused" do

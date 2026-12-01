@@ -309,12 +309,16 @@ overridden to failed). In the inherited parallel agent path a failed prepare fai
 (pre-existing).
 
 **Save-time rules** (`Actions::Governance.verify_branches!`, through `Versions.verify!`, so every save path): a send
-(effect `send` or `irreversible`) may not run after both branches of one Condition (`send_on_join`: put the send on one
-branch, after its own approval), and a send and its approval must sit on the same branch, or the approval must come
-before the Condition (`send_approval_branch`). The `send_on_join` rule is **strict**: it refuses any send downstream of a
-join of both branches, even behind its own approval placed after the join (draft, join, approve, send is refused: put the
-send on one branch). Open product question: loosen it to accept the send when one of its direct blocking approvals itself
-carries both branches. `DataFlow::Check` adds the warning `output_maybe_dead` on the field that reads the output
+(effect `send` or `irreversible`) may not run after both branches of one Condition unless one of its own approvals
+follows them (`send_on_join`: put the send on one branch after its own approval, or behind an approval placed after the
+join), and a send and its approval must sit on the same branch, or the approval must come
+before the Condition (`send_approval_branch`). The `send_on_join` rule accepts a send downstream of a join of both
+branches when one of its direct blocking approvals itself carries both branches of that Condition (draft, join, approve,
+send is accepted; user decision 2026-12-01). That approval runs only if one branch ran, so the send behind it runs only
+after a human approved. It still refuses a send directly after the join with no approval of its own after it (an
+approval before the Condition or on one branch does not count), a send whose only approval is not a direct, blocking
+dependency, and, with nested Conditions, a send whose approval does not carry both branches of the inner Condition it
+joins. `Actions::Governance.branch_rule` decides it for the model path and the template validator alike. `DataFlow::Check` adds the warning `output_maybe_dead` on the field that reads the output
 (`instructions`, `arguments` or `bindings.<port>`) when a step reads the output of a step that runs only on one branch
 and the reader is not on that same branch.
 

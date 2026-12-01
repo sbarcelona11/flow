@@ -5,7 +5,7 @@ require "test_helper"
 # Every door that writes a workflow's steps refuses a send or irreversible action that sits after both
 # branches of a condition (Actions::Governance, run by Versions on every workflow write).
 class WorkflowSendBranchSavePathsTest < ActionDispatch::IntegrationTest
-  JOIN = "A send action can't run after both branches of Is LinkedIn on: put it on one branch, after its own approval."
+  JOIN = "A send action can't run after both branches of Is LinkedIn on without an approval of its own after them: put it on one branch, or approve after the join."
   SEARCH_SCHEMA = { "type" => "object", "properties" => { "query" => { "type" => "string" } }, "required" => [ "query" ] }.freeze
 
   setup do

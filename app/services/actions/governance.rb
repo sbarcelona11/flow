@@ -31,7 +31,9 @@ module Actions
 
     # A condition's branch that was not taken skips its steps, so an approval that sits on the other branch is skipped
     # too and would not stand between the condition and the action. A step after both branches (a join) runs on either
-    # verdict, and there is no one approval to hold it, so the action goes on one branch after its own approval.
+    # verdict, and an approval before the join does not hold it: the action goes on one branch after its own approval, or
+    # behind an approval that itself follows the join (it carries both branches, so it runs only if one branch ran and a
+    # human approved it).
     def verify_branches!(steps, approvals)
       via = Workflows::BranchPaths.static(steps)
       upstream = Workflows::BranchPaths.upstream(steps)
@@ -57,9 +59,12 @@ module Actions
     # action sits behind, `guards` its direct blocking approvals.
     def branch_rule(effect, paths, guards, via, upstream, name_of)
       named = NAMED.fetch(effect)
-      joined = paths.map(&:first).find { |id| paths.include?([ id, "then" ]) && paths.include?([ id, "else" ]) }
+      joined = paths.map(&:first).uniq.find do |id|
+        paths.include?([ id, "then" ]) && paths.include?([ id, "else" ]) &&
+          guards.none? { |guard| via.fetch(guard, Set.new).superset?(Set[[ id, "then" ], [ id, "else" ]]) }
+      end
       if joined
-        return [ :send_on_join, "#{named} can't run after both branches of #{name_of.call(joined)}: put it on one branch, after its own approval." ]
+        return [ :send_on_join, "#{named} can't run after both branches of #{name_of.call(joined)} without an approval of its own after them: put it on one branch, or approve after the join." ]
       end
 
       uncovered = paths.find do |id, branch|
@@ -70,6 +75,8 @@ module Actions
       [ :send_approval_branch, "#{named} and its approval must be on the same branch of #{name_of.call(uncovered.first)}, or the approval must come before it." ]
     end
 
+    # A skipped step counts as done for the steps after it, so an approval that
+    # is skipped on timeout or on rejection would let the action run unapproved.
     def blocking_approval?(step)
       step.kind_approval? && step.kind_config["on_timeout"] == "fail" && step.on_failure.to_s == "fail"
     end

@@ -394,11 +394,11 @@ not taken is not opened, and an agent step on it is not started; they end as fai
 the run, so put those on a branch only when the other branch is the one you expect. If the Condition itself did not
 run or failed, both branches are skipped.
 
-**A send goes on one branch.** A step that sends something (an email, a post, an irreversible action) can't run after
-both branches of a Condition: put it on one branch, after its own approval, or the save is refused (the message
-names the step and the Condition). This holds even when the approval sits after the join (draft, join, approve,
-send is refused too), because the rule is deliberately strict. A send and its approval must be on the same branch,
-or the approval must come before the Condition.
+**A send needs its own approval after the branches.** A step that sends something (an email, a post, an irreversible
+action) can't run after both branches of a Condition unless an approval of its own sits after them (draft, join,
+approve, send is fine). Otherwise put it on one branch, after its own approval, or the save is refused (the message
+names the step and the Condition). An approval before the Condition does not count for a send after the join. A send
+and its approval must be on the same branch, or the approval must come before the Condition.
 
 Saving also warns (it does not refuse) when a step reads the output of a step that only runs on one branch and
 might find it missing.

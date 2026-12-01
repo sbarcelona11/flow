@@ -54,8 +54,8 @@ module Tools
         `depends_on_step_ids`: an edge without its dependency is refused, so
         when an update drops a dependency, send `branch_dependencies` without it
         in the same call. A step after both branches of a Condition runs when
-        either ran, and a send can't sit after both branches (put it on one
-        branch, after its own approval).
+        either ran, and a send after both branches needs an approval of its own
+        after them (or goes on one branch, after its own approval).
       - A `run_workflow` step runs another workflow of the same project once, as a
         child run: `kind_config` takes `workflow_id`, `inputs` (the body's run
         inputs, each a `literal`, `context` or `output` binding) and `collect` (the

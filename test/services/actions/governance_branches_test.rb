@@ -2,8 +2,8 @@
 
 require "test_helper"
 
-# A send or irreversible action may never run after both branches of a condition, and each branch it sits behind
-# needs its own approval (or an approval that comes before the condition).
+# A send or irreversible action may not run after both branches of a condition unless one of its own approvals follows
+# the join, and each branch it sits behind needs its own approval (or an approval that comes before the condition).
 class Actions::GovernanceBranchesTest < ActiveSupport::TestCase
   SEARCH_SCHEMA = { "type" => "object", "properties" => { "query" => { "type" => "string" } }, "required" => [ "query" ] }.freeze
 
@@ -59,7 +59,7 @@ class Actions::GovernanceBranchesTest < ActiveSupport::TestCase
     error.record
   end
 
-  JOIN = "A send action can't run after both branches of Is LinkedIn on: put it on one branch, after its own approval."
+  JOIN = "A send action can't run after both branches of Is LinkedIn on without an approval of its own after them: put it on one branch, or approve after the join."
   SAME = "A send action and its approval must be on the same branch of Is LinkedIn on, or the approval must come before it."
 
   test "a send after both branches is refused" do
@@ -77,20 +77,89 @@ class Actions::GovernanceBranchesTest < ActiveSupport::TestCase
     assert_includes refusal.errors[:base], JOIN.sub("A send action", "An irreversible action")
   end
 
-  test "a send reached through a join by a longer path is refused" do
+  test "a send behind an approval that follows a join saves" do
+    join = step("Join", deps: [ @then_work, @else_work ])
+    action("Send", deps: [ approval("Gate", deps: [ join ]) ])
+
+    assert_nil Actions::Governance.verify!(@workflow)
+  end
+
+  test "an irreversible action behind an approval that follows a join saves" do
+    join = step("Join", deps: [ @then_work, @else_work ])
+    action("Delete", deps: [ approval("Gate", deps: [ join ]) ], effect: "irreversible")
+
+    assert_nil Actions::Governance.verify!(@workflow)
+  end
+
+  test "a send reached through a join by a longer path saves while its direct approval follows the join" do
     join = step("Join", deps: [ @then_work, @else_work ])
     gate = approval("Gate", deps: [ join ])
     middle = step("Middle", deps: [ gate ])
     action("Send", deps: [ gate, middle ])
 
+    assert_nil Actions::Governance.verify!(@workflow)
+  end
+
+  test "a send directly after the join is refused when its approval comes before the condition" do
+    early = approval("Early")
+    gated = condition("Gated condition", deps: [ early ])
+    on_then = step("Then of gated", deps: [ gated ], branch: { gated => "then" })
+    on_else = step("Else of gated", deps: [ gated ], branch: { gated => "else" })
+    join = step("Join of gated", deps: [ on_then, on_else ])
+    action("Send", deps: [ early, join ])
+
+    assert_includes refusal.errors[:base].first, "can't run after both branches of Gated condition"
+  end
+
+  test "a send directly after the join is refused when the approval is not a direct dependency" do
+    join = step("Join", deps: [ @then_work, @else_work ])
+    gate = approval("Gate", deps: [ join ])
+    middle = step("Middle", deps: [ gate ])
+    early = approval("Early")
+    action("Send", deps: [ early, middle ])
+
     assert_includes refusal.errors[:base], JOIN
   end
 
-  test "a send behind an approval that follows a join is refused" do
+  test "a send behind a non blocking approval after the join is refused for the approval rule" do
     join = step("Join", deps: [ @then_work, @else_work ])
-    action("Send", deps: [ approval("Gate", deps: [ join ]) ])
+    soft = enabled do
+      @workflow.steps.create!(name: "Soft gate", kind: "approval", agent: nil, depends_on_step_ids: [ join.id ],
+                              kind_config: { "timeout_seconds" => 3600, "on_timeout" => "skip" })
+    end
+    action("Send", deps: [ soft ])
+
+    assert_equal [ "A send action must run after an approval step that stops the run when no one approves." ], refusal.errors.full_messages
+  end
+
+  test "an approval on the inner join does not cover a send that also sits on the other outer branch" do
+    inner = condition("Inner", deps: [ @then_work ])
+    inner_then = step("Inner then", deps: [ inner ], branch: { inner => "then" })
+    inner_else = step("Inner else", deps: [ inner ], branch: { inner => "else" })
+    gate = approval("Inner gate", deps: [ inner_then, inner_else ])
+    action("Send", deps: [ gate, @else_work ])
 
     assert_includes refusal.errors[:base], JOIN
+  end
+
+  test "an approval after the inner join covers the inner condition of a nested send" do
+    inner = condition("Inner", deps: [ @then_work ])
+    inner_then = step("Inner then", deps: [ inner ], branch: { inner => "then" })
+    inner_else = step("Inner else", deps: [ inner ], branch: { inner => "else" })
+    gate = approval("Inner gate", deps: [ inner_then, inner_else ])
+    action("Send", deps: [ gate ])
+
+    assert_nil Actions::Governance.verify!(@workflow)
+  end
+
+  test "an approval on the outer join does not cover a send that joined the inner condition" do
+    inner = condition("Inner", deps: [ @then_work ])
+    inner_then = step("Inner then", deps: [ inner ], branch: { inner => "then" })
+    inner_else = step("Inner else", deps: [ inner ], branch: { inner => "else" })
+    gate = approval("Then gate", deps: [ @then_approval ])
+    action("Send", deps: [ gate, inner_then, inner_else ])
+
+    assert_includes refusal.errors[:base], JOIN.sub("Is LinkedIn on", "Inner")
   end
 
   test "a send on one branch after its own approval saves" do
