@@ -12,6 +12,7 @@ class SessionAdmissionReconciler
       .joins(:step_runs).merge(StepRun.unfinished).distinct.limit(limit).each do |run|
       WorkflowService.repair_cancellation(run)
     end
+    ChildRunReconciler.run(limit: limit)
     SessionLaunchRelay.drain(limit: limit)
     # Admissions with an unresolved operation used to be skipped entirely, which
     # is how a wedged one stayed invisible for hours: nothing looked at it, and

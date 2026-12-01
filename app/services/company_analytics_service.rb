@@ -61,7 +61,7 @@ class CompanyAnalyticsService
   end
 
   def base_workflow_runs
-    runs = WorkflowRun.joins(:project).where(projects: { company_id: company.id }, created_at: range)
+    runs = WorkflowRun.top_level.joins(:project).where(projects: { company_id: company.id }, created_at: range)
     scope == "user" ? runs.where(user:) : runs
   end
 

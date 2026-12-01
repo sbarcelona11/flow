@@ -68,7 +68,7 @@ class UserAnalyticsService
   end
 
   def base_workflow_runs
-    runs = WorkflowRun.for_user_in_period(user, range)
+    runs = WorkflowRun.top_level.for_user_in_period(user, range)
                       .joins(:project)
                       .where(projects: { company_id: company.id })
     project_id ? runs.where(project_id:) : runs

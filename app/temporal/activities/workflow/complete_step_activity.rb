@@ -81,7 +81,7 @@ module Activities
         marker = session.metadata.fetch(TerminalSession::BUDGET_STOP_KEY)
         scope = marker["scope"]
         step_run.mark_failed!(session.error_message.presence || marker_message(marker), error_category: :budget_exceeded)
-        step_run.workflow_run.mark_budget_failed! if scope == "run"
+        step_run.workflow_run.mark_budget_failed! if scope.in?(%w[run tree])
         { "step_run_id" => step_run.id, "valid" => false, "failed" => true }
       end
 

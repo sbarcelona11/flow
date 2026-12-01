@@ -74,6 +74,22 @@ module Activities
         assert_equal "budget_exceeded", @run.reload.failure_reason
       end
 
+      test "a step of a child run is refused over the root's cap, and the child and the root both record why" do
+        @run.update_columns(budget_cents: 500)
+        node = create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow, name: "Run child"))
+        child = create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, source: "parent_step",
+                                                parent_step_run: node, root_run: @run)
+        spend(create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow, name: "Spender")), 510)
+        step_run = create(:step_run, workflow_run: child, step: create(:step, workflow: @workflow, name: "Next"))
+
+        result = run_activity(PrepareStepActivity, { "step_run_id" => step_run.id })
+
+        assert result["failed"]
+        assert_equal "Budget exceeded: this run and the runs it started has spent $5.10 of its $5.00 cap, so it was not started again.",
+                     step_run.reload.error_message
+        assert_equal [ "budget_exceeded" ] * 2, [ child, @run ].map { |run| run.reload.failure_reason }
+      end
+
       test "a run cap does not replace a failure reason the run already has" do
         spender_run = create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow, name: "Spender"))
         spend(spender_run, 510)

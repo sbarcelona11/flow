@@ -17,6 +17,7 @@ class WorkflowRunStatsService
     else
       WorkflowRun.joins(:project).where(projects: { company_id: company.id })
     end
+    base = base.top_level
 
     completed   = base.completed.count
     in_progress = base.underway.count

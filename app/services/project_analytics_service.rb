@@ -69,9 +69,9 @@ class ProjectAnalyticsService
   def base_workflow_runs
     runs = case scope
     when "user"
-      project.workflow_runs.where(user:, created_at: range)
+      project.workflow_runs.top_level.where(user:, created_at: range)
     else
-      project.workflow_runs.where(created_at: range)
+      project.workflow_runs.top_level.where(created_at: range)
     end
     runs = runs.where(user_id: participant_id) if participant_id
     return runs unless tags.present? || task_type.present?

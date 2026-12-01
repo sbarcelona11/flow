@@ -26,7 +26,7 @@ module Budgets
       verdict = Ledger.new(step_run).verdict
       return :within unless verdict
 
-      verdict.scope == :run ? stop_run(step_run, verdict) : stop_step(@session, step_run, verdict)
+      verdict.scope.in?(%i[run tree]) ? stop_run(step_run, verdict) : stop_step(@session, step_run, verdict)
     end
 
     private
@@ -37,9 +37,13 @@ module Budgets
       return unless @session.workflow_step? && @session.state.in?(LIVE_STATES)
 
       step_run = @session.step_run
-      return unless step_run && (step_run.budget_cents || step_run.workflow_run.budget_cents)
+      return unless step_run && (step_run.budget_cents || run_capped?(step_run.workflow_run))
 
       step_run
+    end
+
+    def run_capped?(run)
+      run.budget_cents || (run.root_run_id && WorkflowRun.where(id: run.root_run_id).pick(:budget_cents))
     end
 
     def stop_step(session, step_run, verdict)
@@ -51,21 +55,36 @@ module Budgets
     # Every session of the run that has not ended, including those still waiting for a slot
     # or not started: they passed PrepareStepActivity before the cap was reached and would
     # otherwise launch and spend. One session failing to stop must not leave the rest live.
+    # A cap over the tree (the root's, or the root's own `:run` cap once it has children) stops the sessions of every run in
+    # it, root first; a child's own cap stops that child's.
     def stop_run(step_run, verdict)
       run = step_run.workflow_run
+      whole_tree = verdict.scope == :tree || run.root_run_id.nil?
       outcome = :taken_over
-      unended_sessions(run).each do |session|
-        stopped = fail_if(session, verdict, UNENDED_STATES) { Ledger.new(session.step_run).run_spent_cents }
-        log(session, verdict, stopped)
-        outcome = :stopped if stopped && session.id == @session.id
-        mark_run(run) if stopped
-      rescue StandardError => e
-        Rails.logger.warn("[Budgets::Enforcer] session=#{session.id} not stopped: #{e.class}: #{e.message}")
+      runs_to_stop(run, whole_tree).each do |stopped_run|
+        unended_sessions(stopped_run).each do |session|
+          stopped = fail_if(session, verdict, UNENDED_STATES) { spent_for(session.step_run, whole_tree) }
+          log(session, verdict, stopped)
+          outcome = :stopped if stopped && session.id == @session.id
+          mark_run(stopped_run) if stopped
+        rescue StandardError => e
+          Rails.logger.warn("[Budgets::Enforcer] session=#{session.id} not stopped: #{e.class}: #{e.message}")
+        end
       end
       outcome
     end
 
-    # The block reads the spend under the lock; the message and the marker say that value.
+    def runs_to_stop(run, whole_tree)
+      return [ run ] unless whole_tree
+
+      WorkflowRun.where(id: run.root_id).or(WorkflowRun.where(root_run_id: run.root_id)).order(:id).to_a
+    end
+
+    def spent_for(step_run, whole_tree)
+      ledger = Ledger.new(step_run)
+      whole_tree ? ledger.tree_spent_cents : ledger.run_spent_cents
+    end
+
     def fail_if(session, verdict, states)
       spent = nil
       reached = -> { verdict.with(spent_cents: spent) }

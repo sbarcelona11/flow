@@ -170,6 +170,7 @@ class SessionsRunsFeed
 
   def filtered_runs
     scope = WorkflowRun.where(project: project).ransack(conditions).result
+    scope = scope.top_level unless ActiveModel::Type::Boolean.new.cast(filters[:include_child_runs])
     if filters[:workflow_id].present?
       scope = scope.where(workflow_id: Workflow.with_drafts_of(filters[:workflow_id]).select(:id))
     end

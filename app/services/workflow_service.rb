@@ -21,6 +21,7 @@ class WorkflowService
   MAX_EDITED_OUTPUT_BYTES = 200 * 1024
   MAX_REVISION_INSTRUCTION_LENGTH = 2_000
   APPROVAL_RESOLVED = "This approval was already resolved."
+  CHILD_RETRY_REFUSAL = "Retry this item from its parent run."
   APPROVAL_NOT_OPEN = "This approval has not opened yet, so it can't be skipped."
 
   class << self
@@ -217,6 +218,7 @@ class WorkflowService
         run.lock!
         run.update!(stop_requested_at: run.stop_requested_at || Time.current)
       end
+      cancel_open_child_runs(run)
       send_signal(run, "workflow_cancelled")
       cancel_active_step_runs(run)
       run.cancel! if run.may_cancel?
@@ -228,6 +230,7 @@ class WorkflowService
     # marker over step runs that are still pending. Reconciliation replays just
     # the fan-out — the activity entry was already written by #cancel.
     def repair_cancellation(run)
+      cancel_open_child_runs(run)
       cancel_active_step_runs(run)
       broadcast_task_updated(run)
     end
@@ -335,6 +338,9 @@ class WorkflowService
     def retry_step(step_run:, confirm_resend: false, resend_ending: "Check them, then confirm.")
       run = step_run.workflow_run
       in_place = TemporalService.workflow_open?(workflow_execution_id(run))
+      # A closed child run would start a new top-level run, detached from its parent and carrying whoever retried
+      # it as the starter: the parent's run is where the item is run again.
+      return { ok: false, error: CHILD_RETRY_REFUSAL } if run.child? && !in_place
       unless confirm_resend
         labels = run.resendable_action_calls(step_id: in_place ? step_run.step_id : nil).map(&:target_label).uniq
         return { ok: false, error: resend_refusal(labels, resend_ending) } if labels.any?
@@ -616,6 +622,16 @@ class WorkflowService
     rescue StandardError => e
       Rails.logger.error("[WorkflowService] Data-flow check crashed: #{e.class}: #{e.message}")
       Sentry.capture_exception(e) if defined?(Sentry)
+    end
+
+    # Depth-first: each child cancels its own children before the parent's step runs end. An item cancelled from its
+    # own page ends alone; the parent's node reads it as cancelled when it finishes.
+    def cancel_open_child_runs(run)
+      WorkflowRun.active.where(parent_step_run_id: run.step_runs.select(:id)).order(:id).find_each do |child|
+        cancel(run: child)
+      rescue StandardError => e
+        Rails.logger.warn("[WorkflowService] Failed to cancel child run ##{child.id} of run ##{run.id}: #{e.message}")
+      end
     end
 
     def cancel_active_step_runs(run)

@@ -27,6 +27,8 @@ module PersonalTools
       param :user_id, type: :integer, description: "Only runs started by this user (a row's `user_id`)."
       param :agent_type, type: :string, description: "Only runs with a step on this agent runtime, e.g. `claude_code`."
       param :search, type: :string, description: "Words from the workflow's name."
+      param :include_child_runs, type: :boolean,
+                                 description: "Also list the runs a Run a workflow step started (default false: they are reached from their parent run)."
       SessionListSupport.declare_params(self, "runs")
     end
 
@@ -51,7 +53,8 @@ module PersonalTools
 
     def filters(state)
       { workflow_id: params[:workflow_id], task_number: params[:task_number], user_id: params[:user_id],
-        agent_type: params[:agent_type], search: params[:search], status: (state unless state == "all") }.compact_blank
+        agent_type: params[:agent_type], search: params[:search], status: (state unless state == "all"),
+        include_child_runs: params[:include_child_runs] }.compact_blank
     end
 
     def row(run)
