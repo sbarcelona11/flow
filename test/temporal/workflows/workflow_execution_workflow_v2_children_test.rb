@@ -227,7 +227,7 @@ module Workflows
       assert_equal [ { "step_run_id" => 11, "reason" => "stopped" } ], run.inputs(:cancel_children)
       assert_equal [ CHILD ], run.closed_ids, "no closed after the stop"
       assert_equal %w[workflow-execution-201 workflow-execution-202], run.started_ids.sort, "the queued item is never started"
-      assert_equal 1, cancel_requests(run).size, "the running child gets its cancel request from the workflow"
+      assert_empty cancel_requests(run), "a started child gets the row and the signal and runs its own stop path"
       assert_equal [ { "step_run_id" => 11, "stopped" => nil } ], run.inputs(:finish_children)
       assert_operator run.names.index("cancel_children"), :<, run.names.index("finish_children")
     end
@@ -244,26 +244,29 @@ module Workflows
       assert_equal %w[running failed], run.statuses(PARENT)
     end
 
+    test "no child starts while a finished child still awaits its closed call" do
+      stop = { "stop" => true, "cancelled" => false }
+      scenario = TemporalHistoryScenarios.for_each_scenario(WorkflowExecutionWorkflowV2, "for_each_start_after_closed",
+        items: 3, max_parallel: 2, finish: %w[failed],
+        closed: lambda { |_input, call|
+          await_child_completions(2) if call.zero?
+          call.zero? ? nil : stop
+        })
+      run = execute(scenario)
+
+      assert_equal :completed, run.outcome
+      assert_equal 2, run.started_ids.size, "the third item waits for the closed call of the second child, which stops the loop"
+      assert_equal 2, run.closed_ids.size
+    end
+
     test "after a stop no other closed child is asked about" do
       stop = { "stop" => true, "cancelled" => false }
-      released = Queue.new
       scenario = TemporalHistoryScenarios.for_each_scenario(WorkflowExecutionWorkflowV2, "for_each_stop_with_two_closed",
         items: 3, max_parallel: 3, finish: %w[failed],
         closed: lambda { |_input, call|
-          next stop unless call.zero?
-
-          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 20
-          sleep 0.05 until released.size >= 2 || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-          sleep 1 # the last status write is followed by the child's own completion, which the parent must see too
-          nil
+          await_child_completions(3) if call.zero?
+          call.zero? ? nil : stop
         })
-      status = scenario.activities["workflow_update_workflow_run_status_activity"]
-      scenario = scenario.with(activities: scenario.activities.merge(
-        "workflow_update_workflow_run_status_activity" => lambda { |input, call|
-          released << input["workflow_run_id"] if input["status"] == "completed" && input["workflow_run_id"] != PARENT
-          status.call(input, call)
-        }
-      ))
       run = execute(scenario)
 
       assert_equal :completed, run.outcome
@@ -280,10 +283,11 @@ module Workflows
       assert_equal [ { "step_run_id" => 11, "stopped" => "cancelled" } ], run.inputs(:finish_children)
       assert_empty run.closed_ids, "a cancelled loop asks nothing about its children"
       assert_equal %w[workflow-execution-201 workflow-execution-202], run.started_ids.sort
-      assert_equal 2, cancel_requests(run).size
+      assert_empty cancel_requests(run), "a started child is not cut off by a Temporal cancel"
+      assert_equal %w[cancelled cancelled], [ CHILD, CHILD + 1 ].map { |id| run.statuses(id).last }, "each child ran its own stop path"
       assert_equal %w[running cancelled], run.statuses(PARENT)
-      assert_operator scheduled_at(run, "workflow_finish_children_activity") - scheduled_at(run, "workflow_cancel_children_activity"),
-        :<, WorkflowExecutionWorkflowV2::CHILD_CANCEL_GRACE_SECONDS, "children that end on the request are not waited for"
+      assert_operator run.names.index("finish_children"), :>, run.calls.rindex { |name, input| name.include?("update_workflow_run_status") && input["workflow_run_id"] == CHILD + 1 },
+        "finish comes after the children closed"
     end
 
     test "a node retry starts only the failed item and never closes a reused one" do
@@ -326,6 +330,12 @@ module Workflows
       assert_not_includes run.history.to_history_json, marker
       assert_not_includes seen.join, marker, "no activity of the parent or of a child took or returned an item value"
       assert_includes seen.join, "workflow_start_children_activity"
+      step_runs = @node_run.child_runs.flat_map(&:step_runs)
+      assert_equal 4, step_runs.size
+      assert(step_runs.all?(&:completed?), "the body step that reads the item ran")
+      shaped = @node_run.child_runs.flat_map { |child| child.workflow_run_assets.where(name: "shaped.json").to_a }
+      assert_equal 2, shaped.size
+      assert(shaped.all? { |asset| asset.file.read.include?(marker) }, "the item reached the step, and only the database holds it")
     end
 
     test "existing kinds take no new command" do
@@ -347,13 +357,16 @@ module Workflows
       create(:agent_credential, user: user, company: company)
       inputs = [ { "name" => "item", "label" => "Item", "type" => "aixle/record@1", "required" => true } ]
       body = create(:workflow, scope: project, name: "Per item", config: { "inputs" => inputs })
-      create(:step, workflow: body, name: "Pause", position: 1, kind: "wait", agent: nil, kind_config: { "delay_seconds" => 1 })
       parent = create(:workflow, scope: project, name: "Parent")
       config = { "workflow_id" => body.id, "output_name" => "reports", "collect" => [],
                  "for_each" => { "items" => { "context" => "input.list" }, "item_key" => "id", "max_parallel" => 2 } }
       seen = []
       with_feature(:workflow_action_steps, true, company: company) do
         with_feature(:workflow_control_nodes, true, company: company) do
+        pause = create(:step, workflow: body, name: "Pause", position: 1, kind: "wait", agent: nil, kind_config: { "delay_seconds" => 1 })
+        create(:step, workflow: body, name: "Shape", position: 2, kind: "action", agent: nil, depends_on_step_ids: [ pause.id ],
+          kind_config: { "target" => "transform", "expression" => "item", "output_format" => "json", "output_name" => "shaped.json",
+                         "arguments" => { "item" => "{{context:input.item}}" } })
           create(:step, workflow: parent, name: "Each", position: 1, kind: "run_workflow", agent: nil, kind_config: config)
           @run = WorkflowService.enqueue(workflow: parent, project: project, user: user, source: :web)
           assert @run.persisted?, @run.errors.full_messages.to_sentence
@@ -378,6 +391,20 @@ module Workflows
           result
         } ]
       end
+    end
+
+    # Called from the parent's closed activity: the parent's history already holds the completions, so the parent sees them
+    # in the same task as this activity's result.
+    def await_child_completions(count)
+      context = Temporalio::Activity::Context.current
+      handle = context.client.workflow_handle(context.info.workflow_id)
+      200.times do
+        done = handle.fetch_history.events.count { |event| event.event_type == :EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_COMPLETED }
+        return if done >= count
+
+        sleep 0.05
+      end
+      raise "fewer than #{count} children completed"
     end
 
     def cancel_requests(run) = history_events(run, :EVENT_TYPE_REQUEST_CANCEL_EXTERNAL_WORKFLOW_EXECUTION_INITIATED)

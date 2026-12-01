@@ -277,17 +277,18 @@ module Workflows
     # the children already handed to Temporal are cancelled through their handles as well as in the database.
     def run_children(step_data, step_run_id)
       (@control_step_run_ids ||= []) << step_run_id
-      started = start_children(step_run_id)
-      return action_outcome(step_data, step_run_id, started["outcome"]) if started["outcome"]
+      plan = start_children(step_run_id)
+      return action_outcome(step_data, step_run_id, plan["outcome"]) if plan["outcome"]
 
-      queue = started["items"].select { |item| item["state"] == "to_start" }
-      window = [ started["max_parallel"].to_i, 1 ].max
+      queue = plan["items"].select { |item| item["state"] == "to_start" }
+      window = [ plan["max_parallel"].to_i, 1 ].max
       running = {}
       cancels = {}
+      started = {}
       stopped = nil
       loop do
-        while stopped.nil? && !@cancelled && running.size < window && (item = queue.shift)
-          running[item["index"]] = child_future(item["child_run_id"], cancels, item["index"])
+        while stopped.nil? && !@cancelled && running.size < window && running.values.none?(&:done?) && (item = queue.shift)
+          running[item["index"]] = child_future(item["child_run_id"], cancels, started, item["index"])
         end
         break if running.empty?
 
@@ -303,7 +304,7 @@ module Workflows
         end
         if stopped && running.any?
           cancel_children(step_run_id, stopped)
-          running.each_key { |index| cancels[index].call } if children_cancelled_by_handle?
+          running.each_key { |index| cancels[index].call unless started[index] }
           await_children(running.values)
           running.clear
         end
@@ -313,37 +314,31 @@ module Workflows
       action_outcome(step_data, step_run_id, finished["outcome"])
     end
 
-    # The future yields the child's run id once the child closed, however it
-    # closed: what the child did is read from the database by child_closed, never
-    # from the child's result. `cancels` gets the proc that sends the child its cancel
-    # request, which is how a stop reaches a child whose row was cancelled before its
-    # execution registered; REQUEST_CANCEL is also the backstop for a parent that
-    # closes first. The id is never
-    # reused (as for a run's own execution), so a child that already ran, such as
-    # after a reset of the parent, is not started again: WorkflowAlreadyStartedError
-    # means it exists, and child_closed and finish read its run from the database.
-    # One still open then ends the node "ended running" rather than run unsupervised.
-    def child_future(child_run_id, cancels, index)
+    # The future yields the child's run id once the child closed, however it closed: what the child did is read from the
+    # database by child_closed, never from the child's result. A stop reaches a started child through its row and signal,
+    # so the child runs its own stop path; `cancels[index]` is the Temporal cancel request for a child whose start was not
+    # yet confirmed (`started[index]`), which can miss that signal. REQUEST_CANCEL on parent close is the last backstop.
+    # The id is never reused: a child that already ran is not started again (WorkflowAlreadyStartedError), and one still
+    # open then ends the node "ended running" rather than run unsupervised.
+    def child_future(child_run_id, cancels, started, index)
       cancellation, cancels[index] = Temporalio::Cancellation.new(Temporalio::Workflow.cancellation)
       Temporalio::Workflow::Future.new do
-        Temporalio::Workflow.start_child_workflow(
+        handle = Temporalio::Workflow.start_child_workflow(
           WorkflowExecutionWorkflowV2, { workflow_run_id: child_run_id },
           id: "workflow-execution-#{child_run_id}",
           cancellation: cancellation,
           parent_close_policy: Temporalio::Workflow::ParentClosePolicy::REQUEST_CANCEL,
           id_reuse_policy: Temporalio::WorkflowIDReusePolicy::REJECT_DUPLICATE,
           execution_timeout: remaining_run_time
-        ).result
+        )
+        started[index] = true
+        handle.result
         child_run_id
       rescue Temporalio::Error::ChildWorkflowError, Temporalio::Error::WorkflowAlreadyStartedError,
              Temporalio::Error::CanceledError
         child_run_id
       end
     end
-
-    # Histories recorded before this step cancelled its children through their handles have the child still running
-    # where the handle's cancel request would now be sent. Retirement: docs/architecture/temporal-versioning.md.
-    def children_cancelled_by_handle? = Temporalio::Workflow.patched("run-children-cancel-handles")
 
     def remaining_run_time
       self.class.child_execution_timeout(Temporalio::Workflow.now - Temporalio::Workflow.info.start_time)
