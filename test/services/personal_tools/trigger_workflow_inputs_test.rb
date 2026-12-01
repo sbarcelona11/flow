@@ -29,6 +29,20 @@ class PersonalTools::TriggerWorkflowInputsTest < ActiveSupport::TestCase
     assert_equal({ "since" => "2026-11-01" }, WorkflowRun.find(JSON.parse(started[:stdout])["run_id"]).shared_context["input"])
   end
 
+  test "MCP passes a record input as an object or as JSON text" do
+    @workflow.update!(config: { "inputs" => INPUTS + [ { "name" => "customer", "label" => "Customer", "type" => "aixle/record@1", "required" => false } ] })
+
+    as_object = call(inputs: { "since" => "2026-11-01", "customer" => { "name" => "Acme" } })
+    as_text = call(inputs: { "since" => "2026-11-01", "customer" => '{"name": "Acme"}' })
+    refused = call(inputs: { "since" => "2026-11-01", "customer" => "[1]" })
+
+    [ as_object, as_text ].each do |started|
+      assert_equal({ "name" => "Acme" }, WorkflowRun.find(JSON.parse(started[:stdout])["run_id"]).shared_context.dig("input", "customer"))
+    end
+    assert_equal 1, refused[:exit_code]
+    assert_match(/Customer: must be a JSON object/, refused[:stderr])
+  end
+
   test "the tool advertises an inputs object" do
     assert_equal "object", PersonalTools::TriggerWorkflow.tool_definition.input_schema.dig("properties", "inputs", "type")
   end

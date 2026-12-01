@@ -408,7 +408,12 @@ module DataFlow
 
     # A field inside a record key is provided with it; a scalar key such as `period.day` has no fields.
     def context_provided?(key)
-      @context_keys.include?(key) || Triggers::OutputCatalog::RECORD_KEYS.any? { |record| key.start_with?("#{record}.") && @context_keys.include?(record) }
+      @context_keys.include?(key) || record_context_keys.any? { |record| key.start_with?("#{record}.") && @context_keys.include?(record) }
+    end
+
+    def record_context_keys
+      declared = @context_types.to_h.select { |_, type| type == Modules::PortTypes::RECORD }.keys
+      Triggers::OutputCatalog::RECORD_KEYS + declared
     end
 
     def same_instance?(node, producer)

@@ -37,6 +37,24 @@ class Web::Company::Projects::WorkflowRunsInputsTest < ActionDispatch::Integrati
     assert_equal [ "Since: must be a date like 2026-11-28" ], Array(session[:inertia_errors].with_indifferent_access[:inputs])
   end
 
+  test "a record typed as JSON text or sent as an object reaches the run as an object" do
+    @workflow.update!(config: { "inputs" => INPUTS + [ { "name" => "customer", "label" => "Customer", "type" => "aixle/record@1", "required" => false } ] })
+
+    post company_project_workflow_runs_path(@project),
+         params: { workflow_run: { workflow_id: @workflow.id, inputs: { since: "2026-11-01", customer: '{"name": "Acme"}' } } }
+    assert_equal({ "name" => "Acme" }, WorkflowRun.order(:id).last.shared_context.dig("input", "customer"))
+
+    post company_project_workflow_runs_path(@project),
+         params: { workflow_run: { workflow_id: @workflow.id, inputs: { since: "2026-11-01", customer: { name: "Beta" } } } }
+    assert_equal({ "name" => "Beta" }, WorkflowRun.order(:id).last.shared_context.dig("input", "customer"))
+
+    assert_no_difference "WorkflowRun.count" do
+      post company_project_workflow_runs_path(@project),
+           params: { workflow_run: { workflow_id: @workflow.id, inputs: { since: "2026-11-01", customer: "[1]" } } }
+    end
+    assert_equal "Customer: must be a JSON object", flash[:alert]
+  end
+
   test "an undeclared name is not permitted through" do
     post company_project_workflow_runs_path(@project),
          params: { workflow_run: { workflow_id: @workflow.id, inputs: { since: "2026-11-01", sneaky: "1" } } }

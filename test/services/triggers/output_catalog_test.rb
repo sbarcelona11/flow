@@ -98,6 +98,14 @@ class Triggers::OutputCatalogTest < ActiveSupport::TestCase
     assert_equal Triggers::OutputCatalog.keys_for(@workflow), Triggers::OutputCatalog.keys_for(draft)
   end
 
+  test "a declared record input is listed as a record on the Start node" do
+    @workflow.update!(config: { "inputs" => [ { "name" => "customer", "label" => "Customer", "type" => "aixle/record@1", "required" => false } ] })
+    output = Triggers::OutputCatalog.for_workflow(@workflow).find { |row| row.key == "input.customer" }
+
+    assert_equal "aixle/record@1", output.type
+    assert_equal "Customer", output.label
+  end
+
   test "check options type every start key whatever triggers the workflow has" do
     types = Triggers::OutputCatalog.check_options(@workflow)[:context_types]
 

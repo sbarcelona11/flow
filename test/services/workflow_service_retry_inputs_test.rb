@@ -43,6 +43,22 @@ class WorkflowServiceRetryInputsTest < ActiveSupport::TestCase
     end
   end
 
+  test "a retry keeps a record value as an object and refuses it when the type changed" do
+    record = { "name" => "customer", "label" => "Customer", "type" => "aixle/record@1", "required" => false }
+    @workflow.update!(config: { "inputs" => INPUTS + [ record ] })
+    run = WorkflowService.start(workflow: @workflow, project: @project, user: @user, source: :web,
+                                inputs: { "since" => "2026-11-01", "customer" => '{"name": "Acme"}' })
+    run.update_columns(state: "failed")
+    run.step_runs.first.update_columns(state: "failed")
+
+    kept = WorkflowService.retry_step(step_run: run.step_runs.first, confirm_resend: true)
+    assert kept[:ok], kept[:error]
+    assert_equal({ "name" => "Acme" }, kept[:run].shared_context.dig("input", "customer"))
+
+    @workflow.update!(config: { "inputs" => INPUTS + [ record.merge("type" => "aixle/integer@1") ] })
+    assert_equal "Customer: must be a whole number", WorkflowService.retry_step(step_run: run.step_runs.first, confirm_resend: true)[:error]
+  end
+
   test "a retry after a required input was added is refused" do
     @workflow.update!(config: { "inputs" => INPUTS + [ { "name" => "extra", "label" => "Extra", "type" => "aixle/string@1", "required" => true } ] })
 

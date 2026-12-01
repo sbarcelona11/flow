@@ -27,6 +27,44 @@ class Workflows::RunInputsTest < ActiveSupport::TestCase
     assert_equal "must be plain text", Workflows::RunInputs.coerce(input.("aixle/string@1"), "a‮b").last
   end
 
+  test "a record input takes a JSON object of at most 4 KB" do
+    input = Workflows::RunInputs::Input.new(name: "customer", label: "Customer", type: "aixle/record@1", required: false, default: nil)
+    object = { "name" => "Acme", "tags" => [ "a", 1, true, nil ], "address" => { "city" => "Madrid" } }
+
+    assert_equal [ object, nil ], Workflows::RunInputs.coerce(input, object)
+    assert_equal [ object, nil ], Workflows::RunInputs.coerce(input, JSON.generate(object))
+    assert_equal [ {}, nil ], Workflows::RunInputs.coerce(input, " {} ")
+    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, { "text" => "x" * 4096 }).last
+    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, JSON.generate("text" => "x" * 4096)).last
+    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, "[#{'1,' * 3000}1]").last
+    assert_equal({ "input" => { "customer" => object } },
+                 Workflows::RunInputs.resolve(build(:workflow, config: { "inputs" => [ input.to_h.stringify_keys ] }),
+                                              { "customer" => JSON.generate(object) }).context)
+  end
+
+  test "an array or text is refused" do
+    input = Workflows::RunInputs::Input.new(name: "customer", label: "Customer", type: "aixle/record@1", required: false, default: nil)
+    message = "must be a JSON object"
+
+    [ "[1]", "text", "42", "null", "{", [ 1 ], 5, true, '{"a": NaN}', '{"a": Infinity}', '{"a": 1e999}', '{"a": 1, "a": 2}',
+      '{"a": 1000000000000000000000}', '{"__proto__": 1}', '{"$ref": "x"}', '{"a": {"b": {"c": {"d": {"e": {"f": 1}}}}}}',
+      "{\"a\": \"b\u202Ec\"}", "{\"a\u202Eb\": 1}", { 1 => "x" }, { "a" => Float::NAN }, { "a" => Object.new } ].each do |raw|
+      assert_equal message, Workflows::RunInputs.coerce(input, raw).last, "#{raw.inspect} should be refused"
+    end
+  end
+
+  test "a record default is checked when declared" do
+    row = { "name" => "customer", "label" => "Customer", "type" => "aixle/record@1", "required" => false }
+
+    assert_empty Workflows::RunInputs.declaration_errors([ row.merge("default" => { "name" => "Acme" }) ])
+    assert_empty Workflows::RunInputs.declaration_errors([ row.merge("default" => '{"name": "Acme"}') ])
+    assert_equal [ "customer: the default must be a JSON object" ], Workflows::RunInputs.declaration_errors([ row.merge("default" => "[1]") ])
+    assert_equal [ "customer: the default must be at most 4 KB" ],
+                 Workflows::RunInputs.declaration_errors([ row.merge("default" => { "a" => "x" * 5000 }) ])
+    workflow = build(:workflow, config: { "inputs" => [ row.merge("default" => '{"name": "Acme"}') ] })
+    assert_equal({ "customer" => { "name" => "Acme" } }, Workflows::RunInputs.resolve(workflow, nil).context["input"])
+  end
+
   test "a form fills values, defaults and refusals" do
     workflow = build(:workflow, config: { "inputs" => INPUTS })
     result = Workflows::RunInputs.resolve(workflow, { "since" => "2026-11-01" })

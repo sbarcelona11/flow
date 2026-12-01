@@ -11,7 +11,10 @@ export const RUN_INPUT_TYPE_LABELS: Record<RunInput['type'], string> = {
   'aixle/boolean@1': 'Yes or no',
   'aixle/date@1': 'Date',
   'aixle/datetime@1': 'Date and time',
+  'aixle/record@1': 'Record (JSON object)',
 };
+
+export const RECORD_HELP = 'A JSON object, like {"name": "Acme"}';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -39,7 +42,10 @@ export function initialValues(inputs: RunInput[]): Record<string, RunInputValue>
       if (input.type === 'aixle/datetime@1' && typeof input.default === 'string') {
         return [input.name, toLocalInput(input.default)];
       }
-      return [input.name, input.default];
+      if (input.type === 'aixle/record@1' && typeof input.default === 'object') {
+        return [input.name, JSON.stringify(input.default, null, 2)];
+      }
+      return [input.name, input.default as RunInputValue];
     }),
   );
 }

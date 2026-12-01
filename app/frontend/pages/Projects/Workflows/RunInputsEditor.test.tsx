@@ -47,6 +47,24 @@ describe('Projects/Workflows/RunInputsEditor', () => {
     ]);
   });
 
+  it('offers the record type', async () => {
+    const onChange = vi.fn();
+    renderPage(
+      <Harness
+        initial={[{ name: 'org', label: 'Org', type: 'aixle/string@1', required: false }]}
+        onChange={onChange}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Type of input 1' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Record (JSON object)' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Default of input 1' }), 'x');
+
+    expect(onChange).toHaveBeenLastCalledWith([
+      { name: 'org', label: 'Org', type: 'aixle/record@1', required: false, default: 'x' },
+    ]);
+  });
+
   it('writes a default and removes a row', async () => {
     const onChange = vi.fn();
     renderPage(

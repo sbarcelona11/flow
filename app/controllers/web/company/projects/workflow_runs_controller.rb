@@ -254,12 +254,13 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   end
 
   def inputs_pick(workflow)
-    names = Workflows::RunInputs.declared(workflow).map(&:name)
-    return {} if names.empty?
+    declared = Workflows::RunInputs.declared(workflow)
+    return {} if declared.empty?
 
     raw = params.require(:workflow_run)
     given = raw[:inputs].respond_to?(:permit) ? raw[:inputs] : ActionController::Parameters.new
-    { inputs: given.permit(*names).to_h }
+    records = declared.select { |input| input.type == Modules::PortTypes::RECORD }.map(&:name)
+    { inputs: given.permit(*declared.map(&:name)).to_h.merge(given.permit(records.index_with { {} }).to_h) }
   end
 
   def workflow_run_params

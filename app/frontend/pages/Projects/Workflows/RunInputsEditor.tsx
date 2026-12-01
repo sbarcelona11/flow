@@ -1,9 +1,10 @@
-import { ActionIcon, Button, Checkbox, NumberInput, Select, TextInput } from '@mantine/core';
+import { ActionIcon, Button, Checkbox, NumberInput, Select, Textarea, TextInput } from '@mantine/core';
 import { IconPlus, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 
 import {
   MAX_RUN_INPUTS,
+  RECORD_HELP,
   RUN_INPUT_TYPE_LABELS,
   type RunInput,
   toLocalInput,
@@ -176,6 +177,24 @@ function DefaultField({
         allowDeselect={false}
         disabled={readOnly}
         onChange={(value) => onChange(value === 'true' ? true : value === 'false' ? false : null)}
+      />
+    );
+  }
+  if (input.type === 'aixle/record@1') {
+    return (
+      <Textarea
+        label="Default"
+        aria-label={label}
+        description={RECORD_HELP}
+        size="xs"
+        autosize
+        minRows={1}
+        maxRows={6}
+        spellCheck={false}
+        styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
+        value={typeof input.default === 'string' ? input.default : input.default ? JSON.stringify(input.default) : ''}
+        disabled={readOnly}
+        onChange={(e) => onChange(e.currentTarget.value)}
       />
     );
   }

@@ -545,6 +545,45 @@ describe('RunWorkflowDrawer — run inputs', () => {
     expect(postedRun().workflowRun.inputs).toEqual({ n: 3 });
   });
 
+  it('shows a JSON field for a record input', async () => {
+    const records = [
+      {
+        ...withInputs[0],
+        inputs: [{ name: 'customer', label: 'Customer', type: 'aixle/record@1' as const, required: true }],
+      },
+    ];
+    renderDrawer({ initialWorkflowId: 12, workflows: records });
+
+    const field = screen.getByRole('textbox', { name: /Customer/ });
+    expect(screen.getByText('A JSON object, like {"name": "Acme"}')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /run workflow/i })).toBeDisabled();
+    await userEvent.click(field);
+    await userEvent.paste('{"name": "Acme"}');
+    await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
+
+    expect(postedRun().workflowRun.inputs).toEqual({ customer: '{"name": "Acme"}' });
+  });
+
+  it('shows a stored record default as indented JSON', () => {
+    const records = [
+      {
+        ...withInputs[0],
+        inputs: [
+          {
+            name: 'customer',
+            label: 'Customer',
+            type: 'aixle/record@1' as const,
+            required: false,
+            default: { name: 'Acme' },
+          },
+        ],
+      },
+    ];
+    renderDrawer({ initialWorkflowId: 12, workflows: records });
+
+    expect(screen.getByRole('textbox', { name: /Customer/ })).toHaveValue('{\n  "name": "Acme"\n}');
+  });
+
   it('shows no inputs section for a workflow without inputs', async () => {
     renderDrawer({ initialWorkflowId: 9 });
 

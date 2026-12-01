@@ -5,7 +5,8 @@ module Workflows
   # land in the run's shared_context["input"] and are read as `input.<name>` like any other context key. Not secrets.
   module RunInputs
     TYPES = [ Modules::PortTypes::STRING, Modules::PortTypes::NUMBER, Modules::PortTypes::INTEGER,
-              Modules::PortTypes::BOOLEAN, Modules::PortTypes::DATE, Modules::PortTypes::DATETIME ].freeze
+              Modules::PortTypes::BOOLEAN, Modules::PortTypes::DATE, Modules::PortTypes::DATETIME,
+              Modules::PortTypes::RECORD ].freeze
     MAX = 20
     UNKNOWN_SHOWN = 5
     NAME = /\A[a-z][a-z0-9_]{0,63}\z/
@@ -14,6 +15,8 @@ module Workflows
     NUMBER_MAX = 10**15
     OFFSET = /(Z|[+-]\d{2}:\d{2})\z/i
     DATE_FORMAT = /\A\d{4}-\d{2}-\d{2}\z/
+    RECORD_DEPTH = 5
+    RESERVED_KEY = /\A(__|\$)/
 
     Input = Data.define(:name, :label, :type, :required, :default)
     Result = Data.define(:context, :errors, :missing)
@@ -58,6 +61,7 @@ module Workflows
       when Modules::PortTypes::BOOLEAN then coerce_boolean(raw)
       when Modules::PortTypes::DATE then coerce_date(raw)
       when Modules::PortTypes::DATETIME then coerce_datetime(raw)
+      when Modules::PortTypes::RECORD then coerce_record(raw)
       else [ nil, "has an unknown type" ]
       end
     end
@@ -176,6 +180,38 @@ module Workflows
       [ Time.iso8601(text).iso8601, nil ]
     rescue ArgumentError
       [ nil, "must be a date and time like 2026-11-28T09:00:00+01:00" ]
+    end
+
+    def coerce_record(raw)
+      return [ nil, "must be at most 4 KB" ] if raw.is_a?(String) && raw.bytesize > Modules::PortBindings::MAX_VALUE_BYTES
+
+      object = raw.is_a?(String) ? parse_record(raw) : raw
+      return [ nil, "must be a JSON object" ] unless object.is_a?(Hash) && record_safe?(object, 1)
+      return [ nil, "must be at most 4 KB" ] if object.to_json.bytesize > Modules::PortBindings::MAX_VALUE_BYTES
+
+      [ object, nil ]
+    end
+
+    def parse_record(text)
+      return nil unless text.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+
+      JSON.parse(text, max_nesting: RECORD_DEPTH, allow_duplicate_key: false)
+    rescue JSON::ParserError, EncodingError
+      nil
+    end
+
+    def record_safe?(value, depth)
+      case value
+      when Hash
+        depth <= RECORD_DEPTH && value.all? do |key, item|
+          key.is_a?(String) && !key.match?(RESERVED_KEY) && !key.match?(Modules::Manifest::UNSAFE_TEXT) && record_safe?(item, depth + 1)
+        end
+      when Array then depth <= RECORD_DEPTH && value.all? { |item| record_safe?(item, depth + 1) }
+      when String then !value.match?(Modules::Manifest::UNSAFE_TEXT)
+      when Integer, Float then value.to_f.finite? && value.abs <= NUMBER_MAX
+      when true, false, nil then true
+      else false
+      end
     end
   end
 end

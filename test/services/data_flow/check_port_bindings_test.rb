@@ -347,6 +347,15 @@ class DataFlow::CheckPortBindingsTest < ActiveSupport::TestCase
     assert_empty found("context_unavailable", context_keys: [ "webhook.payload" ])
   end
 
+  test "a field under a record run input is provided and one under a scalar input is not" do
+    consumer = insert("local/consume-free@1", "doc" => "x")
+    @target.steps.where(composite: consumer.composite).update_all(port_bindings: { "doc" => { "context" => "input.customer.name" } })
+    record = { "input.customer" => "aixle/record@1" }
+
+    assert_empty found("context_unavailable", context_keys: [ "input.customer" ], context_types: record)
+    assert_equal 1, found("context_unavailable", context_keys: [ "input.customer" ], context_types: { "input.customer" => "aixle/string@1" }).size
+  end
+
   test "a port the text reads with no entry in the map is reported as unbound" do
     consumer = insert("local/consume-free@1", "doc" => { "literal" => "the board" })
     assert_empty found("port_unbound")

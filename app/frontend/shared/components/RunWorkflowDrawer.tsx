@@ -1,5 +1,17 @@
 import { router } from '@inertiajs/react';
-import { Alert, Box, Button, MultiSelect, NumberInput, Select, Stack, Switch, Text, TextInput } from '@mantine/core';
+import {
+  Alert,
+  Box,
+  Button,
+  MultiSelect,
+  NumberInput,
+  Select,
+  Stack,
+  Switch,
+  Text,
+  Textarea,
+  TextInput,
+} from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconAdjustments, IconForms, IconPlayerPlay, IconRobot, IconSitemap } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -14,6 +26,7 @@ import {
   invalidNumbers,
   missingRequired,
   payloadValues,
+  RECORD_HELP,
   type RunInput,
   type RunInputValue,
 } from 'shared/lib/runInputs';
@@ -510,6 +523,20 @@ function InputField({
         <TextInput
           {...common}
           type="datetime-local"
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => onChange(e.currentTarget.value)}
+        />
+      );
+    case 'aixle/record@1':
+      return (
+        <Textarea
+          {...common}
+          description={RECORD_HELP}
+          autosize
+          minRows={3}
+          maxRows={12}
+          spellCheck={false}
+          styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
           value={typeof value === 'string' ? value : ''}
           onChange={(e) => onChange(e.currentTarget.value)}
         />
