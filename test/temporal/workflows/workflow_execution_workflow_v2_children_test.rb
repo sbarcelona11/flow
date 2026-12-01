@@ -14,6 +14,21 @@ module Workflows
       def inputs(activity) = calls.filter_map { |name, input| input if name == "workflow_#{activity}_activity" }
       def names = calls.map(&:first).map { |name| name.delete_prefix("workflow_").delete_suffix("_activity") }
       def statuses(run_id) = inputs(:update_workflow_run_status).select { |i| i["workflow_run_id"] == run_id }.pluck("status")
+
+      # The child runs open after each status change of a child, in the order the activities ran.
+      def open_children
+        open = []
+        inputs(:update_workflow_run_status).filter_map do |input|
+          id = input["workflow_run_id"]
+          next if id == PARENT
+
+          input["status"] == "running" ? open |= [ id ] : open -= [ id ]
+          open.dup
+        end
+      end
+
+      def started_ids = history.events.filter_map { |event| event.start_child_workflow_execution_initiated_event_attributes&.workflow_id }
+      def closed_ids = inputs(:child_closed).pluck("child_run_id")
     end
 
     def scenario(name) = TemporalHistories.scenarios.find { |s| s.name == name && s.workflow == WorkflowExecutionWorkflowV2 }
@@ -178,6 +193,141 @@ module Workflows
       assert_equal %w[running completed], run.statuses(PARENT)
     end
 
+    test "three items run at most two at a time" do
+      run = execute(scenario("for_each_three_items_two_parallel"))
+
+      assert_equal :completed, run.outcome
+      assert_equal 2, run.open_children.map(&:size).max, "never three open at once"
+      order = run.inputs(:update_workflow_run_status).filter_map { |input| [ input["workflow_run_id"], input["status"] ] unless input["workflow_run_id"] == PARENT }
+      assert_operator order.index([ CHILD + 2, "running" ]), :>, order.index { |id, status| status == "completed" && id < CHILD + 2 },
+        "the third starts after the first closed"
+      assert_equal (0..2).map { |i| "workflow-execution-#{CHILD + i}" }.sort, run.started_ids.sort
+      assert_equal (0..2).map { |i| CHILD + i }.sort, run.closed_ids.sort
+      assert_equal [ { "step_run_id" => 11, "stopped" => nil } ], run.inputs(:finish_children)
+      assert_equal %w[running completed], run.statuses(PARENT)
+    end
+
+    test "one failed item with continue still runs the rest" do
+      run = execute(scenario("for_each_one_failed_continue"))
+
+      assert_equal :completed, run.outcome
+      assert_equal 3, run.started_ids.size
+      assert_equal 3, run.closed_ids.size
+      assert_empty run.inputs(:cancel_children)
+      assert_equal %w[running failed], run.statuses(CHILD + 1)
+      assert_equal %w[running completed], run.statuses(CHILD + 2)
+      assert_equal %w[running failed], run.statuses(PARENT)
+      assert_operator run.names.rindex("child_closed"), :<, run.names.index("finish_children")
+    end
+
+    test "fail_fast cancels the running child and starts no more" do
+      run = execute(scenario("for_each_fail_fast_cancels_running"))
+
+      assert_equal :completed, run.outcome
+      assert_equal [ { "step_run_id" => 11, "reason" => "stopped" } ], run.inputs(:cancel_children)
+      assert_equal [ CHILD ], run.closed_ids, "no closed after the stop"
+      assert_equal %w[workflow-execution-201 workflow-execution-202], run.started_ids.sort, "the queued item is never started"
+      assert_equal 1, cancel_requests(run).size, "the running child gets its cancel request from the workflow"
+      assert_equal [ { "step_run_id" => 11, "stopped" => nil } ], run.inputs(:finish_children)
+      assert_operator run.names.index("cancel_children"), :<, run.names.index("finish_children")
+    end
+
+    test "a stop with nothing running starts no queued item and has nothing to cancel" do
+      run = execute(scenario("for_each_budget_stop"))
+
+      assert_equal :completed, run.outcome
+      assert_equal %w[workflow-execution-201], run.started_ids
+      assert_equal [ CHILD ], run.closed_ids
+      assert_empty run.inputs(:cancel_children)
+      assert_empty cancel_requests(run)
+      assert_equal [ { "step_run_id" => 11, "stopped" => nil } ], run.inputs(:finish_children)
+      assert_equal %w[running failed], run.statuses(PARENT)
+    end
+
+    test "after a stop no other closed child is asked about" do
+      stop = { "stop" => true, "cancelled" => false }
+      released = Queue.new
+      scenario = TemporalHistoryScenarios.for_each_scenario(WorkflowExecutionWorkflowV2, "for_each_stop_with_two_closed",
+        items: 3, max_parallel: 3, finish: %w[failed],
+        closed: lambda { |_input, call|
+          next stop unless call.zero?
+
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 20
+          sleep 0.05 until released.size >= 2 || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+          sleep 1 # the last status write is followed by the child's own completion, which the parent must see too
+          nil
+        })
+      status = scenario.activities["workflow_update_workflow_run_status_activity"]
+      scenario = scenario.with(activities: scenario.activities.merge(
+        "workflow_update_workflow_run_status_activity" => lambda { |input, call|
+          released << input["workflow_run_id"] if input["status"] == "completed" && input["workflow_run_id"] != PARENT
+          status.call(input, call)
+        }
+      ))
+      run = execute(scenario)
+
+      assert_equal :completed, run.outcome
+      assert_equal 2, run.closed_ids.size, "the third closed child is left alone once the loop stopped"
+      assert_empty run.inputs(:cancel_children)
+      assert_equal [ { "step_run_id" => 11, "stopped" => nil } ], run.inputs(:finish_children)
+    end
+
+    test "the parent cancelled while children run cancels them and starts no more" do
+      run = execute(scenario("for_each_parent_cancelled"))
+
+      assert_equal :completed, run.outcome
+      assert_equal [ { "step_run_id" => 11, "reason" => "cancelled" } ], run.inputs(:cancel_children)
+      assert_equal [ { "step_run_id" => 11, "stopped" => "cancelled" } ], run.inputs(:finish_children)
+      assert_empty run.closed_ids, "a cancelled loop asks nothing about its children"
+      assert_equal %w[workflow-execution-201 workflow-execution-202], run.started_ids.sort
+      assert_equal 2, cancel_requests(run).size
+      assert_equal %w[running cancelled], run.statuses(PARENT)
+      assert_operator scheduled_at(run, "workflow_finish_children_activity") - scheduled_at(run, "workflow_cancel_children_activity"),
+        :<, WorkflowExecutionWorkflowV2::CHILD_CANCEL_GRACE_SECONDS, "children that end on the request are not waited for"
+    end
+
+    test "a node retry starts only the failed item and never closes a reused one" do
+      run = execute(scenario("for_each_retry_failed_items"))
+
+      assert_equal :completed, run.outcome
+      assert_equal 2, run.inputs(:start_children).size
+      assert_equal %w[workflow-execution-201 workflow-execution-202 workflow-execution-203], run.started_ids.sort
+      assert_equal [ CHILD, CHILD + 1, CHILD + 2 ], run.closed_ids.sort
+      assert_equal [ { "step_run_id" => 11, "stopped" => nil }, { "step_run_id" => 900, "stopped" => nil } ], run.inputs(:finish_children)
+      assert_equal %w[running completed], run.statuses(PARENT)
+    end
+
+    test "an empty list finishes at once" do
+      run = execute(scenario("for_each_empty_list"))
+
+      assert_equal :completed, run.outcome
+      assert_equal %w[start_children finish_children], run.names.grep(/children|child_closed/)
+      assert_empty run.started_ids
+      assert_equal %w[running completed], run.statuses(PARENT)
+    end
+
+    test "a hundred items in a window of ten stay well inside the history budget" do
+      scenario = TemporalHistoryScenarios.for_each_scenario(WorkflowExecutionWorkflowV2, "for_each_hundred_items",
+        items: 100, max_parallel: 10, delay: 1)
+      run = execute(scenario)
+
+      assert_equal :completed, run.outcome
+      assert_equal 100, run.started_ids.size
+      assert_operator run.history.events.size, :<, 2_000
+    end
+
+    test "no item value is in the history" do
+      marker = "ITEM-VALUE-7f3a"
+      run, seen = run_for_each_with_item_marker(marker)
+
+      assert_equal :completed, run.outcome
+      assert_equal "completed", @run.reload.state
+      assert_equal 2, @node_run.reload.child_runs.count { |child| child.state == "completed" }
+      assert_not_includes run.history.to_history_json, marker
+      assert_not_includes seen.join, marker, "no activity of the parent or of a child took or returned an item value"
+      assert_includes seen.join, "workflow_start_children_activity"
+    end
+
     test "existing kinds take no new command" do
       run = execute(scenario("mcp_action_completed"))
       recorded = Dir[TemporalHistories::DIR.join("workflow_execution_workflow_v2/mcp_action_completed/*.json")].first
@@ -187,6 +337,57 @@ module Workflows
     end
 
     private
+
+    # The item values live only in the run's shared context; the activities are the real ones over a database-backed run, so
+    # what is checked is what they actually take and return.
+    def run_for_each_with_item_marker(marker)
+      company = create(:company)
+      user = create(:user, company: company)
+      project = create(:project, company: company, owner: user)
+      create(:agent_credential, user: user, company: company)
+      inputs = [ { "name" => "item", "label" => "Item", "type" => "aixle/record@1", "required" => true } ]
+      body = create(:workflow, scope: project, name: "Per item", config: { "inputs" => inputs })
+      create(:step, workflow: body, name: "Pause", position: 1, kind: "wait", agent: nil, kind_config: { "delay_seconds" => 1 })
+      parent = create(:workflow, scope: project, name: "Parent")
+      config = { "workflow_id" => body.id, "output_name" => "reports", "collect" => [],
+                 "for_each" => { "items" => { "context" => "input.list" }, "item_key" => "id", "max_parallel" => 2 } }
+      seen = []
+      with_feature(:workflow_action_steps, true, company: company) do
+        with_feature(:workflow_control_nodes, true, company: company) do
+          create(:step, workflow: parent, name: "Each", position: 1, kind: "run_workflow", agent: nil, kind_config: config)
+          @run = WorkflowService.enqueue(workflow: parent, project: project, user: user, source: :web)
+          assert @run.persisted?, @run.errors.full_messages.to_sentence
+          list = [ { "id" => "a", "note" => marker }, { "id" => "b", "note" => marker } ]
+          @run.update_columns(shared_context: @run.shared_context.merge("input" => { "list" => list }))
+          @node_run = @run.step_runs.find_by!(step: parent.steps.sole)
+          scenario = TemporalHistories::Scenario.new(name: "for_each_real_activities", workflow: WorkflowExecutionWorkflowV2,
+            input: { "workflow_run_id" => @run.id }, activities: real_activities(seen))
+          [ execute(scenario), seen ]
+        end
+      end
+    end
+
+    def real_activities(seen)
+      lock = Mutex.new
+      Activities::Workflow.constants.map { |name| Activities::Workflow.const_get(name) }
+        .select { |klass| klass < Activities::Base }.to_h do |klass|
+        name = Temporalio::Activity::Definition::Info.from_activity(klass).name
+        [ name, lambda { |input, _call|
+          result = klass.new.execute(input)
+          lock.synchronize { seen << "#{name} #{input.to_json} #{result.to_json}" }
+          result
+        } ]
+      end
+    end
+
+    def cancel_requests(run) = history_events(run, :EVENT_TYPE_REQUEST_CANCEL_EXTERNAL_WORKFLOW_EXECUTION_INITIATED)
+
+    def scheduled_at(run, activity)
+      event = run.history.events.find do |e|
+        e.event_type == :EVENT_TYPE_ACTIVITY_TASK_SCHEDULED && e.activity_task_scheduled_event_attributes.activity_type.name == activity
+      end
+      event.event_time.seconds
+    end
 
     def history_events(run, type) = run.history.events.select { |event| event.event_type == type }
 

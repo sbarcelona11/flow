@@ -47,6 +47,18 @@ module TemporalHistoryScenarios
         activities: activities, drive: drive)
     end
 
+    # Step run 11 of run 101 repeats a body over `items` items: item i is run 201 + i, whose one step is step run 21 + i.
+    # An item in `failing` fails at once, every other body waits `delay` seconds. started: what start_children answers
+    # (a proc of the items and the call). closed: what child_closed answers per child run id (a hash of answers or a
+    # proc of input and call). finish: the outcome finish_children reports on each call, the last one repeating.
+    def for_each_scenario(workflow, name, outcome: :completed, drive: nil, **options)
+      scenario(name: name, workflow: workflow, input: { "workflow_run_id" => RUN_ID }, outcome: outcome, drive: drive,
+        activities: for_each_activities(**options))
+    end
+
+    def child_run_id(index) = CHILD_RUN_ID + index
+    def child_step_run_id(index) = 21 + index
+
     def finished_session = { "state" => "finished", "step_state" => "running" }
     def control_session(step_state) = { "state" => nil, "step_state" => step_state }
     def revised_session = control_session("waiting_input").merge("decision" => "revised")
@@ -276,11 +288,75 @@ module TemporalHistoryScenarios
           steps: [ step(1, 11, auto: false) ], mode: "interactive",
           status: session_status([ false, session("ready", "skipped") ]),
           drive: ->(driver) { driver.signal(:step_skipped, 11) if driver.await_timer_unless_closed(1) })
-      ] + control_step_scenarios(workflow) + action_step_scenarios(workflow) + child_run_scenarios(workflow)
+      ] + control_step_scenarios(workflow) + action_step_scenarios(workflow) + child_run_scenarios(workflow) +
+        for_each_scenarios(workflow)
+    end
+
+    def for_each_activities(items:, max_parallel: 2, failing: [], delay: 60, started: nil, closed: {}, finish: %w[completed],
+                            node: {})
+      parent_steps = [ control_step(1, 11, "run_workflow", { "workflow_id" => 7 }).merge(node) ]
+      body = lambda { |index|
+        next control_step(1, child_step_run_id(index), "action", CHILD_READ) if failing.include?(index)
+
+        control_step(1, child_step_run_id(index), "wait", { "delay_seconds" => delay })
+      }
+      first = Array.new(items) { |index| { "index" => index, "child_run_id" => child_run_id(index), "state" => "to_start" } }
+      running = lambda { |input, _call|
+        { "cancelled" => false, "sessions" => input["step_run_ids"].to_h { |id| [ id.to_s, control_session("running") ] } }
+      }
+      activities = execution_activities(steps: parent_steps, mode: "non_interactive", control: true, status: running)
+      activities["workflow_prepare_step_list_activity"] = lambda { |input, _call|
+        input["workflow_run_id"] == RUN_ID ? parent_steps : [ body.call(input["workflow_run_id"] - CHILD_RUN_ID) ]
+      }
+      activities["workflow_start_action_activity"] = lambda { |input, _call|
+        { "mode" => "done", "outcome" => failing.include?(input["step_run_id"] - 21) ? "failed" : "completed" }
+      }
+      activities["workflow_start_children_activity"] = lambda { |_input, call|
+        started ? started.call(first, call) : { "outcome" => nil, "max_parallel" => max_parallel, "items" => first }
+      }
+      activities["workflow_child_closed_activity"] = lambda { |input, call|
+        answer = closed.respond_to?(:call) ? closed.call(input, call) : closed[input["child_run_id"]]
+        answer || { "stop" => false, "cancelled" => false }
+      }
+      activities["workflow_cancel_children_activity"] = ->(_input, _call) { { "cancelled" => 1 } }
+      activities["workflow_finish_children_activity"] = ->(_input, call) { { "outcome" => finish[[ call, finish.size - 1 ].min] } }
+      activities
+    end
+
+    def for_each_scenarios(workflow)
+      stop = { "stop" => true, "cancelled" => false }
+      both_started = lambda { |driver|
+        2.times { |index| driver.workflow("workflow-execution-#{child_run_id(index)}").await_timer(1) }
+        driver.signal(:workflow_cancelled)
+      }
+      retried = lambda { |first, call|
+        items = call.zero? ? first.first(2) : [ { "index" => 0, "child_run_id" => child_run_id(0), "state" => "reused" },
+                                                 { "index" => 1, "child_run_id" => child_run_id(2), "state" => "to_start" } ]
+        { "outcome" => nil, "max_parallel" => 2, "items" => items }
+      }
+      [
+        for_each_scenario(workflow, "for_each_three_items_two_parallel", items: 3),
+        for_each_scenario(workflow, "for_each_one_failed_continue", items: 3, failing: [ 1 ], finish: %w[failed]),
+        for_each_scenario(workflow, "for_each_fail_fast_cancels_running", items: 3, failing: [ 0 ], finish: %w[failed],
+          closed: { child_run_id(0) => stop }),
+        for_each_scenario(workflow, "for_each_parent_cancelled", items: 3, finish: %w[cancelled], drive: both_started),
+        for_each_scenario(workflow, "for_each_retry_failed_items", items: 2, failing: [ 1 ], finish: %w[failed completed],
+          started: retried, node: { "on_failure" => "retry", "max_retries" => 1 }),
+        for_each_scenario(workflow, "for_each_empty_list", items: 0),
+        for_each_scenario(workflow, "for_each_budget_stop", items: 3, max_parallel: 1, finish: %w[failed],
+          closed: { child_run_id(0) => stop })
+      ]
     end
 
     def signal_workflow(id, name, *args)
       Temporalio::Activity::Context.current.client.workflow_handle(id).signal(name.to_s, *args)
+    end
+
+    # Cancelling a child through the database is what the real cancel_children does: the child writes its cancelled status
+    # and closes before the activity returns, so the cancel request the parent sends afterwards finds it closed.
+    def cancel_child_and_wait(id)
+      signal_workflow(id, :workflow_cancelled)
+      Temporalio::Activity::Context.current.client.workflow_handle(id).result
     end
 
     # Step run 11 of run 101 runs another workflow; run 201 is its child, one step (step run 21).
@@ -319,7 +395,7 @@ module TemporalHistoryScenarios
         child_run_scenario(workflow, "run_workflow_child_failed", body: read_step, finish: "failed",
           action: { start: { "mode" => "done", "outcome" => "failed" } }),
         child_run_scenario(workflow, "run_workflow_parent_cancelled", body: slow, finish: "cancelled", action: slow_start,
-          cancel: -> { signal_workflow(CHILD_WORKFLOW_ID, :workflow_cancelled) },
+          cancel: -> { cancel_child_and_wait(CHILD_WORKFLOW_ID) },
           drive: lambda { |driver|
             child_waits(driver)
             driver.signal(:workflow_cancelled)
