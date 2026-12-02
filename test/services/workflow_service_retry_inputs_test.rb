@@ -54,6 +54,8 @@ class WorkflowServiceRetryInputsTest < ActiveSupport::TestCase
     kept = WorkflowService.retry_step(step_run: run.step_runs.first, confirm_resend: true)
     assert kept[:ok], kept[:error]
     assert_equal({ "name" => "Acme" }, kept[:run].shared_context.dig("input", "customer"))
+    assert_equal WorkflowService::RETRY_STILL_OPEN, WorkflowService.retry_step(step_run: run.step_runs.first, confirm_resend: true)[:error]
+    kept[:run].update_columns(state: "failed")
 
     @workflow.update!(config: { "inputs" => INPUTS + [ record.merge("type" => "aixle/integer@1") ] })
     assert_equal "Customer: must be a whole number", WorkflowService.retry_step(step_run: run.step_runs.first, confirm_resend: true)[:error]
