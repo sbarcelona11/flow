@@ -46,6 +46,7 @@ import {
   withProvenance,
   draftBlockStep,
   draftDataStep,
+  newForEachStep,
   draftStep,
   pinAll,
   type StepKind,
@@ -1203,6 +1204,7 @@ function Canvas({
                 dataNodes={dataNodes}
                 logicEnabled={logicEnabled}
                 onAddData={(target) => addFromPalette((current, at) => draftDataStep(current, target, at))}
+                onAddForEach={() => addFromPalette((current, at) => newForEachStep(current, at))}
                 onAddComposite={
                   onInsertComposite
                     ? (block) => {

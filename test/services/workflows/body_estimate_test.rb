@@ -56,4 +56,18 @@ class Workflows::BodyEstimateTest < ActiveSupport::TestCase
 
     assert_equal({ cents: 22, agents: false, effect: "send" }, Workflows::BodyEstimate.of(@body))
   end
+
+  test "loops lists each For each step with its cap and what one item costs" do
+    action(@body, @mail, "send", 1)
+    @body.update!(config: { "inputs" => [ { "name" => "item", "label" => "Client", "type" => "aixle/record@1", "required" => true } ] })
+    parent = create(:workflow, scope: @project, name: "Parent")
+    loop_step = enabled do
+      create(:step, workflow: parent, name: "Each", position: 1, kind: "run_workflow",
+                    kind_config: { "workflow_id" => @body.id, "for_each" => { "items" => { "context" => "input.list" }, "max_items" => 7 } })
+    end
+    enabled { create(:step, workflow: parent, name: "Once", position: 2, kind: "run_workflow", kind_config: { "workflow_id" => @body.id, "inputs" => { "item" => { "literal" => "{}" } } }) }
+
+    assert_equal [ { step_id: loop_step.id, step_name: "Each", body_name: "Body", max_items: 7, cents: 11, agents: false } ],
+                 Workflows::BodyEstimate.loops(parent)
+  end
 end

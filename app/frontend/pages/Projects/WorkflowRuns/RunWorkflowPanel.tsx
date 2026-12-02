@@ -3,6 +3,8 @@ import { Anchor, Badge, Group, Paper, Stack, Text } from '@mantine/core';
 
 import type StepRun from 'types/generated/StepRun';
 
+import { LoopItemsPanel } from './LoopItemsPanel';
+
 const STATE_LABELS: Record<string, string> = {
   pending: 'Pending',
   running: 'Running',
@@ -37,14 +39,16 @@ export function RunWorkflowPanel({ step, basePath }: Props) {
             {STATE_LABELS[step.state] ?? step.state}
           </Badge>
         </Group>
-        {step.childRuns.map((child) => (
-          <Group key={child.id} gap="xs">
-            <Anchor component={Link} size="sm" href={`${basePath}/workflow_runs/${child.id}`}>
-              {`${CHILD_VERBS[child.state] ?? 'Ran'} ${child.workflowName ?? 'a workflow'}`}
-            </Anchor>
-            <Text size="sm" c="dimmed">{`Run #${child.id}`}</Text>
-          </Group>
-        ))}
+        {step.loopSummary && <LoopItemsPanel summary={step.loopSummary} />}
+        {!step.loopSummary &&
+          step.childRuns.map((child) => (
+            <Group key={child.id} gap="xs">
+              <Anchor component={Link} size="sm" href={`${basePath}/workflow_runs/${child.id}`}>
+                {`${CHILD_VERBS[child.state] ?? 'Ran'} ${child.workflowName ?? 'a workflow'}`}
+              </Anchor>
+              <Text size="sm" c="dimmed">{`Run #${child.id}`}</Text>
+            </Group>
+          ))}
         {step.state === 'failed' && step.errorMessage && (
           <Text size="sm" c="dimmed">
             {step.errorMessage}

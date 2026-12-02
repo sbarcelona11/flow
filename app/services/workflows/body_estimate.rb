@@ -17,6 +17,16 @@ module Workflows
         effect: parts.map { |part| part[:effect] }.max_by { |effect| Step::ACTION_EFFECTS.index(effect) } || "read" }
     end
 
+    # The For each steps of a workflow, for the form that starts it: the item cap and what one item is expected to cost.
+    def loops(workflow)
+      workflow.visible_steps.select { |step| step.kind_run_workflow? && ForEach.present?(step.kind_config) }.map do |step|
+        body = RunWorkflowCheck.body_of(workflow, step.kind_config["workflow_id"])
+        estimate = body ? of(body) : { cents: 0, agents: false }
+        { step_id: step.id, step_name: step.name, body_name: body&.name, max_items: ForEach.max_items(step.kind_config),
+          cents: estimate[:cents], agents: estimate[:agents] }
+      end
+    end
+
     def part(step, project, seen)
       return nested(step, project, seen) if step.kind_run_workflow?
       return unless step.action?

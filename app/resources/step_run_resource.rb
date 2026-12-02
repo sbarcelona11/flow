@@ -187,6 +187,16 @@ class StepRunResource < ApplicationResource
     sr.child_runs.sort_by(&:id).map { |child| { id: child.id, workflow_name: child.workflow&.name, state: child.displayed_state.to_s } }
   end
 
+  typelize "{ total: number; completed: number; failed: number; running: number; waiting: number; notStarted: number; cancelled: number; items: Array<{ index: number; key: string; status: 'completed' | 'failed' | 'running' | 'waiting' | 'not_started' | 'cancelled'; runId: number | null; runPath: string | null }> } | null"
+  attribute :loop_summary do |sr|
+    next nil unless sr.step&.kind_run_workflow?
+
+    project = sr.workflow_run.project
+    Workflows::LoopSummary.of(sr, run_path: lambda { |run|
+      Rails.application.routes.url_helpers.company_project_workflow_run_path(project, run, company_slug: project.company.slug)
+    })
+  end
+
   typelize "'then' | 'else' | null"
   attribute :branch_verdict do |sr|
     sr.branch_verdict

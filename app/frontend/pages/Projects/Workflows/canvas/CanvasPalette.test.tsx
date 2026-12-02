@@ -65,6 +65,7 @@ function show(overrides: Partial<Parameters<typeof CanvasPalette>[0]> = {}) {
     onAddBlock: vi.fn(),
     dataNodes: [] as Node[],
     onAddData: vi.fn(),
+    onAddForEach: vi.fn(),
     onInstallBlock: vi.fn(),
     projectId: 7,
     readOnly: false,
@@ -109,6 +110,24 @@ describe('Projects/Workflows/canvas/CanvasPalette', () => {
       within(screen.getByRole('list', { name: 'Logic' })).getByRole('button', { name: 'Run a workflow' }),
     );
     expect(on.onAdd).toHaveBeenCalledWith('run_workflow');
+    expect(on.onAddData).not.toHaveBeenCalled();
+  });
+
+  it('lists For each item under Logic and adds a For each node', async () => {
+    const dataNodes = [
+      node('step:run_workflow', 'Run a workflow', 'Logic'),
+      node('step:for_each', 'For each item', 'Logic'),
+    ];
+    show({ dataNodes });
+    expect(screen.queryByRole('button', { name: 'For each item' })).not.toBeInTheDocument();
+    cleanup();
+
+    const on = show({ dataNodes, logicEnabled: true });
+    await userEvent.click(
+      within(screen.getByRole('list', { name: 'Logic' })).getByRole('button', { name: 'For each item' }),
+    );
+    expect(on.onAddForEach).toHaveBeenCalledTimes(1);
+    expect(on.onAdd).not.toHaveBeenCalled();
     expect(on.onAddData).not.toHaveBeenCalled();
   });
 

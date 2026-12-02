@@ -109,4 +109,29 @@ class Web::Company::Projects::SessionsControllerTest < ActionDispatch::Integrati
       assert_not listed[workflow.name].key?("runsCount")
     end
   end
+
+  test "the run drawer lists each For each step with its item cap and what one item is expected to cost" do
+    body = create(:workflow, scope: @project, name: "Client report",
+                             config: { "inputs" => [ { "name" => "item", "label" => "Client", "type" => "aixle/record@1", "required" => true } ] })
+    create(:step, workflow: body, name: "Write the report")
+    parent = create(:workflow, scope: @project, name: "Weekly digest")
+    step = with_feature(:workflow_action_steps, true, company: @company) do
+      with_feature(:workflow_control_nodes, true, company: @company) do
+        create(:step, workflow: parent, name: "Each client", kind: "run_workflow",
+                      kind_config: { "workflow_id" => body.id, "for_each" => { "items" => { "context" => "input.clients" }, "max_items" => 12 } })
+      end
+    end
+    create(:step, workflow: parent, name: "Plain", position: 2)
+
+    get company_project_sessions_path(@project), headers: {
+      "X-Inertia" => "true",
+      "X-Inertia-Partial-Component" => "Projects/Sessions/SessionsRunsPage",
+      "X-Inertia-Partial-Data" => "create_options"
+    }
+
+    listed = response.parsed_body.dig("props", "createOptions", "workflows").index_by { |workflow| workflow["name"] }
+    assert_equal [ { "stepId" => step.id, "stepName" => "Each client", "bodyName" => "Client report", "maxItems" => 12, "cents" => 0, "agents" => true } ],
+                 listed.fetch("Weekly digest").fetch("forEach")
+    assert_equal [], listed.fetch("Client report").fetch("forEach")
+  end
 end

@@ -11,6 +11,7 @@ import classes from './BuilderPage.module.css';
 import type { StartOutput } from './canvas/useStartOutputs';
 import type { WorkflowIssue } from './dataFlow';
 import { upstreamIds } from './dataFlow';
+import { ForEachFields } from './ForEachFields';
 import { INPUT_STYLES } from './inputStyles';
 import { IssueList } from './IssueList';
 import { clipToBytes, producerRef, sourceGroups } from './portBindings';
@@ -147,6 +148,9 @@ export function RunWorkflowStepFields({
     : null;
 
   const inputIssues = issues.filter((issue) => issue.field.startsWith('inputs.'));
+  const forEach = config.forEach;
+  // The For each hands each item to the workflow's item input itself, so that input is not mapped here.
+  const mappable = (body?.inputs ?? []).filter((input) => !(forEach && input.name === 'item'));
 
   return (
     <>
@@ -170,17 +174,29 @@ export function RunWorkflowStepFields({
         {body && (
           <>
             <div className={classes.consequence}>{`Effect: ${body.effect} (from ${body.name})`}</div>
-            <div className={classes.consequence}>{estimate}</div>
+            {!config.forEach && <div className={classes.consequence}>{estimate}</div>}
           </>
         )}
       </div>
 
-      {body && body.inputs.length > 0 && (
+      {forEach && (
+        <ForEachFields
+          forEach={forEach}
+          files={files}
+          startOutputs={startOutputs}
+          body={body}
+          issues={issues}
+          readOnly={readOnly}
+          onChange={(next) => update({ ...config, forEach: next })}
+        />
+      )}
+
+      {body && mappable.length > 0 && (
         <div style={{ marginBottom: 12 }}>
           <Text size="sm" fw={500} mb={4}>
             Inputs
           </Text>
-          {body.inputs.map((input) => {
+          {mappable.map((input) => {
             const binding = inputs[input.name];
             const current = selected(binding);
             return (

@@ -11,6 +11,7 @@ import { type Blocks, isCompositeBlock } from '../useBlocks';
 import classes from './WorkflowCanvas.module.css';
 
 const RUN_WORKFLOW_NODE = 'step:run_workflow';
+const FOR_EACH_NODE = 'step:for_each';
 
 const isDataTarget = (target: string): target is DataTarget =>
   target === 'transform' || target === 'http_request' || target === 'condition';
@@ -26,6 +27,7 @@ interface Props {
   /** Logic nodes belong to the `workflow_control_nodes` flag, which the contract does not apply. */
   logicEnabled?: boolean;
   onAddData: (target: DataTarget) => void;
+  onAddForEach: () => void;
   onInstallBlock: (entry: CompanyBlock) => void;
   projectId: number | null;
   /** Inserts a composite block as a group of steps. */
@@ -42,6 +44,7 @@ export function CanvasPalette({
   dataNodes,
   logicEnabled = false,
   onAddData,
+  onAddForEach,
   onInstallBlock,
   projectId,
   onAddComposite,
@@ -68,7 +71,9 @@ export function CanvasPalette({
       ? dataNodes.filter(
           (node) =>
             node.category === 'Logic' &&
-            (node.id === RUN_WORKFLOW_NODE || isDataTarget(node.id.replace(/^action:/, ''))),
+            (node.id === RUN_WORKFLOW_NODE ||
+              node.id === FOR_EACH_NODE ||
+              isDataTarget(node.id.replace(/^action:/, ''))),
         )
       : [];
 
@@ -130,11 +135,11 @@ export function CanvasPalette({
                     <button
                       type="button"
                       className={classes.paletteEntry}
-                      onClick={() =>
-                        node.id === RUN_WORKFLOW_NODE
-                          ? onAdd('run_workflow')
-                          : onAddData(node.id.replace(/^action:/, '') as DataTarget)
-                      }
+                      onClick={() => {
+                        if (node.id === RUN_WORKFLOW_NODE) onAdd('run_workflow');
+                        else if (node.id === FOR_EACH_NODE) onAddForEach();
+                        else onAddData(node.id.replace(/^action:/, '') as DataTarget);
+                      }}
                     >
                       {node.name}
                     </button>

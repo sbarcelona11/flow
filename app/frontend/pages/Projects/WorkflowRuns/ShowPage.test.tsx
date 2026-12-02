@@ -443,6 +443,60 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
     expect(screen.getByRole('link', { name: 'Waiting to start: Third report' })).toBeInTheDocument();
   });
 
+  it('shows the items of a For each and the approvals waiting, each linking to its run', () => {
+    const run = makeRun({
+      state: 'running',
+      stepRuns: [
+        buildStepRun({
+          id: 1,
+          stepName: 'Each client',
+          stepPosition: 1,
+          stepKind: 'run_workflow',
+          stepKindConfig: { workflowId: 7, forEach: { items: { context: 'input.clients' } } },
+          state: 'running',
+          childRuns: [{ id: 41, workflowName: 'Client report', state: 'completed' }],
+          loopSummary: {
+            total: 3,
+            completed: 1,
+            failed: 0,
+            running: 0,
+            waiting: 1,
+            notStarted: 1,
+            cancelled: 0,
+            items: [
+              {
+                index: 0,
+                key: 'Acme',
+                status: 'completed',
+                runId: 41,
+                runPath: '/company/projects/7/workflow_runs/41',
+              },
+              {
+                index: 1,
+                key: 'Globex',
+                status: 'waiting',
+                runId: 42,
+                runPath: '/company/projects/7/workflow_runs/42',
+              },
+              { index: 2, key: 'Initech', status: 'not_started', runId: null, runPath: null },
+            ],
+          },
+        }),
+      ],
+    });
+    renderAuthedPage(<ShowPage />, { props: seed({ run }) });
+
+    const panel = screen.getByRole('region', { name: 'Run a workflow: Each client' });
+    expect(within(panel).getByRole('status')).toHaveTextContent('1 done · 1 waiting · 1 not started');
+    expect(within(panel).getByText('1 of 3 approvals waiting')).toBeInTheDocument();
+    expect(within(panel).getByRole('link', { name: 'Review item 2 (Globex)' })).toHaveAttribute(
+      'href',
+      '/company/projects/7/workflow_runs/42',
+    );
+    expect(within(panel).getByRole('table', { name: 'Items' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('link', { name: 'Ran Client report' })).not.toBeInTheDocument();
+  });
+
   it('shows the breadcrumb on a child run', () => {
     const run = makeRun({
       parent: {

@@ -157,7 +157,8 @@ class Web::Company::Projects::SessionsController < Web::Company::Projects::Appli
         name: workflow.name,
         runner_id: workflow.runner_id,
         inputs: Workflows::RunInputs.declared(workflow).map(&:to_h),
-        steps: workflow.visible_steps.map { |step| StepResource.new(step).to_h }
+        steps: workflow.visible_steps.map { |step| StepResource.new(step).to_h },
+        for_each: Workflows::BodyEstimate.loops(workflow)
       }
     end
   end

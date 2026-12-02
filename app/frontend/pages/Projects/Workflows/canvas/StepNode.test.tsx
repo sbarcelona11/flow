@@ -7,7 +7,7 @@ import { buildRunnableWorkflow } from 'test/factories/runnableWorkflow';
 import { buildStep } from 'test/factories/step';
 import { renderPage, screen, userEvent } from 'test/renderPage';
 
-import { draftBlockStep } from '../builderDraft';
+import { draftBlockStep, newForEachStep } from '../builderDraft';
 
 import WorkflowCanvas from './WorkflowCanvas';
 
@@ -110,6 +110,60 @@ describe('Projects/Workflows/canvas/StepNode', () => {
     expect(screen.getByText('Client report')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Effect of the workflow it runs: Send' })).toHaveTextContent('Send');
     expect(screen.getByRole('group', { name: 'Output report.md, type aixle/string@1' })).toBeInTheDocument();
+  });
+
+  it('shows a For each node with its items in port, typed out ports and what its items cost', () => {
+    const loop: Step = {
+      ...newForEachStep([]),
+      id: 3,
+      kindConfig: {
+        workflowId: 7,
+        collect: [{ stepKey: '12', outputName: 'report.md' }],
+        forEach: { items: {}, maxItems: 10, maxParallel: 2, onItemFailure: 'continue' },
+      },
+    };
+    renderPage(
+      <div style={{ width: 1200, height: 600 }}>
+        <WorkflowCanvas
+          steps={[loop]}
+          issues={[]}
+          blocks={[]}
+          runnableWorkflows={[buildRunnableWorkflow({ id: 7, estimate: { cents: 40, agents: false } })]}
+          selection={null}
+          readOnly
+          onSelect={vi.fn()}
+        />
+      </div>,
+    );
+
+    expect(screen.getByText('For each item', { selector: 'span' })).toBeInTheDocument();
+    expect(screen.getByText('Up to 10 items × about $0.40 each')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Input items, type list' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Output items, type list<record>' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Output report.md, type list<record>' })).toBeInTheDocument();
+  });
+
+  it('says agent steps are not estimated on a For each whose workflow runs agents', () => {
+    const loop: Step = {
+      ...newForEachStep([]),
+      id: 3,
+      kindConfig: { workflowId: 7, forEach: { items: {}, maxItems: 5 } },
+    };
+    renderPage(
+      <div style={{ width: 1200, height: 600 }}>
+        <WorkflowCanvas
+          steps={[loop]}
+          issues={[]}
+          blocks={[]}
+          runnableWorkflows={[buildRunnableWorkflow({ id: 7, estimate: { cents: 0, agents: true } })]}
+          selection={null}
+          readOnly
+          onSelect={vi.fn()}
+        />
+      </div>,
+    );
+
+    expect(screen.getByText('Up to 5 items, agent steps not estimated')).toBeInTheDocument();
   });
 
   it('shows the effect of the workflow it runs now, not the one saved with the step', () => {

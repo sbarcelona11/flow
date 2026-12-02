@@ -7,7 +7,7 @@ import { buildRunnableWorkflow } from 'test/factories/runnableWorkflow';
 import { buildStep } from 'test/factories/step';
 import { renderPage, screen, userEvent } from 'test/renderPage';
 
-import { draftStep } from './builderDraft';
+import { draftStep, newForEachStep } from './builderDraft';
 import type { WorkflowIssue } from './dataFlow';
 import { RunWorkflowStepFields } from './RunWorkflowStepFields';
 
@@ -53,6 +53,48 @@ const node = (overrides: Partial<Step> = {}) =>
 
 const lastConfig = (onChange: ReturnType<typeof vi.fn>) =>
   onChange.mock.calls.filter(([field]) => field === 'kindConfig').at(-1)?.[1];
+
+describe('Projects/Workflows/RunWorkflowStepFields for each', () => {
+  it('hosts the For each limits and leaves the item input to the loop', async () => {
+    const onChange = vi.fn();
+    const loop = buildRunnableWorkflow({
+      inputs: [
+        { name: 'item', label: 'Client', type: 'aixle/record@1', required: true, default: null },
+        { name: 'region', label: 'Region', type: 'aixle/string@1', required: false, default: null },
+      ],
+    });
+    renderPage(
+      <Harness
+        initial={{ ...node(), kindConfig: { ...newForEachStep([]).kindConfig, workflowId: 7 } }}
+        runnable={[loop]}
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.getByRole('textbox', { name: 'Max items' })).toHaveValue('25');
+    expect(screen.getByRole('textbox', { name: 'Region value' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Client value' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Estimated cost/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Items' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Collect the numbers: numbers.json' }));
+    expect(lastConfig(onChange).forEach.items).toEqual({ output: { step: 5, file: 'numbers.json' } });
+    expect(onChange.mock.calls.filter(([field]) => field === 'outputAssetSpecs').at(-1)?.[1]).toEqual([
+      { name: 'run/items.json', assetType: 'file', required: true, namePattern: null },
+    ]);
+  });
+
+  it('keeps the For each settings when another workflow is picked', async () => {
+    const onChange = vi.fn();
+    renderPage(
+      <Harness initial={{ ...node(), kindConfig: { ...newForEachStep([]).kindConfig } }} onChange={onChange} />,
+    );
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Workflow to run' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Client report' }));
+    expect(lastConfig(onChange)).toMatchObject({ workflowId: 7, forEach: { maxItems: 25 } });
+  });
+});
 
 describe('Projects/Workflows/RunWorkflowStepFields', () => {
   it('maps the body inputs and picks outputs', async () => {

@@ -72,7 +72,7 @@ const BRANCHES = [
   { branch: 'else', label: 'Else', top: '72%' },
 ] as const;
 
-function summary({ step, blockLabel }: StepNodeData, reviewerOptions: ReviewerOptions | undefined): string {
+function summary({ step, blockLabel, loopLine }: StepNodeData, reviewerOptions: ReviewerOptions | undefined): string {
   const config = step.kindConfig;
   if (step.kind === 'approval') {
     const after = config.timeoutSeconds ? `Times out after ${duration(config.timeoutSeconds)}` : 'No timeout';
@@ -88,6 +88,7 @@ function summary({ step, blockLabel }: StepNodeData, reviewerOptions: ReviewerOp
   }
   if (step.kind === 'action')
     return blockLabel ?? config.block ?? config.tool ?? dataSummary(config) ?? 'No target yet';
+  if (step.kind === 'run_workflow' && loopLine) return config.workflowId == null ? 'No workflow yet' : loopLine;
   if (step.kind === 'run_workflow')
     return config.workflowId == null ? 'No workflow yet' : (blockLabel ?? `Workflow ${config.workflowId}`);
   const firstLine = (step.instructions ?? '').split('\n').find((line) => line.trim());

@@ -131,4 +131,46 @@ class StepRunResourceTest < ActiveSupport::TestCase
     assert_equal "Shorter", hash["revisionInstruction"]
     assert_equal earlier.id, hash["revisionOfStepRunId"]
   end
+
+  test "the loop summary counts items by state and links each run" do
+    body = create(:workflow, scope: @project, name: "Client report",
+                             config: { "inputs" => [ { "name" => "item", "label" => "Client", "type" => "aixle/record@1", "required" => true } ] })
+    node = with_feature(:workflow_action_steps, true, company: @company) do
+      with_feature(:workflow_control_nodes, true, company: @company) do
+        create(:step, workflow: @workflow, name: "Each client", kind: "run_workflow", position: 9,
+                      kind_config: { "workflow_id" => body.id, "for_each" => { "items" => { "context" => "input.clients" } } })
+      end
+    end
+    node_run = create(:step_run, workflow_run: @run, step: node)
+    keys = [ "a" * 100, "Beta", "Cy", "Dee", "Eve", "Fay", "Gus", "Hal", "Ivy" ]
+    node_run.update_columns(loop_items: keys.each_with_index.map do |key, index|
+      { "index" => index, "key" => key, "value" => { "id" => index }, "run_id" => nil, "reused_from" => nil, "body_fingerprint" => nil, "error" => nil }
+    end)
+    node_run.loop_items[6].merge!("not_started" => true)
+    node_run.loop_items[7].merge!("stop" => "budget")
+    node_run.update_columns(loop_items: node_run.loop_items)
+    child = lambda do |index, state|
+      create(:workflow_run, *state, workflow: body, project: @project, user: @user, parent_step_run: node_run,
+                                   root_run_id: @run.id, source: "parent_step", item_index: index, item_key: keys[index])
+    end
+    done = child.call(0, :completed)
+    child.call(1, :failed)
+    child.call(2, :running)
+    approving = child.call(3, :running)
+    create(:step_run, workflow_run: approving, step: create(:step, workflow: body, position: 1), state: "waiting_input")
+    child.call(4, :cancelled)
+    child.call(5, nil)
+
+    summary = StepRunResource.new(node_run.reload).to_h["loopSummary"]
+
+    assert_equal({ "total" => 9, "completed" => 1, "failed" => 2, "running" => 1, "waiting" => 1, "notStarted" => 3, "cancelled" => 1 },
+                 summary.except("items"))
+    assert_equal %w[completed failed running waiting cancelled not_started not_started not_started failed], summary["items"].pluck("status")
+    assert_equal (0..8).to_a, summary["items"].pluck("index")
+    assert_equal "#{"a" * 77}...", summary["items"].first["key"]
+    assert_equal [ done.id, nil ], [ summary["items"][0]["runId"], summary["items"][6]["runId"] ]
+    assert_equal "/company/#{@company.slug}/projects/#{@project.id}/workflow_runs/#{done.id}", summary["items"][0]["runPath"]
+    assert_nil summary["items"][6]["runPath"]
+    assert_nil StepRunResource.new(@step_run).to_h["loopSummary"]
+  end
 end

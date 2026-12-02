@@ -12,6 +12,8 @@ import {
   draftDataStep,
   draftStep,
   draftSubStep,
+  isForEach,
+  newForEachStep,
   pinAll,
   pruneBranches,
   snapshotOf,
@@ -792,6 +794,23 @@ describe('a Run a workflow step in the draft', () => {
       preferredModel: null,
       allowNonInteractive: true,
     });
+  });
+});
+
+describe('For each defaults', () => {
+  it('is a Run a workflow step with the loop limits and the list it hands on', () => {
+    const step = newForEachStep([]);
+
+    expect(step).toMatchObject({ kind: 'run_workflow', name: 'For each item', allowNonInteractive: true });
+    expect(step.kindConfig).toEqual({
+      inputs: {},
+      collect: [],
+      outputName: 'run',
+      forEach: { items: {}, maxItems: 25, maxParallel: 3, onItemFailure: 'continue' },
+    });
+    expect(step.outputAssetSpecs.map((spec) => spec.name)).toEqual(['run/items.json']);
+    expect(isForEach(step)).toBe(true);
+    expect(isForEach(draftStep([], '', 'run_workflow'))).toBe(false);
   });
 });
 

@@ -2,9 +2,10 @@ import type { Edge, Node } from '@xyflow/react';
 
 import type { ModuleBlock, Node as ContractNode, RunnableWorkflow, Step } from '@/types/generated';
 
+import { FOR_EACH_DEFAULT_ITEMS, forEachEstimateLine } from 'shared/lib/forEachEstimate';
 import { scanReferences } from 'shared/lib/references';
 
-import { isCondition, KIND_LABELS, stepKey } from '../builderDraft';
+import { FOR_EACH_NAME, isCondition, isForEach, KIND_LABELS, stepKey } from '../builderDraft';
 import { frameNodeId, groupNodeId, type GroupSummary, instancesOf, rerouteEdges, summarizeGroup } from '../composites';
 import type { WorkflowIssue } from '../dataFlow';
 import { bindingsOf, namesStep, producerHandle } from '../portBindings';
@@ -33,6 +34,8 @@ export interface StepNodeData extends Record<string, unknown> {
   connection: NodeConnection | null;
   /** A Run a workflow node's effect: the body's current one when the workflow is loaded, else the one saved with the step. */
   bodyEffect: Step['derivedEffect'];
+  /** A For each node's limits and what one run of it is expected to cost, in words; null for any other node. */
+  loopLine: string | null;
 }
 
 export type StepNode = Node<StepNodeData, 'step'>;
@@ -121,6 +124,7 @@ const sameData = (a: StepNodeData, b: StepNodeData) =>
   a.kindLabel === b.kindLabel &&
   a.blockLabel === b.blockLabel &&
   a.bodyEffect === b.bodyEffect &&
+  a.loopLine === b.loopLine &&
   a.connection?.state === b.connection?.state &&
   a.connection?.connectPath === b.connection?.connectPath &&
   a.connection?.connectorName === b.connection?.connectorName &&
@@ -144,9 +148,23 @@ function portChips(ports: Record<string, string> | undefined, invalid: Set<strin
   return Object.entries(ports ?? {}).map(([name, type]) => ({ name, type: type ?? null, invalid: invalid.has(name) }));
 }
 
-/** A Run a workflow node's out ports are the outputs it collects from its body: shown by name, never connectable. */
-function collectedPorts(step: Step, body: RunnableWorkflow | undefined): StepNodeData['ports'] {
+const LIST_OF_RECORDS = 'list<record>';
+
+/**
+ * A Run a workflow node's out ports are the outputs it collects from its body: shown by name, never connectable. A For
+ * each reads a list (its in port, set in its settings) and hands on its items and one list per collected output.
+ */
+function collectedPorts(step: Step, body: RunnableWorkflow | undefined, invalid: Set<string>): StepNodeData['ports'] {
   const collect = step.kindConfig.collect ?? [];
+  if (isForEach(step)) {
+    return {
+      in: [{ name: 'items', type: 'list', invalid: invalid.has('items') }],
+      out: [
+        { name: 'items', type: LIST_OF_RECORDS, invalid: false },
+        ...collect.map((entry) => ({ name: entry.outputName, type: LIST_OF_RECORDS, invalid: false })),
+      ],
+    };
+  }
   return collect.length === 0
     ? null
     : {
@@ -162,6 +180,13 @@ function collectedPorts(step: Step, body: RunnableWorkflow | undefined): StepNod
 
 const runBody = (step: Step, runnable: RunnableWorkflow[]) =>
   step.kind === 'run_workflow' ? runnable.find((workflow) => workflow.id === step.kindConfig.workflowId) : undefined;
+
+function loopLine(step: Step, body: RunnableWorkflow | undefined): string | null {
+  const forEach = step.kindConfig.forEach;
+  if (!forEach) return null;
+  const max = forEach.maxItems ?? FOR_EACH_DEFAULT_ITEMS;
+  return body ? forEachEstimateLine(max, body.estimate, 'node') : `Up to ${max} ${max === 1 ? 'item' : 'items'}`;
+}
 
 function ariaLabel(step: Step, kindLabel: string, steps: Step[], problems: number): string {
   const after = step.dependsOnStepIds
@@ -206,7 +231,10 @@ export function toCanvasGraph({
     problemsByKey.set(issue.stepKey, [...(problemsByKey.get(issue.stepKey) ?? []), issue]);
     const arg = issue.code === 'type_mismatch' ? MISMATCH_FIELD.exec(issue.field)?.[1] : undefined;
     if (arg) invalidArgs.set(issue.stepKey, (invalidArgs.get(issue.stepKey) ?? new Set()).add(arg));
-    const port = issue.code === 'type_mismatch' ? BINDING_MISMATCH_FIELD.exec(issue.field)?.[1] : undefined;
+    const port =
+      issue.code === 'type_mismatch'
+        ? (BINDING_MISMATCH_FIELD.exec(issue.field)?.[1] ?? (issue.field === 'for_each.items' ? 'items' : undefined))
+        : undefined;
     if (port) invalidBindings.set(issue.stepKey, (invalidBindings.get(issue.stepKey) ?? new Set()).add(port));
   }
 
@@ -245,7 +273,7 @@ export function toCanvasGraph({
     const key = stepKey(step.id);
     const block = blockOf(step);
     const problems = problemsByKey.get(key) ?? [];
-    const kindLabel = isCondition(step) ? 'Condition' : KIND_LABELS[step.kind];
+    const kindLabel = isCondition(step) ? 'Condition' : isForEach(step) ? FOR_EACH_NAME : KIND_LABELS[step.kind];
     const data = stableData(step, {
       step,
       kindLabel,
@@ -253,13 +281,14 @@ export function toCanvasGraph({
       blockLabel: block?.label ?? runBody(step, runnableWorkflows)?.name ?? null,
       bodyEffect:
         step.kind === 'run_workflow' ? (runBody(step, runnableWorkflows)?.effect ?? step.derivedEffect) : null,
+      loopLine: loopLine(step, runBody(step, runnableWorkflows)),
       connection: connectionByBlock.get(`block:${step.kindConfig.block}`) ?? null,
       ports: block
         ? {
             in: portChips(block.ports.in, invalidArgs.get(key) ?? new Set()),
             out: portChips(block.ports.out, new Set()),
           }
-        : collectedPorts(step, runBody(step, runnableWorkflows)),
+        : collectedPorts(step, runBody(step, runnableWorkflows), invalidBindings.get(key) ?? new Set()),
       binding: block
         ? {
             bound: [...(bound.get(key) ?? [])],

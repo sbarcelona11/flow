@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { buildAssetPicker } from 'test/factories/assetPicker';
 import { buildRunnerSummary } from 'test/factories/runner';
-import { act, renderAuthedPage, screen, userEvent, within } from 'test/renderPage';
+import { act, cleanup, renderAuthedPage, screen, userEvent, within } from 'test/renderPage';
 
 import { RunWorkflowDrawer, type RunWorkflowOption } from './RunWorkflowDrawer';
 
@@ -496,6 +496,39 @@ describe('RunWorkflowDrawer — Runs on', () => {
     await userEvent.click(screen.getByRole('button', { name: /run workflow/i }));
 
     expect(postedRun().workflowRun).not.toHaveProperty('runnerId');
+  });
+});
+
+describe('RunWorkflowDrawer — For each', () => {
+  const looping: RunWorkflowOption[] = [
+    {
+      id: 12,
+      name: 'Weekly digest',
+      steps: [{ id: 5, name: 'Each client', position: 1, allowNonInteractive: true, dependsOnStepIds: [] }],
+      forEach: [
+        { stepId: 5, stepName: 'Each client', bodyName: 'Client report', maxItems: 25, cents: 40, agents: false },
+      ],
+    },
+    {
+      id: 13,
+      name: 'Agent digest',
+      steps: [{ id: 6, name: 'Each lead', position: 1, allowNonInteractive: true, dependsOnStepIds: [] }],
+      forEach: [{ stepId: 6, stepName: 'Each lead', bodyName: null, maxItems: 10, cents: 0, agents: true }],
+    },
+  ];
+
+  it('shows the estimate line', () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: looping });
+    expect(screen.getByText('Client report: Up to 25 items, about $0.40 each')).toBeInTheDocument();
+    cleanup();
+
+    renderDrawer({ initialWorkflowId: 13, workflows: looping });
+    expect(screen.getByText('Each lead: Up to 10 items, agent steps not estimated')).toBeInTheDocument();
+  });
+
+  it('shows no line for a workflow without a For each', () => {
+    renderDrawer({ initialWorkflowId: 12, workflows: [{ ...looping[0], forEach: [] }] });
+    expect(screen.queryByText(/Up to/)).not.toBeInTheDocument();
   });
 });
 

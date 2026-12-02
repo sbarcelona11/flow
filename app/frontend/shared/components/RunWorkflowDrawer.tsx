@@ -19,6 +19,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { RunnerSummary } from '@/types/generated';
 
 import { AssetPicker, type AssetPickerItem } from 'shared/components/AssetPicker';
+import { forEachEstimateLine } from 'shared/lib/forEachEstimate';
 import { useFeatureFlag } from 'shared/lib/hooks/useFeatureFlag';
 import {
   fieldErrors,
@@ -60,6 +61,15 @@ export interface RunWorkflowOption {
   steps: RunWorkflowStep[];
   /** The values the workflow asks for when it starts by hand. */
   inputs?: RunInput[];
+  /** Its For each steps: the cap on items and what one item is expected to cost. */
+  forEach?: {
+    stepId: number;
+    stepName: string;
+    bodyName: string | null;
+    maxItems: number;
+    cents: number;
+    agents: boolean;
+  }[];
 }
 
 interface NamedItem {
@@ -312,6 +322,16 @@ export function RunWorkflowDrawer({
             searchable
           />
         </Box>
+
+        {(workflow?.forEach ?? []).length > 0 && (
+          <Stack gap={2}>
+            {workflow?.forEach?.map((loop) => (
+              <Text key={loop.stepId} size="xs" c="dimmed">
+                {`${loop.bodyName ?? loop.stepName}: ${forEachEstimateLine(loop.maxItems, loop, 'form')}`}
+              </Text>
+            ))}
+          </Stack>
+        )}
 
         {externalRunners && workflow && (
           <Box>

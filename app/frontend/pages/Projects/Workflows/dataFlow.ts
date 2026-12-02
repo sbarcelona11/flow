@@ -20,6 +20,7 @@ export interface WorkflowIssue {
     | 'outputAssetSpecs'
     | 'dependsOnStepIds'
     | 'budgetCents'
+    | 'for_each.items'
     | `arguments.${string}`
     | `bindings.${string}`
     | `inputs.${string}`;

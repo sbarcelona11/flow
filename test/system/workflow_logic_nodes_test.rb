@@ -18,7 +18,7 @@ class WorkflowLogicNodesTest < ApplicationSystemTestCase
     sign_in_with_browser(@s.user)
   end
 
-  test "a condition wires then and else, and a Run a workflow node picks a body, maps an input and its child run links back" do
+  test "a condition wires then and else, a Run a workflow node maps an input, and a For each sets its limits and lists its items" do
     canvas = WorkflowCanvasPage.new.open(@s)
     canvas.add_node("Condition")
     assert_text "Waits for Collect the numbers to complete before starting."
@@ -51,6 +51,12 @@ class WorkflowLogicNodesTest < ApplicationSystemTestCase
     click_button "Expand skipped session 2"
     assert_text "Branch not taken (Condition)"
 
+    clients = @s.add_step(name: "List the clients", at: { "x" => 0, "y" => 260 }, position: 9, instructions: "List the weekly clients",
+                          output_asset_specs: [ { "name" => "clients.json", "asset_type" => "file", "required" => true } ])
+    card = create(:workflow, scope: @s.project, name: "Client card",
+                             config: { "inputs" => [ { "name" => "item", "label" => "Client", "type" => "aixle/record@1", "required" => true } ] })
+    create(:step, workflow: card, name: "Write the card", position: 1)
+
     canvas.open(@s)
     canvas.step_node("Collect the numbers").click
     canvas.add_node("Run a workflow")
@@ -76,5 +82,41 @@ class WorkflowLogicNodesTest < ApplicationSystemTestCase
 
     click_link "Started by Weekly digest (run ##{parent.id})"
     assert_current_path "#{runs}/#{parent.id}"
+
+    canvas.open(@s)
+    canvas.step_node("List the clients").click
+    canvas.add_node("For each item")
+    canvas.pick("Workflow to run", "Client card")
+    canvas.pick("Items", "List the clients: clients.json")
+    fill_in "Max items", with: "10"
+    fill_in "Run at once", with: "2"
+    assert_text(/Up to 10 items/)
+    canvas.save!(live: false)
+
+    loop_node = @s.workflow.reload.visible_steps.find { |step| step.kind_config.to_h.key?("for_each") }
+    assert_equal "For each item", loop_node.name
+    config = loop_node.kind_config
+    assert_equal card.id, config["workflow_id"]
+    assert_equal [ clients.id.to_s, "clients.json" ], config.dig("for_each", "items", "output").values_at("step", "file").map(&:to_s)
+    assert_equal [ 10, 2, "continue" ], config["for_each"].values_at("max_items", "max_parallel", "on_item_failure")
+
+    loop_run = create(:workflow_run, :running, workflow: @s.workflow, project: @s.project, user: @s.user)
+    loop_step_run = create(:step_run, :running, workflow_run: loop_run, step: loop_node)
+    names = %w[Acme Globex Initech]
+    loop_step_run.update_columns(loop_items: names.each_with_index.map do |name, index|
+      { "index" => index, "key" => name, "value" => { "name" => name }, "run_id" => nil, "reused_from" => nil, "body_fingerprint" => nil, "error" => nil }
+    end)
+    kids = %i[completed failed running].each_with_index.map do |state, index|
+      create(:workflow_run, state, workflow: card, project: @s.project, user: @s.user, parent_step_run: loop_step_run,
+                                   root_run_id: loop_run.id, source: "parent_step", item_index: index, item_key: names[index])
+    end
+    create(:step_run, workflow_run: kids.last, step: create(:step, workflow: card, name: "Approve the card", position: 2), state: "waiting_input")
+
+    visit "#{runs}/#{loop_run.id}"
+    assert_text "1 done · 1 failed · 1 waiting"
+    assert_text "1 of 3 approvals waiting"
+    click_link "Review item 3 (Initech)"
+    assert_current_path "#{runs}/#{kids.last.id}"
+    assert_link "Item 3 of 3 (Initech) of Weekly digest run ##{loop_run.id}"
   end
 end

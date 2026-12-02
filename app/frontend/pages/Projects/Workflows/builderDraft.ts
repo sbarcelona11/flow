@@ -1,6 +1,7 @@
 import type { ActionTarget, ModuleBlock, Step, SubStep, Workflow } from '@/types/generated';
 
 import { sanitizeCapCents } from 'shared/lib/budgetCap';
+import { FOR_EACH_DEFAULT_ITEMS } from 'shared/lib/forEachEstimate';
 import { scanReferences } from 'shared/lib/references';
 
 import { assetSpecsFrom, type Expansion, kindConfigFrom, rewriteKeys } from './composites';
@@ -28,6 +29,12 @@ export const isCondition = (step: Pick<Step, 'kind' | 'kindConfig'> | undefined)
   step?.kind === 'action' && step.kindConfig.target === 'condition';
 
 export const isControlKind = (kind: StepKind) => kind === 'approval' || kind === 'wait';
+/** A For each is a Run a workflow step with `forEach` settings: it starts its workflow once for each item of a list. */
+export const isForEach = (step: Pick<Step, 'kind' | 'kindConfig'> | undefined) =>
+  step?.kind === 'run_workflow' && step.kindConfig.forEach != null;
+
+export const FOR_EACH_NAME = 'For each item';
+
 export const runsSession = (kind: StepKind) => !isControlKind(kind) && kind !== 'action' && kind !== 'run_workflow';
 
 export const ACTION_OUTPUT_DEFAULT = 'result.json';
@@ -65,6 +72,9 @@ export const KIND_LABELS: Record<StepKind, string> = {
 };
 
 export const RUN_WORKFLOW_OUTPUT_FOLDER = 'run';
+export const FOR_EACH_MAX_ITEMS = 100;
+export const FOR_EACH_MAX_PARALLEL = 10;
+export const FOR_EACH_DEFAULT_PARALLEL = 3;
 export const RUN_WORKFLOW_COLLECT_MAX = 20;
 
 /** The files a Run a workflow node hands on: each collected output, under the node's output folder. A For each node hands on
@@ -84,6 +94,21 @@ export function defaultKindConfig(kind: StepKind): Step['kindConfig'] {
   if (kind === 'action') return { arguments: {}, effect: 'write', outputName: ACTION_OUTPUT_DEFAULT };
   if (kind === 'run_workflow') return { inputs: {}, collect: [], outputName: RUN_WORKFLOW_OUTPUT_FOLDER };
   return {};
+}
+
+/** A For each node: a Run a workflow node that repeats its workflow over a list, with the limits it starts with. */
+export function newForEachStep(steps: Step[], canvasPosition: Point | null = null): Step {
+  const step = draftStep(steps, FOR_EACH_NAME, 'run_workflow', canvasPosition);
+  const kindConfig: Step['kindConfig'] = {
+    ...step.kindConfig,
+    forEach: {
+      items: {},
+      maxItems: FOR_EACH_DEFAULT_ITEMS,
+      maxParallel: FOR_EACH_DEFAULT_PARALLEL,
+      onItemFailure: 'continue',
+    },
+  };
+  return { ...step, kindConfig, outputAssetSpecs: runWorkflowOutputSpecs(kindConfig) };
 }
 
 /** An action step for a block: the block's operation as the target, the block as provenance, the file the server names for it. */

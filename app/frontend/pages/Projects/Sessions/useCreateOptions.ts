@@ -18,6 +18,14 @@ interface WorkflowOption {
   name: string;
   runnerId?: number | null;
   inputs?: RunInput[];
+  forEach?: {
+    stepId: number;
+    stepName: string;
+    bodyName: string | null;
+    maxItems: number;
+    cents: number;
+    agents: boolean;
+  }[];
   steps: {
     id: number;
     name: string;
