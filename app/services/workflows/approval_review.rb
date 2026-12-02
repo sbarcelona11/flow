@@ -10,11 +10,19 @@ module Workflows
     EXCERPT_CHARS = 2000
     MAX_TEXT_BYTES = 200.kilobytes
     TEXT_EXTENSIONS = %w[.md .txt .json .csv].freeze
+    # What one page render may read from storage for previews, as for the editable outputs of an approval.
+    BUDGET_FILES = 20
+    BUDGET_BYTES = 1.megabyte
+    # An excerpt of EXCERPT_CHARS characters is at most this many bytes of UTF-8.
+    PREFIX_BYTES = EXCERPT_CHARS * 4
 
     module_function
 
-    # `asset_url` turns a child run and one of its files into the link of the file.
-    def of(step_run, user:, asset_url:)
+    def budget = { files: BUDGET_FILES, bytes: BUDGET_BYTES }
+
+    # `asset_url` turns a child run and one of its files into the link of the file. `budget` is spent as excerpts are read;
+    # share one across calls to bound a whole render. An output past it carries its name and kind only.
+    def of(step_run, user:, asset_url:, budget: self.budget)
       pairs = entries(step_run)
       return [] if pairs.empty?
 
@@ -30,17 +38,18 @@ module Workflows
           child_run_path: Rails.application.routes.url_helpers.company_project_workflow_run_path(project, child, company_slug: project.company.slug),
           approval_step_run_id: approval.id, step_name: approval.step.name,
           can_decide: decision[:can_decide], refusal: decision[:refusal], token: digest(approval, assets),
-          preview: preview(child, assets, asset_url) }
+          preview: preview(child, assets, asset_url, budget) }
       end
     end
 
-    # [index, approval step run] for each item whose child run waits on an approval nobody has decided yet, by item index.
+    # [index, approval step run] for each item whose child run is running and waits on an approval nobody has decided yet, by item index.
     # An item whose body holds two such approvals at once is listed by the earlier one.
     def entries(step_run)
       return [] unless step_run.loop_items.is_a?(Array)
 
       project_id = step_run.workflow_run.project_id
-      runs = LoopItems.runs(step_run).select { |_index, run| run.project_id == project_id }.sort_by(&:first)
+      items = step_run.loop_items.index_by { |entry| entry["index"] }
+      runs = LoopItems.runs(step_run).select { |index, run| run.project_id == project_id && LoopItems.status(items[index], run) == "running" }.sort_by(&:first)
       return [] if runs.empty?
 
       ActiveRecord::Associations::Preloader.new(records: runs.map(&:last), associations: { step_runs: :step }).call
@@ -97,10 +106,10 @@ module Workflows
       end
     end
 
-    def preview(child, assets, asset_url)
+    def preview(child, assets, asset_url, budget)
       assets.sort_by(&:name).first(MAX_OUTPUTS).map do |asset|
         kind = kind_of(asset)
-        { name: asset.name, kind: kind, excerpt: kind == "text" ? excerpt(asset) : nil,
+        { name: asset.name, kind: kind, excerpt: kind == "text" ? excerpt(asset, budget) : nil,
           image_url: kind == "image" ? asset_url.call(child, asset) : nil }
       end
     end
@@ -113,15 +122,38 @@ module Workflows
       text ? "text" : "file"
     end
 
-    def excerpt(asset)
-      return unless asset.file && asset.file.size.to_i <= MAX_TEXT_BYTES
+    # Reads only a prefix, whatever the file's size or its stored metadata say, and charges the budget for what it read. A file
+    # that the bytes left can't cover gets no excerpt rather than a cut one.
+    def excerpt(asset, budget)
+      return unless asset.file
 
-      text = asset.file.open { |io| io.read }.to_s.force_encoding(Encoding::UTF_8)
-      text.valid_encoding? ? text.first(EXCERPT_CHARS) : nil
+      size = asset.file.size.to_i
+      return if size > MAX_TEXT_BYTES
+
+      cost = size.positive? ? [ size, PREFIX_BYTES ].min : PREFIX_BYTES
+      return unless budget[:files].positive? && cost <= budget[:bytes]
+
+      prefix = asset.file.open { |io| io.read(PREFIX_BYTES) }.to_s
+      budget[:files] -= 1
+      budget[:bytes] -= prefix.bytesize
+      utf8_prefix(prefix)&.first(EXCERPT_CHARS)
     rescue Shrine::FileNotFound
       nil
     end
 
-    private_class_method :digest, :waited_on_assets, :newest_per_name, :outputs_by_approval, :decider_verdict, :preview, :kind_of, :excerpt
+    # A prefix cut at PREFIX_BYTES can end inside a multibyte character; drop that tail. Anything else invalid is not text.
+    def utf8_prefix(bytes)
+      text = bytes.dup.force_encoding(Encoding::UTF_8)
+      return text if text.valid_encoding?
+      return unless bytes.bytesize >= PREFIX_BYTES
+
+      3.times do
+        text = text.byteslice(0, text.bytesize - 1).force_encoding(Encoding::UTF_8)
+        return text if text.valid_encoding?
+      end
+      nil
+    end
+
+    private_class_method :digest, :waited_on_assets, :newest_per_name, :outputs_by_approval, :decider_verdict, :preview, :kind_of, :excerpt, :utf8_prefix
   end
 end

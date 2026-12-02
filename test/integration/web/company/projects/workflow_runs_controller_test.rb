@@ -667,11 +667,6 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     assert_inertia_props { |props| props[:editableAssets].empty? }
   end
 
-  private
-
-  # The page's existing `includes(workflow: { steps: :sub_steps })` trips Bullet's
-  # unused-eager-load check as soon as a run has steps; that is not what these
-  # tests exercise, so only this request runs with Bullet off.
   test "show lists the approvals a For each waits on, keyed by its step run" do
     run, node_run, approval_run = for_each_run_waiting_on_approval
 
@@ -728,17 +723,55 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     end
   end
 
-  test "show leaves another run's For each out of the reviews" do
-    run, = for_each_run_waiting_on_approval
-    other_run, other_node_run, = for_each_run_waiting_on_approval(position: 2)
+  test "show leaves out an item whose run belongs to another project" do
+    run, node_run, approval_run = for_each_run_waiting_on_approval
+    foreign = foreign_waiting_child(approval_run.step)
+    node_run.update_columns(loop_items: node_run.loop_items + [ { "index" => 1, "key" => "other", "value" => {}, "run_id" => foreign.id } ])
 
     get_run_page(run)
 
     assert_inertia_props do |props|
-      props[:approvalReviews].keys.map(&:to_s).exclude?(other_node_run.id.to_s) && other_run.id != run.id
+      entries = props[:approvalReviews][node_run.id.to_s.to_sym]
+      entries.map { |entry| entry[:childRunId] } == [ approval_run.workflow_run_id ] && foreign.id != approval_run.workflow_run_id
     end
   end
 
+  test "show spends one preview budget across all the For each steps of the run" do
+    run, node_run, approval_run = for_each_run_waiting_on_approval
+    second_node = with_feature(:workflow_action_steps, true, company: @company) do
+      with_feature(:workflow_control_nodes, true, company: @company) do
+        create(:step, workflow: @workflow, position: 2, kind: "run_workflow", agent: nil, kind_config: node_run.step.kind_config)
+      end
+    end
+    second_run = create(:step_run, workflow_run: run, step: second_node, state: "running")
+    [ node_run, second_run ].each { |loop_run| add_waiting_children(loop_run, approval_run.step, 11) }
+
+    get_run_page(run)
+
+    assert_inertia_props do |props|
+      excerpts = props[:approvalReviews].values.flatten.flat_map { |entry| entry[:preview].pluck(:excerpt) }
+      excerpts.compact.size == Workflows::ApprovalReview::BUDGET_FILES && excerpts.size > Workflows::ApprovalReview::BUDGET_FILES
+    end
+  end
+
+  test "show does not build the approval reviews on a partial reload of the run" do
+    run, = for_each_run_waiting_on_approval
+    Workflows::ApprovalReview.expects(:of).never
+
+    get company_project_workflow_run_path(@project, run),
+        headers: { "X-Inertia" => "true", "X-Inertia-Partial-Component" => "Projects/WorkflowRuns/ShowPage",
+                   "X-Inertia-Partial-Data" => "run" }
+
+    assert_response :success
+    assert_nil response.parsed_body.dig("props", "approvalReviews")
+    assert_not_nil response.parsed_body.dig("props", "run")
+  end
+
+  private
+
+  # The page's existing `includes(workflow: { steps: :sub_steps })` trips Bullet's
+  # unused-eager-load check as soon as a run has steps; that is not what these
+  # tests exercise, so only this request runs with Bullet off.
   def without_sub_steps_bullet
     Bullet.enable = false
     yield
@@ -802,6 +835,26 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     text_asset(child, write_run, "draft.md", "Hello")
     node_run.update_columns(loop_items: [ { "index" => 0, "key" => "acme", "value" => {}, "run_id" => child.id } ])
     [ run, node_run, approval_run ]
+  end
+
+  def foreign_waiting_child(approval_step)
+    other_project = create(:project, company: @company, owner: @user)
+    child = create(:workflow_run, :running, workflow: approval_step.workflow, project: other_project, user: @user)
+    create(:step_run, workflow_run: child, step: approval_step, state: "waiting_input")
+    child
+  end
+
+  def add_waiting_children(node_run, approval_step, count)
+    write = approval_step.workflow.steps.find_by!(position: 1)
+    items = node_run.loop_items.to_a
+    count.times do
+      child = create(:workflow_run, :running, workflow: approval_step.workflow, project: @project, user: @user, parent_step_run: node_run, item_index: items.size)
+      write_run = create(:step_run, workflow_run: child, step: write, state: "completed")
+      create(:step_run, workflow_run: child, step: approval_step, state: "waiting_input")
+      text_asset(child, write_run, "draft.md", "Hello")
+      items << { "index" => items.size, "key" => "k#{items.size}", "value" => {}, "run_id" => child.id }
+    end
+    node_run.update_columns(loop_items: items)
   end
 
   def parked_approval

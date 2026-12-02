@@ -27,7 +27,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       run: WorkflowRunResource.new(run, params: { viewer: current_user }.merge(budget_params(run))).to_h,
       assets: run.workflow_run_assets.map { |wra| WorkflowRunAssetResource.new(wra).to_h },
       editable_assets: editable_assets_props(run),
-      approval_reviews: approval_reviews_props(run),
+      approval_reviews: -> { approval_reviews_props(run) },
       cable_stream: inertia_cable_stream(run)
     }
   end
@@ -173,10 +173,11 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     asset_url = lambda do |child, asset|
       download_api_v1_project_workflow_run_workflow_run_asset_path(project_id: child.project_id, workflow_run_id: child.id, id: asset.id)
     end
+    budget = Workflows::ApprovalReview.budget
     run.step_runs.select { |sr| sr.step&.kind_run_workflow? && sr.loop_items.is_a?(Array) }.filter_map do |step_run|
       next unless Workflows::LoopSummary.of(step_run, run_path: ->(_run) { nil })[:waiting].positive?
 
-      entries = Workflows::ApprovalReview.of(step_run, user: current_user, asset_url: asset_url)
+      entries = Workflows::ApprovalReview.of(step_run, user: current_user, asset_url: asset_url, budget: budget)
       [ step_run.id, entries ] if entries.any?
     end.to_h
   end

@@ -46,7 +46,9 @@ class Workflows::ApprovalReviewTest < ActiveSupport::TestCase
                                       file: WorkflowRunAssetUploader.upload(StringIO.new(text), :store), **attrs)
   end
 
-  def review(user = @admin, step_run: @node_run) = Workflows::ApprovalReview.of(step_run.reload, user: user, asset_url: ASSET_URL)
+  def review(user = @admin, step_run: @node_run, **options)
+    Workflows::ApprovalReview.of(step_run.reload, user: user, asset_url: ASSET_URL, **options)
+  end
 
   test "an entry exists only for an approval that waits for a decision" do
     waiting, = add_item
@@ -205,6 +207,66 @@ class Workflows::ApprovalReviewTest < ActiveSupport::TestCase
     child.update_columns(project_id: create(:project, company: @company, owner: @owner).id)
 
     assert_empty review
+  end
+
+  test "an excerpt reads only a bounded prefix of a file and charges the budget for it" do
+    add_item(files: { "long.md" => "x" * 150_000 })
+    budget = { files: 20, bytes: 1.megabyte }
+
+    excerpt = review(budget: budget).first[:preview].first[:excerpt]
+
+    assert_equal 2000, excerpt.length
+    assert_equal 19, budget[:files]
+    assert_operator 1.megabyte - budget[:bytes], :<=, Workflows::ApprovalReview::EXCERPT_CHARS * 4
+  end
+
+  test "a file whose stored size is unknown is read only up to the prefix" do
+    child, = add_item(files: { "long.md" => "x" * 150_000 })
+    asset = child.workflow_run_assets.first
+    asset.update_columns(file_data: asset.file_data.merge("metadata" => asset.file_data["metadata"].except("size")))
+    budget = { files: 20, bytes: 1.megabyte }
+
+    excerpt = review(budget: budget).first[:preview].first[:excerpt]
+
+    assert_equal 2000, excerpt.length
+    assert_operator 1.megabyte - budget[:bytes], :<=, Workflows::ApprovalReview::EXCERPT_CHARS * 4
+  end
+
+  test "a prefix that cuts a multibyte character still gives a valid excerpt" do
+    add_item(files: { "euro.md" => "\u20AC" * 3000 })
+
+    assert_equal "\u20AC" * 2000, review.first[:preview].first[:excerpt]
+  end
+
+  test "outputs past the file budget carry name and kind and no excerpt" do
+    2.times { add_item(files: { "a.md" => "one", "b.md" => "two" }) }
+    budget = { files: 3, bytes: 1.megabyte }
+
+    previews = review(budget: budget).flat_map { |entry| entry[:preview] }
+
+    assert_equal [ "one", "two", "one", nil ], previews.map { |output| output[:excerpt] }
+    assert_equal [ "a.md", "b.md", "a.md", "b.md" ], previews.map { |output| output[:name] }
+    assert_equal 0, budget[:files]
+  end
+
+  test "outputs past the byte budget carry name and kind and no excerpt" do
+    add_item(files: { "a.md" => "x" * 100, "b.md" => "y" * 100 })
+    budget = { files: 20, bytes: 150 }
+
+    previews = review(budget: budget).first[:preview]
+
+    assert_equal [ "x" * 100, nil ], previews.map { |output| output[:excerpt] }
+    assert_equal %w[text text], previews.map { |output| output[:kind] }
+  end
+
+  test "an item whose run is no longer running is not listed" do
+    running, = add_item
+    failed, = add_item
+    pending, = add_item
+    failed.update_columns(state: "failed")
+    pending.update_columns(state: "pending")
+
+    assert_equal [ running.id ], review.map { |entry| entry[:child_run_id] }
   end
 
   test "there are at most one hundred entries" do
