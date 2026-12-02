@@ -92,6 +92,19 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     redirect_to company_project_workflow_run_path(current_project, run), alert: alert
   end
 
+  def approve_items
+    run = current_project.workflow_runs.find(params[:id])
+    step_run = run.step_runs.find_by(id: params[:step_run_id])
+    items = bulk_items_param
+    return head :unprocessable_entity unless items && step_run&.step&.kind_run_workflow? && step_run.loop_items.is_a?(Array)
+
+    result = Workflows::BulkApproval.call(step_run: step_run, user: current_user, items: items, note: params[:note].to_s.truncate(1000))
+    flash_key, message = bulk_approval_flash(result, items.size)
+    redirect_to company_project_workflow_run_path(current_project, run), flash_key => message
+  rescue Workflows::BulkApproval::TooMany
+    head :unprocessable_entity
+  end
+
   def reject_step
     run = current_project.workflow_runs.find(params[:id])
     current_step = resolve_step_run(run)
@@ -148,6 +161,26 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
   end
 
   private
+
+  # nil unless `items` is a non-empty array of {approval_step_run_id, token} string pairs.
+  def bulk_items_param
+    raw = params[:items]
+    return unless raw.is_a?(Array) && raw.any? && raw.all? { |item| item.is_a?(ActionController::Parameters) }
+
+    items = raw.map { |item| { approval_step_run_id: item[:approval_step_run_id], token: item[:token] } }
+    items if items.all? { |item| item.values.all?(String) }
+  end
+
+  def bulk_approval_flash(result, total)
+    skipped = result[:skipped]
+    text = "Approved #{result[:approved]} of #{total}."
+    if skipped.any?
+      shown = skipped.first(5).map { |entry| "#{entry[:key].presence || 'an unlisted item'} (#{entry[:reason]})" }
+      more = skipped.size > shown.size ? ", and #{skipped.size - shown.size} more" : ""
+      text += " #{skipped.size} skipped: #{shown.join(', ')}#{more}."
+    end
+    [ result[:approved].positive? ? :notice : :alert, text ]
+  end
 
   def revise_refusal(step_run)
     return "Only approval steps can ask for another version." unless step_run.approval?

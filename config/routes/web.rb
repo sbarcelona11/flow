@@ -746,6 +746,7 @@ scope module: :web, defaults: { format: :html } do
           member do
             post :cancel
             post :approve_step
+            post :approve_items
             post :reject_step
             post :revise_step
             post :edit_output
