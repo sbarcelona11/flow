@@ -185,4 +185,11 @@ class Workflows::RunWorkflowCarryTest < ActiveSupport::TestCase
     assert_match(/Monthly → Run report/, error.message)
     assert_nothing_raised { Versions.archive!(@workflow, actor: @actor) }
   end
+
+  test "a step of another project that names the workflow does not count or give out its names" do
+    foreign = create(:workflow, scope: @other, name: "SECRET-WORKFLOW")
+    around_flags { create(:step, workflow: foreign, name: "SECRET-STEP", kind: "run_workflow", kind_config: { "workflow_id" => @body.id }) }
+
+    assert_equal [ { workflow: "Monthly", step: "Run report" } ], Versions::References.usages(@body)
+  end
 end

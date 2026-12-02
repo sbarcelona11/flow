@@ -18,7 +18,10 @@ module Versions
         column = LINK_COLUMNS.fetch(record.class.base_class.name)
         step_usages(live_steps.where(id: StepResourceLink.where(column => record.id).select(:step_id))) +
           workflow_usages(Workflow.active.where(id: WorkflowResourceLink.where(column => record.id).select(:workflow_id)))
-      when Workflow then step_usages(live_steps.where(kind: "run_workflow").where("steps.kind_config ->> 'workflow_id' = ?", record.id.to_s))
+      when Workflow
+        # A run_workflow step runs a workflow of its own project only; a step elsewhere that names this id is stale and its names stay out of the error.
+        step_usages(live_steps.where(kind: "run_workflow", workflows: { scope_type: record.scope_type, scope_id: record.scope_id })
+                              .where("steps.kind_config ->> 'workflow_id' = ?", record.id.to_s))
       else []
       end
     end

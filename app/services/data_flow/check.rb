@@ -402,13 +402,17 @@ module DataFlow
       declared = body && Workflows::RunInputs.declared(body).find { |input| input.name == Workflows::ForEach::ITEM_INPUT }
       return [] if declared.nil? || Modules::PortTypes.check(element, declared.type).ok
 
-      [ issue(node, "error", "type_mismatch", "for_each.items",
-              "The workflow you repeat needs a run input named #{Workflows::ForEach::ITEM_INPUT} that takes a #{Modules::PortTypes.friendly(element)}.") ]
+      message = if element == Modules::PortTypes::RECORD
+        "The workflow you repeat needs a run input named #{Workflows::ForEach::ITEM_INPUT} that takes a record."
+      else
+        "The items of this list are #{Modules::PortTypes.friendly(element)} values, but the workflow you repeat takes a record for each item."
+      end
+      [ issue(node, "error", "type_mismatch", "for_each.items", message) ]
     end
 
     def loop_body(node)
       id = node.loop["workflow_id"]
-      @project && id.is_a?(Integer) ? Workflow.find_by(id: id, scope_type: "Project", scope_id: @project.id) : nil
+      @project && id.is_a?(Integer) ? Workflow.active.not_drafts.find_by(id: id, scope_type: "Project", scope_id: @project.id) : nil
     end
 
     def output_binding_issue(node, upstream, field, output)

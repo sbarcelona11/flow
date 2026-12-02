@@ -98,14 +98,14 @@ class DataFlow::CheckForEachTest < ActiveSupport::TestCase
 
     assert_empty on_items(check(context_keys: [ "input.list" ], context_types: { "input.list" => "list<aixle/record@1>" }).errors)
     issue = on_items(check(context_keys: [ "input.list" ], context_types: { "input.list" => "list<aixle/integer@1>" }).errors).sole
-    assert_equal [ "type_mismatch", "The workflow you repeat needs a run input named item that takes a whole number." ], [ issue.code, issue.message ]
+    assert_equal [ "type_mismatch", "The items of this list are whole number values, but the workflow you repeat takes a record for each item." ], [ issue.code, issue.message ]
   end
 
   test "a list of text does not feed a body whose item takes a record" do
     loop_node(items: { "context" => "input.list" }, depends_on: [])
 
     issue = on_items(check(context_keys: [ "input.list" ], context_types: { "input.list" => "list<aixle/string@1>" }).errors).sole
-    assert_equal "The workflow you repeat needs a run input named item that takes a text.", issue.message
+    assert_equal "The items of this list are text values, but the workflow you repeat takes a record for each item.", issue.message
   end
 
   test "the item list of a For each is a list of records another For each can repeat over" do
@@ -210,11 +210,23 @@ class DataFlow::CheckForEachTest < ActiveSupport::TestCase
     end
   end
 
-  test "an archived or draft body is not a body either" do
+  test "an archived body is not a body either" do
     @body.update_columns(deleted_at: Time.current)
     loop_node
     reader = @workflow.steps.create!(name: "Reader", kind: "agent", instructions: "{{output:#{@write.id}:report.md}}")
 
     assert_equal [ "ref_missing" ], check.errors.select { |found| found.step_key == reader.id.to_s }.map(&:code)
+  end
+
+  test "a draft body is not a body either, for the reads of its steps or for the type of its item" do
+    loop_node(items: { "context" => "input.list" }, depends_on: [])
+    reader = @workflow.steps.create!(name: "Reader", kind: "agent", instructions: "{{output:#{@write.id}:report.md}}")
+    @body.update_columns(draft_of_id: @workflow.id)
+
+    assert_equal [ "ref_missing" ], check(context_keys: [ "input.list" ]).errors.select { |found| found.step_key == reader.id.to_s }.map(&:code)
+    @body.update_columns(draft_of_id: nil, config: { "inputs" => [ { "name" => "item", "label" => "Item", "type" => "aixle/integer@1", "required" => true } ] })
+    assert_equal [ "type_mismatch" ], on_items(check(context_keys: [ "input.list" ], context_types: { "input.list" => "list<aixle/record@1>" }).errors).map(&:code)
+    @body.update_columns(draft_of_id: @workflow.id)
+    assert_empty on_items(check(context_keys: [ "input.list" ], context_types: { "input.list" => "list<aixle/record@1>" }).errors)
   end
 end
