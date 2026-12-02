@@ -279,7 +279,7 @@ against the tool itself. Blocks are made in **Connectors → Blocks**, from a RE
 When a block's setting expects a kind of value (a type, such as money or a list of
 files) and you pass it the result of another block that produces a different kind,
 the builder lists a **type mismatch** under the step, and the run doesn't start until it is fixed. If the earlier step produces a list and this one takes a single item, it
-tells you that it needs a For each, which isn't available yet.
+tells you that it needs a For each item step.
 
 **Passing a previous step's output to an action.** In an argument, write
 `{{output:<step>:<file>}}` (pick it with `@` in the builder) to use a file an earlier
@@ -367,7 +367,7 @@ file, with the effect **read**. It is behind the `workflow_action_steps` flag an
 exact match, at most 50. Anyone who can change the project can edit it. A step with a secret for a host that
 is not on the list is refused when you save it and again when it runs. Copying a workflow to another project
 keeps the secret only if that project has an item with the same name and allows the host. Saved
-blocks don't carry Transform data or Read a URL steps, Condition steps, Run a workflow steps, or any step that reads a run input, yet; exporting them is refused. Workflow templates and packages carry all of these (see Templates).
+blocks don't carry Transform data or Read a URL steps, Condition steps, Run a workflow or For each item steps, or any step that reads a run input, yet; exporting them is refused. Workflow templates and packages carry all of these (see Templates).
 
 ### Condition and branches
 
@@ -443,6 +443,71 @@ whose workflow to run was archived meanwhile is refused too. Copying a workflow 
 asks you to choose its workflow again ("Choose the workflow <step> runs."), because workflows don't cross projects.
 
 A Run a workflow step is not an agent step: it can never start an agent session ("This step can't start a session.").
+
+### For each item
+
+A **For each item** step runs another workflow of the same project once for every item of a list: one run per item,
+with the item as that workflow's run input `item`. Use it for one report per client or one probe per prompt. Add it from
+the **Logic** list in the canvas palette; it needs the same two flags as Run a workflow (`workflow_action_steps` and
+`workflow_control_nodes`).
+
+- **Workflow to run** is a workflow of this project with a run input named `item` of the type **Record (JSON object)**.
+  Without one the step can't be saved ("The workflow you repeat needs a run input named item that takes a record."). The
+  workflow you repeat can't itself contain a For each: loops don't nest. The step's own inputs can't set `item`.
+- **Items** is the list: a `.json` file of an earlier step, or a list from the start (a run input or a trigger value).
+  Typed text is not accepted. The list is read once, when the step starts, and fixed for that run. It must be a JSON
+  array of at most 1 MB, each item at most 4 KB and each a valid record (see "Run inputs"); otherwise the step fails
+  before any item starts, naming the item's position and never its value.
+- **Key** (optional) is a field that names each item, such as `id`, written as a [JMESPath](https://jmespath.org)
+  expression. Keys must be unique, at most 200 characters, text or numbers. Without one an item is known by its position.
+- **Max items** is from 1 to 100 (25 by default). A longer list fails the step before anything starts: "The list has 120
+  items, more than this For each's limit of 100. Nothing was started."
+- **Run at once** is from 1 to 10 (3 by default): how many items run at the same time.
+- **If an item fails**: **Keep going** (the default) runs every item and fails the step at the end ("2 of 7 items
+  failed."); **Stop the rest** stops the others as soon as one fails ("Item 3 failed, so the rest were stopped."). Either
+  way, if any item fails the **step fails**; the steps after it follow the step's own failure setting. An item whose
+  run completed but left no file you asked for counts as failed.
+- **Outputs to use** and **Budget cap (USD)** work as in Run a workflow. The cap covers all the items together, and so
+  does the run's own cap: when it is spent, items not started yet are not started, the ones running are cancelled, and
+  the step ends "budget exceeded". What an item already sent is not undone.
+
+The step's results are files you can connect to later steps: `items.json`, one row for each item (its position, key, the
+item itself, how it ended, its run, whether it was reused from an earlier attempt and its outputs), and one list for each
+output you chose, with one entry per item in the same order. Small text files are placed in the row; others are linked to
+the item's run, so deleting that run breaks the link. All of it together can't be over 10 MB. The builder shows these
+as lists of records.
+
+**Retrying.** Retrying the failed step, or the whole failed run, runs only the items that failed or were cancelled.
+Items that completed are kept: no new run is started for them, so nothing they sent is sent twice. They show as reused. A
+retry is matched to the earlier attempt by the item's key, or, with no key, by its value. Know these limits:
+
+- Set a **Key** whenever items can change between retries (a client renamed, a row edited). Without one, a changed item
+  counts as a new item and runs again, next to the old one.
+- Editing the workflow you repeat so that it behaves differently (a changed instruction, step or setting) runs every
+  item again, on purpose. Renaming it, moving blocks or saving it again does not.
+- The values this step passes to the other inputs of the workflow it repeats, and the names of steps written inside other
+  steps' instructions, are not compared: a retry with a different value there still keeps the finished items.
+- An item whose run was cancelled after it had already sent something, by a stop or the budget, sends again when it runs
+  again. The confirmation shown before a retry that resends does not list what the item runs sent.
+- The **Retry** button on a board card starts a new, unrelated run, so every item runs again. Retry from the run page.
+- Retrying a run that was already retried retries the newest run of the chain and says so. While that run is still
+  running it refuses ("This run was already retried and that retry is still running."). A chain longer than 10 retries
+  fails the step: start a new run instead.
+- An item that is still running from an earlier attempt is not started a second time; the step fails with a count until
+  you retry after it finished.
+
+**Approvals and who runs it.** The runs of the items are started as the same person and in the same mode as this run,
+and an impersonated run stays impersonated, so no public file links are made. An approval inside the workflow you repeat
+is opened on that item's run, one for each item, and decided there. The run page shows "K of N approvals waiting" with a
+link to each. There is no "approve all" yet.
+
+**On the run page** the step shows how many items are completed, failed, running, waiting, not started or cancelled, and a
+table with one row for each item (position and key, state, a link to its run). An item's own page says "Item 3 of 25
+(Acme) of <workflow> run #n". The builder shows the cost before you run: "Up to 25 items x about $0.40 each" (a workflow
+with an agent step says its agent steps are not estimated). The run form shows only "Up to N items, about $x.xx each". The
+canvas does not yet show progress on the nodes.
+
+A template or package carries a For each item step with the workflow it repeats (see Templates); a saved block does not.
 
 ## Adding REST services and blocks
 
@@ -885,7 +950,7 @@ are versioned the same way, one version per Save of their form.
 A workflow can ask for values when it starts. Under **Run inputs** in the builder (behind the
 `workflow_action_steps` flag), add up to 20 inputs, each with a lowercase name (letters, digits and
 underscores, like `region`), a label, a type, **Required** and an optional default. The types are **Text**,
-**Number**, **Whole number**, **Yes or no**, **Date** and **Date and time**.
+**Number**, **Whole number**, **Yes or no**, **Date**, **Date and time** and **Record (JSON object)**.
 
 - **Run** shows a form with one field per input. A required input with no value keeps **Run**
   disabled, and a start that reaches the server without one is refused and creates nothing.
@@ -895,6 +960,12 @@ underscores, like `region`), a label, a type, **Required** and an optional defau
   input's default. If a required input has no default, the run is created and fails before it starts, with
   a message such as "The run has no value for Region (input.region): it is required and has no default."
   on every step. The board card shows the same message.
+- A **Record** input takes one JSON object, typed in a text area, such as `{"name": "Acme", "id": 7}`. A step reads a
+  field as `{{context:input.<name>.<field>}}`. It is what a For each item hands the workflow it repeats. It is checked
+  strictly, and each refusal says why, after the input's label: more than 4 KB (measured as compact JSON), more than 5
+  levels deep, a whole number above 9007199254740991 (pass it as text), NaN or Infinity, a key starting with `$` or
+  `__`, a key that isn't text, hidden or text-direction characters (zero-width and bidi marks, invalid UTF-8), a repeated
+  key, or something that isn't a JSON object ("must be a JSON object").
 - **Retry** keeps the values that were typed, checks them again against the workflow as it is now, and
   drops values of inputs that no longer exist. If an input was added or changed so a value no longer
   fits, the retry is refused: start a new run from the form instead.

@@ -57,6 +57,26 @@ Safe without a patch, because it does not change which commands are issued:
   words only, so no input, output or message of the child is recorded in the
   parent's history. The child's result is never read in workflow code: what the
   child did is read from the database by `child_closed`.
+- The For each item node (P13b-3): the same `run_children` branch starts one child
+  per item in a bounded window, with **no patch**. It only adds code to the
+  `run_children` branch and its helpers (`child_future` now takes the Temporal
+  cancel handle and a started flag; `await_children` and `cancel_children` are
+  called as described here). Every history recorded before it replays unchanged,
+  because a single Run a workflow step is a one-item loop with the same command
+  order (start, `child_closed`, finish) and an execution started earlier has no
+  `for_each` step (the key could not be saved). The window starts only the items
+  the start activity marked `to_start`, never one while a closed child is unread,
+  calls `child_closed` once per started child and never after a stop or a cancel,
+  and on a stop calls `cancel_children` once (not at all when nothing is running)
+  and cancels through the Temporal handle only the children whose start was not yet
+  confirmed. A patch `run-children-cancel-handles` was added while building this
+  and **removed again**: a child that was started gets its cancel through its row
+  and the signal, so the recorded `run_workflow_parent_cancelled` history replays
+  without it. No patch is used for the loop, and `UpdateWorkflowRunStatusActivity`
+  is untouched (its `:running` report stamps the item's body fingerprint). The
+  guard against a stopped run (`Workflows::RunGuard`) lives in activities only, so
+  it changes no history. Nothing from an item (value, key, output) is passed to
+  Temporal: activities take ids and return small words.
 
 Needs a patch, because a recorded history would see different commands:
 
@@ -168,6 +188,17 @@ The label says which code recorded the history:
   timeout of the child are pinned by `workflow_execution_workflow_v2_children_test`
   (it reads them from the recorded start-child events) and not by replay. No
   patch guards the node.
+- `2026-12-01`, For each: the item scenarios (`for_each_three_items_two_parallel`,
+  `for_each_one_failed_continue`, `for_each_fail_fast_cancels_running`,
+  `for_each_parent_cancelled` (both started children get the row and the signal,
+  and no cancel request), `for_each_retry_failed_items`, `for_each_empty_list` and
+  `for_each_budget_stop`), recorded for the new code only; no existing history was
+  touched. `TemporalHistoryScenarios.for_each_scenario` builds an unrecorded
+  variant. The window, `closed` after a stop, the 100-item size (under 2,000
+  events) and the absence of item values in any history are pinned by
+  `workflow_execution_workflow_v2_children_test`. The grace wait for a child that
+  never closes (`await_children` timing out) cannot be built in-process and is
+  untested.
 
 ### When you change workflow code
 

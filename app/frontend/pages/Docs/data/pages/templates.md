@@ -149,7 +149,9 @@ step to the copy it made in your project. A workflow that runs one that is missi
 archived or in another project can't be exported. A package with a Condition, or a Run
 a workflow step, can't be installed in a company that does not have the logic nodes
 turned on, and one with a Run a workflow step also needs action steps; the install says
-which. **For each** is not available yet. Saved blocks do not carry any of these.
+which. A **For each item** step travels the same way, with the workflow it repeats
+as its body and the list it reads kept as a link to the step that produces it; it needs
+the same turned-on features as a Run a workflow step. Saved blocks do not carry any of these.
 
 When you publish, the dialog asks for each approval's reviewer role. The export
 stops, naming the field, if a secret value of the project appears anywhere in the

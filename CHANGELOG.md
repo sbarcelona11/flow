@@ -14,8 +14,10 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- **Workflows**: A **For each item** step runs another workflow once per item of a list (up to 100, 25 by default; up to 10 at once, 3 by default), with the item as its `item` run input. If some items fail the step fails; retrying it runs only the failed items, also when the whole run is retried. Each item's approvals are decided on its own run.
+- **Workflows**: Run inputs can take a JSON record.
 - **Workflows**: A **Run a workflow** step starts another workflow of the project, passes it values for its run inputs, waits for it and hands its chosen outputs to the next steps. The started run counts against this run's budget, stops when this run is cancelled and is reached from this run's page. Behind the `workflow_action_steps` and `workflow_control_nodes` flags, which are needed to add one and to run one.
-- **Templates**: Exporting a workflow that runs another workflow puts both in the package, and a Condition and its branches now travel in a template too.
+- **Templates**: Exporting a workflow that runs another workflow puts both in the package, and a Condition and its branches, and a For each item step, now travel in a template too.
 - **Workflows**: A **Condition** node checks a yes/no expression and sends the run down its *then* or *else* branch; steps on the other branch are skipped and say so. A step after both branches runs when either ran. A send after both branches needs an approval of its own after them; otherwise it goes on one branch after its own approval. Behind the `workflow_control_nodes` flag, which is needed to add one, not to run one.
 - **Templates**: A workflow exported as a template keeps its canvas: blocks and their wiring, run inputs, Transform data and Read a URL steps, and an approval's reviewer role. Older templates install as before.
 - **Templates**: Installing a template asks you to choose reviewers for its approvals and to connect each app it uses; its schedule can't be turned on until that is done.
