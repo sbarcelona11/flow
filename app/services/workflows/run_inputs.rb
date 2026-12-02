@@ -20,6 +20,7 @@ module Workflows
     JS_SAFE_INTEGER = (2**53) - 1
     RECORD_PARSE_NESTING = 100
     RECORD_RAW_MAX = Modules::PortBindings::MAX_VALUE_BYTES * 4
+    RECORD_HIDDEN_TEXT = /[\u0000\u200B-\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069\uFEFF]/
     RECORD_TEXT_REFUSAL = "must be plain text, without hidden or text-direction characters"
     RECORD_SIZE_REFUSAL = "must be at most 4 KB"
     RECORD_DEPTH_REFUSAL = "must not nest deeper than 5 levels"
@@ -203,15 +204,23 @@ module Workflows
     end
 
     def parse_record(text)
-      return [ nil, RECORD_TEXT_REFUSAL ] unless text.dup.force_encoding(Encoding::UTF_8).valid_encoding?
       # The form pretty-prints a default, which is longer than the compact JSON the 4 KB cap measures.
       return [ nil, RECORD_SIZE_REFUSAL ] if text.bytesize > RECORD_RAW_MAX
+      return [ nil, RECORD_TEXT_REFUSAL ] unless text.dup.force_encoding(Encoding::UTF_8).valid_encoding?
 
       [ JSON.parse(text, max_nesting: RECORD_PARSE_NESTING, allow_duplicate_key: false), nil ]
     rescue JSON::NestingError
       [ nil, RECORD_DEPTH_REFUSAL ]
-    rescue JSON::ParserError => e
-      [ nil, (RECORD_DUPLICATE_REFUSAL if e.message.include?("duplicate key")) ]
+    rescue JSON::ParserError
+      [ nil, (RECORD_DUPLICATE_REFUSAL if repeats_a_key?(text)) ]
+    end
+
+    # True when the text is valid JSON that only the duplicate-key rule refused, whatever wording the json gem uses.
+    def repeats_a_key?(text)
+      JSON.parse(text, max_nesting: RECORD_PARSE_NESTING, allow_duplicate_key: true)
+      true
+    rescue JSON::JSONError
+      false
     end
 
     # Nil when the object cannot be written as JSON at all (invalid UTF-8, NaN, too deep); the walk then says why.
@@ -237,7 +246,7 @@ module Workflows
       end
     end
 
-    def unsafe_text?(text) = !text.valid_encoding? || text.match?(Modules::Manifest::UNSAFE_TEXT)
+    def unsafe_text?(text) = !text.valid_encoding? || text.match?(RECORD_HIDDEN_TEXT)
 
     def hash_problem(hash, depth)
       return RECORD_DEPTH_REFUSAL if depth > RECORD_DEPTH

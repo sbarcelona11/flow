@@ -64,6 +64,13 @@ class Workflows::RunInputsTest < ActiveSupport::TestCase
       ("[" * 50) + ("]" * 50) => "must be a JSON object",
       "{\"a\": #{'[' * 50}#{']' * 50}}" => "must not nest deeper than 5 levels",
       "{\"a\": \"b\u202Ec\"}" => "must be plain text, without hidden or text-direction characters",
+      "{\"a\": [[\"b\u200Bc\"]]}" => "must be plain text, without hidden or text-direction characters",
+      "{\"a\": \"b\u200Ec\"}" => "must be plain text, without hidden or text-direction characters",
+      "{\"a\": \"b\u2067c\"}" => "must be plain text, without hidden or text-direction characters",
+      "{\"a\": \"\uFEFFc\"}" => "must be plain text, without hidden or text-direction characters",
+      "{\"a\": \"b\\u0000c\"}" => "must be plain text, without hidden or text-direction characters",
+      "{\"\u200Fa\": 1}" => "must be plain text, without hidden or text-direction characters",
+      '{"__proto__": 1}' => "keys must not start with $ or __",
       "{\"a\u202Eb\": 1}" => "must be plain text, without hidden or text-direction characters",
       '{"a": 1, "a": 2}' => "must not repeat a key",
       { 1 => "x" } => "keys must be text",
@@ -75,9 +82,24 @@ class Workflows::RunInputsTest < ActiveSupport::TestCase
     refused.each do |raw, message|
       assert_equal message, Workflows::RunInputs.coerce(input, raw).last, "#{raw.inspect.truncate(60)} should say #{message}"
     end
+    assert_equal [ { "a" => 0.0, "b" => -0.0 }, nil ], Workflows::RunInputs.coerce(input, '{"a": 1e-400, "b": -0.0}')
     assert_equal [ { "id" => 9_007_199_254_740_991 }, nil ], Workflows::RunInputs.coerce(input, '{"id": 9007199254740991}')
     assert_equal [ { "a" => { "b" => { "c" => { "d" => { "e" => 1 } } } } }, nil ],
                  Workflows::RunInputs.coerce(input, '{"a": {"b": {"c": {"d": {"e": 1}}}}}')
+  end
+
+  test "a syntax error that mentions a duplicate key is not reported as a repeated key" do
+    input = Workflows::RunInputs::Input.new(name: "customer", label: "Customer", type: "aixle/record@1", required: false, default: nil)
+
+    assert_equal "must be a JSON object", Workflows::RunInputs.coerce(input, '{"duplicate key": }').last
+    assert_equal "must not repeat a key", Workflows::RunInputs.coerce(input, '{"a": {"b": 1, "b": 2}}').last
+  end
+
+  test "text over the raw cap is refused as too big before its encoding is looked at" do
+    input = Workflows::RunInputs::Input.new(name: "customer", label: "Customer", type: "aixle/record@1", required: false, default: nil)
+    text = "{\"a\": \"#{"\xFF" * 20_000}\"}".dup.force_encoding("UTF-8")
+
+    assert_equal "must be at most 4 KB", Workflows::RunInputs.coerce(input, text).last
   end
 
   test "a default the form pretty-prints is accepted when sent back unchanged" do
