@@ -288,10 +288,11 @@ module Workflows
     end
 
     def binding_value(run, binding)
-      binding = binding.to_h
+      return [ nil, "no value is set" ] unless binding.is_a?(Hash)
+
       if binding.key?("literal")
         [ binding["literal"], nil ]
-      elsif binding.key?("context")
+      elsif binding["context"].is_a?(String)
         value, unreadable = ForEach.context_value(run.shared_context.to_h, binding["context"])
         unreadable ? [ nil, "the context key #{binding['context']} is not available" ] : [ value, nil ]
       elsif binding["output"].is_a?(Hash)

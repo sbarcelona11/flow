@@ -91,6 +91,18 @@ class Workflows::ChildRunsTest < ActiveSupport::TestCase
     assert_equal 0, @node_run.child_runs.count
   end
 
+  test "a binding that is not an object, or names no context key, refuses the item instead of raising" do
+    [ "client", { "context" => nil }, { "context" => 5 }, {} ].each do |binding|
+      @node.update_columns(kind_config: node_config(inputs: { "client" => binding }))
+      @node_run.update_columns(error_message: nil)
+
+      result = start
+
+      assert_equal "refused", result.dig("items", 0, "state"), binding.inspect
+      assert_equal "client: no value is set", @node_run.reload.error_message
+    end
+  end
+
   test "a start re-delivered after the node failed or was skipped stays failed and starts nothing" do
     config = @node.kind_config
     @node.update_columns(kind_config: config.except("workflow_id"))

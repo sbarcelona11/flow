@@ -180,6 +180,26 @@ module Api
         assert_response :success
       end
 
+      test "restore refuses a suspended session of a step that is not an agent step with 422, not a 500" do
+        body = create(:workflow, scope: @project, name: "Body")
+        workflow = create(:workflow, scope: @project, name: "Parent")
+        node = with_feature(:workflow_action_steps, true, company: @company) do
+          with_feature(:workflow_control_nodes, true, company: @company) do
+            workflow.steps.create!(name: "Run body", kind: "run_workflow", kind_config: { "workflow_id" => body.id })
+          end
+        end
+        create(:agent_credential, user: @user, company: @company)
+        run = WorkflowService.enqueue(workflow: workflow, project: @project, user: @user, source: :web)
+        origin = create(:terminal_session, :agent_session, project: @project, user: @user, state: "suspended", session_type: "workflow_step")
+        SessionCheckpoint.create!(terminal_session: origin, manifest: {})
+        create(:step_run, workflow_run: run, step: node, state: "suspended", terminal_session: origin)
+
+        post :restore, params: { id: origin.id }
+
+        assert_response :unprocessable_entity
+        assert_equal "This step can't start a session.", response.parsed_body["error"]
+      end
+
       test "finish returns session json" do
         ts = create(:terminal_session, :running, user: @user, project: @project)
         Sessions::Lifecycle.stubs(:finish)
