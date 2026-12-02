@@ -27,6 +27,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       run: WorkflowRunResource.new(run, params: { viewer: current_user }.merge(budget_params(run))).to_h,
       assets: run.workflow_run_assets.map { |wra| WorkflowRunAssetResource.new(wra).to_h },
       editable_assets: editable_assets_props(run),
+      approval_reviews: approval_reviews_props(run),
       cable_stream: inertia_cable_stream(run)
     }
   end
@@ -164,6 +165,20 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     return {} unless run.budget_cents || run.step_runs.any? { |sr| sr.budget_cents }
 
     { budget_spend: Budgets::Ledger.spend_by_step(run), budget_run_spent: Budgets::Ledger.run_spent_cents(run.id) }
+  end
+
+  # The approvals each For each of this run waits on, keyed by the For each's step run, for the loops that have an item
+  # waiting. The items come from the step run's own children, never from the request.
+  def approval_reviews_props(run)
+    asset_url = lambda do |child, asset|
+      download_api_v1_project_workflow_run_workflow_run_asset_path(project_id: child.project_id, workflow_run_id: child.id, id: asset.id)
+    end
+    run.step_runs.select { |sr| sr.step&.kind_run_workflow? && sr.loop_items.is_a?(Array) }.filter_map do |step_run|
+      next unless Workflows::LoopSummary.of(step_run, run_path: ->(_run) { nil })[:waiting].positive?
+
+      entries = Workflows::ApprovalReview.of(step_run, user: current_user, asset_url: asset_url)
+      [ step_run.id, entries ] if entries.any?
+    end.to_h
   end
 
   # Asset text goes only to someone who may decide the approval, only while it is

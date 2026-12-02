@@ -672,6 +672,73 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
   # The page's existing `includes(workflow: { steps: :sub_steps })` trips Bullet's
   # unused-eager-load check as soon as a run has steps; that is not what these
   # tests exercise, so only this request runs with Bullet off.
+  test "show lists the approvals a For each waits on, keyed by its step run" do
+    run, node_run, approval_run = for_each_run_waiting_on_approval
+
+    get_run_page(run)
+
+    assert_inertia_props do |props|
+      entries = props[:approvalReviews][node_run.id.to_s.to_sym]
+      props[:approvalReviews].keys.map(&:to_s) == [ node_run.id.to_s ] && entries.size == 1 &&
+        entries.first.values_at(:index, :approvalStepRunId, :stepName, :canDecide) == [ 0, approval_run.id, "Sign off", true ] &&
+        entries.first[:token] == Workflows::ApprovalReview.token(approval_run) &&
+        entries.first[:preview].map { |output| output.values_at(:name, :kind, :excerpt) } == [ [ "draft.md", "text", "Hello" ] ]
+    end
+  end
+
+  test "show sends no approval reviews for a For each with nothing waiting" do
+    run, _node_run, approval_run = for_each_run_waiting_on_approval
+    approval_run.update_columns(state: "completed")
+
+    get_run_page(run)
+
+    assert_inertia_props { |props| props[:approvalReviews] == {} }
+  end
+
+  test "show leaves a For each out when its waiting step has already been decided" do
+    run, _node_run, approval_run = for_each_run_waiting_on_approval
+    approval_run.update_columns(decision: "approve")
+
+    get_run_page(run)
+
+    assert_inertia_props { |props| props[:approvalReviews] == {} }
+  end
+
+  test "show sends no approval reviews for a run without a For each" do
+    run, = editable_approval_run
+
+    get_run_page(run)
+
+    assert_inertia_props { |props| props[:approvalReviews] == {} }
+  end
+
+  test "show tells a viewer who is not a reviewer that they cannot decide, with the reason" do
+    run, node_run, approval_run = for_each_run_waiting_on_approval
+    reviewer = create(:user, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
+    other = create(:user, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
+    [ reviewer, other ].each { |member| @project.add_collaborator(member) }
+    approval_run.update_columns(reviewer_user_ids: [ reviewer.id ])
+    sign_in_as(other)
+
+    get_run_page(run)
+
+    assert_inertia_props do |props|
+      entry = props[:approvalReviews][node_run.id.to_s.to_sym].first
+      entry[:canDecide] == false && entry[:refusal] == Approvals::Deciders.refusal(approval_run.reload)
+    end
+  end
+
+  test "show leaves another run's For each out of the reviews" do
+    run, = for_each_run_waiting_on_approval
+    other_run, other_node_run, = for_each_run_waiting_on_approval(position: 2)
+
+    get_run_page(run)
+
+    assert_inertia_props do |props|
+      props[:approvalReviews].keys.map(&:to_s).exclude?(other_node_run.id.to_s) && other_run.id != run.id
+    end
+  end
+
   def without_sub_steps_bullet
     Bullet.enable = false
     yield
@@ -714,6 +781,27 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
       name: name, produced_by_step_run: producer_run, content_type: content_type, file_size: text.bytesize,
       file: WorkflowRunAssetUploader.upload(StringIO.new(text), :store)
     )
+  end
+
+  def for_each_run_waiting_on_approval(position: 1)
+    inputs = [ { "name" => "item", "label" => "Item", "type" => "aixle/record@1", "required" => true } ]
+    body = create(:workflow, scope: @project, config: { "inputs" => inputs })
+    write = create(:step, workflow: body, position: 1)
+    approval = create(:step, workflow: body, position: 2, kind: "approval", agent: nil, name: "Sign off", depends_on_step_ids: [ write.id ])
+    node = with_feature(:workflow_action_steps, true, company: @company) do
+      with_feature(:workflow_control_nodes, true, company: @company) do
+        create(:step, workflow: @workflow, position: position, kind: "run_workflow", agent: nil,
+                      kind_config: { "workflow_id" => body.id, "for_each" => { "items" => { "context" => "input.list" } } })
+      end
+    end
+    run = create(:workflow_run, :running, workflow: @workflow, project: @project, user: @user)
+    node_run = create(:step_run, workflow_run: run, step: node, state: "running")
+    child = create(:workflow_run, :running, workflow: body, project: @project, user: @user, parent_step_run: node_run, item_index: 0)
+    write_run = create(:step_run, workflow_run: child, step: write, state: "completed")
+    approval_run = create(:step_run, workflow_run: child, step: approval, state: "waiting_input")
+    text_asset(child, write_run, "draft.md", "Hello")
+    node_run.update_columns(loop_items: [ { "index" => 0, "key" => "acme", "value" => {}, "run_id" => child.id } ])
+    [ run, node_run, approval_run ]
   end
 
   def parked_approval
