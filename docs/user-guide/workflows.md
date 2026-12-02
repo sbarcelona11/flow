@@ -499,7 +499,30 @@ retry is matched to the earlier attempt by the item's key, or, with no key, by i
 **Approvals and who runs it.** The runs of the items are started as the same person and in the same mode as this run,
 and an impersonated run stays impersonated, so no public file links are made. An approval inside the workflow you repeat
 is opened on that item's run, one for each item, and decided there. The run page shows "K of N approvals waiting" with a
-link to each. There is no "approve all" yet.
+link to each.
+
+**Review and approve many items.** While items wait, the step shows a "Review approvals" list on the run page. It lists
+an item only while its run is running (the same rule as the "K waiting" count). Each row shows the item key, the step
+waiting, a preview of what the approval waits on (a text excerpt of up to 2,000 characters, at most 5 outputs per item;
+an image shows as a small picture), a link to the item's run and a tick box. The previews are read from the first 8,000
+bytes of each file, and one page reads at most 20 files and 1 MB in all: past that an output shows its name and kind only.
+"Select all I can decide" ticks every row you may approve, and "Approve N selected" approves the ticked rows in one
+request, at most 100 at a time. Each item is still its own decision: it keeps its reviewers rule, its audit note
+("approved in bulk (n of m)", plus your own note if you add one) and its own signal to the run, so nothing about review is
+weaker than approving on the item's run page.
+
+- Anyone who can open the run and write to the project can send the request, but each item is decided by the same
+  reviewers rule as a single approval. If you are not a reviewer of an item its box is disabled with the reason, and the
+  item is skipped if it is sent anyway.
+- An item is skipped, with its reason, when it changed since you opened the list (the preview you saw is not the one
+  it would approve), when someone already decided it, when it is not in the list, or when its run or this run is
+  stopping or cancelled (stricter than approving from the item's own run page).
+- The result is a notice "Approved N of M." followed by up to 5 skipped items with their reasons.
+- If the item's run opens a second approval later, the item comes back to the list when it opens.
+- Known limit: when someone else decides an item, the open list is not refreshed live (the run page refreshes when the
+  For each step itself updates). A stale ticked row is skipped with its reason; reload to see the current list.
+- Not built: rejecting, revising or editing in bulk (use "Open run" for those), an "approve everything unseen" button,
+  an API or MCP way to approve many, and auto-approve rules.
 
 **On the run page** the step shows how many items are completed, failed, running, waiting, not started or cancelled, and a
 table with one row for each item (position and key, state, a link to its run). An item's own page says "Item 3 of 25

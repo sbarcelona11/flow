@@ -14,6 +14,7 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- **Workflows**: From a For each's run page you can review what each waiting item would send and approve the ones you pick in one step. Each item is still its own decision.
 - **Workflows**: A **For each item** step runs another workflow once per item of a list (up to 100, 25 by default; up to 10 at once, 3 by default), with the item as its `item` run input. If some items fail the step fails; retrying it runs only the failed items, also when the whole run is retried. Each item's approvals are decided on its own run.
 - **Workflows**: Run inputs can take a JSON record.
 - **Workflows**: A **Run a workflow** step starts another workflow of the project, passes it values for its run inputs, waits for it and hands its chosen outputs to the next steps. The started run counts against this run's budget, stops when this run is cancelled and is reached from this run's page. Behind the `workflow_action_steps` and `workflow_control_nodes` flags, which are needed to add one and to run one.

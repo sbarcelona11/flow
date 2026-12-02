@@ -595,8 +595,28 @@ until it is saved again. `DataFlow::Check` reads a body step's output from insid
 run tree"): the step's `budget_cents` is a cap on all items together, every item inherits the impersonation of the run
 (a tree started by an impersonated session mints no public file links), and the history budget is per item (see the window above). Approvals inside the body are ordinary approvals of the **child run**: each item opens
 its own, decided on that run's page (the notice links the child run; it does not carry the item key, which is item data).
-The run page groups them as "K of N approvals waiting" with a link per item. There is no grouped "approve all": that is
-P13b-4. Loops do not nest: a body may not contain a For each, and the check refuses it at save.
+The run page groups them as "K of N approvals waiting" with a link per item, and shows a **review list** (built P13b-4,
+2026-12-02, local, no PR). Loops do not nest: a body may not contain a For each, and the check refuses it at save.
+
+**Review list and bulk approval (P13b-4).** `Workflows::ApprovalReview` builds the list for the run page prop
+`approvalReviews` (keyed by the For each step run id; a lazy prop, built only when the page needs it and only for loops
+with a waiting count). It lists one entry per item, the earliest open approval, and only while the child run is running
+(the rule of the "K waiting" count). An entry has the item key, the waiting step, `can_decide` with the refusal reason for
+the viewer, a preview and a token. The preview is an excerpt of up to 2,000 characters, at most 5 outputs per item, read
+from a bounded prefix of each file (8,000 bytes); a per-page budget of 20 files and 1 MB is shared by every For each step
+of the page, and past it an output shows name and kind only. The token is a digest of the approval and its outputs, so a
+changed approval no longer matches. `POST approve_items` (`Workflows::BulkApproval`) takes up to 100 items, each
+`{approval_step_run_id, token}`, resolves them only through the list, and decides each with the same
+`WorkflowService.resolve_approval` as a single approval, each committed on its own with its own Temporal signal, so a failure
+of one item never touches another. Policy: `project_writable?` opens the request; the per-item reviewers rule decides
+(a non-reviewer gets the refusal as that item's skip reason). An item is skipped with a reason when its token no longer
+matches, it is already decided, it is not listed, or its child run or the parent is stopping or cancelled (stricter than
+`approve_step`, which has no stop check). The result is a flash "Approved N of M." plus up to 5 skipped reasons. More
+than 100 items, or a malformed list, answers 422 before any change. If the child opens a second approval later, the item
+returns to the list when it opens. Known limit: the broadcast of a child's decision does not reach the parent's stream,
+so the open list is not refreshed live when someone else decides; a stale ticked row is skipped with its reason. Not
+built: bulk reject, revise or edit, an "approve everything unseen" button, an API or MCP entry, auto-approve rules.
+The panel is `ApprovalReviewSection.tsx` in `app/frontend/pages/WorkflowRuns`.
 
 **Estimate and run page.** `Workflows::BodyEstimate.loops` and the run drawer's workflow options give an estimate line:
 "Up to <max> items, about $x.xx each" (an agent body: "agent steps not estimated"). The builder node says "Up to N items
