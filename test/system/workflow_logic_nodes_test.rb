@@ -118,5 +118,37 @@ class WorkflowLogicNodesTest < ApplicationSystemTestCase
     click_link "Review item 3 (Initech)"
     assert_current_path "#{runs}/#{kids.last.id}"
     assert_link "Item 3 of 3 (Initech) of Weekly digest run ##{loop_run.id}"
+
+    review_run = create(:workflow_run, :running, workflow: @s.workflow, project: @s.project, user: @s.user)
+    review_step_run = create(:step_run, :running, workflow_run: review_run, step: loop_node)
+    write_card = create(:step, workflow: card, name: "Write the card", position: 3)
+    sign_off = create(:step, workflow: card, name: "Sign off the card", position: 4, kind: "approval", agent: nil, depends_on_step_ids: [ write_card.id ])
+    review_step_run.update_columns(loop_items: names.each_with_index.map do |name, index|
+      { "index" => index, "key" => name, "value" => { "name" => name }, "run_id" => nil, "reused_from" => nil, "body_fingerprint" => nil, "error" => nil }
+    end)
+    names.each_with_index do |name, index|
+      child = create(:workflow_run, :running, workflow: card, project: @s.project, user: @s.user, parent_step_run: review_step_run,
+                                              root_run_id: review_run.id, source: "parent_step", item_index: index, item_key: name)
+      written = create(:step_run, workflow_run: child, step: write_card, state: "completed")
+      create(:step_run, workflow_run: child, step: sign_off, state: "waiting_input")
+      child.workflow_run_assets.create!(name: "card.md", produced_by_step_run: written, content_type: "text/markdown", file_size: 5,
+                                        file: WorkflowRunAssetUploader.upload(StringIO.new("Card for #{name}"), :store))
+    end
+    TemporalService.stubs(:send_signal).returns({ ok: true })
+
+    visit "#{runs}/#{review_run.id}"
+    within "section[aria-label='Review approvals']" do
+      assert_text "Card for Acme"
+      assert_text "Card for Initech"
+      assert_selector "input[type='checkbox']:checked", count: 3
+      uncheck "Select Item 2 (Globex)"
+      click_button "Approve 2 selected"
+    end
+    assert_text "Approved 2 of 2."
+    within "section[aria-label='Review approvals']" do
+      assert_text "Card for Globex"
+      assert_no_text "Card for Acme"
+      assert_selector "input[type='checkbox']", count: 1
+    end
   end
 end

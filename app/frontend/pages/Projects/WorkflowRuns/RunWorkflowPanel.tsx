@@ -3,6 +3,7 @@ import { Anchor, Badge, Group, Paper, Stack, Text } from '@mantine/core';
 
 import type StepRun from 'types/generated/StepRun';
 
+import type { ApprovalReview } from './ApprovalReviewSection';
 import { LoopItemsPanel } from './LoopItemsPanel';
 
 const STATE_LABELS: Record<string, string> = {
@@ -25,10 +26,13 @@ const CHILD_VERBS: Record<string, string> = {
 interface Props {
   step: StepRun;
   basePath: string;
+  /** What this For each's approvals show, and where to approve them. */
+  reviews?: ApprovalReview[];
+  approveItemsPath?: string;
 }
 
 /** A Run a workflow node: it has no session, so it says which run it started and where to open it. */
-export function RunWorkflowPanel({ step, basePath }: Props) {
+export function RunWorkflowPanel({ step, basePath, reviews = [], approveItemsPath }: Props) {
   const name = step.stepName ?? 'Run a workflow';
   return (
     <Paper component="section" aria-label={`Run a workflow: ${name}`} withBorder p="md" radius={0}>
@@ -39,7 +43,14 @@ export function RunWorkflowPanel({ step, basePath }: Props) {
             {STATE_LABELS[step.state] ?? step.state}
           </Badge>
         </Group>
-        {step.loopSummary && <LoopItemsPanel summary={step.loopSummary} />}
+        {step.loopSummary && (
+          <LoopItemsPanel
+            summary={step.loopSummary}
+            review={
+              approveItemsPath ? { stepRunId: step.id, entries: reviews, submitPath: approveItemsPath } : undefined
+            }
+          />
+        )}
         {!step.loopSummary &&
           step.childRuns.map((child) => (
             <Group key={child.id} gap="xs">

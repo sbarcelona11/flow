@@ -3,6 +3,9 @@ import { Anchor, Table, Text } from '@mantine/core';
 
 import type StepRun from 'types/generated/StepRun';
 
+import { ApprovalReviewSection, type ApprovalReview } from './ApprovalReviewSection';
+import { itemLabel } from './itemLabel';
+
 type Summary = NonNullable<StepRun['loopSummary']>;
 type Item = Summary['items'][number];
 
@@ -14,12 +17,6 @@ const STATUS_LABELS: Record<Item['status'], string> = {
   not_started: 'Not started',
   cancelled: 'Cancelled',
 };
-
-/** "Item 3", or "Item 3 (Acme)" when the key names the item; the key of an item with no key setting is its position. */
-const itemLabel = (item: Item, noun = 'Item') =>
-  item.key === '' || item.key === String(item.index)
-    ? `${noun} ${item.index + 1}`
-    : `${noun} ${item.index + 1} (${item.key})`;
 
 function countsLine(summary: Summary): string {
   const parts = [
@@ -36,10 +33,12 @@ function countsLine(summary: Summary): string {
 
 interface Props {
   summary: Summary;
+  /** The For each's step run and what it waits on for approval; without them there is no review section. */
+  review?: { stepRunId: number; entries: ApprovalReview[]; submitPath: string };
 }
 
 /** What a For each did with its list: how many items are in each state, the approvals waiting, and one row per item. */
-export function LoopItemsPanel({ summary }: Props) {
+export function LoopItemsPanel({ summary, review }: Props) {
   const waiting = summary.items.filter((item) => item.status === 'waiting' && item.runPath);
   return (
     <>
@@ -59,6 +58,9 @@ export function LoopItemsPanel({ summary }: Props) {
             ))}
           </ul>
         </div>
+      )}
+      {review && summary.waiting > 0 && (
+        <ApprovalReviewSection reviews={review.entries} stepRunId={review.stepRunId} submitPath={review.submitPath} />
       )}
       {summary.items.length > 0 && (
         <Table aria-label="Items" withTableBorder fz="sm">

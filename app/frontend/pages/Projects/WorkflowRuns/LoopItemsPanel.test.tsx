@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom/vitest';
-import { describe, expect, it } from 'vitest';
+import { router } from '@inertiajs/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { renderPage, screen, within } from 'test/renderPage';
+import { renderPage, screen, userEvent, within } from 'test/renderPage';
 
 import { LoopItemsPanel } from './LoopItemsPanel';
 
@@ -90,5 +91,125 @@ describe('Projects/WorkflowRuns/LoopItemsPanel', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('No items');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+});
+
+describe('Projects/WorkflowRuns/LoopItemsPanel review approvals', () => {
+  const entry = (index: number, overrides = {}) => ({
+    index,
+    key: ['Acme', 'Globex', 'Initech'][index],
+    childRunId: 50 + index,
+    childRunPath: path(50 + index),
+    approvalStepRunId: 900 + index,
+    stepName: 'Sign off',
+    canDecide: true,
+    refusal: null,
+    token: `token-${index}`,
+    preview: [{ name: 'draft.md', kind: 'text' as const, excerpt: `Hello ${index}`, imageUrl: null }],
+    ...overrides,
+  });
+
+  const submitPath = '/company/projects/7/workflow_runs/42/approve_items';
+
+  const renderReview = (entries: ReturnType<typeof entry>[]) =>
+    renderPage(<LoopItemsPanel summary={summary} review={{ stepRunId: 77, entries, submitPath }} />);
+
+  const section = () => screen.getByRole('region', { name: 'Review approvals' });
+
+  beforeEach(() => {
+    vi.mocked(router.post).mockClear();
+  });
+
+  it('lists each approval with its preview and a link to its run', () => {
+    renderReview([entry(0), entry(1)]);
+
+    expect(within(section()).getByText('Hello 0')).toBeInTheDocument();
+    expect(within(section()).getByText('Hello 1')).toBeInTheDocument();
+    expect(within(section()).getByRole('link', { name: 'Open run of Item 2 (Globex)' })).toHaveAttribute(
+      'href',
+      path(51),
+    );
+    expect(within(section()).getAllByRole('checkbox')).toHaveLength(2);
+  });
+
+  it('shows no section without approvals to review', () => {
+    renderReview([]);
+
+    expect(screen.queryByRole('region', { name: 'Review approvals' })).not.toBeInTheDocument();
+  });
+
+  it('shows no section once no approval waits, whatever the list still holds', () => {
+    renderPage(
+      <LoopItemsPanel
+        summary={{ ...summary, waiting: 0 }}
+        review={{ stepRunId: 77, entries: [entry(0)], submitPath }}
+      />,
+    );
+
+    expect(screen.queryByRole('region', { name: 'Review approvals' })).not.toBeInTheDocument();
+  });
+
+  it('ticks the rows the viewer can decide, and disables the others with the reason', () => {
+    renderReview([entry(0), entry(1, { canDecide: false, refusal: 'Only Dana can decide this.' })]);
+
+    expect(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' })).toBeChecked();
+    const refused = screen.getByRole('checkbox', { name: 'Select Item 2 (Globex)' });
+    expect(refused).toBeDisabled();
+    expect(refused).not.toBeChecked();
+    expect(within(section()).getByText('Only Dana can decide this.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve 1 selected' })).toBeEnabled();
+  });
+
+  it('counts the selection in the button and disables it at zero', async () => {
+    renderReview([entry(0), entry(1)]);
+
+    expect(screen.getByRole('button', { name: 'Approve 2 selected' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' }));
+    expect(screen.getByRole('button', { name: 'Approve 1 selected' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 2 (Globex)' }));
+    expect(screen.getByRole('button', { name: 'Approve 0 selected' })).toBeDisabled();
+  });
+
+  it('selects every row the viewer can decide, and no other', async () => {
+    renderReview([entry(0), entry(1, { canDecide: false, refusal: 'No.' }), entry(2)]);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 3 (Initech)' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Select all I can decide' }));
+
+    expect(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Item 2 (Globex)' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Item 3 (Initech)' })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Approve 2 selected' })).toBeEnabled();
+  });
+
+  it('posts only the ticked items with their tokens', async () => {
+    renderReview([entry(0), entry(1), entry(2, { canDecide: false, refusal: 'No.' })]);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Approve 1 selected' }));
+
+    expect(router.post).toHaveBeenCalledWith(
+      submitPath,
+      { step_run_id: 77, items: [{ approval_step_run_id: 901, token: 'token-1' }] },
+      expect.objectContaining({ preserveScroll: true }),
+    );
+  });
+
+  it('shows an image preview small and lazily loaded, and a file by its name', () => {
+    renderReview([
+      entry(0, {
+        preview: [
+          { name: 'cover.png', kind: 'image' as const, excerpt: null, imageUrl: '/api/v1/assets/5/download' },
+          { name: 'data.bin', kind: 'file' as const, excerpt: null, imageUrl: null },
+        ],
+      }),
+    ]);
+
+    const image = within(section()).getByRole('img', { name: 'cover.png of Item 1 (Acme)' });
+    expect(image).toHaveAttribute('src', '/api/v1/assets/5/download');
+    expect(image).toHaveAttribute('loading', 'lazy');
+    expect(image).toHaveStyle({ maxWidth: '240px', maxHeight: '160px' });
+    expect(within(section()).getByText('data.bin')).toBeInTheDocument();
   });
 });

@@ -34,6 +34,7 @@ import {
   companyProjectTaskPath,
   editOutputCompanyProjectWorkflowRunPath,
   reviseStepCompanyProjectWorkflowRunPath,
+  approveItemsCompanyProjectWorkflowRunPath,
   exportAllApiV1ProjectWorkflowRunWorkflowRunAssetsPath,
   exportApiV1ProjectWorkflowRunWorkflowRunAssetPath,
   finishApiV1TerminalSessionPath,
@@ -54,6 +55,7 @@ import {
 import { persistentProjectLayoutNoPadding, setPageLayout } from '../ProjectLayout';
 
 import { ActionStepPanel } from './ActionStepPanel';
+import type { ApprovalReview } from './ApprovalReviewSection';
 import { ChildRunBreadcrumb } from './ChildRunBreadcrumb';
 import { ApprovalPanel, type EditableAsset } from './ControlStepPanels';
 import { RunWorkflowPanel } from './RunWorkflowPanel';
@@ -68,6 +70,8 @@ interface Props {
   run: WorkflowRun;
   assets: WorkflowRunAsset[];
   editableAssets?: EditableAsset[];
+  /** By For each step run id; sent only on a full load or when a reload asks for it. */
+  approvalReviews?: Record<number, ApprovalReview[]>;
   cableStream: string;
 }
 
@@ -203,6 +207,7 @@ const WorkflowRunShowPage = () => {
     run,
     assets,
     editableAssets = [],
+    approvalReviews = {},
     cableStream,
   } = usePage<{ props: Props }>().props as unknown as Props;
 
@@ -227,7 +232,14 @@ const WorkflowRunShowPage = () => {
   const [promoteFolder, setPromoteFolder] = useState('');
   const [promoteLoading, setPromoteLoading] = useState(false);
 
-  useInertiaCableStream(cableStream, { only: ['run', 'assets'], enabled: !isTerminal });
+  // approvalReviews is left out of a reload unless asked for, so a run with a For each asks for it each time or the
+  // list of approvals to review would go stale (or never appear) while the run changes.
+  const runProps = useMemo(
+    () => (run.stepRuns.some((s) => s.loopSummary) ? ['run', 'approvalReviews'] : ['run']),
+    [run.stepRuns],
+  );
+
+  useInertiaCableStream(cableStream, { only: [...runProps, 'assets'], enabled: !isTerminal });
 
   const basePath = companyProjectPath(project.id);
   const workflowName = run.workflowName ?? 'Workflow run';
@@ -281,29 +293,35 @@ const WorkflowRunShowPage = () => {
     [resentBy, post, runPath],
   );
 
-  const handleFinishSession = useCallback(async (sessionId: number) => {
-    setActionLoading(true);
-    try {
-      if (await apiMutate(finishApiV1TerminalSessionPath(sessionId), { method: 'POST' }))
-        router.reload({ only: ['run'] });
-    } finally {
-      setActionLoading(false);
-    }
-  }, []);
+  const handleFinishSession = useCallback(
+    async (sessionId: number) => {
+      setActionLoading(true);
+      try {
+        if (await apiMutate(finishApiV1TerminalSessionPath(sessionId), { method: 'POST' }))
+          router.reload({ only: runProps });
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [runProps],
+  );
 
-  const handleSuspendSession = useCallback(async (sessionId: number) => {
-    setActionLoading(true);
-    try {
-      const suspended = await apiMutate(
-        suspendApiV1TerminalSessionPath(sessionId),
-        { method: 'POST' },
-        'The session could not be suspended',
-      );
-      if (suspended) router.reload({ only: ['run'] });
-    } finally {
-      setActionLoading(false);
-    }
-  }, []);
+  const handleSuspendSession = useCallback(
+    async (sessionId: number) => {
+      setActionLoading(true);
+      try {
+        const suspended = await apiMutate(
+          suspendApiV1TerminalSessionPath(sessionId),
+          { method: 'POST' },
+          'The session could not be suspended',
+        );
+        if (suspended) router.reload({ only: runProps });
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [runProps],
+  );
 
   const handleRestoreStep = useCallback(
     async (sessionId: number) => {
@@ -410,7 +428,13 @@ const WorkflowRunShowPage = () => {
     ) : entry.step.stepKind === 'action' ? (
       <ActionStepPanel key={entry.step.id} step={entry.step} assets={assets} />
     ) : entry.step.stepKind === 'run_workflow' ? (
-      <RunWorkflowPanel key={entry.step.id} step={entry.step} basePath={basePath} />
+      <RunWorkflowPanel
+        key={entry.step.id}
+        step={entry.step}
+        basePath={basePath}
+        reviews={approvalReviews[entry.step.id]}
+        approveItemsPath={approveItemsCompanyProjectWorkflowRunPath(project.id, run.id)}
+      />
     ) : (
       <SessionCard
         key={entry.step.id}

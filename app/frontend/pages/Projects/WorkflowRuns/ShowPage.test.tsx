@@ -497,6 +497,61 @@ describe('Projects/WorkflowRuns/ShowPage', () => {
     expect(within(panel).queryByRole('link', { name: 'Ran Client report' })).not.toBeInTheDocument();
   });
 
+  it('reviews the approvals of a For each from the prop keyed by its step run, and posts the selection to the run', async () => {
+    const run = makeRun({
+      state: 'running',
+      stepRuns: [
+        buildStepRun({
+          id: 1,
+          stepName: 'Each client',
+          stepPosition: 1,
+          stepKind: 'run_workflow',
+          stepKindConfig: { workflowId: 7, forEach: { items: { context: 'input.clients' } } },
+          state: 'running',
+          loopSummary: {
+            total: 1,
+            completed: 0,
+            failed: 0,
+            running: 0,
+            waiting: 1,
+            notStarted: 0,
+            cancelled: 0,
+            items: [
+              { index: 0, key: 'Acme', status: 'waiting', runId: 41, runPath: '/company/projects/7/workflow_runs/41' },
+            ],
+          },
+        }),
+      ],
+    });
+    const approvalReviews = {
+      1: [
+        {
+          index: 0,
+          key: 'Acme',
+          childRunId: 41,
+          childRunPath: '/company/projects/7/workflow_runs/41',
+          approvalStepRunId: 900,
+          stepName: 'Sign off',
+          canDecide: true,
+          refusal: null,
+          token: 'tok',
+          preview: [{ name: 'draft.md', kind: 'text', excerpt: 'Hello Acme', imageUrl: null }],
+        },
+      ],
+    };
+    renderAuthedPage(<ShowPage />, { props: seed({ run, approvalReviews }) });
+
+    const review = within(screen.getByRole('region', { name: 'Review approvals' }));
+    expect(review.getByText('Hello Acme')).toBeInTheDocument();
+    await userEvent.click(review.getByRole('button', { name: 'Approve 1 selected' }));
+
+    expect(router.post).toHaveBeenCalledWith(
+      expect.stringMatching(/\/workflow_runs\/\d+\/approve_items$/),
+      { step_run_id: 1, items: [{ approval_step_run_id: 900, token: 'tok' }] },
+      expect.anything(),
+    );
+  });
+
   it('shows the breadcrumb on a child run', () => {
     const run = makeRun({
       parent: {
