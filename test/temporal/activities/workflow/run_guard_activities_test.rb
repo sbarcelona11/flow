@@ -21,20 +21,22 @@ module Activities
         how == :cancelled ? @run.update_columns(state: "cancelled") : @run.update_columns(stop_requested_at: Time.current)
       end
 
-      def assert_refused(&)
-        error = assert_raises(Temporalio::Error::ApplicationError, &)
-        assert error.non_retryable
-        assert_equal "RunStopped", error.type
-        assert_equal Workflows::RunGuard::MESSAGE, error.message
+      def assert_cancelled(step_run)
+        step_run.reload
+        assert_equal "cancelled", step_run.state
+        assert_equal Workflows::RunGuard::MESSAGE, step_run.error_message
       end
 
       %i[cancelled stop_requested].each do |how|
         test "a #{how} run prepares no step and its step stays unstarted" do
           stop!(how)
 
-          assert_refused { PrepareStepActivity.new.execute("step_run_id" => @agent_run.id) }
+          result = PrepareStepActivity.new.execute("step_run_id" => @agent_run.id)
+
+          assert result["failed"]
+          assert_equal [ Workflows::RunGuard::MESSAGE ], result["validation_errors"]
           assert_nil @agent_run.reload.started_at
-          assert_equal "pending", @agent_run.state
+          assert_cancelled @agent_run
         end
 
         test "a #{how} run launches no session" do
@@ -50,24 +52,23 @@ module Activities
           stop!(how)
           Approvals::Notifier.expects(:opened).never
 
-          assert_refused { OpenApprovalActivity.new.execute("step_run_id" => @approval_run.id, "kind_config" => @approval.kind_config) }
-          assert_equal "pending", @approval_run.reload.state
+          result = OpenApprovalActivity.new.execute("step_run_id" => @approval_run.id, "kind_config" => @approval.kind_config)
+
+          assert_equal({ "error" => Workflows::RunGuard::MESSAGE }, result)
+          assert_cancelled @approval_run
         end
 
         test "a #{how} run starts no wait" do
           stop!(how)
 
-          assert_refused { StartWaitActivity.new.execute("step_run_id" => @wait_run.id, "kind_config" => @wait.kind_config) }
-          assert_equal "pending", @wait_run.reload.state
+          result = StartWaitActivity.new.execute("step_run_id" => @wait_run.id, "kind_config" => @wait.kind_config)
+
+          assert_equal({ "error" => Workflows::RunGuard::MESSAGE }, result)
+          assert_cancelled @wait_run
         end
 
         test "a #{how} run's action never reaches the send call" do
-          server = create(:mcp_server, :with_tool_schemas, scope: @project, name: "Billing", snapshot_tools: [ { "name" => "create_invoice" } ])
-          config = { "target" => "mcp_tool", "mcp_server_id" => server.id, "tool" => "create_invoice", "arguments" => {}, "effect" => "write" }
-          step = with_feature(:workflow_action_steps, true, company: @company) do
-            create(:step, workflow: @workflow, kind: "action", position: 20, kind_config: config)
-          end
-          step_run = create(:step_run, workflow_run: @run, step: step)
+          step_run, = action_step_run
           stop!(how)
           ::MCP::ToolCaller.expects(:call).never
 
@@ -88,9 +89,51 @@ module Activities
         assert status["cancelled"]
       end
 
+      def action_step_run
+        server = create(:mcp_server, :with_tool_schemas, scope: @project, name: "Billing", snapshot_tools: [ { "name" => "create_invoice" } ])
+        config = { "target" => "mcp_tool", "mcp_server_id" => server.id, "tool" => "create_invoice", "arguments" => {}, "effect" => "write" }
+        step = with_feature(:workflow_action_steps, true, company: @company) do
+          create(:step, workflow: @workflow, kind: "action", position: 20, kind_config: config)
+        end
+        WorkflowRun.where(id: @run.id).update_all(step_graph: Workflows::RunGraph.snapshot(@workflow.reload))
+        [ create(:step_run, workflow_run: @run, step: step), config ]
+      end
+
+      test "an attempted action on a stopped run still ends as outcome unknown" do
+        step_run, = action_step_run
+        step_run.update_columns(action_attempted_at: Time.current, state: "running")
+        call = ActionCall.create!(step_run: step_run, target_type: "mcp_tool", effect: "write", attempted_at: Time.current)
+        stop!(:cancelled)
+        ::MCP::ToolCaller.expects(:call).never
+
+        result = StartActionActivity.new.execute("step_run_id" => step_run.id)
+
+        assert_equal({ "mode" => "done", "outcome" => "failed" }, result)
+        assert_equal [ "failed", "action_outcome_unknown" ], step_run.reload.values_at(:state, :error_category)
+        assert_equal "unknown", call.reload.outcome
+      end
+
+      test "an open queued job on a stopped run keeps its handle and the next poll fails it unsent" do
+        step_run, config = action_step_run
+        job = create(:action_job, step_run: step_run, state: "queued", target_type: "mcp_tool", kind_config: config)
+        stop!(:cancelled)
+        ::MCP::ToolCaller.expects(:call).never
+
+        result = StartActionActivity.new.execute("step_run_id" => step_run.id)
+
+        assert_equal "async", result["mode"]
+        assert_equal "queued", job.reload.state
+
+        assert_equal "failed", Actions::Pipeline.submit_queued(job)
+        assert_equal Actions::Pipeline::CANCELLED_UNSENT, job.reload.error
+        assert_equal "cancelled", step_run.reload.state
+      end
+
       test "a run that is not stopped starts its work as before" do
         assert_nil PrepareStepActivity.new.execute("step_run_id" => @agent_run.id)["failed"]
         assert_equal({ "seconds" => 60 }, StartWaitActivity.new.execute("step_run_id" => @wait_run.id, "kind_config" => @wait.kind_config))
+        assert_equal({ "timeout_seconds" => 3600, "on_timeout" => "fail" },
+                     OpenApprovalActivity.new.execute("step_run_id" => @approval_run.id, "kind_config" => @approval.kind_config))
       end
     end
   end

@@ -5,7 +5,9 @@ module Activities
     class OpenApprovalActivity < ::Activities::Base
       def execute(input)
         step_run = StepRun.find(input["step_run_id"])
-        ::Workflows::RunGuard.refuse!(step_run)
+        stopped = ::Workflows::RunGuard.refuse(step_run)
+        return { "error" => stopped } if stopped
+
         branch_reason = ::Workflows::BranchGuard.reason(step_run)
         return refuse_dead_branch(step_run, branch_reason) if branch_reason
 

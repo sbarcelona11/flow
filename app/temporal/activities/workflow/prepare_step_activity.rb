@@ -10,7 +10,12 @@ module Activities
 
         return fail_step(step_run, nil, [ NO_SESSION ], message: NO_SESSION) unless step_run.step.runs_session?
 
-        ::Workflows::RunGuard.refuse!(step_run)
+        stopped = ::Workflows::RunGuard.refuse(step_run)
+        if stopped
+          return { "step_run_id" => step_run.id, "step_id" => step_run.step_id, "workflow_run_id" => step_run.workflow_run_id,
+                   "failed" => true, "validation_errors" => [ stopped ] }
+        end
+
         branch_reason = ::Workflows::BranchGuard.reason(step_run)
         return fail_step(step_run, nil, [ branch_reason ], message: branch_reason, error_category: :branch_not_taken) if branch_reason
 

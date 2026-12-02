@@ -10,7 +10,8 @@ module Activities
         case status
         when :running   then workflow_run.start!   if workflow_run.may_start?
         when :completed then WorkflowService.complete(run: workflow_run)
-        when :failed    then fail_run(workflow_run, input["reason"])
+        # A run cancelled while a step was starting reaches here from that step's refusal: it stays cancelled, no failure is announced.
+        when :failed    then fail_run(workflow_run, input["reason"]) unless workflow_run.cancelled?
         when :cancelled then WorkflowService.cancel(run: workflow_run)
         when :paused    then workflow_run.pause!    if workflow_run.may_pause?
         end

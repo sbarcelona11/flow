@@ -126,6 +126,21 @@ module TemporalHistories
 
     # Replays with the production workflow classes and the activity names the
     # registry gives them, as the worker would.
+    # The production activities of the workflow executions, over whatever database the test built. `seen` collects each
+    # call's name, input and result.
+    def real_activities(seen = [])
+      lock = Mutex.new
+      Activities::Workflow.constants.map { |name| Activities::Workflow.const_get(name) }
+        .select { |klass| klass < Activities::Base }.to_h do |klass|
+        name = Temporalio::Activity::Definition::Info.from_activity(klass).name
+        [ name, lambda { |input, _call|
+          result = klass.new.execute(input)
+          lock.synchronize { seen << "#{name} #{input.to_json} #{result.to_json}" }
+          result
+        } ]
+      end
+    end
+
     def replay(paths)
       workflows = production_workflows
       with_registered_activities(workflows) do

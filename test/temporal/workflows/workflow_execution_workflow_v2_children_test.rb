@@ -374,22 +374,9 @@ module Workflows
           @run.update_columns(shared_context: @run.shared_context.merge("input" => { "list" => list }))
           @node_run = @run.step_runs.find_by!(step: parent.steps.sole)
           scenario = TemporalHistories::Scenario.new(name: "for_each_real_activities", workflow: WorkflowExecutionWorkflowV2,
-            input: { "workflow_run_id" => @run.id }, activities: real_activities(seen))
+            input: { "workflow_run_id" => @run.id }, activities: TemporalHistories.real_activities(seen))
           [ execute(scenario), seen ]
         end
-      end
-    end
-
-    def real_activities(seen)
-      lock = Mutex.new
-      Activities::Workflow.constants.map { |name| Activities::Workflow.const_get(name) }
-        .select { |klass| klass < Activities::Base }.to_h do |klass|
-        name = Temporalio::Activity::Definition::Info.from_activity(klass).name
-        [ name, lambda { |input, _call|
-          result = klass.new.execute(input)
-          lock.synchronize { seen << "#{name} #{input.to_json} #{result.to_json}" }
-          result
-        } ]
       end
     end
 
