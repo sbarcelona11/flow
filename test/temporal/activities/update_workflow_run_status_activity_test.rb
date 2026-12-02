@@ -57,6 +57,27 @@ module Activities
         assert_not_nil run.completed_at
       end
 
+      test "a stopped run keeps the stop when the execution reports failed or completed" do
+        board = create(:board, project: @project)
+        task = create(:board_task, board: board, board_column: create(:board_column, board: board))
+        { "cancelled" => { state: "cancelled" }, "stop requested" => { stop_requested_at: Time.current } }.each do |label, columns|
+          %w[failed completed].each do |status|
+            next if status == "completed" && columns.key?(:stop_requested_at)
+
+            run = create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user, board_task: task)
+            run.update_columns(columns)
+
+            run_activity(UpdateWorkflowRunStatusActivity, { "workflow_run_id" => run.id, "status" => status, "reason" => "x" })
+
+            run.reload
+            assert_equal columns.fetch(:state, "running"), run.state, "#{label} run reported #{status}"
+            assert_nil run.failure_reason
+          end
+        end
+        assert_empty BoardActivity.where(board_task: task, event_type: :workflow_failed)
+        assert_empty BoardActivity.where(board_task: task, event_type: :workflow_completed)
+      end
+
       test "a failure's reason is recorded on the run" do
         run = create(:workflow_run, :running, project: @project, workflow: @workflow, user: @user)
 

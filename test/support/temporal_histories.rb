@@ -124,8 +124,6 @@ module TemporalHistories
       end
     end
 
-    # Replays with the production workflow classes and the activity names the
-    # registry gives them, as the worker would.
     # The production activities of the workflow executions, over whatever database the test built. `seen` collects each
     # call's name, input and result.
     def real_activities(seen = [])
@@ -141,6 +139,8 @@ module TemporalHistories
       end
     end
 
+    # Replays with the production workflow classes and the activity names the
+    # registry gives them, as the worker would.
     def replay(paths)
       workflows = production_workflows
       with_registered_activities(workflows) do
