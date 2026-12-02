@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { router } from '@inertiajs/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { renderPage, screen, userEvent, within } from 'test/renderPage';
+import { act, renderPage, screen, userEvent, within } from 'test/renderPage';
 
 import { LoopItemsPanel } from './LoopItemsPanel';
 
@@ -129,13 +129,22 @@ describe('Projects/WorkflowRuns/LoopItemsPanel review approvals', () => {
       'href',
       path(51),
     );
+    expect(within(within(section()).getByRole('list')).getAllByRole('listitem')).toHaveLength(2);
     expect(within(section()).getAllByRole('checkbox')).toHaveLength(2);
+  });
+
+  it('replaces the plain list of approvals waiting while the review rows carry the links', () => {
+    renderReview([entry(0)]);
+
+    expect(screen.queryByRole('list', { name: 'Approvals waiting' })).not.toBeInTheDocument();
+    expect(screen.getByText('3 of 25 approvals waiting')).toBeInTheDocument();
   });
 
   it('shows no section without approvals to review', () => {
     renderReview([]);
 
     expect(screen.queryByRole('region', { name: 'Review approvals' })).not.toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Approvals waiting' })).toBeInTheDocument();
   });
 
   it('shows no section once no approval waits, whatever the list still holds', () => {
@@ -152,11 +161,12 @@ describe('Projects/WorkflowRuns/LoopItemsPanel review approvals', () => {
   it('ticks the rows the viewer can decide, and disables the others with the reason', () => {
     renderReview([entry(0), entry(1, { canDecide: false, refusal: 'Only Dana can decide this.' })]);
 
-    expect(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' })).toBeChecked();
-    const refused = screen.getByRole('checkbox', { name: 'Select Item 2 (Globex)' });
+    expect(screen.getByRole('checkbox', { name: 'Item 1 (Acme) · Sign off' })).toBeChecked();
+    const refused = screen.getByRole('checkbox', { name: 'Item 2 (Globex) · Sign off' });
     expect(refused).toBeDisabled();
     expect(refused).not.toBeChecked();
-    expect(within(section()).getByText('Only Dana can decide this.')).toBeInTheDocument();
+    expect(refused).toHaveAccessibleDescription('Only Dana can decide this.');
+    expect(screen.getByRole('checkbox', { name: 'Item 1 (Acme) · Sign off' })).not.toHaveAccessibleDescription();
     expect(screen.getByRole('button', { name: 'Approve 1 selected' })).toBeEnabled();
   });
 
@@ -164,28 +174,28 @@ describe('Projects/WorkflowRuns/LoopItemsPanel review approvals', () => {
     renderReview([entry(0), entry(1)]);
 
     expect(screen.getByRole('button', { name: 'Approve 2 selected' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Item 1 (Acme) · Sign off' }));
     expect(screen.getByRole('button', { name: 'Approve 1 selected' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 2 (Globex)' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Item 2 (Globex) · Sign off' }));
     expect(screen.getByRole('button', { name: 'Approve 0 selected' })).toBeDisabled();
   });
 
   it('selects every row the viewer can decide, and no other', async () => {
     renderReview([entry(0), entry(1, { canDecide: false, refusal: 'No.' }), entry(2)]);
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' }));
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 3 (Initech)' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Item 1 (Acme) · Sign off' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Item 3 (Initech) · Sign off' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'Select all I can decide' }));
 
-    expect(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Select Item 2 (Globex)' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Select Item 3 (Initech)' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Item 1 (Acme) · Sign off' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Item 2 (Globex) · Sign off' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Item 3 (Initech) · Sign off' })).toBeChecked();
     expect(screen.getByRole('button', { name: 'Approve 2 selected' })).toBeEnabled();
   });
 
   it('posts only the ticked items with their tokens', async () => {
     renderReview([entry(0), entry(1), entry(2, { canDecide: false, refusal: 'No.' })]);
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Item 1 (Acme)' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Item 1 (Acme) · Sign off' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'Approve 1 selected' }));
 
@@ -211,5 +221,29 @@ describe('Projects/WorkflowRuns/LoopItemsPanel review approvals', () => {
     expect(image).toHaveAttribute('loading', 'lazy');
     expect(image).toHaveStyle({ maxWidth: '240px', maxHeight: '160px' });
     expect(within(section()).getByText('data.bin')).toBeInTheDocument();
+  });
+
+  it('does not post a row that has gone from the list', async () => {
+    const { rerender } = renderReview([entry(0), entry(1)]);
+    rerender(<LoopItemsPanel summary={summary} review={{ stepRunId: 77, entries: [entry(1)], submitPath }} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Approve 1 selected' }));
+
+    expect(router.post).toHaveBeenCalledWith(
+      submitPath,
+      { step_run_id: 77, items: [{ approval_step_run_id: 901, token: 'token-1' }] },
+      expect.anything(),
+    );
+  });
+
+  it('disables the button while the request is in flight', async () => {
+    renderReview([entry(0)]);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Approve 1 selected' }));
+    expect(screen.getByRole('button', { name: 'Approve 1 selected' })).toBeDisabled();
+
+    const options = vi.mocked(router.post).mock.calls.at(-1)?.[2] as { onFinish: () => void };
+    await act(async () => options.onFinish());
+    expect(screen.getByRole('button', { name: 'Approve 1 selected' })).toBeEnabled();
   });
 });

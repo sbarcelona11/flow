@@ -39,6 +39,7 @@ interface Props {
 
 /** What a For each did with its list: how many items are in each state, the approvals waiting, and one row per item. */
 export function LoopItemsPanel({ summary, review }: Props) {
+  const reviewing = !!review && summary.waiting > 0 && review.entries.length > 0;
   const waiting = summary.items.filter((item) => item.status === 'waiting' && item.runPath);
   return (
     <>
@@ -48,18 +49,20 @@ export function LoopItemsPanel({ summary, review }: Props) {
       {summary.waiting > 0 && (
         <div>
           <Text size="sm" fw={500}>{`${summary.waiting} of ${summary.total} approvals waiting`}</Text>
-          <ul aria-label="Approvals waiting" style={{ margin: 0, paddingLeft: 18 }}>
-            {waiting.map((item) => (
-              <li key={item.index}>
-                <Anchor component={Link} size="sm" href={item.runPath as string}>
-                  {`Review ${itemLabel(item, 'item')}`}
-                </Anchor>
-              </li>
-            ))}
-          </ul>
+          {!reviewing && (
+            <ul aria-label="Approvals waiting" style={{ margin: 0, paddingLeft: 18 }}>
+              {waiting.map((item) => (
+                <li key={item.index}>
+                  <Anchor component={Link} size="sm" href={item.runPath as string}>
+                    {`Review ${itemLabel(item, 'item')}`}
+                  </Anchor>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
-      {review && summary.waiting > 0 && (
+      {reviewing && review && (
         <ApprovalReviewSection reviews={review.entries} stepRunId={review.stepRunId} submitPath={review.submitPath} />
       )}
       {summary.items.length > 0 && (

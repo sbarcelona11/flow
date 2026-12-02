@@ -141,7 +141,7 @@ class WorkflowLogicNodesTest < ApplicationSystemTestCase
       assert_text "Card for Acme"
       assert_text "Card for Initech"
       assert_selector "input[type='checkbox']:checked", count: 3
-      uncheck "Select Item 2 (Globex)"
+      uncheck "Item 2 (Globex) · Sign off the card"
       click_button "Approve 2 selected"
     end
     assert_text "Approved 2 of 2."

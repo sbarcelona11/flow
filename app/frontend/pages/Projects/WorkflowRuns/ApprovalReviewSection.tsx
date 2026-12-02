@@ -99,39 +99,42 @@ export function ApprovalReviewSection({ reviews, stepRunId, submitPath }: Props)
           </Button>
         </Group>
       </Group>
-      {reviews.map((review) => {
-        const label = itemLabel(review);
-        return (
-          <Paper key={review.approvalStepRunId} withBorder p="xs" component="li" style={{ listStyle: 'none' }}>
-            <Stack gap={4}>
-              <Group justify="space-between" wrap="nowrap">
-                <Checkbox
-                  size="sm"
-                  checked={isChecked(review)}
-                  disabled={!review.canDecide}
-                  aria-label={`Select ${label}`}
-                  label={`${label} · ${review.stepName}`}
-                  onChange={(event) => {
-                    const checked = event.currentTarget.checked;
-                    setTouched((current) => ({ ...current, [review.approvalStepRunId]: checked }));
-                  }}
-                />
-                <Anchor component={Link} size="sm" href={review.childRunPath} aria-label={`Open run of ${label}`}>
-                  Open run
-                </Anchor>
-              </Group>
-              {review.refusal && (
-                <Text size="xs" c="dimmed">
-                  {review.refusal}
-                </Text>
-              )}
-              {review.preview.map((item) => (
-                <Preview key={item.name} item={item} label={label} />
-              ))}
-            </Stack>
-          </Paper>
-        );
-      })}
+      <Stack component="ul" gap="xs" m={0} p={0} style={{ listStyle: 'none' }}>
+        {reviews.map((review) => {
+          const label = itemLabel(review);
+          const refusalId = `approval-refusal-${review.approvalStepRunId}`;
+          return (
+            <Paper key={review.approvalStepRunId} withBorder p="xs" component="li">
+              <Stack gap={4}>
+                <Group justify="space-between" wrap="nowrap">
+                  <Checkbox
+                    size="sm"
+                    checked={isChecked(review)}
+                    disabled={!review.canDecide}
+                    aria-describedby={review.refusal ? refusalId : undefined}
+                    label={`${label} · ${review.stepName}`}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setTouched((current) => ({ ...current, [review.approvalStepRunId]: checked }));
+                    }}
+                  />
+                  <Anchor component={Link} size="sm" href={review.childRunPath} aria-label={`Open run of ${label}`}>
+                    Open run
+                  </Anchor>
+                </Group>
+                {review.refusal && (
+                  <Text id={refusalId} size="xs" c="dimmed">
+                    {review.refusal}
+                  </Text>
+                )}
+                {review.preview.map((item, index) => (
+                  <Preview key={`${index}-${item.name}`} item={item} label={label} />
+                ))}
+              </Stack>
+            </Paper>
+          );
+        })}
+      </Stack>
     </Stack>
   );
 }
