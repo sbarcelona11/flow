@@ -189,7 +189,7 @@ class StepRunResource < ApplicationResource
 
   typelize "{ total: number; completed: number; failed: number; running: number; waiting: number; notStarted: number; cancelled: number; items: Array<{ index: number; key: string; status: 'completed' | 'failed' | 'running' | 'waiting' | 'not_started' | 'cancelled'; runId: number | null; runPath: string | null }> } | null"
   attribute :loop_summary do |sr|
-    next nil unless sr.step&.kind_run_workflow?
+    next nil unless sr.loop_items.is_a?(Array) && sr.step&.kind_run_workflow?
 
     project = sr.workflow_run.project
     Workflows::LoopSummary.of(sr, run_path: lambda { |run|

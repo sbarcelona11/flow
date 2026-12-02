@@ -43,7 +43,7 @@ describe('Projects/WorkflowRuns/LoopItemsPanel', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Item', 'Status', 'Run', 'Outputs']);
+    ).toEqual(['Item', 'Status', 'Run']);
     const rows = within(table).getAllByRole('row').slice(1);
     expect(
       rows.map((row) =>
@@ -52,14 +52,15 @@ describe('Projects/WorkflowRuns/LoopItemsPanel', () => {
           .map((cell) => cell.textContent),
       ),
     ).toEqual([
-      ['Item 1', 'Done', 'Run #41', 'Outputs'],
-      ['Item 2 (Acme)', 'Failed', 'Run #42', '—'],
-      ['Item 3 (Globex)', 'Waiting for approval', 'Run #43', '—'],
-      ['Item 4 (Initech)', 'Running', 'Run #44', '—'],
-      ['Item 5', 'Not started', '—', '—'],
+      ['Item 1', 'Done', 'Run #41'],
+      ['Item 2 (Acme)', 'Failed', 'Run #42'],
+      ['Item 3 (Globex)', 'Waiting for approval', 'Run #43'],
+      ['Item 4 (Initech)', 'Running', 'Run #44'],
+      ['Item 5', 'Not started', '—'],
     ]);
     expect(screen.getByRole('link', { name: 'Run of item 2 (Acme)' })).toHaveAttribute('href', path(42));
-    expect(screen.getByRole('link', { name: 'Outputs of item 1' })).toHaveAttribute('href', path(41));
+    expect(screen.getByRole('link', { name: 'Run of item 1' })).toHaveAttribute('href', path(41));
+    expect(screen.queryByRole('link', { name: /Outputs/ })).not.toBeInTheDocument();
   });
 
   it('says nothing about approvals when none wait, and counts cancelled items', () => {

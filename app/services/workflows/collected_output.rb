@@ -116,13 +116,10 @@ module Workflows
       end
     end
 
+    # An item whose run is still open when the outputs are read counts as cancelled: the loop has stopped waiting for it.
     def item_status(entry, run)
-      return (entry["not_started"] || entry["stop"] == "budget" ? "not_started" : "failed") unless run
-      return "completed" if run.completed?
-      return "not_started" if entry["not_started"] || run.pending?
-      return "failed" if run.failed?
-
-      "cancelled"
+      status = LoopItems.status(entry, run)
+      status == "running" ? "cancelled" : status
     end
 
     # The newest file of each collected output, for all the completed runs at once: [run id, step key, name] => asset.

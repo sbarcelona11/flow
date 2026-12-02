@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { NumberInput, Select, TextInput } from '@mantine/core';
 
 import type { RunnableWorkflow, Step } from '@/types/generated';
@@ -79,11 +81,17 @@ export function ForEachFields({ forEach, files, startOutputs, body, issues, read
       : []),
   ];
 
+  // What is typed in a limit box while it holds no valid number yet (cleared, or above the cap); the box shows the saved
+  // value again once it loses focus.
+  const [typed, setTyped] = useState<Partial<Record<'maxItems' | 'maxParallel', string | number>>>({});
   const set = (patch: Partial<ForEach>) => onChange({ ...forEach, ...patch });
   const setLimit = (name: 'maxItems' | 'maxParallel', max: number) => (value: string | number) => {
+    setTyped((now) => ({ ...now, [name]: value }));
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) return;
     set({ [name]: value });
   };
+  const settleLimit = (name: 'maxItems' | 'maxParallel') => () =>
+    setTyped((now) => Object.fromEntries(Object.entries(now).filter(([key]) => key !== name)));
 
   const maxItems = forEach.maxItems ?? FOR_EACH_DEFAULT_ITEMS;
   const mine = issues.filter((issue) => issue.field.startsWith('for_each'));
@@ -126,7 +134,7 @@ export function ForEachFields({ forEach, files, startOutputs, body, issues, read
         mt={8}
         label="Max items"
         description={`From 1 to ${FOR_EACH_MAX_ITEMS}. A longer list stops the step before any item starts.`}
-        value={maxItems}
+        value={typed.maxItems ?? maxItems}
         min={1}
         max={FOR_EACH_MAX_ITEMS}
         allowDecimal={false}
@@ -135,12 +143,13 @@ export function ForEachFields({ forEach, files, startOutputs, body, issues, read
         disabled={readOnly}
         styles={INPUT_STYLES}
         onChange={setLimit('maxItems', FOR_EACH_MAX_ITEMS)}
+        onBlur={settleLimit('maxItems')}
       />
       <NumberInput
         mt={8}
         label="Run at once"
         description={`From 1 to ${FOR_EACH_MAX_PARALLEL}. How many items run at the same time.`}
-        value={forEach.maxParallel ?? FOR_EACH_DEFAULT_PARALLEL}
+        value={typed.maxParallel ?? forEach.maxParallel ?? FOR_EACH_DEFAULT_PARALLEL}
         min={1}
         max={FOR_EACH_MAX_PARALLEL}
         allowDecimal={false}
@@ -149,6 +158,7 @@ export function ForEachFields({ forEach, files, startOutputs, body, issues, read
         disabled={readOnly}
         styles={INPUT_STYLES}
         onChange={setLimit('maxParallel', FOR_EACH_MAX_PARALLEL)}
+        onBlur={settleLimit('maxParallel')}
       />
       <Select
         mt={8}

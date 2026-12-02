@@ -26,13 +26,8 @@ module Workflows
     end
 
     def status(entry, run)
-      return (entry["not_started"] || entry["stop"] == "budget" ? "not_started" : "failed") unless run
-      return "completed" if run.completed?
-      return "not_started" if entry["not_started"] || run.pending?
-      return "failed" if run.failed?
-      return "cancelled" if run.cancelled?
-
-      run.step_runs.any?(&:waiting_input?) ? "waiting" : "running"
+      status = LoopItems.status(entry, run)
+      status == "running" && run.step_runs.any?(&:waiting_input?) ? "waiting" : status
     end
   end
 end

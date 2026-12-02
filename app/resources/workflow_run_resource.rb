@@ -105,7 +105,7 @@ class WorkflowRunResource < ApplicationResource
     node = run.parent_step_run
     next nil unless node
 
-    { run_id: node.workflow_run_id, workflow_name: node.workflow_run.workflow&.name, step_name: node.step.name, item_index: run.item_index, item_key: run.item_key,
+    { run_id: node.workflow_run_id, workflow_name: node.workflow_run.workflow&.name, step_name: node.step.name, item_index: run.item_index, item_key: run.item_key&.truncate(Workflows::LoopSummary::KEY_MAX),
       items_total: node.try(:loop_items)&.size }
   end
 

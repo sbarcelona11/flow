@@ -63,6 +63,16 @@ describe('Projects/Workflows/ForEachFields', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Max items' }), '101');
     expect(last(onChange).maxItems).toBe(10);
 
+    // A box cleared to retype a value stays empty, and an out-of-range number stays as typed, until the box loses focus.
+    expect(screen.getByRole('textbox', { name: 'Max items' })).toHaveValue('101');
+    await userEvent.tab();
+    expect(screen.getByRole('textbox', { name: 'Max items' })).toHaveValue('10');
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Run at once' }));
+    expect(screen.getByRole('textbox', { name: 'Run at once' })).toHaveValue('');
+    await userEvent.tab();
+    expect(screen.getByRole('textbox', { name: 'Run at once' })).toHaveValue('2');
+    expect(last(onChange).maxParallel).toBe(2);
+
     await userEvent.click(screen.getByRole('combobox', { name: 'If an item fails' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Stop the rest' }));
     expect(last(onChange)).toMatchObject({ onItemFailure: 'fail_fast' });

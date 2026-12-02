@@ -67,7 +67,6 @@ export function LoopItemsPanel({ summary }: Props) {
               <Table.Th>Item</Table.Th>
               <Table.Th>Status</Table.Th>
               <Table.Th>Run</Table.Th>
-              <Table.Th>Outputs</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -84,20 +83,6 @@ export function LoopItemsPanel({ summary }: Props) {
                       aria-label={`Run of ${itemLabel(item, 'item')}`}
                     >
                       {`Run #${item.runId}`}
-                    </Anchor>
-                  ) : (
-                    '—'
-                  )}
-                </Table.Td>
-                <Table.Td>
-                  {item.runPath && item.status === 'completed' ? (
-                    <Anchor
-                      component={Link}
-                      size="sm"
-                      href={item.runPath}
-                      aria-label={`Outputs of ${itemLabel(item, 'item')}`}
-                    >
-                      Outputs
                     </Anchor>
                   ) : (
                     '—'

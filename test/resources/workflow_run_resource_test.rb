@@ -206,6 +206,14 @@ class WorkflowRunResourceTest < ActiveSupport::TestCase
                  WorkflowRunResource.new(child.reload).to_h["parent"])
   end
 
+  test "a long item key is cut for the breadcrumb as it is for the item table" do
+    node = create(:step_run, workflow_run: @run, step: create(:step, workflow: @workflow, name: "Run report"))
+    child = create(:workflow_run, project: @project, workflow: create(:workflow, scope: @project), user: @owner,
+                                  parent_step_run: node, root_run_id: @run.id, source: "parent_step", item_index: 0, item_key: "k" * 200)
+
+    assert_equal "#{'k' * 77}...", WorkflowRunResource.new(child.reload).to_h.dig("parent", "itemKey")
+  end
+
   test "the node that started a run lists it with the workflow it ran" do
     body = create(:workflow, scope: @project, name: "Client report")
     step = with_feature(:workflow_action_steps, true, company: @project.company) do

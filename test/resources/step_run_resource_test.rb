@@ -137,7 +137,7 @@ class StepRunResourceTest < ActiveSupport::TestCase
                              config: { "inputs" => [ { "name" => "item", "label" => "Client", "type" => "aixle/record@1", "required" => true } ] })
     node = with_feature(:workflow_action_steps, true, company: @company) do
       with_feature(:workflow_control_nodes, true, company: @company) do
-        create(:step, workflow: @workflow, name: "Each client", kind: "run_workflow", position: 9,
+        create(:step, workflow: @workflow, name: "Each client", kind: "run_workflow", position: 90,
                       kind_config: { "workflow_id" => body.id, "for_each" => { "items" => { "context" => "input.clients" } } })
       end
     end
@@ -172,5 +172,24 @@ class StepRunResourceTest < ActiveSupport::TestCase
     assert_equal "/company/#{@company.slug}/projects/#{@project.id}/workflow_runs/#{done.id}", summary["items"][0]["runPath"]
     assert_nil summary["items"][6]["runPath"]
     assert_nil StepRunResource.new(@step_run).to_h["loopSummary"]
+  end
+
+  test "a Run a workflow step run without a loop snapshot reads no project or company for its summary" do
+    body = create(:workflow, scope: @project, name: "Client report")
+    node = with_feature(:workflow_action_steps, true, company: @company) do
+      with_feature(:workflow_control_nodes, true, company: @company) do
+        create(:step, workflow: @workflow, name: "Run it", kind: "run_workflow", position: 90, kind_config: { "workflow_id" => body.id })
+      end
+    end
+    node_run = StepRun.find(create(:step_run, workflow_run: @run, step: node).id)
+    node_run.step
+    queries = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| queries << payload[:sql] }
+
+    summary = StepRunResource.new(node_run).to_h["loopSummary"]
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+
+    assert_nil summary
+    assert_empty queries.grep(/FROM "(projects|companies)"/)
   end
 end

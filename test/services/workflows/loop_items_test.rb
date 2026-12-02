@@ -6,6 +6,22 @@ class Workflows::LoopItemsTest < ActiveSupport::TestCase
   LoopItems = Workflows::LoopItems
   ChildRuns = Workflows::ChildRuns
 
+  test "an item's status is told once for the run page and the collected outputs" do
+    entry = { "index" => 0 }
+    run = ->(state) { WorkflowRun.new(state: state) }
+    table = [
+      [ entry, nil, "failed" ], [ entry.merge("not_started" => true), nil, "not_started" ], [ entry.merge("stop" => "budget"), nil, "not_started" ],
+      [ entry, run.call("completed"), "completed" ], [ entry, run.call("pending"), "not_started" ],
+      [ entry.merge("not_started" => true), run.call("running"), "not_started" ], [ entry, run.call("failed"), "failed" ],
+      [ entry, run.call("cancelled"), "cancelled" ], [ entry, run.call("running"), "running" ]
+    ]
+
+    table.each do |item, item_run, expected|
+      assert_equal expected, LoopItems.status(item, item_run), "#{item} with #{item_run&.state.inspect}"
+      assert_equal expected, Workflows::LoopSummary.status(item, item_run) unless expected == "running"
+    end
+  end
+
   setup do
     @company = create(:company)
     @user = create(:user, company: @company)

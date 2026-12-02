@@ -48,6 +48,18 @@ module Workflows
       end
     end
 
+    # What became of one item: completed, failed, cancelled, not_started (never started, or its run is still pending) or
+    # running. Shared by the run page and the collected outputs, so the two can't disagree about an item.
+    def status(entry, run)
+      return (entry["not_started"] || entry["stop"] == "budget" ? "not_started" : "failed") unless run
+      return "completed" if run.completed?
+      return "not_started" if entry["not_started"] || run.pending?
+      return "failed" if run.failed?
+      return "cancelled" if run.cancelled?
+
+      "running"
+    end
+
     # The run of each item, by index: the child this step run started, else the one it kept from an earlier attempt or run.
     def runs(step_run)
       own = step_run.child_runs.index_by(&:item_index)
