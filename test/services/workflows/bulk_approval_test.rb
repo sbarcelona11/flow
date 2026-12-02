@@ -183,16 +183,44 @@ class Workflows::BulkApprovalTest < ActiveSupport::TestCase
     assert_equal "waiting_input", theirs[:approval].reload.state
   end
 
-  test "an item decided after the list was read is skipped as already decided" do
-    item = add_item
+  test "an item decided by someone else after the list was read is skipped as already decided" do
+    item = add_item(key: "client-a")
     other = add_item
-    WorkflowService.stubs(:resolve_approval)
-                   .with(has_entries(step_run: item[:approval])).returns({ ok: false, error: WorkflowService::APPROVAL_RESOLVED })
-    WorkflowService.stubs(:resolve_approval).with(has_entries(step_run: other[:approval])).returns({ ok: true })
+    requests = [ request_for(item), request_for(other) ]
+    assert WorkflowService.resolve_approval(step_run: item[:approval], user: @admin, decision: :approve)[:ok]
 
-    result = bulk([ request_for(item), request_for(other) ])
+    result = bulk(requests)
 
-    assert_equal({ approved: 1, skipped: [ { index: 0, key: "item-0", reason: Workflows::BulkApproval::ALREADY_DECIDED } ] }, result)
+    assert_equal({ approved: 1, skipped: [ { index: 0, key: "client-a", reason: Workflows::BulkApproval::ALREADY_DECIDED } ] }, result)
+  end
+
+  test "an item rejected by someone else is also already decided" do
+    item = add_item
+    requests = [ request_for(item) ]
+    assert WorkflowService.resolve_approval(step_run: item[:approval], user: @admin, decision: :reject)[:ok]
+
+    result = bulk(requests)
+
+    assert_equal [ Workflows::BulkApproval::ALREADY_DECIDED ], result[:skipped].map { |entry| entry[:reason] }
+  end
+
+  test "a finished step run of an own child that is not an approval is not listed" do
+    item = add_item
+
+    result = bulk([ { approval_step_run_id: item[:write].id, token: "x" } ])
+
+    assert_equal [ Workflows::BulkApproval::NOT_LISTED ], result[:skipped].map { |entry| entry[:reason] }
+  end
+
+  test "a decided approval of a run outside the For each stays not listed" do
+    stranger_run = create(:workflow_run, :running, workflow: @body, project: @project, user: @owner)
+    foreign = create(:step_run, workflow_run: stranger_run, step: @approval_step, state: "completed")
+    pending = add_item(state: "pending")
+    add_item
+
+    result = bulk([ { approval_step_run_id: foreign.id, token: "x" }, { approval_step_run_id: pending[:approval].id, token: "x" } ])
+
+    assert_equal [ Workflows::BulkApproval::NOT_LISTED ] * 2, result[:skipped].map { |entry| entry[:reason] }
   end
 
   test "the same item sent twice is decided once and the second is already decided" do
@@ -206,8 +234,16 @@ class Workflows::BulkApprovalTest < ActiveSupport::TestCase
     assert_equal 1, item[:approval].reload.step_note.scan("Approved by").size
   end
 
-  test "an item whose child run is cancelled is not listed and starts no work" do
+  test "a copy of an item that was skipped keeps the reason of the skip, not already decided" do
     item = add_item
+
+    result = bulk([ request_for(item, token: "stale"), request_for(item, token: "stale") ])
+
+    assert_equal [ Workflows::BulkApproval::CHANGED ] * 2, result[:skipped].map { |entry| entry[:reason] }
+  end
+
+  test "an item whose child run is cancelled is skipped as stopping and starts no work" do
+    item = add_item(key: "client-a")
     other = add_item
     request = request_for(item)
     WorkflowService.cancel(run: item[:child])
@@ -216,8 +252,40 @@ class Workflows::BulkApprovalTest < ActiveSupport::TestCase
     result = bulk([ request, request_for(other) ])
 
     assert_equal 1, result[:approved]
-    assert_equal [ Workflows::BulkApproval::NOT_LISTED ], result[:skipped].map { |entry| entry[:reason] }
+    assert_equal [ { index: 0, key: "client-a", reason: Workflows::BulkApproval::STOPPING } ], result[:skipped]
     assert_not_equal "completed", item[:approval].reload.state
+  end
+
+  test "an item whose child run has a stop requested is skipped as stopping" do
+    item = add_item
+    other = add_item
+    requests = [ request_for(item), request_for(other) ]
+    item[:child].update_columns(stop_requested_at: Time.current)
+    TemporalService.expects(:send_signal).with("workflow-execution-#{other[:child].id}", "step_completed", other[:approval].id).once.returns({ ok: true })
+
+    result = bulk(requests)
+
+    assert_equal 1, result[:approved]
+    assert_equal [ Workflows::BulkApproval::STOPPING ], result[:skipped].map { |entry| entry[:reason] }
+    assert_equal "waiting_input", item[:approval].reload.state
+  end
+
+  test "every item is skipped as stopping when the parent run has a stop requested or is cancelled" do
+    first = add_item
+    second = add_item
+    requests = [ request_for(first), request_for(second) ]
+    TemporalService.expects(:send_signal).never
+
+    @run.update_columns(stop_requested_at: Time.current)
+    stop_requested = bulk(requests)
+    @run.update_columns(stop_requested_at: nil, state: "cancelled")
+    cancelled = bulk(requests)
+
+    [ stop_requested, cancelled ].each do |result|
+      assert_equal 0, result[:approved]
+      assert_equal [ Workflows::BulkApproval::STOPPING ] * 2, result[:skipped].map { |entry| entry[:reason] }
+    end
+    assert_equal %w[waiting_input waiting_input], [ first[:approval].reload.state, second[:approval].reload.state ]
   end
 
   test "an approval that raises is skipped and the rest are still approved" do

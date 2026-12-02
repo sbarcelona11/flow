@@ -9,7 +9,7 @@ module Web
         def create? = project_writable?
         def cancel? = controllable?
         def approve_step? = controllable? || deciding_reviewer?
-        def approve_items? = approve_step?
+        def approve_items? = project_writable?
         def reject_step? = controllable? || deciding_reviewer?
         def revise_step? = controllable? || deciding_reviewer?
         def edit_output? = controllable? || deciding_reviewer?

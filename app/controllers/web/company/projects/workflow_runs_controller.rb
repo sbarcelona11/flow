@@ -162,13 +162,12 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
 
   private
 
-  # nil unless `items` is a non-empty array of {approval_step_run_id, token} string pairs.
   def bulk_items_param
     raw = params[:items]
     return unless raw.is_a?(Array) && raw.any? && raw.all? { |item| item.is_a?(ActionController::Parameters) }
 
     items = raw.map { |item| { approval_step_run_id: item[:approval_step_run_id], token: item[:token] } }
-    items if items.all? { |item| item.values.all?(String) }
+    items if items.all? { |item| (item[:approval_step_run_id].is_a?(String) || item[:approval_step_run_id].is_a?(Integer)) && item[:token].is_a?(String) }
   end
 
   def bulk_approval_flash(result, total)
@@ -179,7 +178,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       more = skipped.size > shown.size ? ", and #{skipped.size - shown.size} more" : ""
       text += " #{skipped.size} skipped: #{shown.join(', ')}#{more}."
     end
-    [ result[:approved].positive? ? :notice : :alert, text ]
+    [ result[:approved].positive? ? :notice : :alert, text.truncate(500) ]
   end
 
   def revise_refusal(step_run)

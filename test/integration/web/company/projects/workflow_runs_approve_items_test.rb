@@ -91,6 +91,16 @@ class Web::Company::Projects::WorkflowRunsApproveItemsTest < ActionDispatch::Int
     assert_includes flash[:alert], ", and 3 more."
   end
 
+  test "the flash text is cut so it fits the session cookie" do
+    sign_in_as(@starter)
+    @items.each { |entry| entry["key"] = "k" * 200 }
+    @node_run.update_columns(loop_items: @items)
+
+    approve([ item_params(@first, token: "stale") ] * 8)
+
+    assert_operator flash[:alert].size, :<=, 500
+  end
+
   test "more than 100 items is refused with nothing approved" do
     sign_in_as(@starter)
     TemporalService.expects(:send_signal).never
@@ -158,7 +168,24 @@ class Web::Company::Projects::WorkflowRunsApproveItemsTest < ActionDispatch::Int
     assert_equal "waiting_input", @first.reload.state
   end
 
-  test "a collaborator who does not run it is refused by the same rule as approve_step" do
+  test "a named reviewer of the child approvals who did not start the parent approves their items" do
+    Bullet.enable = false # each item is decided on its own run: one project lookup per item, as the single path does
+    reviewer = create(:user, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
+    @project.add_collaborator(reviewer)
+    @first.update_columns(reviewer_user_ids: [ reviewer.id ])
+    @second.update_columns(reviewer_user_ids: [ @admin.id ])
+    sign_in_as(reviewer)
+
+    approve([ item_params(@first), item_params(@second) ])
+
+    assert_redirected_to company_project_workflow_run_path(@project, @run)
+    assert_equal "completed", @first.reload.state
+    assert_equal "waiting_input", @second.reload.state
+    assert_equal "Approved 1 of 2. 1 skipped: client-1 (#{Approvals::Deciders.refusal(@second)}).", flash[:notice]
+  end
+
+  test "a collaborator who may not decide an item has it skipped with the decider refusal" do
+    Bullet.enable = false # each item is decided on its own run: one project lookup per item, as the single path does
     other = create(:user, :onboarding_completed, company: @company, password: AuthHelper::TEST_PASSWORD)
     @project.add_collaborator(other)
     sign_in_as(other)
@@ -166,7 +193,30 @@ class Web::Company::Projects::WorkflowRunsApproveItemsTest < ActionDispatch::Int
 
     approve([ item_params(@first) ])
 
+    assert_redirected_to company_project_workflow_run_path(@project, @run)
     assert_equal "waiting_input", @first.reload.state
-    assert_not_nil flash[:alert]
+    assert_equal "Approved 0 of 1. 1 skipped: client-0 (#{Approvals::Deciders.refusal(@first)}).", flash[:alert]
+  end
+
+  test "a person who cannot open the run is refused" do
+    outsider_company = create(:company)
+    outsider = create(:user, :onboarding_completed, company: outsider_company, password: AuthHelper::TEST_PASSWORD)
+    sign_in_as(outsider)
+    TemporalService.expects(:send_signal).never
+
+    approve([ item_params(@first) ])
+
+    assert_response :not_found
+    assert_equal "waiting_input", @first.reload.state
+  end
+
+  test "a JSON body with numeric ids, as the Inertia client sends it, is accepted" do
+    sign_in_as(@starter)
+    items = [ { approval_step_run_id: @first.id, token: Workflows::ApprovalReview.token(@first.reload) } ]
+
+    post approve_items_company_project_workflow_run_path(@project, @run), params: { step_run_id: @node_run.id, items: items }, as: :json
+
+    assert_equal "completed", @first.reload.state
+    assert_equal "Approved 1 of 1.", flash[:notice]
   end
 end
