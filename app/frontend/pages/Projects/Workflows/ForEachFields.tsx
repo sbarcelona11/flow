@@ -1,6 +1,5 @@
-import { useState } from 'react';
-
 import { NumberInput, Select, TextInput } from '@mantine/core';
+import { useState } from 'react';
 
 import type { RunnableWorkflow, Step } from '@/types/generated';
 

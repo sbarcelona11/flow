@@ -117,7 +117,7 @@ class Web::Company::Projects::SessionsControllerTest < ActionDispatch::Integrati
     parent = create(:workflow, scope: @project, name: "Weekly digest")
     step = with_feature(:workflow_action_steps, true, company: @company) do
       with_feature(:workflow_control_nodes, true, company: @company) do
-        create(:step, workflow: parent, name: "Each client", kind: "run_workflow",
+        create(:step, workflow: parent, name: "Each client", kind: "run_workflow", position: 1,
                       kind_config: { "workflow_id" => body.id, "for_each" => { "items" => { "context" => "input.clients" }, "max_items" => 12 } })
       end
     end
