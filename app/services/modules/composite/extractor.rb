@@ -15,6 +15,8 @@ module Modules
     # a Wrapper action, an external output inside a longer argument string, a send or irreversible action whose approval
     # was left out, an unknown out port.
     class Extractor
+      include Naming
+
       Result = Struct.new(:manifest, :warnings, :step_keys, keyword_init: true)
 
       class Invalid < StandardError; end
@@ -90,19 +92,6 @@ module Modules
           taken << key
           [ step.id, key ]
         end
-      end
-
-      # `base`, else `base_2`, `base_3`, ...: the counter advances whatever is taken, so it always terminates.
-      def first_free(base)
-        return base unless yield(base)
-
-        (2..).lazy.map { |n| "#{base}_#{n}" }.find { |candidate| !yield(candidate) }
-      end
-
-      def slug_of(text, joiner, fallback:)
-        plain = text.to_s.unicode_normalize(:nfkd).gsub(/[^\x00-\x7F]/, "").downcase.gsub(/[^a-z0-9]+/, joiner).gsub(/\A#{joiner}+|#{joiner}+\z/, "")
-        plain = "#{fallback}#{joiner}#{plain}" if plain.match?(/\A\d/)
-        plain.presence || fallback
       end
 
       # The send/irreversible rule of Actions::Governance, on the selection alone, with the answer a person can act on.
