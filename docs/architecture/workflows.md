@@ -627,6 +627,44 @@ empty list), the approvals line, and a table of item, status and run linking to 
 "Item 3 of 25 (Acme) of <workflow> run #id"; the key is omitted when it equals the position. Canvas run state (progress on
 nodes, dimmed branches) is P15's: the run page is the only run view.
 
+**Make loop from the canvas (P13b-5, built 2026-12-02, local, no PR).** `Workflows::LoopExtractor` (`#plan` is the dry
+run, `#call` the write) turns a selection of saved steps into the For each's body workflow plus the node. It reads the
+selection boundary like `Modules::Composite::Extractor` (they share `Modules::Composite::Naming`, nothing else): an
+unselected step's output read inside becomes a body run input (`.json` a record, `.md`/`.txt` text, else refused), a
+selected output read outside becomes a `collect` entry, the readers are repointed to `output:<node>:run/<file>.json` and
+the node is added to their dependencies. Routes (web, behind `workflow_control_nodes`, 404 when off):
+`POST .../workflows/:workflow_id/loops/preview` (60 a minute per user) answers `{plan}`, `POST .../loops` answers 201
+`{bodyId, nodeStepId, plan}`; a refusal is 422 `{error}`. Payloads are camelCase at the top level and `kindConfig` keeps
+its snake_case keys. `GET .../loop_body?step_id=` (`LoopBodiesController`, not gated) feeds the frame: `{ bodyId, name,
+available, steps[{key, name, kind, position, dependsOn}], editPath }`, structure only, and `available: false` for a body
+that is gone, archived, a draft or of another project.
+
+`#call` runs in one `Versions.save!` of the parent (row lock, then Governance, BranchCheck, RunWorkflowCheck,
+PortBindings, DataFlow and RevisionRule), which writes a parent version. The body is created through `Versions.save!` as
+`<parent> / <name>`, steps copied in dependency order (keys become ids, tokens, sub-steps, resource links, composite,
+budget, port bindings and branch edges remapped), `collect[].step_key` swapped for the copied step id, then the originals
+are soft-deleted. The data-flow check runs on the parent and the body after the move and refuses only errors the parent
+did not already have. Any failure rolls the whole thing back. Requires `WorkflowsPolicy#update?` and
+`WorkflowRunsPolicy#create?` (a viewer is refused).
+
+Departures and limits:
+
+- The body is a saved workflow at once; discarding the parent's draft does not remove it (the "unsaved" draft is the
+  parent, the body has its own versions). Reverting the parent to a version before the loop leaves the body behind.
+- Context keys: only `input.*`, `period.*` and `fired_at` are accepted as reads of the run context (the child sees only
+  those); any other key refuses the selection.
+- The body config copies the parent's base resource lists (`base_tool_ids` and the like) and `runner_id`.
+- A selected step with AWS OIDC roles warns: its subject changes with the copied step id.
+- Refused: plain selected `run_workflow` steps (their input bindings are not rewritten) and selected For each steps
+  (nesting); outside `{{step:id}}` mentions of a selected step; unselected `run_workflow` or For each readers of a
+  selected output (they need a list); outside sends whose approval moves in; cycles through an unselected step;
+  branches crossing the boundary; a name taken.
+- Implicit by-name input files (`input_asset_specs` not tied to a binding) are dropped from the body, like Save as block.
+- The frame is one read-only React Flow node (`LoopBodyFrame.tsx`, `loopBody.ts`, `useLoopBodies.ts`) at a fixed offset
+  below the loop node; it can overlap other nodes, has no branch labels and lays out steps without a position with the
+  canvas auto layout.
+- Not built: nested loops, the action-only fast path, a multi-way switch, adding or removing steps through the frame.
+
 **Templates.** A For each travels in template format 2: `kind_config.for_each` keeps `items` bound to the producing step by
 key, the exporter writes ids as keys and the installer maps them back in its second pass, after the bodies exist; the secret
 scan walks `item_key` like every string.

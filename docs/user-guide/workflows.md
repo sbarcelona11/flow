@@ -530,6 +530,35 @@ table with one row for each item (position and key, state, a link to its run). A
 with an agent step says its agent steps are not estimated). The run form shows only "Up to N items, about $x.xx each". The
 canvas does not yet show progress on the nodes.
 
+**Make a loop from the canvas.** Instead of building the workflow you repeat first, select the steps that should repeat
+and turn them into a loop in one action. In the canvas, Shift-click the steps (or select one) and choose **Make loop**
+in the toolbar or in the step's menu (it needs the same flags as For each item and a saved workflow: with unsaved
+changes the dialog says "Save the workflow first"). Pick the list under **Items**, name the loop and the item key, and
+check the preview: it lists the run inputs the new workflow gets and the files the loop collects. **Create loop** then
+makes a workflow named "<this workflow> / <name>" from the selected steps, replaces them here with one For each item
+step, and points every later step that read one of their files at the loop's collected file, so the workflow behaves as
+before. Anything that can't be read one way is refused with a sentence, and nothing is changed.
+
+- The new workflow is saved at once and stays if you discard the draft of this workflow. It keeps the tools and runner
+  of this workflow (its base resource lists and runner) and its steps are copies: the originals are removed from this
+  workflow, so they stay in its older versions only. Reverting this workflow to a version from before the loop leaves
+  the new workflow behind.
+- What a step reads from an earlier step outside the selection becomes a run input of the new workflow (a `.json`
+  file is a record, a `.md` or `.txt` file is text). The only run values the new workflow sees are the run inputs
+  (`input.*`), the period values and the time the run fired; a step that reads any other run value is refused.
+- Refused: steps that read the whole list another way than as the list, plain **Run a workflow** or For each steps in
+  the selection, steps that mention a selected step with `{{step:id}}` from outside, a Run a workflow or For each step
+  outside the selection that reads a selected step's output, a send outside the selection whose approval would move
+  into the loop, a path that leaves the selection and comes back through an unselected step, steps that branch out of
+  or into the selection, a name already taken, and more than the loop limits allow.
+- Warning, not a refusal: a step with an AWS role keeps working only if the role trusts the copy, because the identity
+  the role sees changes with the copied step's id. Files a step takes by name from the workflow's input files are
+  dropped from the copy, as in Save as block.
+- **Show body** on the loop step opens a read-only frame under it with the body's steps as dimmed boxes and their
+  links, and an **Open body** link to edit them. It shows names and kinds only, never instructions or settings. It sits
+  at a fixed offset below the step, so it can overlap other steps; hide it to see them.
+- Not built: loops inside loops, a multi-way switch, and dragging a step into or out of an existing loop's frame.
+
 A template or package carries a For each item step with the workflow it repeats (see Templates); a saved block does not.
 
 ## Adding REST services and blocks

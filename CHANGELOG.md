@@ -14,6 +14,7 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- **Workflows**: Select steps on the canvas and turn them into a loop with one action; the loop's steps become a workflow of their own that you can expand in place and open.
 - **Workflows**: From a For each's run page you can review what each waiting item would send and approve the ones you pick in one step. Each item is still its own decision.
 - **Workflows**: A **For each item** step runs another workflow once per item of a list (up to 100, 25 by default; up to 10 at once, 3 by default), with the item as its `item` run input. If some items fail the step fails; retrying it runs only the failed items, also when the whole run is retried. Each item's approvals are decided on its own run.
 - **Workflows**: Run inputs can take a JSON record.
