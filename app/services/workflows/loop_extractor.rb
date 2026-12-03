@@ -22,6 +22,9 @@ module Workflows
     PERIOD_KEY = /\A(period\.|fired_at\z)/
     TEXT_FILES = %w[.md .txt].freeze
     COLLECT_FOLDER = Step::RUN_WORKFLOW_DEFAULT_OUTPUT_NAME
+    KEY_TOKEN = /\{\{(?:output|step):([^{}:\n]+)(?::[^{}\n]*)?\}\}/
+    COPIED_FIELDS = %w[agent_id allow_non_interactive budget_cents skip_policy on_failure max_retries preferred_model reasoning_effort
+                       bmad_enabled required_agent_runtime input_asset_specs output_asset_specs composite].freeze
 
     def initialize(workflow:, step_ids:, items:, name:, user:, item_key: nil)
       @workflow = workflow
@@ -35,6 +38,24 @@ module Workflows
       @dependencies = Set.new
       @collects = []
       @repoints = []
+    end
+
+    # Writes the plan in one transaction under the parent's lock, or nothing: a body workflow with copies of the selected steps,
+    # a For each node in the parent, the originals soft-deleted (old runs keep their step names) and their readers repointed.
+    def call
+      refuse_unless_allowed!
+      result = nil
+      Versions.save!(@workflow, actor: Versions::Actor.ui(@user)) do
+        plan = self.plan
+        body = create_body(plan)
+        node = add_node(plan, body)
+        repoint!(plan, node)
+        @steps.each(&:soft_delete!)
+        result = { body: body, node: node, plan: plan }
+      end
+      result
+    rescue ActiveRecord::RecordInvalid => e
+      raise Invalid, "This selection can't be made a loop: #{e.record.errors.full_messages.to_sentence}"
     end
 
     def plan
@@ -53,6 +74,135 @@ module Workflows
     end
 
     private
+
+    def refuse_unless_allowed!
+      company = @workflow.scope.company
+      raise Invalid, "Loops are not enabled for this company." unless Feature.enabled?(:workflow_control_nodes, company: company)
+
+      context = ProjectContext.new(@user, {}, project: @workflow.scope)
+      allowed = Web::Company::Projects::WorkflowsPolicy.new(context, @workflow.scope).update? &&
+                Web::Company::Projects::WorkflowRunsPolicy.new(context, @workflow.scope).create?
+      raise Invalid, "You can't edit this workflow and run the loop's body, so you can't make a loop here." unless allowed
+    end
+
+    def create_body(plan)
+      body = @workflow.scope.workflows.new(name: "#{@workflow.name} / #{@name}", config: body_config(plan))
+      Versions.save!(body, actor: Versions::Actor.ui(@user), metadata: { "loop_of" => @workflow.id }) do
+        body.save!
+        copy_steps(body, plan)
+      end
+      body
+    end
+
+    def body_config(plan)
+      rows = plan.body_inputs.map { |input| input.slice(:name, :label, :type, :required).stringify_keys }
+      @workflow.linked_config.except("inputs").merge("inputs" => rows)
+    end
+
+    def copy_steps(body, plan)
+      @copies = {}
+      ordered(plan.body_steps).each_with_index do |entry, index|
+        @copies[entry[:key]] = copy_step(body, entry, @all.fetch(entry[:source_step_id]), index + 1).id
+      end
+    end
+
+    def ordered(entries)
+      by_key = entries.index_by { |entry| entry[:key] }
+      done = []
+      visiting = Set.new
+      visit = lambda do |entry|
+        next if done.include?(entry)
+        raise Invalid, "#{entry[:name]} is part of a cycle, so the loop body can't be ordered." unless visiting.add?(entry[:key])
+
+        key_refs(entry).each { |key| visit.call(by_key[key]) if by_key.key?(key) }
+        done << entry
+      end
+      entries.each { |entry| visit.call(entry) }
+      done
+    end
+
+    def key_refs(entry)
+      texts = [ entry[:instructions] ] + entry[:sub_steps].map { |sub| sub[:instructions] }
+      Modules::Composite.each_string(entry[:kind_config]["arguments"]) { |text| texts << text } if entry[:kind_config]["arguments"]
+      tokens = texts.compact.flat_map { |text| text.scan(KEY_TOKEN).map(&:first) }
+      bound = Modules::PortBindings.output_step_refs(entry[:port_bindings]).map(&:to_s)
+      entry[:depends_on] + entry.fetch(:branch_dependencies, {}).keys + tokens + bound
+    end
+
+    def copy_step(body, entry, source, position)
+      attrs = source.attributes.slice(*COPIED_FIELDS).merge(
+        "name" => entry[:name], "kind" => entry[:kind], "position" => position, "kind_config" => entry[:kind_config].deep_dup,
+        "instructions" => keyed(entry[:instructions]), "canvas_position" => entry[:position],
+        "depends_on_step_ids" => entry[:depends_on].map { |key| @copies.fetch(key) }
+      )
+      attrs["kind_config"]["arguments"] = Modules::Composite.map_strings(attrs["kind_config"]["arguments"]) { |text| keyed(text) } if attrs["kind_config"]["arguments"].is_a?(Hash)
+      if entry.key?(:port_bindings)
+        attrs["port_bindings"] = Modules::PortBindings.remap(entry[:port_bindings]) { |key| @copies.fetch(key.to_s) }
+      end
+      if entry.key?(:branch_dependencies)
+        attrs["branch_dependencies"] = entry[:branch_dependencies].to_h { |key, branch| [ @copies.fetch(key).to_s, branch ] }
+      end
+      step = body.steps.create!(attrs.merge(Versions::Snapshots::Workflow::STEP_REFERENCES.keys.index_with { |list| source.public_send(list) }))
+      entry[:sub_steps].each_with_index do |sub, index|
+        step.sub_steps.create!(name: sub[:name], instructions: keyed(sub[:instructions]), position: index + 1, required: sub[:required])
+      end
+      step
+    end
+
+    def keyed(text)
+      return text if text.blank?
+
+      InstructionReferences.rewrite_tokens(text) do |type, body, _token|
+        key, file = body.split(":", 2)
+        next unless @copies.key?(key) && ((type == "output" && file) || (type == "step" && file.nil?))
+
+        type == "output" ? "{{output:#{@copies[key]}:#{file}}}" : "{{step:#{@copies[key]}}}"
+      end
+    end
+
+    def add_node(plan, body)
+      config = plan.node[:kind_config].deep_dup
+      config["workflow_id"] = body.id
+      config["collect"] = config["collect"].map { |entry| entry.merge("step_key" => @copies.fetch(entry["step_key"]).to_s) }
+      @workflow.steps.create!(name: @name, kind: "run_workflow", kind_config: config, canvas_position: plan.node[:position],
+                              depends_on_step_ids: plan.dependencies)
+    end
+
+    def repoint!(plan, node)
+      plan.repoints.group_by { |row| row[:reader_step_id] }.each do |reader_id, rows|
+        reader = @all.fetch(reader_id)
+        moved = rows.map { |row| row[:from][/\Adepends_on:(\d+)\z/, 1]&.to_i }.compact
+        outputs = rows.filter_map { |row| row[:from].match(/\Aoutput:(\d+):(.+)\z/) { |m| [ [ m[1].to_i, m[2] ], row[:to].delete_prefix("output:node:") ] } }.to_h
+        attrs = { depends_on_step_ids: (reader.depends_on_step_ids - moved + [ node.id ]).uniq,
+                  instructions: repointed(reader.instructions, node, outputs) }
+        config = reader.kind_config.deep_dup
+        if reader.action? && config["arguments"].is_a?(Hash)
+          config["arguments"] = Modules::Composite.map_strings(config["arguments"]) { |text| repointed(text, node, outputs) }
+          attrs[:kind_config] = config
+        end
+        attrs[:port_bindings] = repointed_bindings(reader.port_bindings, node, outputs) if reader.port_bindings.is_a?(Hash)
+        reader.sub_steps.reject(&:deleted?).each { |sub| sub.update!(instructions: repointed(sub.instructions, node, outputs)) }
+        reader.update!(attrs)
+      end
+    end
+
+    def repointed(text, node, outputs)
+      return text if text.blank?
+
+      InstructionReferences.rewrite_tokens(text) do |type, body, _token|
+        id, file = body.split(":", 2)
+        list = outputs[[ id.to_i, file ]] if type == "output" && id.match?(InstructionReferences::ID)
+        "{{output:#{node.id}:#{list}}}" if list
+      end
+    end
+
+    def repointed_bindings(bindings, node, outputs)
+      bindings.transform_values do |binding|
+        output = binding["output"] if binding.is_a?(Hash)
+        list = outputs[[ output["step"].to_i, output["file"].to_s ]] if output.is_a?(Hash)
+        list ? binding.merge("output" => output.merge("step" => node.id, "file" => list)) : binding
+      end
+    end
 
     def check_body_name!
       name = "#{@workflow.name} / #{@name}"
