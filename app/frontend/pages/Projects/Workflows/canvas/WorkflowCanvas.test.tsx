@@ -2759,3 +2759,215 @@ describe('Projects/Workflows/canvas/WorkflowCanvas dropping a block from the lib
     expect(screen.queryByRole('group', { name: /^Action Fetch, runs after/ })).not.toBeInTheDocument();
   });
 });
+
+describe('Projects/Workflows/canvas/WorkflowCanvas loops', () => {
+  let restoreResizeObserver: () => void;
+  beforeEach(() => {
+    restoreResizeObserver = reportResizes();
+  });
+  afterEach(() => restoreResizeObserver());
+
+  const clients = step(1, 'List the clients', {
+    outputAssetSpecs: [{ name: 'clients.json', assetType: 'file', required: true }],
+  });
+  const plain = [clients, step(2, 'Write the card', { dependsOnStepIds: [1] }), step(3, 'Send the card')];
+  const loop = step(5, 'Per client', {
+    kind: 'run_workflow',
+    kindConfig: { workflowId: 40, forEach: { items: {}, maxItems: 25, maxParallel: 3, onItemFailure: 'continue' } },
+  });
+
+  interface ShowProps {
+    steps?: Step[];
+    logicEnabled?: boolean;
+    dirty?: boolean;
+    readOnly?: boolean;
+    selection?: number | null;
+    onLoopMade?: (stepId: number) => void;
+  }
+
+  function show({
+    steps: given = plain,
+    logicEnabled = true,
+    dirty = false,
+    readOnly = false,
+    ...rest
+  }: ShowProps = {}) {
+    renderPage(
+      <div style={{ width: 1200, height: 600 }}>
+        <WorkflowCanvas
+          steps={given}
+          issues={[]}
+          blocks={[]}
+          actionsEnabled
+          logicEnabled={logicEnabled}
+          selection={rest.selection == null ? null : { mode: 'session', sessionId: rest.selection }}
+          readOnly={readOnly}
+          onSelect={vi.fn()}
+          onStepsChange={vi.fn()}
+          onLoopMade={rest.onLoopMade}
+          projectId={7}
+          workflowId={3}
+          workflowName="Invoices"
+          dirty={dirty}
+        />
+      </div>,
+    );
+  }
+
+  const pick = (name: string, after = '') =>
+    fireEvent.click(screen.getByRole('group', { name: nodeName('Session', name, after) }), { shiftKey: true });
+
+  it('offers Make loop for picked steps, and only with the Logic nodes flag', () => {
+    show({ logicEnabled: false });
+    pick('Write the card', 'List the clients');
+    expect(screen.queryByRole('button', { name: 'Make loop' })).not.toBeInTheDocument();
+  });
+
+  it('offers nothing to make a loop of while no step is picked or selected', () => {
+    show();
+
+    expect(screen.queryByRole('button', { name: 'Make loop' })).not.toBeInTheDocument();
+  });
+
+  it('offers Make loop once a step is picked, and is not offered while read-only', () => {
+    show();
+    pick('Write the card', 'List the clients');
+    expect(screen.getByRole('button', { name: 'Make loop' })).toBeInTheDocument();
+  });
+
+  it('offers Make loop for the step a keyboard user selected', () => {
+    show({ selection: 3 });
+
+    expect(screen.getByRole('button', { name: 'Make loop' })).toBeInTheDocument();
+  });
+
+  it('is not offered to a read-only canvas', () => {
+    show({ readOnly: true, selection: 3 });
+
+    expect(screen.queryByRole('button', { name: 'Make loop' })).not.toBeInTheDocument();
+  });
+
+  it('offers Make loop in the context menu of a step, for that step', async () => {
+    show();
+
+    fireEvent.contextMenu(screen.getByRole('group', { name: nodeName('Session', 'Send the card') }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Make loop' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Make loop' });
+    expect(within(dialog).getByRole('checkbox', { name: 'Send the card' })).toBeChecked();
+    expect(within(dialog).getByRole('checkbox', { name: 'Write the card' })).not.toBeChecked();
+  });
+
+  it('has no Make loop in the context menu without the flag', () => {
+    show({ logicEnabled: false });
+
+    fireEvent.contextMenu(screen.getByRole('group', { name: nodeName('Session', 'Send the card') }));
+
+    expect(screen.queryByRole('menuitem', { name: 'Make loop' })).not.toBeInTheDocument();
+  });
+
+  it('asks to save first while the draft has changes', async () => {
+    show({ dirty: true, selection: 3 });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Make loop' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Make loop' });
+    expect(within(dialog).getByText('Save the workflow first')).toBeInTheDocument();
+  });
+
+  it('makes the loop from the picked steps and tells the builder which node to select', async () => {
+    const plan = {
+      bodySteps: [{ key: 'write_the_card', name: 'Write the card', kind: 'agent', dependsOn: [] }],
+      bodyInputs: [{ name: 'item', label: 'Item', type: 'aixle/record@1', required: true, boundTo: null }],
+      node: { kindConfig: {}, position: { x: 0, y: 0 } },
+      collects: [],
+      dependencies: [1],
+      repoints: [],
+      warnings: [],
+    };
+    answerFetch({
+      'POST /company/projects/7/workflows/3/loops/preview': { plan },
+      'POST /company/projects/7/workflows/3/loops': () => jsonResponse({ bodyId: 40, nodeStepId: 99, plan }, 201),
+    });
+    const onLoopMade = vi.fn();
+    show({ onLoopMade });
+    pick('Write the card', 'List the clients');
+    await userEvent.click(screen.getByRole('button', { name: 'Make loop' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Make loop' });
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Items' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'List the clients: clients.json' }));
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Per client');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Create loop' })).toBeEnabled());
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create loop' }));
+
+    await waitFor(() => expect(onLoopMade).toHaveBeenCalledWith(99));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Make loop' })).not.toBeInTheDocument());
+  });
+
+  const body = {
+    bodyId: 40,
+    name: 'Invoices / Per client',
+    available: true,
+    editPath: '/company/projects/7/workflows/40/builder',
+    steps: [{ key: '11', name: 'Write the card', kind: 'agent', position: null, dependsOn: [] }],
+  };
+
+  it('shows the body in a read-only frame when the loop node is expanded, and hides it again', async () => {
+    const calls = answerFetch({ 'GET /company/projects/7/workflows/3/loop_body': body });
+    show({ steps: [...plain, loop] });
+    expect(screen.queryByRole('list', { name: 'Steps of the body' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show the body of Per client' }));
+
+    const steps = await screen.findByRole('list', { name: 'Steps of the body' });
+    expect(within(steps).getByRole('listitem')).toHaveTextContent('Write the card, agent');
+    expect(String(calls.mock.calls[0][0])).toBe('/company/projects/7/workflows/3/loop_body?step_id=5');
+    const frame = screen.getByRole('group', { name: 'Body of Per client, read only' });
+    expect(frame).not.toHaveClass('draggable');
+    expect(frame).not.toHaveClass('selectable');
+    expect(screen.getByRole('link', { name: 'Open body' })).toHaveAttribute('href', body.editPath);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hide the body of Per client' }));
+
+    expect(screen.queryByRole('list', { name: 'Steps of the body' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show the body of Per client' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
+  it('expands from the keyboard', async () => {
+    answerFetch({ 'GET /company/projects/7/workflows/3/loop_body': body });
+    show({ steps: [...plain, loop] });
+    screen.getByRole('button', { name: 'Show the body of Per client' }).focus();
+
+    await userEvent.keyboard('{Enter}');
+
+    expect(await screen.findByRole('list', { name: 'Steps of the body' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hide the body of Per client' })).toHaveFocus();
+  });
+
+  it('says Body unavailable for a body that is archived or hidden', async () => {
+    answerFetch({
+      'GET /company/projects/7/workflows/3/loop_body': {
+        bodyId: 40,
+        name: null,
+        available: false,
+        editPath: null,
+        steps: [],
+      },
+    });
+    show({ steps: [...plain, loop] });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show the body of Per client' }));
+
+    expect(await screen.findByText('Body unavailable')).toBeInTheDocument();
+  });
+
+  it('offers no toggle on a step that is not a loop', () => {
+    show();
+
+    expect(screen.queryByRole('button', { name: /^Show the body of/ })).not.toBeInTheDocument();
+  });
+});

@@ -11,6 +11,8 @@ import type { WorkflowIssue } from '../dataFlow';
 import { bindingsOf, namesStep, producerHandle } from '../portBindings';
 
 import { LAYER_GAP, NODE_HEIGHT, NODE_WIDTH, resolvePositions, type LayoutStep } from './layout';
+import type { LoopBody } from './loopBody';
+import type { LoopBodyState } from './useLoopBodies';
 import type { StartOutput } from './useStartOutputs';
 import classes from './WorkflowCanvas.module.css';
 
@@ -36,6 +38,8 @@ export interface StepNodeData extends Record<string, unknown> {
   bodyEffect: Step['derivedEffect'];
   /** A For each node's limits and what one run of it is expected to cost, in words; null for any other node. */
   loopLine: string | null;
+  /** A saved For each node can show its body; null for any other node. */
+  loopToggle: { open: boolean } | null;
 }
 
 export type StepNode = Node<StepNodeData, 'step'>;
@@ -50,6 +54,16 @@ export interface CompositeNodeData extends Record<string, unknown> {
 }
 
 export type CompositeNode = Node<CompositeNodeData, 'composite'>;
+
+export interface LoopFrameData extends Record<string, unknown> {
+  stepId: number;
+  loopName: string;
+  status: LoopBodyState['status'];
+  body: LoopBody | null;
+}
+
+/** The read-only body of an expanded For each node, drawn below it. */
+export type LoopFrameNode = Node<LoopFrameData, 'loopFrame'>;
 
 /** Where a `context` binding is drawn from: the Start node, one handle per context key. */
 export const START_NODE_ID = 'start';
@@ -74,7 +88,7 @@ export interface StartNodeData extends Record<string, unknown> {
 }
 
 export type StartNode = Node<StartNodeData, 'start'>;
-export type CanvasNode = StepNode | CompositeNode | StartNode;
+export type CanvasNode = StepNode | CompositeNode | StartNode | LoopFrameNode;
 
 export const COMPOSITE_HEIGHT = 140;
 const FRAME_PADDING = 24;
@@ -96,6 +110,8 @@ export interface CanvasGraphInput {
   startError?: boolean;
   /** The workflows a Run a workflow node can run: the node says which one it runs. */
   runnableWorkflows?: RunnableWorkflow[];
+  /** The For each nodes (by step id) whose body is shown. */
+  openLoops?: ReadonlySet<number>;
   /** Precomputed `resolvePositions(steps)`, so a caller can memoise the layout on `layoutKey`. */
   positions?: Map<number, { x: number; y: number }>;
 }
@@ -125,6 +141,7 @@ const sameData = (a: StepNodeData, b: StepNodeData) =>
   a.blockLabel === b.blockLabel &&
   a.bodyEffect === b.bodyEffect &&
   a.loopLine === b.loopLine &&
+  a.loopToggle?.open === b.loopToggle?.open &&
   a.connection?.state === b.connection?.state &&
   a.connection?.connectPath === b.connection?.connectPath &&
   a.connection?.connectorName === b.connection?.connectorName &&
@@ -208,6 +225,7 @@ export function toCanvasGraph({
   startOutputs,
   startError = false,
   runnableWorkflows = [],
+  openLoops = new Set<number>(),
   positions: given,
 }: CanvasGraphInput): {
   /** The steps drawn as nodes: all of them, except the ones inside a collapsed instance. */
@@ -282,6 +300,8 @@ export function toCanvasGraph({
       bodyEffect:
         step.kind === 'run_workflow' ? (runBody(step, runnableWorkflows)?.effect ?? step.derivedEffect) : null,
       loopLine: loopLine(step, runBody(step, runnableWorkflows)),
+      loopToggle:
+        isForEach(step) && step.id > 0 && step.kindConfig.workflowId != null ? { open: openLoops.has(step.id) } : null,
       connection: connectionByBlock.get(`block:${step.kindConfig.block}`) ?? null,
       ports: block
         ? {

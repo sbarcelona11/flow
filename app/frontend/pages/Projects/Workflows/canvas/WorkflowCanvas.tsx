@@ -1,9 +1,9 @@
 import '@xyflow/react/dist/style.css';
 
-import { Button, useComputedColorScheme } from '@mantine/core';
+import { Button, Menu, useComputedColorScheme } from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
-import { IconLayoutDistributeHorizontal, IconPackageExport } from '@tabler/icons-react';
+import { IconLayoutDistributeHorizontal, IconPackageExport, IconRepeat } from '@tabler/icons-react';
 import {
   applyNodeChanges,
   Background,
@@ -26,6 +26,7 @@ import {
   type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
+  type MouseEvent,
   useCallback,
   useEffect,
   useId,
@@ -102,9 +103,13 @@ import {
   type Point,
   resolvePositions,
 } from './layout';
+import { isLoopFrameId, layoutBody, loopFrameId } from './loopBody';
+import { LoopFrameNodeComponent } from './LoopBodyFrame';
+import { MakeLoopDialog } from './MakeLoopDialog';
 import { SaveAsBlockDialog } from './SaveAsBlockDialog';
 import { StartNodeComponent } from './StartNode';
 import { StepNodeComponent } from './StepNode';
+import { useLoopBodies } from './useLoopBodies';
 import { usePortCheck } from './usePortCheck';
 import type { StartOutput } from './useStartOutputs';
 import classes from './WorkflowCanvas.module.css';
@@ -112,7 +117,16 @@ import classes from './WorkflowCanvas.module.css';
 const NO_NODES: Node[] = [];
 const NO_RUNNABLE: RunnableWorkflow[] = [];
 
-const nodeTypes: NodeTypes = { step: StepNodeComponent, composite: CompositeNodeComponent, start: StartNodeComponent };
+const nodeTypes: NodeTypes = {
+  step: StepNodeComponent,
+  composite: CompositeNodeComponent,
+  start: StartNodeComponent,
+  loopFrame: LoopFrameNodeComponent,
+};
+const LOOP_FRAME_GAP = 36;
+const LOOP_PORT_ROW = 24;
+const LOOP_FRAME_HEAD = 40;
+const LOOP_FRAME_NOTICE = { width: 240, height: 96 };
 const NO_START: StartOutput[] = [];
 const edgeTypes: EdgeTypes = { dependency: DependencyEdge, data: DataEdge };
 const NODE_EXTENT: CoordinateExtent = [
@@ -159,6 +173,10 @@ interface Props {
   /** Opens the builder's confirm modal; a step is never deleted without it. */
   onRequestDelete?: (stepId: number) => void;
   announce?: (message: string) => void;
+  /** The workflow's name, which the body of a new loop is named after. */
+  workflowName?: string;
+  /** A loop was made on the server; the builder reloads the draft and selects the new For each step. */
+  onLoopMade?: (stepId: number) => void;
   /** Changes when the builder removed a step, so focus can return to the canvas. */
   focusSignal?: number;
   /** The builder's fix buttons, so a fix offered in the list view is offered on the node too. */
@@ -245,6 +263,8 @@ function Canvas({
   onFix = noop,
   projectId = null,
   workflowId,
+  workflowName = '',
+  onLoopMade,
   dirty = false,
   onInsertComposite,
   onBlocksChanged = noop,
@@ -282,6 +302,13 @@ function Canvas({
   }
   const [picked, setPicked] = useState<ReadonlySet<number>>(() => new Set());
   const [saveOpen, setSaveOpen] = useState(false);
+  const [loopOpen, setLoopOpen] = useState(false);
+  const [openLoops, setOpenLoops] = useState<ReadonlySet<number>>(() => new Set());
+  const workflowOf = useCallback(
+    (stepId: number) => steps.find((s) => s.id === stepId)?.kindConfig.workflowId ?? null,
+    [steps],
+  );
+  const loopBodies = useLoopBodies(projectId, workflowId, openLoops, workflowOf);
 
   const graph = useMemo(
     () =>
@@ -294,6 +321,7 @@ function Canvas({
         selectedId,
         readOnly: !editable,
         expanded,
+        openLoops,
         positions,
         startOutputs,
         startError,
@@ -307,6 +335,7 @@ function Canvas({
       selectedId,
       editable,
       expanded,
+      openLoops,
       positions,
       startOutputs,
       startError,
@@ -314,9 +343,25 @@ function Canvas({
   );
 
   // Event handlers read the latest values here, so the context and callbacks below keep their identity.
-  const latest = useRef({ steps, positions, blocks, groups: graph.groups, expanded, start: startOutputs ?? NO_START });
+  const latest = useRef({
+    steps,
+    positions,
+    blocks,
+    groups: graph.groups,
+    expanded,
+    openLoops,
+    start: startOutputs ?? NO_START,
+  });
   useEffect(() => {
-    latest.current = { steps, positions, blocks, groups: graph.groups, expanded, start: startOutputs ?? NO_START };
+    latest.current = {
+      steps,
+      positions,
+      blocks,
+      groups: graph.groups,
+      expanded,
+      openLoops,
+      start: startOutputs ?? NO_START,
+    };
   });
 
   const graphNodes = useMemo<CanvasNode[]>(() => {
@@ -331,13 +376,39 @@ function Canvas({
       const members = groups.get(instance) ?? [];
       return mark(n, !n.data.expanded && members.length > 0 && members.every((s) => picked.has(s.id)));
     });
+    const loopFrames = graph.nodes
+      .filter((n) => n.data.loopToggle?.open)
+      .map((n): CanvasNode => {
+        const { step } = n.data;
+        const state = loopBodies.stateOf(step.id);
+        const shown = state.status === 'ready' && state.body.available ? layoutBody(state.body.steps).size : null;
+        const size = shown
+          ? { width: Math.max(LOOP_FRAME_NOTICE.width, shown.width + 16), height: LOOP_FRAME_HEAD + shown.height + 8 }
+          : LOOP_FRAME_NOTICE;
+        const rows = (n.data.ports?.in.length ?? 0) + (n.data.ports?.out.length ?? 0);
+        return {
+          id: loopFrameId(step.id),
+          type: 'loopFrame',
+          position: { x: n.position.x, y: n.position.y + NODE_HEIGHT + LOOP_FRAME_GAP + rows * LOOP_PORT_ROW },
+          initialWidth: size.width,
+          initialHeight: size.height,
+          style: { width: size.width },
+          selectable: false,
+          draggable: false,
+          connectable: false,
+          deletable: false,
+          data: { stepId: step.id, loopName: step.name, status: state.status, body: state.body },
+          ariaLabel: `Body of ${step.name}, read only`,
+        };
+      });
     return [
       ...(graph.start ? [graph.start] : []),
+      ...loopFrames,
       ...groupNodes.filter((n) => n.data.expanded),
       ...stepNodes,
       ...groupNodes.filter((n) => !n.data.expanded),
     ];
-  }, [graph, picked, steps]);
+  }, [graph, picked, steps, loopBodies]);
 
   // Nodes are local React Flow state so a drag never touches the draft; it is written once, when the drag ends.
   const [nodes, setNodes] = useState<CanvasNode[]>(graphNodes);
@@ -403,6 +474,7 @@ function Canvas({
           change.selected &&
           !shiftHeld.current &&
           instanceOfNode(change.id) === null &&
+          !isLoopFrameId(change.id) &&
           change.id !== START_NODE_ID
         )
           onSelect(Number(change.id));
@@ -706,7 +778,7 @@ function Canvas({
     }
     const doomed = nodeId ?? nodesRef.current.find((n) => n.selected && instanceOfNode(n.id) === null)?.id;
     // A group is never deleted as one; Ungroup it, then remove the steps.
-    if (!doomed || instanceOfNode(doomed) !== null || doomed === START_NODE_ID) return;
+    if (!doomed || instanceOfNode(doomed) !== null || isLoopFrameId(doomed) || doomed === START_NODE_ID) return;
     event.preventDefault();
     onRequestDelete?.(Number(doomed));
   };
@@ -857,6 +929,20 @@ function Canvas({
     [say, groupLabel],
   );
 
+  const toggleLoop = useCallback(
+    (stepId: number) => {
+      const opening = !latest.current.openLoops.has(stepId);
+      setOpenLoops((was) => {
+        const next = new Set(was);
+        if (opening) next.add(stepId);
+        else next.delete(stepId);
+        return next;
+      });
+      say(`The body of ${nameOf(stepId)} ${opening ? 'shown' : 'hidden'}`);
+    },
+    [say, nameOf],
+  );
+
   const ungroup = useCallback(
     (instance: string) => {
       const first = membersOf(latest.current.steps, instance)[0];
@@ -944,6 +1030,8 @@ function Canvas({
       fixLabel: editable ? fixLabel : () => null,
       applyFix: onFix,
       toggleGroup,
+      toggleLoop,
+      retryLoopBody: loopBodies.retry,
       ungroup,
       groupPortBindable: (instance, port) =>
         groupPortBindable(latest.current.steps, latest.current.blocks, instance, port),
@@ -984,6 +1072,8 @@ function Canvas({
       fixLabel,
       onFix,
       toggleGroup,
+      toggleLoop,
+      loopBodies.retry,
       ungroup,
       bindGroupPort,
       unbindGroupPort,
@@ -1037,8 +1127,23 @@ function Canvas({
     [say, nameOf, groupLabel],
   );
 
+  const [loopMenu, setLoopMenu] = useState<{ x: number; y: number } | null>(null);
+
+  /** The same Make loop as the toolbar's, on the step under the pointer (or the focused one, from the keyboard's menu key). */
+  const handleNodeContextMenu = (event: MouseEvent, node: { id: string }) => {
+    const id = Number(node.id);
+    if (!editable || !logicEnabled || projectId == null || workflowId == null) return;
+    if (isLoopFrameId(node.id) || node.id === START_NODE_ID || instanceOfNode(node.id) !== null) return;
+    if (!(id > 0) || !steps.some((s) => s.id === id)) return;
+    event.preventDefault();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+    if (!picked.has(id)) setPicked(new Set([id]));
+    setLoopMenu({ x: fromKeyboard ? rect.left : event.clientX, y: fromKeyboard ? rect.bottom : event.clientY });
+  };
+
   const handleNodeClick = (event: { shiftKey: boolean }, node: { id: string }) => {
-    if (node.id === START_NODE_ID) return;
+    if (node.id === START_NODE_ID || isLoopFrameId(node.id)) return;
     if (event.shiftKey && editable) {
       togglePick(node.id);
       return;
@@ -1049,6 +1154,15 @@ function Canvas({
 
   /** The picks that are still steps of the draft and saved, which is what the dialog takes. */
   const usablePicks = [...picked].filter((id) => id > 0 && steps.some((s) => s.id === id));
+
+  /** What Make loop would take: the picks, else the step selected with the keyboard or a click. */
+  const loopSelection =
+    usablePicks.length > 0
+      ? usablePicks
+      : selectedId !== null && selectedId > 0 && steps.some((s) => s.id === selectedId)
+        ? [selectedId]
+        : [];
+  const canMakeLoop = editable && logicEnabled && projectId != null && workflowId != null && loopSelection.length > 0;
 
   const canSaveAsBlock = editable && actionsEnabled && projectId != null && workflowId != null;
 
@@ -1174,6 +1288,7 @@ function Canvas({
           onNodesChange={handleNodesChange}
           onEdgesChange={handleEdgesChange}
           onNodeClick={handleNodeClick}
+          onNodeContextMenu={handleNodeContextMenu}
           onNodeDragStart={() => {
             dragging.current = true;
           }}
@@ -1237,6 +1352,17 @@ function Canvas({
                   </Button>
                 </>
               )}
+              {canMakeLoop && (
+                <Button
+                  size="xs"
+                  variant="default"
+                  mr="xs"
+                  leftSection={<IconRepeat size={14} aria-hidden />}
+                  onClick={() => setLoopOpen(true)}
+                >
+                  Make loop
+                </Button>
+              )}
               <Button
                 size="xs"
                 variant="default"
@@ -1249,6 +1375,49 @@ function Canvas({
           )}
         </ReactFlow>
       </CanvasActionsContext.Provider>
+      <Menu
+        opened={loopMenu !== null}
+        onChange={(open) => {
+          if (!open) setLoopMenu(null);
+        }}
+        position="bottom-start"
+        withinPortal
+      >
+        <Menu.Target>
+          <span
+            aria-hidden
+            style={{ position: 'fixed', left: loopMenu?.x ?? 0, top: loopMenu?.y ?? 0, width: 1, height: 1 }}
+          />
+        </Menu.Target>
+        <Menu.Dropdown>
+          <Menu.Item
+            leftSection={<IconRepeat size={14} aria-hidden />}
+            onClick={() => {
+              setLoopMenu(null);
+              setLoopOpen(true);
+            }}
+          >
+            Make loop
+          </Menu.Item>
+        </Menu.Dropdown>
+      </Menu>
+      {loopOpen && canMakeLoop && (
+        <MakeLoopDialog
+          projectId={projectId as number}
+          workflowId={workflowId as number}
+          workflowName={workflowName}
+          steps={steps}
+          initialSelected={loopSelection}
+          dirty={dirty}
+          startOutputs={startOutputs ?? NO_START}
+          onClose={() => setLoopOpen(false)}
+          onMade={(stepId) => {
+            setPicked(new Set());
+            say('Loop made. The workflow is reloading.');
+            onLoopMade?.(stepId);
+          }}
+        />
+      )}
       {saveOpen && canSaveAsBlock && (
         <SaveAsBlockDialog
           projectId={projectId as number}

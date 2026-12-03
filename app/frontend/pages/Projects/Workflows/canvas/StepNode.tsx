@@ -213,8 +213,8 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
 }
 
 function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
-  const { editable, addApprovalBefore, reviewerOptions } = useCanvasActions();
-  const { step, kindLabel, problems, ports, binding, connection, bodyEffect } = data;
+  const { editable, addApprovalBefore, reviewerOptions, toggleLoop } = useCanvasActions();
+  const { step, kindLabel, problems, ports, binding, connection, bodyEffect, loopToggle } = data;
   useRemeasureHandles(id, ports ? [...ports.in, ...ports.out].map((port) => port.name).join('|') : '');
   const effect = step.kind === 'action' ? step.kindConfig.effect : undefined;
   const risky = effect === 'send' || effect === 'irreversible';
@@ -305,6 +305,19 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
                 )}
               </Menu.Dropdown>
             </Menu>
+          </div>
+        )}
+        {loopToggle && (
+          <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
+            <button
+              type="button"
+              className={`${classes.groupButton} ${classes.loopToggle}`}
+              aria-expanded={loopToggle.open}
+              aria-label={`${loopToggle.open ? 'Hide' : 'Show'} the body of ${step.name}`}
+              onClick={() => toggleLoop(step.id)}
+            >
+              <span aria-hidden>{loopToggle.open ? 'Hide body' : 'Show body'}</span>
+            </button>
           </div>
         )}
         {problems.length > 0 && <NodeProblems stepId={step.id} name={step.name} problems={problems} />}

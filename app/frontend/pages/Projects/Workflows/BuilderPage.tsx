@@ -200,9 +200,12 @@ const BuilderPage = () => {
   const [activeTab, setActiveTab] = useState<string>(() =>
     !draftOf && new URLSearchParams(window.location.search).get('tab') === 'triggers' ? 'triggers' : 'sessions',
   );
-  const [selection, setSelection] = useState<Selection | null>(() =>
-    initialSteps.length > 0 ? { mode: 'session', sessionId: initialSteps[0].id } : null,
-  );
+  // Making a loop reloads the page with `select` naming the new For each step.
+  const [selection, setSelection] = useState<Selection | null>(() => {
+    const asked = new URLSearchParams(window.location.search).get('select');
+    const first = initialSteps.find((s) => String(s.id) === asked) ?? initialSteps[0];
+    return first ? { mode: 'session', sessionId: first.id } : null;
+  });
   const [deleteStepConfirm, setDeleteStepConfirm] = useState<number | null>(null);
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [savePromptOpen, setSavePromptOpen] = useState(false);
@@ -215,6 +218,12 @@ const BuilderPage = () => {
   const canvasView = canvasEnabled && view === 'canvas';
   const backToAutomations = canvasView && !archived && projectId != null;
   // The query is rewritten in place: an Inertia visit would reload the page props under the draft.
+  const loopMade = useCallback((stepId: number) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', 'canvas');
+    url.searchParams.set('select', String(stepId));
+    router.visit(`${url.pathname}${url.search}`, { preserveState: false });
+  }, []);
   const changeView = useCallback((next: 'list' | 'canvas') => {
     setView(next);
     const url = new URL(window.location.href);
@@ -880,6 +889,8 @@ const BuilderPage = () => {
                         onFix={applyFix}
                         projectId={projectId}
                         workflowId={workflow.id}
+                        workflowName={workflow.name}
+                        onLoopMade={loopMade}
                         dirty={dirty}
                         onInsertComposite={compositeInsertion.start}
                         onBlocksChanged={blocks.reload}

@@ -37,22 +37,20 @@ export interface ListFile {
   ref: number | string;
 }
 
-interface Props {
-  forEach: ForEach;
+interface ItemsSelectProps {
+  items: Items | undefined;
   /** The files earlier steps hand on; only the JSON ones can hold a list. */
   files: ListFile[];
   startOutputs: StartOutput[];
-  body: RunnableWorkflow | undefined;
-  issues: WorkflowIssue[];
   readOnly: boolean;
-  onChange: (next: ForEach) => void;
+  onChange: (items: Items) => void;
 }
 
-/** The settings of a For each node: the list it repeats over and the limits that keep a run small. */
-export function ForEachFields({ forEach, files, startOutputs, body, issues, readOnly, onChange }: Props) {
+/** The "Items" picker: a JSON file from an earlier step, or a list from the start. The Make loop dialog uses it too. */
+export function ForEachItemsSelect({ items, files, startOutputs, readOnly, onChange }: ItemsSelectProps) {
   const lists = files.filter((option) => option.file.toLowerCase().endsWith('.json'));
   const contexts = startOutputs.filter((output) => output.type?.startsWith('list<'));
-  const current = selected(forEach.items);
+  const current = selected(items);
   const known =
     lists.some((option) => outputValue(option.ref, option.file) === current) ||
     contexts.some((output) => contextValue(output.key) === current);
@@ -72,16 +70,48 @@ export function ForEachFields({ forEach, files, startOutputs, body, issues, read
       ? [
           {
             group: 'Not available',
-            items: [
-              { value: current, label: `${plainLine(forEach.items.output?.file ?? current, 80)} (not available)` },
-            ],
+            items: [{ value: current, label: `${plainLine(items?.output?.file ?? current, 80)} (not available)` }],
           },
         ]
       : []),
   ];
 
-  // What is typed in a limit box while it holds no valid number yet (cleared, or above the cap); the box shows the saved
-  // value again once it loses focus.
+  return (
+    <Select
+      label="Items"
+      description="The list to repeat over: a JSON file from an earlier step, or a list from the start."
+      placeholder="Not connected"
+      data={data}
+      value={current}
+      disabled={readOnly}
+      clearable
+      comboboxProps={{ withinPortal: true }}
+      nothingFoundMessage="No earlier step has a list to repeat over"
+      styles={INPUT_STYLES}
+      onChange={(value) => {
+        if (value === null) return onChange({});
+        const start = contexts.find((output) => contextValue(output.key) === value);
+        if (start) return onChange({ context: start.key });
+        const option = lists.find((file) => outputValue(file.ref, file.file) === value);
+        if (option) onChange({ output: { step: option.ref, file: option.file } });
+      }}
+    />
+  );
+}
+
+interface Props {
+  forEach: ForEach;
+  /** The files earlier steps hand on; only the JSON ones can hold a list. */
+  files: ListFile[];
+  startOutputs: StartOutput[];
+  body: RunnableWorkflow | undefined;
+  issues: WorkflowIssue[];
+  readOnly: boolean;
+  onChange: (next: ForEach) => void;
+}
+
+/** The settings of a For each node: the list it repeats over and the limits that keep a run small. */
+export function ForEachFields({ forEach, files, startOutputs, body, issues, readOnly, onChange }: Props) {
   const [typed, setTyped] = useState<Partial<Record<'maxItems' | 'maxParallel', string | number>>>({});
   const set = (patch: Partial<ForEach>) => onChange({ ...forEach, ...patch });
   const setLimit = (name: 'maxItems' | 'maxParallel', max: number) => (value: string | number) => {
@@ -97,24 +127,12 @@ export function ForEachFields({ forEach, files, startOutputs, body, issues, read
 
   return (
     <div style={{ marginBottom: 12 }}>
-      <Select
-        label="Items"
-        description="The list to repeat over: a JSON file from an earlier step, or a list from the start."
-        placeholder="Not connected"
-        data={data}
-        value={current}
-        disabled={readOnly}
-        clearable
-        comboboxProps={{ withinPortal: true }}
-        nothingFoundMessage="No earlier step has a list to repeat over"
-        styles={INPUT_STYLES}
-        onChange={(value) => {
-          if (value === null) return set({ items: {} });
-          const start = contexts.find((output) => contextValue(output.key) === value);
-          if (start) return set({ items: { context: start.key } });
-          const option = lists.find((file) => outputValue(file.ref, file.file) === value);
-          if (option) set({ items: { output: { step: option.ref, file: option.file } } });
-        }}
+      <ForEachItemsSelect
+        items={forEach.items}
+        files={files}
+        startOutputs={startOutputs}
+        readOnly={readOnly}
+        onChange={(items) => set({ items })}
       />
       <TextInput
         mt={8}

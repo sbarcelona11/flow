@@ -25,6 +25,10 @@ export interface CanvasActions {
   applyFix: (stepId: number, fix: IssueFix) => void;
   /** Shows or hides the steps of a composite block's instance. This is view state, never saved. */
   toggleGroup: (instance: string) => void;
+  /** Shows or hides the body of a For each node. View state, never saved. */
+  toggleLoop: (stepId: number) => void;
+  /** Reads a loop body again after it failed to load. */
+  retryLoopBody: () => void;
   /** Clears the provenance of the instance's steps; they stay as ordinary steps. */
   ungroup: (instance: string) => void;
   /** Whether the manifest names an argument that binding this in port can write to. */
@@ -61,6 +65,8 @@ const none: CanvasActions = {
   fixLabel: () => null,
   applyFix: () => {},
   toggleGroup: () => {},
+  toggleLoop: () => {},
+  retryLoopBody: () => {},
   ungroup: () => {},
   groupPortBindable: () => false,
   groupBindingOptions: () => [],

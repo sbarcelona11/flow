@@ -438,3 +438,72 @@
   outline: 2px dashed var(--app-border-active);
   outline-offset: -2px;
 }
+
+.loopFrame {
+  box-sizing: border-box;
+  min-width: 240px;
+  padding-bottom: 8px;
+  border: 1px dashed var(--app-border-strong);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--app-bg-elevated) 60%, transparent);
+  color: var(--text-1);
+  font-size: 12px;
+}
+
+.loopFrameHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.loopBody {
+  position: relative;
+  margin: 0 8px;
+}
+
+.loopEdges {
+  position: absolute;
+  inset: 0;
+  stroke: var(--app-border-strong);
+  stroke-width: 1.5;
+}
+
+.loopSteps {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.loopStep {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 2px 8px;
+  overflow: hidden;
+  border: 1px solid var(--app-border-default);
+  border-radius: 6px;
+  background: var(--app-bg-elevated);
+  opacity: 0.65;
+}
+
+.loopStepName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.loopStepKind {
+  color: var(--text-2);
+  font-size: 10px;
+}
+
+.loopToggle {
+  padding: 0 6px;
+}

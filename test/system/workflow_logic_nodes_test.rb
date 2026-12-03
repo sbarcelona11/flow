@@ -150,5 +150,38 @@ class WorkflowLogicNodesTest < ApplicationSystemTestCase
       assert_no_text "Card for Acme"
       assert_selector "input[type='checkbox']", count: 1
     end
+
+    draft = @s.add_step(name: "Draft the card", at: { "x" => 0, "y" => 520 }, position: 30, instructions: "Draft the card for one client")
+    @s.add_step(name: "Review the card", at: { "x" => 360, "y" => 520 }, position: 31, instructions: "Review the drafted card",
+                 depends_on_step_ids: [ draft.id ])
+    canvas.open(@s)
+    canvas.step_node("Draft the card").click(:shift)
+    canvas.step_node("Review the card").click(:shift)
+    click_button "Make loop"
+    dialog = find("[role='dialog']", text: "Make loop")
+    within(dialog) do
+      fill_in "Name", with: "Per client"
+      find_field("Items").click
+    end
+    find("[role='option']", text: "List the clients: clients.json", exact_text: true).click
+    within(dialog) do
+      assert_text "each item of the list"
+      click_button "Create loop"
+    end
+
+    canvas.wait_until_ready
+    assert_selector "[aria-label^='For each item Per client']", wait: 15
+    assert_equal 1, @s.workflow.reload.visible_steps.count { |step| step.name == "Per client" }
+    assert_empty @s.workflow.visible_steps.select { |step| [ "Draft the card", "Review the card" ].include?(step.name) }
+    assert_no_selector "ul[aria-label='Steps of the body']"
+
+    click_button "Show the body of Per client"
+    steps = find("ul[aria-label='Steps of the body']")
+    assert_equal [ "Draft the card agent", "Review the card agent" ], steps.all("li").map { |item| item.text.gsub(/[\s,]+/, " ") }
+    assert_selector "button[aria-expanded='true']", text: "Hide body"
+
+    body = Workflow.find_by!(name: "#{@s.workflow.name} / Per client")
+    click_link "Open body"
+    assert_current_path "/company/#{@s.company.slug}/projects/#{@s.project.id}/workflows/#{body.id}/builder"
   end
 end
