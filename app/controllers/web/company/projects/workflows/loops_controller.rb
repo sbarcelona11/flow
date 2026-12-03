@@ -16,12 +16,12 @@ class Web::Company::Projects::Workflows::LoopsController < Web::Company::Project
   end
 
   def preview
-    render json: { plan: camelize(extractor.plan.to_h) }
+    render json: { plan: plan_json(extractor.plan) }
   end
 
   def create
     result = extractor.call
-    render json: { bodyId: result[:body].id, nodeStepId: result[:node].id, plan: camelize(result[:plan].to_h) }, status: :created
+    render json: { bodyId: result[:body].id, nodeStepId: result[:node].id, plan: plan_json(result[:plan]) }, status: :created
   end
 
   private
@@ -56,7 +56,17 @@ class Web::Company::Projects::Workflows::LoopsController < Web::Company::Project
     value
   end
 
-  def camelize(value)
-    value.deep_transform_keys { |key| key.to_s.camelize(:lower) }
+  # Only the plan's fixed field names are camelized. Maps keyed by what the user named (kind_config, port_bindings,
+  # branch_dependencies, bound_to) keep their keys, so they still join with the `key` and `name` values beside them.
+  def plan_json(plan)
+    {
+      bodySteps: plan.body_steps.map { |entry| entry.to_h { |field, value| [ field.to_s.camelize(:lower), value ] } },
+      bodyInputs: plan.body_inputs.map { |input| input.to_h { |field, value| [ field.to_s.camelize(:lower), value ] } },
+      node: { kindConfig: plan.node[:kind_config], position: plan.node[:position] },
+      collects: plan.collects.map { |entry| entry.to_h { |field, value| [ field.to_s.camelize(:lower), value ] } },
+      dependencies: plan.dependencies,
+      repoints: plan.repoints.map { |entry| entry.to_h { |field, value| [ field.to_s.camelize(:lower), value ] } },
+      warnings: plan.warnings
+    }
   end
 end

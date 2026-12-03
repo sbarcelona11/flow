@@ -122,6 +122,25 @@ class Web::Company::Projects::Workflows::LoopsControllerTest < ActionDispatch::I
     assert_response :too_many_requests
   end
 
+  test "the plan camelizes its fixed fields and leaves user-named keys joinable with their values" do
+    condition = create(:step, workflow: @workflow, name: "Check totals", position: 20, kind: "action",
+                              kind_config: { "target" => "condition", "expression" => "a", "arguments" => {} })
+    inside = create(:step, workflow: @workflow, name: "On then", position: 21, instructions: "Go", depends_on_step_ids: [ condition.id ],
+                           branch_dependencies: { condition.id.to_s => "then" })
+    sign_in_as(@owner)
+    preview(body(step_ids: [ condition.id, inside.id, @summarise.id ]))
+    assert_response :success
+    plan = response.parsed_body["plan"]
+    steps = plan["bodySteps"].index_by { |step| step["key"] }
+    assert_equal %w[check_totals on_then summarise], steps.keys.sort
+    assert_equal [ "check_totals" ], steps.fetch("on_then")["branchDependencies"].keys
+    assert_equal [ "check_totals" ], steps.fetch("on_then")["dependsOn"]
+    names = plan["bodyInputs"].map { |input| input["name"] } - [ "item" ]
+    assert_equal [ "fetch_invoice_invoice" ], names
+    assert_equal names, plan["node"]["kindConfig"]["inputs"].keys
+    assert plan["node"]["kindConfig"].key?("for_each")
+  end
+
   test "create makes the body and the loop step and returns the plan" do
     sign_in_as(@owner)
     assert_difference -> { Workflow.count }, 1 do
