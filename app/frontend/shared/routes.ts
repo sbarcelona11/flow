@@ -2168,6 +2168,21 @@ export function duplicateCompanyProjectWorkflowPath(project_id: ScalarType, id: 
   return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + id + "/" + "duplicate" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","id","format"]);
 }
 
+/** /company/:company_slug/projects/:project_id/workflows/:workflow_id/loops/preview(.:format) */
+export function previewCompanyProjectWorkflowLoopsPath(project_id: ScalarType, workflow_id: ScalarType, options?: object): string {
+  return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "loops" + "/" + "preview" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","workflow_id","format"]);
+}
+
+/** /company/:company_slug/projects/:project_id/workflows/:workflow_id/loops(.:format) */
+export function companyProjectWorkflowLoopsPath(project_id: ScalarType, workflow_id: ScalarType, options?: object): string {
+  return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "loops" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","workflow_id","format"]);
+}
+
+/** /company/:company_slug/projects/:project_id/workflows/:workflow_id/loop_body(.:format) */
+export function companyProjectWorkflowLoopBodyPath(project_id: ScalarType, workflow_id: ScalarType, options?: object): string {
+  return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "loop_body" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","workflow_id","format"]);
+}
+
 /** /company/:company_slug/projects/:project_id/workflows(.:format) */
 export function companyProjectWorkflowsPath(project_id: ScalarType, options?: object): string {
   return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "workflows" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","format"]);

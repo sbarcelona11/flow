@@ -741,6 +741,12 @@ scope module: :web, defaults: { format: :html } do
             post :unpublish
             post :duplicate
           end
+          scope module: :workflows do
+            resources :loops, only: %i[create] do
+              post :preview, on: :collection
+            end
+            resource :loop_body, only: %i[show]
+          end
         end
         resources :workflow_runs, only: %i[index show create] do
           member do
