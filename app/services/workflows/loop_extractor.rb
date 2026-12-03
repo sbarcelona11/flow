@@ -45,6 +45,8 @@ module Workflows
       check_boundary!
       assign_keys
       check_governance!
+      check_outside_sends!
+      check_cycle!
       body = @steps.map { |step| body_step(step) }
       collect_outputs!
       finish(body)
@@ -79,7 +81,7 @@ module Workflows
     def parse_ids
       requested = @requested.map(&:to_s)
       raise Invalid, "The Start node can't go in a loop. Leave it out." if requested.any? { |id| id.match?(/\Astart/i) }
-      raise Invalid, "Save the workflow first: #{requested.find { |id| !id.match?(/\A[1-9]\d*\z/) }} is not a saved step." unless requested.all? { |id| id.match?(/\A[1-9]\d*\z/) }
+      raise Invalid, "Save the workflow first: #{requested.find { |id| !id.match?(/\A[1-9]\d*\z/) }.truncate(40)} is not a saved step." unless requested.all? { |id| id.match?(/\A[1-9]\d*\z/) }
 
       ids = requested.map(&:to_i)
       raise Invalid, "Pick at least one step." if ids.empty?
@@ -99,10 +101,18 @@ module Workflows
         raise Invalid, "The list to repeat comes from step #{@items['step_id']}, which is not in this workflow." unless producer
 
         require_output!(producer, @items["file"])
+        check_list_type!(producer, @items["file"])
         { "output" => { "step" => producer.id, "file" => @items["file"] } }
       else
         raise Invalid, "Say what to repeat over: a .json file of an earlier step or a value of the run."
       end
+    end
+
+    def check_list_type!(producer, file)
+      type = producer.action? ? Nodes::Contract.output_type(producer.kind_config, file) : nil
+      return if type.nil? || type == Modules::PortTypes::FILE || type == Modules::PortTypes::RECORD
+
+      raise Invalid, "#{producer.name} gives #{Modules::PortTypes.friendly(type)}, not a list of records, so the loop can't repeat over it."
     end
 
     def refuse_kind!(step)
@@ -134,7 +144,27 @@ module Workflows
     end
 
     def same_instance?(step, other)
-      other.composite.is_a?(Hash) && other.composite["instance"] == step.composite["instance"]
+      instance = step.composite["instance"]
+      instance.present? && other.composite.is_a?(Hash) && other.composite["instance"] == instance
+    end
+
+    def check_cycle!
+      between = Set.new
+      loop do
+        grown = @all.values.select do |step|
+          !@selected.include?(step.id) && !between.include?(step.id) &&
+            step.depends_on_step_ids.any? { |id| @selected.include?(id) || between.include?(id) }
+        end
+        break if grown.empty?
+
+        between.merge(grown.map(&:id))
+      end
+      @steps.each do |step|
+        via = step.depends_on_step_ids.find { |id| between.include?(id) }
+        next unless via
+
+        raise Invalid, "#{@all[via].name} runs between steps of the loop, so the loop would wait for itself. Select #{@all[via].name} too, or leave out the steps around it."
+      end
     end
 
     def assign_keys
@@ -157,6 +187,19 @@ module Workflows
         raise Invalid, "Include the approval step #{left_out} in the loop: #{step.name} (#{step.kind_config['effect']}) must run after it." if left_out
 
         raise Invalid, "#{step.name} (#{step.kind_config['effect']}) has no approval step before it, so it can't be put in a loop."
+      end
+    end
+
+    def check_outside_sends!
+      @all.each_value do |send|
+        next if @selected.include?(send.id) || !send.action? || !Actions::Effect.needs_approval?(send.kind_config["effect"])
+
+        approvals = send.depends_on_step_ids.filter_map { |id| @all[id] }.select { |dep| Actions::Governance.blocking_approval?(dep) }
+        moving = approvals.find { |dep| @selected.include?(dep.id) }
+        next unless moving && approvals.all? { |dep| @selected.include?(dep.id) }
+
+        raise Invalid, "#{send.name} (#{send.kind_config['effect']}) must run after the approval #{moving.name}, which would move into the loop. " \
+                       "Select #{send.name} too, or leave #{moving.name} out."
       end
     end
 
@@ -259,6 +302,7 @@ module Workflows
       existing = @inputs.values.find { |input| input[:bound_to] == source }
       return existing[:name] if existing
 
+      require_output!(producer, file)
       type = input_type(step, producer, file)
       name = first_free(slug_of("#{producer.name} #{file.sub(/\.[^.]*\z/, '')}", "_", fallback: "input")[0, 60]) { |candidate| @inputs.key?(candidate) || candidate == ForEach::ITEM_INPUT }
       @inputs[name] = { name: name, label: "#{producer.name}: #{file}".truncate(RunInputs::LABEL_MAX), type: type, required: true, bound_to: source }
@@ -268,7 +312,13 @@ module Workflows
 
     def input_type(step, producer, file)
       extension = File.extname(file).downcase
-      return Modules::PortTypes::RECORD if extension == ForEach::JSON_FILE
+      if producer.kind_run_workflow? && ForEach.present?(producer.kind_config) && CollectedOutput.declared_names(producer.kind_config).include?(file)
+        raise Invalid, "#{step.name} reads #{file} from #{producer.name}, which is a list; a loop body is handed one record, not a list."
+      end
+      if extension == ForEach::JSON_FILE
+        @warnings << "#{step.name} reads #{file} from #{producer.name}; the loop hands it over as a record of at most 4 KB."
+        return Modules::PortTypes::RECORD
+      end
       return Modules::PortTypes::STRING if TEXT_FILES.include?(extension)
 
       raise Invalid, "#{step.name} reads #{file} from #{producer.name}. A loop can be handed text and .json files only."
@@ -291,32 +341,50 @@ module Workflows
         reader.depends_on_step_ids.select { |id| @selected.include?(id) }.each do |id|
           repoint(reader, "depends_on:#{id}", "depends_on:node")
         end
-        each_read(reader) do |id, file, type, port|
+        refuse_workflow_reader!(reader) if reader.kind_run_workflow?
+        each_read(reader) do |id, file, type, expected|
           raise Invalid, "#{reader.name} mentions #{@all[id].name}, which would move into the loop. Leave #{@all[id].name} out." if type == "step"
 
-          collect(reader, id, file, port)
+          collect(reader, id, file, expected)
         end
       end
     end
 
-    def collect(reader, id, file, port)
+    def refuse_workflow_reader!(reader)
+      moved = ForEach.output_step_refs(reader.kind_config.to_h).map(&:to_i).find { |id| @selected.include?(id) }
+      return unless moved
+
+      raise Invalid, "#{reader.name} hands #{@all[moved].name}'s output to a workflow it runs, and a loop turns that output into a list, " \
+                     "which a run input can't take. Select #{reader.name} too, or leave #{@all[moved].name} out."
+    end
+
+    def collect(reader, id, file, expected)
       step = @all.fetch(id)
       require_output!(step, file)
       node_file = "#{COLLECT_FOLDER}/#{file}#{CollectedOutput::LIST_SUFFIX}"
-      check_list_port!(reader, step, file, node_file, port)
+      check_list_port!(reader, step, file, node_file, expected)
       entry = { step_key: @keys.fetch(id), output_name: file }
       @collects << entry unless @collects.include?(entry)
       repoint(reader, "output:#{id}:#{file}", "output:node:#{node_file}")
     end
 
-    def check_list_port!(reader, step, file, node_file, port)
-      expected = port && manifest_port_type(reader, port)
+    def check_list_port!(reader, step, file, node_file, expected)
       return unless expected
 
       verdict = Modules::PortTypes.check(CollectedOutput.list_type(node_file), expected, file: node_file)
       return if verdict.ok
 
       raise Invalid, "#{reader.name} reads #{file} from #{step.name}, which a loop turns into a list. #{verdict.reason}"
+    end
+
+    def block_argument_type(reader, argument)
+      ref = reader.kind_config["block"]
+      return unless ref.is_a?(String)
+
+      entry = (@registry ||= Modules::Registry.new(@workflow.scope)).block(ref)
+      entry.config&.dig("properties", argument, "x-type") if entry.manifest
+    rescue Modules::Registry::Unknown
+      nil
     end
 
     def manifest_port_type(reader, port)
@@ -332,8 +400,15 @@ module Workflows
       @repoints << row unless @repoints.include?(row)
     end
 
-    # Yields [step id, file or nil, "output" | "step", port name or nil] for each reference of an unselected reader to a selected step.
+    # Yields [step id, file or nil, "output" | "step", the type the reader's port or block argument expects, or nil] for each
+    # reference of an unselected reader to a selected step.
     def each_read(reader)
+      Hash(reader.kind_config["arguments"]).each do |argument, value|
+        ref = InstructionReferences.scan(value).first if value.is_a?(String)
+        next unless ref&.valid? && ref.type == "output" && ref.text == value && ref.id.match?(InstructionReferences::ID) && @selected.include?(ref.id.to_i)
+
+        yield ref.id.to_i, ref.name, "output", block_argument_type(reader, argument.to_s)
+      end if reader.action?
       texts = [ reader.instructions ] + reader.sub_steps.reject(&:deleted?).map(&:instructions)
       Modules::Composite.each_string(reader.kind_config["arguments"]) { |text| texts << text } if reader.action?
       texts.compact.each do |text|
@@ -345,7 +420,7 @@ module Workflows
       end
       reader.port_bindings.to_h.each do |port, binding|
         output = binding["output"] if binding.is_a?(Hash)
-        yield output["step"].to_i, output["file"].to_s, "output", port if output.is_a?(Hash) && @selected.include?(output["step"].to_i)
+        yield output["step"].to_i, output["file"].to_s, "output", manifest_port_type(reader, port) if output.is_a?(Hash) && @selected.include?(output["step"].to_i)
       end
     end
 

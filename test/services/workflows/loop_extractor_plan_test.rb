@@ -25,6 +25,12 @@ module Workflows
                         items: items, name: name, user: @user, **options).plan
     end
 
+    def stamp_doc_reader(port)
+      stamp_composite({ "kind" => "block", "namespace" => "local", "slug" => "doc-reader", "version" => 1, "label" => "Doc reader",
+                        "executor" => "composite", "ports" => { "in" => { "doc" => port }, "out" => {} },
+                        "graph" => { "steps" => [ { "key" => "read", "kind" => "agent", "name" => "Read", "instructions" => "Read {{port:doc}}" } ] } })
+    end
+
     def refused(steps, **options)
       assert_raises(LoopExtractor::Invalid) { plan(steps, **options) }.message
     end
@@ -108,10 +114,7 @@ module Workflows
     end
 
     test "a reader whose port cannot take a list is refused, naming the reader and the file" do
-      manifest = { "kind" => "block", "namespace" => "local", "slug" => "doc-reader", "version" => 1, "label" => "Doc reader",
-                   "executor" => "composite", "ports" => { "in" => { "doc" => { "type" => Modules::PortTypes::STRING } }, "out" => {} },
-                   "graph" => { "steps" => [ { "key" => "read", "kind" => "agent", "name" => "Read", "instructions" => "Read {{port:doc}}" } ] } }
-      stamp_composite(manifest)
+      stamp_doc_reader({ "type" => Modules::PortTypes::STRING })
       create(:step, workflow: @workflow, name: "Doc reader", position: 30, instructions: "Read {{port:doc}}",
                     composite: { "ref" => "local/doc-reader@1", "instance" => SecureRandom.uuid, "node" => "read" },
                     port_bindings: { "doc" => { "output" => { "step" => @summarise.id, "file" => "summary.md" } } })
@@ -138,7 +141,9 @@ module Workflows
 
       assert_match(/Check/, refused(inside))
       assert_match(/On then/, refused(condition))
-      assert_nothing_raised { plan([ condition, inside ]) }
+      result = plan([ condition, inside ])
+      assert_equal({ "check" => "then" }, result.body_steps.find { |entry| entry[:key] == "on_then" }[:branch_dependencies])
+      assert_equal [ "check" ], result.body_steps.find { |entry| entry[:key] == "on_then" }[:depends_on]
     end
 
     test "a partly selected composite instance is refused" do
@@ -148,6 +153,18 @@ module Workflows
 
       assert_match(/First/, refused(first))
       assert_nothing_raised { plan([ first, second ]) }
+    end
+
+    test "steps of a block without an instance id are not taken for one instance" do
+      first = solo("First")
+      second = solo("Second")
+      [ first, second ].each { |step| step.update_columns(composite: { "ref" => "local/x@1" }) }
+
+      assert_nothing_raised { plan(first) }
+    end
+
+    test "a long unsaved id is cut in the refusal" do
+      assert_operator refused([ "x" * 100 ]).length, :<, 100
     end
 
     test "a Start node, a Wrapper action and a loop in the selection are refused" do
@@ -252,6 +269,107 @@ module Workflows
       assert_equal [ "item" ], result.body_inputs.pluck(:name)
     end
 
+    test "a reader whose block argument is typed and cannot take a list is refused" do
+      %w[invoice].each do |slug|
+        create(:module_definition, scope: @project, kind: "type", namespace: "acme", slug: slug,
+                                   manifest: { "kind" => "type", "namespace" => "acme", "slug" => slug, "version" => 1, "label" => slug, "schema" => { "type" => "string" } })
+      end
+      server = create(:mcp_server, :with_tool_schemas, scope: @project, name: "Billing", snapshot_tools: [
+        { "name" => "use", "input_schema" => { "type" => "object", "properties" => { "doc" => { "type" => "string" } } }, "annotations" => { "readOnlyHint" => true } }
+      ])
+      create(:module_definition, scope: @project, kind: "block", namespace: "acme", slug: "use",
+                                 manifest: { "kind" => "block", "namespace" => "acme", "slug" => "use", "version" => 1, "label" => "use", "executor" => "action",
+                                             "uses" => { "transport" => "mcp", "connection" => "Billing", "operation" => "use" },
+                                             "ports" => { "in" => {}, "out" => { "done" => Modules::PortTypes::STRING } },
+                                             "config" => { "type" => "object", "properties" => { "doc" => { "type" => "string", "x-type" => "acme/invoice@1" } } } })
+      create(:step, workflow: @workflow, name: "Use", position: 30, kind: "action", agent: nil, depends_on_step_ids: [ @summarise.id ],
+                    kind_config: { "target" => "mcp_tool", "mcp_server_id" => server.id, "tool" => "use", "effect" => "read",
+                                   "arguments" => { "doc" => "{{output:#{@summarise.id}:summary.md}}" }, "block" => "acme/use@1" })
+
+      message = refused(@summarise)
+
+      assert_match(/Use reads summary\.md/, message)
+      assert_match(/list/, message)
+    end
+
+    test "a Run a workflow or For each reader of a selected output is refused" do
+      reader = create(:step, workflow: @workflow, name: "Runner", position: 30)
+      binding = { "output" => { "step" => @summarise.id, "file" => "summary.md" } }
+      reader.update_columns(kind: "run_workflow", kind_config: { "workflow_id" => @workflow.id, "inputs" => { "doc" => binding } })
+
+      assert_match(/Runner hands Summarise's output to a workflow it runs/, refused(@summarise))
+
+      reader.update_columns(kind_config: { "workflow_id" => @workflow.id, "for_each" => { "items" => binding } })
+      assert_match(/Runner hands Summarise's output to a workflow it runs/, refused(@summarise))
+    end
+
+    test "a step between two selected steps is refused" do
+      first = solo("First")
+      between = solo("Between", depends_on_step_ids: [ first.id ])
+      last = solo("Last", depends_on_step_ids: [ between.id ])
+
+      assert_match(/Between runs between steps of the loop/, refused([ first, last ]))
+      assert_nothing_raised { plan([ first, between, last ]) }
+    end
+
+    test "a send outside whose approval moves into the loop is refused" do
+      assert_match(/Send invoice \(send\) must run after the approval Approve, which would move into the loop/, refused([ @summarise, @approve ]))
+    end
+
+    test "a list that is not a list of records is refused" do
+      text = create(:step, workflow: @workflow, name: "Names", position: 32, kind: "action",
+                           kind_config: { "target" => "transform", "expression" => "a", "arguments" => {}, "output_format" => "text", "output_name" => "names.txt" })
+
+      assert_match(/Names gives text, not a list of records/, refused(solo, items: { "step_id" => text.id, "file" => "names.txt" }))
+    end
+
+    test "a body input read from another loop's list is refused, and a json record carries the 4 KB note" do
+      producer = create(:step, workflow: @workflow, name: "Inner", position: 33)
+      producer.update_columns(kind: "run_workflow", kind_config: { "workflow_id" => @workflow.id, "output_name" => "run", "for_each" => { "items" => { "context" => "input.x" } } })
+
+      assert_match(/reads run\/items\.json from Inner, which is a list/, refused(solo(instructions: "{{output:#{producer.id}:run/items.json}}")))
+      assert_includes plan(@summarise).warnings, "Summarise reads invoice.json from Fetch invoice; the loop hands it over as a record of at most 4 KB."
+    end
+
+    test "an output the unselected producer does not declare is refused, inside and outside" do
+      assert_match(/Fetch invoice does not declare an output nope\.json/, refused(solo(instructions: "{{output:#{@fetch.id}:nope.json}}")))
+
+      create(:step, workflow: @workflow, name: "Reader", position: 34, instructions: "{{output:#{@summarise.id}:nope.md}}")
+      assert_match(/Summarise does not declare an output nope\.md/, refused(@summarise))
+    end
+
+    test "port bindings, action arguments and sub-steps are rewritten to the body's keys and inputs" do
+      @workflow.update!(config: { "inputs" => [ { "name" => "region", "label" => "Region", "type" => Modules::PortTypes::STRING, "required" => true } ] })
+      inside = create(:step, workflow: @workflow, name: "Inside", position: 35, output_asset_specs: [ { "name" => "x.md" } ])
+      bound = solo("Bound", composite: { "ref" => "local/x@1", "instance" => SecureRandom.uuid, "node" => "a" },
+                            port_bindings: { "a" => { "output" => { "step" => @fetch.id, "file" => "invoice.json" } },
+                                             "b" => { "context" => "input.region" },
+                                             "c" => { "output" => { "step" => inside.id, "file" => "x.md" } },
+                                             "d" => { "literal" => "text" } })
+      acting = solo("Acting")
+      acting.update!(kind: "action", kind_config: rest_config("read", "output_name" => "r.json", "arguments" => { "body" => "{{output:#{@fetch.id}:invoice.json}}" }))
+      noted = solo("Noted")
+      create(:sub_step, step: noted, instructions: "See {{output:#{@fetch.id}:invoice.json}} and {{output:#{inside.id}:x.md}}")
+
+      result = plan([ bound, inside, acting, noted ])
+      steps = result.body_steps.index_by { |entry| entry[:key] }
+
+      assert_equal({ "a" => { "context" => "input.fetch_invoice_invoice" }, "b" => { "context" => "input.region" },
+                     "c" => { "output" => { "step" => "inside", "file" => "x.md" } }, "d" => { "literal" => "text" } }, steps["bound"][:port_bindings])
+      assert_includes result.body_inputs.pluck(:name), "region"
+      assert_equal({ "body" => "{{context:input.fetch_invoice_invoice}}" }, steps["acting"][:kind_config]["arguments"])
+      assert_equal [ "See {{context:input.fetch_invoice_invoice}} and {{output:inside:x.md}}" ], steps["noted"][:sub_steps].pluck(:instructions)
+    end
+
+    test "a step mentioned inside by an unselected step says its name, with a warning" do
+      step = solo(instructions: "After {{step:#{@fetch.id}}}")
+
+      result = plan(step)
+
+      assert_equal "After Fetch invoice", result.body_steps.first[:instructions]
+      assert_includes result.warnings, "Solo mentioned Fetch invoice, which is not in the loop; it now says its name."
+    end
+
     test "the planned node config passes the validators save would run" do
       result = plan(@summarise)
 
@@ -259,10 +377,18 @@ module Workflows
       assert_empty Workflows::RunInputs.declaration_errors(result.body_inputs.map { |input| input.slice(:name, :label, :type, :required).stringify_keys })
     end
 
-    test "planning writes nothing" do
-      solo
-      assert_no_difference -> { Step.unscoped.count + Workflow.unscoped.count } do
-        plan(@summarise)
+    test "planning writes nothing, even with collects, repoints and a block lookup" do
+      stamp_doc_reader({})
+      create(:step, workflow: @workflow, name: "Report", position: 30, depends_on_step_ids: [ @summarise.id ],
+                    instructions: "Report {{output:#{@summarise.id}:summary.md}}")
+      reader = create(:step, workflow: @workflow, name: "Doc reader", position: 31, instructions: "Read {{port:doc}}",
+                    composite: { "ref" => "local/doc-reader@1", "instance" => SecureRandom.uuid, "node" => "read" },
+                    port_bindings: { "doc" => { "output" => { "step" => @summarise.id, "file" => "summary.md" } } })
+      counts = -> { [ Step, Workflow, ModuleDefinition, SubStep ].sum { |model| model.unscoped.count } }
+
+      assert_no_difference counts do
+        result = plan(@summarise)
+        assert_includes result.repoints.pluck(:reader_step_id), reader.id
       end
     end
   end
