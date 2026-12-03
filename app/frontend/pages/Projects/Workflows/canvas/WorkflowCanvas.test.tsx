@@ -4,10 +4,12 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CompanyBlock, ModuleBlock, Node, Step } from '@/types/generated';
+import { buildAixleBlock } from 'test/factories/aixleBlock';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
+import { buildNode } from 'test/factories/node';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
-import { reportResizes } from 'test/reactFlowEnvironment';
+import { flowPane, flowToScreen, flowViewport, reportResizes } from 'test/reactFlowEnvironment';
 import { act, fireEvent, renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
 import { BLOCK_DRAG_TYPE } from '../BlockLibrary';
@@ -946,28 +948,31 @@ describe('Projects/Workflows/canvas/WorkflowCanvas node search', () => {
   afterEach(() => restoreResizeObserver());
 
   const canvas = () => screen.getByRole('region', { name: 'Workflow canvas' });
-  const pane = () => canvas().querySelector('.react-flow__pane') as HTMLElement;
-  const viewport = () => canvas().querySelector('.react-flow__viewport') as HTMLElement;
+  const pane = () => flowPane(canvas());
   const search = () => screen.queryByRole('combobox', { name: 'Search nodes' });
-  const settled = () => waitFor(() => expect(viewport().style.transform).not.toBe('translate(0px, 0px) scale(1)'));
+  const settled = () => waitFor(() => expect(flowViewport(canvas())).not.toEqual({ x: 0, y: 0, zoom: 1 }));
+  const openWithSlash = async () => {
+    act(() => canvas().focus());
+    await userEvent.keyboard('/');
+  };
+  const blockNode = (key: string, name: string, origin: Node['origin'] = 'project') =>
+    buildNode({ id: `block:${key}`, name, category: 'Apps', origin });
+  const near = (x: number, y: number) => ({ x: expect.closeTo(x, 0), y: expect.closeTo(y, 0) });
+  const DROP = (key: string) => ({ types: [BLOCK_DRAG_TYPE], getData: () => key, dropEffect: '' });
 
   it('opens the search on a double-click on the pane and places the pick there', async () => {
     renderPage(<Host initial={[steps[0]]} />);
     await settled();
-    const toScreen = (flow: { x: number; y: number }) => {
-      const [tx, ty, zoom] = (viewport().style.transform.match(/-?[\d.]+/g) ?? []).map(Number);
-      return { clientX: tx + flow.x * zoom, clientY: ty + flow.y * zoom };
-    };
     const [x, y] = [600, 200];
 
-    fireEvent.doubleClick(pane(), toScreen({ x, y }));
+    fireEvent.doubleClick(pane(), flowToScreen(canvas(), { x, y }));
     await userEvent.click(await screen.findByRole('option', { name: 'Approval' }));
 
     const added = screen.getByRole('group', { name: nodeName('Approval', 'Approval 2') });
     expect(draftPosition('Approval 2')).toBe(`${x},${y}`);
     await waitFor(() => expect(added).toHaveFocus());
 
-    fireEvent.doubleClick(pane(), toScreen({ x: x + 20, y: y + 20 }));
+    fireEvent.doubleClick(pane(), flowToScreen(canvas(), { x: x + 20, y: y + 20 }));
     await userEvent.click(await screen.findByRole('option', { name: 'Wait' }));
 
     expect(draftPosition('Wait 3')).toMatch(new RegExp(`^${x + 20},`));
@@ -977,12 +982,24 @@ describe('Projects/Workflows/canvas/WorkflowCanvas node search', () => {
   it('does not zoom on double-click', async () => {
     renderPage(<Host initial={[steps[0]]} />);
     await settled();
-    const before = viewport().style.transform;
+    const before = flowViewport(canvas());
 
     fireEvent.doubleClick(pane(), { clientX: 100, clientY: 80 });
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    // React Flow's double-click zoom is a d3 transition of 250 ms on real timers, so only waiting past it shows it.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
 
-    expect(viewport().style.transform).toBe(before);
+    expect(flowViewport(canvas())).toEqual(before);
+    await userEvent.keyboard('{Escape}');
+  });
+
+  it('opens nothing on a double-click on a node, an edge or the palette', async () => {
+    renderPage(<Host initial={editable} />);
+
+    fireEvent.doubleClick(screen.getByRole('group', { name: nodeName('Session', 'Extra') }));
+    fireEvent.doubleClick(await screen.findByLabelText('Approve spec runs after Draft spec'));
+    fireEvent.doubleClick(screen.getByRole('list', { name: 'Steps' }));
+
+    expect(search()).not.toBeInTheDocument();
   });
 
   it('opens the search with / and with Space on the canvas region', async () => {
@@ -994,7 +1011,7 @@ describe('Projects/Workflows/canvas/WorkflowCanvas node search', () => {
     await userEvent.keyboard('{Escape}');
     expect(search()).not.toBeInTheDocument();
 
-    screen.getByRole('group', { name: nodeName('Wait', 'Cool off', 'Approve spec') }).focus();
+    act(() => screen.getByRole('group', { name: nodeName('Wait', 'Cool off', 'Approve spec') }).focus());
     await userEvent.keyboard('/');
     expect(search()).toHaveValue('');
     await userEvent.click(screen.getByRole('option', { name: 'Approval' }));
@@ -1004,12 +1021,22 @@ describe('Projects/Workflows/canvas/WorkflowCanvas node search', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Search nodes' }));
     expect(search()).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+  });
+
+  it.each(['Control', 'Meta', 'Alt'])('leaves / and Space alone while %s is held', async (modifier) => {
+    renderPage(<Host initial={editable} />);
+
+    act(() => canvas().focus());
+    await userEvent.keyboard(`{${modifier}>}/ {/${modifier}}`);
+
+    expect(search()).not.toBeInTheDocument();
   });
 
   it('keeps Space for selecting a focused node', async () => {
     renderPage(<Host initial={editable} />);
 
-    screen.getByRole('group', { name: nodeName('Session', 'Extra') }).focus();
+    act(() => screen.getByRole('group', { name: nodeName('Session', 'Extra') }).focus());
     await userEvent.keyboard(' ');
 
     expect(screen.getByText('Selected: Extra')).toBeInTheDocument();
@@ -1028,10 +1055,20 @@ describe('Projects/Workflows/canvas/WorkflowCanvas node search', () => {
   it('closes the search on a click outside it', async () => {
     renderPage(<Host initial={editable} />);
 
-    act(() => canvas().focus());
-    await userEvent.keyboard('/');
+    await openWithSlash();
     await userEvent.click(screen.getByRole('button', { name: 'Elsewhere' }));
 
+    expect(search()).not.toBeInTheDocument();
+  });
+
+  it('closes the search when the canvas turns read-only', async () => {
+    const view = renderPage(<Host initial={editable} />);
+
+    await openWithSlash();
+    view.rerender(<Host initial={editable} readOnly />);
+    expect(search()).not.toBeInTheDocument();
+
+    view.rerender(<Host initial={editable} />);
     expect(search()).not.toBeInTheDocument();
   });
 
@@ -1055,8 +1092,7 @@ describe('Projects/Workflows/canvas/WorkflowCanvas node search', () => {
       />,
     );
 
-    act(() => canvas().focus());
-    await userEvent.keyboard('/');
+    await openWithSlash();
     await userEvent.click(screen.getByRole('option', { name: 'Lookup' }));
 
     expect(library.wantSource).toHaveBeenCalledWith('company');
@@ -1068,28 +1104,157 @@ describe('Projects/Workflows/canvas/WorkflowCanvas node search', () => {
     ).toBeInTheDocument();
   });
 
-  it('adds a picked project block as its palette entry does', async () => {
-    const fetch = buildBlock({ key: 'fetch@1', label: 'Fetch' });
-    const contract: Node = {
-      id: 'block:fetch@1',
-      name: 'Fetch',
-      category: 'Apps',
-      origin: 'project',
-      inPorts: {},
-      outPorts: {},
-      settings: {},
-      effect: 'read',
-      connection: null,
+  it('inserts a company composite picked after a double-click at the pointer once it is installed', async () => {
+    const onInstallBlock = vi.fn();
+    const onInsertComposite = vi.fn();
+    const flow = buildCompositeBlock();
+    const library: Blocks = {
+      ...projectBlocks('ready', []),
+      companyStatus: 'ready',
+      company: [buildCompanyBlock({ key: flow.key, label: 'Invoice flow', executor: 'composite' })],
+      wantSource: vi.fn(),
     };
     renderPage(
-      <Host initial={steps} selected={1} blocks={[fetch]} dataNodes={[contract]} actionsEnabled blocksStatus="ready" />,
+      <Host
+        initial={[steps[0]]}
+        selected={1}
+        actionsEnabled
+        blocksStatus="ready"
+        library={library}
+        onInstallBlock={onInstallBlock}
+        onInsertComposite={onInsertComposite}
+      />,
+    );
+    await settled();
+
+    fireEvent.doubleClick(pane(), flowToScreen(canvas(), { x: 600, y: 200 }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Invoice flow' }));
+    const [, insert] = onInstallBlock.mock.calls[0] as [CompanyBlock, (block: ModuleBlock) => void];
+    act(() => insert(flow));
+
+    expect(onInsertComposite).toHaveBeenCalledWith(flow, near(600, 200), null);
+  });
+
+  it('inserts a project composite picked after a double-click at the pointer', async () => {
+    const onInsertComposite = vi.fn();
+    const flow = buildCompositeBlock();
+    renderPage(
+      <Host
+        initial={[steps[0]]}
+        selected={1}
+        blocks={[flow]}
+        dataNodes={[blockNode(flow.key, 'Invoice flow')]}
+        actionsEnabled
+        blocksStatus="ready"
+        onInsertComposite={onInsertComposite}
+      />,
+    );
+    await settled();
+
+    fireEvent.doubleClick(pane(), flowToScreen(canvas(), { x: 600, y: 200 }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Invoice flow' }));
+
+    expect(onInsertComposite).toHaveBeenCalledWith(flow, near(600, 200), null);
+  });
+
+  it('adds a picked project block as its palette entry does', async () => {
+    const fetchBlock = buildBlock({ key: 'fetch@1', label: 'Fetch' });
+    renderPage(
+      <Host
+        initial={steps}
+        selected={1}
+        blocks={[fetchBlock]}
+        dataNodes={[blockNode('fetch@1', 'Fetch')]}
+        actionsEnabled
+        blocksStatus="ready"
+      />,
     );
 
-    act(() => canvas().focus());
-    await userEvent.keyboard('/');
+    await openWithSlash();
     await userEvent.click(screen.getByRole('option', { name: 'Fetch' }));
 
     expect(await screen.findByRole('group', { name: nodeName('Action', 'Fetch', 'Draft spec') })).toBeInTheDocument();
+  });
+
+  it('does not offer a block no step can be made from, and says so when one is dropped', async () => {
+    const announce = vi.fn();
+    const gate = buildBlock({ key: 'acme/gate@1', label: 'Gate', executor: 'control', target: null });
+    renderPage(
+      <Host
+        initial={steps}
+        blocks={[gate, buildBlock({ key: 'fetch@1', label: 'Fetch' })]}
+        dataNodes={[blockNode('acme/gate@1', 'Gate'), blockNode('fetch@1', 'Fetch')]}
+        actionsEnabled
+        blocksStatus="ready"
+        announce={announce}
+      />,
+    );
+
+    await openWithSlash();
+    expect(screen.getByRole('option', { name: 'Fetch' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Gate' })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+
+    fireEvent.drop(canvas(), { dataTransfer: DROP('acme/gate@1'), clientX: 300, clientY: 200 });
+    expect(announce).toHaveBeenCalledWith('Gate was not added: it cannot be added to a workflow');
+  });
+
+  it('inserts a picked built-in block from the Aixle list it asks for', async () => {
+    const onInsertComposite = vi.fn();
+    const aixle = buildAixleBlock();
+    const library: Blocks = {
+      ...projectBlocks('ready', []),
+      aixleStatus: 'ready',
+      aixle: [aixle],
+      wantSource: vi.fn(),
+    };
+    renderPage(
+      <Host
+        initial={steps}
+        selected={1}
+        actionsEnabled
+        blocksStatus="ready"
+        library={library}
+        dataNodes={[blockNode(aixle.key, aixle.label, 'builtin')]}
+        onInsertComposite={onInsertComposite}
+      />,
+    );
+
+    await openWithSlash();
+    await userEvent.click(screen.getByRole('option', { name: aixle.label }));
+
+    expect(library.wantSource).toHaveBeenCalledWith('aixle');
+    expect(onInsertComposite).toHaveBeenCalledWith(
+      expect.objectContaining({ key: aixle.key }),
+      expect.objectContaining({ x: expect.any(Number) }),
+      1,
+    );
+  });
+
+  it.each([
+    ['loading', 'Draft with an agent was not added: the block is still loading'],
+    ['error', 'Draft with an agent was not added: the Aixle blocks could not be loaded'],
+  ] as const)('says why a built-in block was not added while the Aixle list is %s', async (status, message) => {
+    const announce = vi.fn();
+    const onInsertComposite = vi.fn();
+    const aixle = buildAixleBlock();
+    renderPage(
+      <Host
+        initial={steps}
+        actionsEnabled
+        blocksStatus="ready"
+        library={{ ...projectBlocks('ready', []), aixleStatus: status, wantSource: vi.fn() }}
+        dataNodes={[blockNode(aixle.key, aixle.label, 'builtin')]}
+        announce={announce}
+        onInsertComposite={onInsertComposite}
+      />,
+    );
+
+    await openWithSlash();
+    await userEvent.click(screen.getByRole('option', { name: aixle.label }));
+
+    expect(announce).toHaveBeenCalledWith(message);
+    expect(onInsertComposite).not.toHaveBeenCalled();
   });
 
   it('does not open the search on a read-only canvas', async () => {

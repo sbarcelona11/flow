@@ -76,3 +76,23 @@ export function reportResizes(): () => void {
     if (height) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height);
   };
 }
+
+/** React Flow's pane, the empty canvas behind the nodes. It has no role, so tests reach it here. */
+export function flowPane(region: HTMLElement): HTMLElement {
+  const pane = region.querySelector<HTMLElement>('.react-flow__pane');
+  if (!pane) throw new Error('No React Flow pane in this region');
+  return pane;
+}
+
+/** The viewport React Flow has applied, read from its transform: there is no other public view of it. */
+export function flowViewport(region: HTMLElement): { x: number; y: number; zoom: number } {
+  const transform = region.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? '';
+  const [x = 0, y = 0, zoom = 1] = (transform.match(/-?[\d.]+/g) ?? []).map(Number);
+  return { x, y, zoom };
+}
+
+/** The client point over a flow position, for a pointer event aimed at it. */
+export function flowToScreen(region: HTMLElement, point: { x: number; y: number }) {
+  const { x, y, zoom } = flowViewport(region);
+  return { clientX: x + point.x * zoom, clientY: y + point.y * zoom };
+}

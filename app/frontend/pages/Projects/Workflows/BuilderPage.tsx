@@ -248,7 +248,7 @@ const BuilderPage = () => {
     actionsEnabled && (blocksWanted || steps.some((s) => s.kindConfig.block || s.composite)),
   );
 
-  const nodes = useNodes(projectId, canvasView && actionsEnabled && blocksWanted);
+  const { nodes, status: nodesStatus } = useNodes(projectId, canvasView && actionsEnabled && blocksWanted);
 
   // Read again each time the canvas comes back into view, so triggers edited on their tab are reflected.
   const start = useStartOutputs(projectId, workflow.id, canvasView && actionsEnabled && activeTab === 'sessions');
@@ -875,7 +875,7 @@ const BuilderPage = () => {
                         blocksStatus={blocks.status}
                         library={blocks}
                         dataNodes={nodes}
-                        contractFailed={actionsEnabled && blocksWanted && nodes.length === 0}
+                        contractFailed={nodesStatus === 'error' || (nodesStatus === 'ready' && nodes.length === 0)}
                         userId={currentUser?.id ?? null}
                         onInstallBlock={installBlockAt}
                         actionsEnabled={actionsEnabled}

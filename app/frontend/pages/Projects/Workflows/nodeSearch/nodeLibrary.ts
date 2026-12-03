@@ -1,5 +1,6 @@
 import type { CompanyBlock, ModuleBlock, Node } from '@/types/generated';
 
+import { isListedBlock } from '../blockSections';
 import type { DataTarget, StepKind } from '../builderDraft';
 import { isCompositeBlock } from '../useBlocks';
 
@@ -29,7 +30,7 @@ export interface LibraryEntry {
 
 interface LibraryInput {
   nodes: Node[];
-  /** The project's installed blocks: the contract does not say which blocks are composites. */
+  /** The project's installed blocks: the contract does not say which blocks a step or a group can be made from. */
   blocks: ModuleBlock[];
   company: CompanyBlock[];
   actionsEnabled: boolean;
@@ -133,17 +134,29 @@ const logicPick = (node: Node): LibraryPick | null => {
 const BLOCK = 'block:';
 
 /** The pick for a contract node past the step kinds, or null when the palette would not show it. */
-const contractPick = (node: Node, logicEnabled: boolean, composites: Set<string> | null): LibraryPick | null => {
+const contractPick = (node: Node, logicEnabled: boolean): LibraryPick | null => {
   if (node.category === 'Data') {
     const target = targetOf(node, DATA_TARGETS);
     return target ? { kind: 'data', target } : null;
   }
   if (node.category === 'Logic') return logicEnabled ? logicPick(node) : null;
-  if (!node.id.startsWith(BLOCK)) return null;
-  const key = node.id.slice(BLOCK.length);
-  // Every built-in block is a composite.
-  if (composites && (node.origin === 'builtin' || composites.has(key))) return null;
-  return { kind: 'block', key };
+  return node.id.startsWith(BLOCK) ? { kind: 'block', key: node.id.slice(BLOCK.length) } : null;
+};
+
+/** A block node as the palette lists it, or null when the palette hides it. Every built-in block is a composite. */
+const blockEntry = (
+  node: Node,
+  key: string,
+  blocks: Map<string, ModuleBlock>,
+  canInsertComposites: boolean,
+): LibraryEntry | null => {
+  const entry = fromNode(node, { kind: 'block', key });
+  if (node.origin === 'builtin') return canInsertComposites ? entry : null;
+  const block = blocks.get(key);
+  if (!block || !isListedBlock(block) || (isCompositeBlock(block) && !canInsertComposites)) return null;
+  return block.available
+    ? entry
+    : { ...entry, unavailableReason: block.unavailableReason ?? 'This block is not available.' };
 };
 
 const companyCategory = (block: CompanyBlock): Node['category'] =>
@@ -181,10 +194,12 @@ export function libraryEntries({
   const entries = kinds.map((kind) => stepEntry(kind, byId));
   if (!actionsEnabled) return entries;
 
-  const composites = canInsertComposites ? null : new Set(blocks.filter(isCompositeBlock).map((block) => block.key));
+  const byKey = new Map(blocks.map((block) => [block.key, block]));
   for (const node of nodes) {
-    const pick = contractPick(node, logicEnabled, composites);
-    if (pick) entries.push(fromNode(node, pick));
+    const pick = contractPick(node, logicEnabled);
+    const entry =
+      pick?.kind === 'block' ? blockEntry(node, pick.key, byKey, canInsertComposites) : pick && fromNode(node, pick);
+    if (entry) entries.push(entry);
   }
   for (const block of company) {
     if (block.state !== 'available' || byId.has(`block:${block.key}`)) continue;

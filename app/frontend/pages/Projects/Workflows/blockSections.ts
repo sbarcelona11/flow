@@ -18,6 +18,10 @@ const matcher = (query: string) => {
   return (block: Searchable) => `${block.label} ${block.description ?? ''}`.toLowerCase().includes(needle);
 };
 
+/** A block the library lists: one a step or a group can be made from, or an unusable one whose reason is shown. */
+export const isListedBlock = (block: ModuleBlock) =>
+  isActionBlock(block) || isCompositeBlock(block) || !block.available;
+
 /** What each tab lists. An unusable project block stays so its reason can be shown. */
 export function librarySections(
   blocks: ModuleBlock[],
@@ -27,11 +31,7 @@ export function librarySections(
 ): LibrarySections {
   const matches = matcher(query);
   return {
-    project: blocks
-      .filter(
-        (block) => block.source === 'project' && (isActionBlock(block) || isCompositeBlock(block) || !block.available),
-      )
-      .filter(matches),
+    project: blocks.filter((block) => block.source === 'project' && isListedBlock(block)).filter(matches),
     company: company.filter(matches),
     aixle: aixle.filter(matches),
   };

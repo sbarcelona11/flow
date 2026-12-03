@@ -132,6 +132,32 @@ describe('libraryEntries', () => {
     });
   });
 
+  it('offers a block only where the palette lists it, with the reason it cannot be used', () => {
+    const blockNode = (key: string, name: string) =>
+      buildNode({ id: `block:${key}`, name, category: 'Apps', origin: 'project' });
+    const entries = entriesFor({
+      nodes: [
+        blockNode('acme/gate@1', 'Gate'),
+        blockNode('acme/ask@1', 'Ask'),
+        blockNode('acme/off@1', 'Off'),
+        blockNode('acme/ghost@1', 'Ghost'),
+        blockNode('acme/lookup@1', 'Lookup'),
+      ],
+      blocks: [
+        buildBlock({ key: 'acme/gate@1', executor: 'control', target: null }),
+        buildBlock({ key: 'acme/ask@1', executor: 'agent', target: null }),
+        buildBlock({ key: 'acme/off@1', available: false, unavailableReason: 'Needs a connection.' }),
+        buildBlock({ key: 'acme/lookup@1' }),
+      ],
+    });
+    const blocks = entries.filter((entry) => entry.pick.kind === 'block');
+
+    expect(blocks.map(({ id, unavailableReason }) => [id, unavailableReason])).toEqual([
+      ['block:acme/off@1', 'Needs a connection.'],
+      ['block:acme/lookup@1', null],
+    ]);
+  });
+
   it('lists the four step kinds when the contract is empty', () => {
     const entries = entriesFor({ nodes: [], blocks: [] });
     expect(entries.map(({ id, name, category, origin, pick }) => ({ id, name, category, origin, pick }))).toEqual([
@@ -152,6 +178,7 @@ describe('libraryEntries', () => {
     const installedNode = buildNode({ id: 'block:acme/crm@2', name: 'CRM', category: 'Apps', origin: 'company' });
     const entries = entriesFor({
       nodes: [installedNode],
+      blocks: [buildBlock({ key: 'acme/crm@2', label: 'CRM' })],
       company: [
         buildCompanyBlock({ key: 'acme/crm@2', label: 'CRM', state: 'installed' }),
         buildCompanyBlock({ key: 'acme/old@1', label: 'Old', state: 'update_available' }),
@@ -201,6 +228,7 @@ describe('libraryEntries', () => {
           settings: { type: 'object', properties: { zeta: {}, alpha: {} } },
         }),
       ],
+      blocks: [buildBlock({ key: 'acme/report@1' })],
     }).filter((each) => each.origin === 'project');
     expect(entry.portSummary).toBe('in: text, record, list of record → out: file, acme/thing@3');
     expect(entry.settingNames).toEqual(['alpha', 'zeta']);
@@ -227,6 +255,7 @@ describe('filterEntries', () => {
         inPorts: { note: 'aixle/string@1' },
       }),
     ],
+    blocks: [...installed, buildBlock({ key: 'acme/resume@1' }), buildBlock({ key: 'acme/crm@2' })],
     company: [notInstalled],
   });
   const found = (query: string, origin: Parameters<typeof filterEntries>[2] = 'all') =>
@@ -281,6 +310,7 @@ describe('groupByCategory', () => {
         buildNode({ id: 'block:acme/image@1', name: 'Image', category: 'Media', origin: 'project' }),
         buildNode({ id: 'action:transform', name: 'Transform data', category: 'Data' }),
       ],
+      blocks: [buildBlock({ key: 'acme/post@1' }), buildBlock({ key: 'acme/image@1' })],
       logicEnabled: false,
     });
     expect(

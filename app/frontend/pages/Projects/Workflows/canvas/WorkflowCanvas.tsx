@@ -871,6 +871,8 @@ function Canvas({
         onInsertComposite?.(block, target.at ?? placeNew(null, target.anchor), target.afterId);
       } else if (isActionBlock(block)) {
         addFromPalette((current, at) => draftBlockStep(current, block, at), target);
+      } else {
+        say(`${block.label} was not added: it cannot be added to a workflow`);
       }
     },
     [say, onInsertComposite, placeNew, addFromPalette],
@@ -904,14 +906,19 @@ function Canvas({
       else if (pick.kind === 'install') installBlockHere(pick.entry, target);
       else {
         const block = knownBlock(pick.key);
+        const builtin = entry.origin === 'builtin';
+        const failed = (builtin ? library?.aixleStatus : (library?.status ?? blocksStatus)) === 'error';
         if (block) addBlock(block, target);
+        else if (failed)
+          say(`${entry.name} was not added: the ${builtin ? 'Aixle blocks' : 'blocks'} could not be loaded`);
         else say(`${entry.name} was not added: the block is still loading`);
       }
     },
-    [pickTarget, addFromPalette, installBlockHere, knownBlock, addBlock, say],
+    [pickTarget, addFromPalette, installBlockHere, knownBlock, addBlock, say, library, blocksStatus],
   );
 
   const [search, setSearch] = useState<{ anchor: Point; at: Point } | 'centred' | null>(null);
+  if (!editable && search !== null) setSearch(null);
   const searchRef = useRef<HTMLDivElement>(null);
   const { wantSource } = library ?? {};
   const openSearch = useCallback(
@@ -951,7 +958,7 @@ function Canvas({
     if (event.key !== '/' && event.key !== ' ') return;
     const target = event.target as HTMLElement;
     if (!event.currentTarget.contains(target) || searchRef.current?.contains(target)) return;
-    if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (target.isContentEditable || target.closest('input, textarea, select')) return;
     const onCanvas =
       target === event.currentTarget ||
       target.classList.contains('react-flow') ||
@@ -1472,7 +1479,7 @@ function Canvas({
       </CanvasActionsContext.Provider>
       <div ref={searchRef}>
         <NodeSearch
-          opened={search !== null}
+          opened={editable && search !== null}
           anchor={search === null || search === 'centred' ? null : search.anchor}
           entries={entries}
           contractFailed={contractFailed}

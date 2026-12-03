@@ -10,6 +10,7 @@ import { buildAssetPicker } from 'test/factories/assetPicker';
 import { buildAwsOidcRolePicker } from 'test/factories/awsOidc';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
+import { buildNode } from 'test/factories/node';
 import { buildRunnableWorkflow } from 'test/factories/runnableWorkflow';
 import { buildRunnerSummary } from 'test/factories/runner';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
@@ -3422,6 +3423,34 @@ describe('Projects/Workflows/BuilderPage canvas palette', () => {
     expect(await screen.findByRole('group', { name: /^Action File a bug, runs after Draft spec/ })).toBeInTheDocument();
     expect(await screen.findByRole('textbox', { name: /title/ })).toBeInTheDocument();
   });
+
+  it.each([
+    ['failed', jsonResponse({ error: 'down' }, 500), true],
+    ['came back', { nodes: [buildNode({ id: 'action:transform', name: 'Transform data', category: 'Data' })] }, false],
+  ])(
+    'says in the node search that some nodes could not be loaded only when the node list %s',
+    async (_, nodes, said) => {
+      answerFetch({
+        [BLOCKS]: [],
+        'GET /api/v1/projects/7/blocks/company': { blocks: [], truncated: false },
+        'GET /api/v1/projects/7/blocks/aixle': { blocks: [] },
+        'GET /api/v1/projects/7/workflows/3/triggers/outputs': { outputs: [] },
+        'GET /api/v1/projects/7/nodes': nodes,
+        [CHECK_ROUTE]: { issues: [] },
+      });
+      renderAuthedPage(<BuilderPage />, { props: props({ workflowActionSteps: true }) });
+      await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/nodes'), expect.anything()));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Search nodes' }));
+
+      expect(screen.getByRole('combobox', { name: 'Search nodes' })).toBeInTheDocument();
+      expect(screen.queryByText('Some nodes could not be loaded.') !== null).toBe(said);
+      await userEvent.keyboard('{Escape}');
+    },
+  );
 
   describe('start outputs', () => {
     const OUTPUTS = 'GET /api/v1/projects/7/workflows/3/triggers/outputs';

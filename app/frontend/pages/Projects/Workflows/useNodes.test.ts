@@ -23,7 +23,8 @@ describe('Projects/Workflows/useNodes', () => {
     const spy = answerFetch({ 'GET /api/v1/projects/7/nodes': { nodes: [node] } });
     const { result, rerender } = renderHook(() => useNodes(7, true));
 
-    await waitFor(() => expect(result.current).toEqual([node]));
+    expect(result.current.status).toBe('loading');
+    await waitFor(() => expect(result.current).toEqual({ nodes: [node], status: 'ready' }));
     rerender();
     expect(spy).toHaveBeenCalledTimes(1);
   });
@@ -37,18 +38,17 @@ describe('Projects/Workflows/useNodes', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(result.current).toEqual([]);
-    expect(Array.isArray(result.current)).toBe(true);
+    expect(result.current).toEqual({ nodes: [], status: 'ready' });
   });
 
   it('gives an empty list on failure and fetches nothing while disabled', async () => {
     const spy = answerFetch({ '/api/v1/projects/7/nodes': jsonResponse({ error: 'down' }, 500) });
     const view = renderHook(() => useNodes(7, false));
     expect(spy).not.toHaveBeenCalled();
-    expect(view.result.current).toEqual([]);
+    expect(view.result.current).toEqual({ nodes: [], status: 'idle' });
 
     const { result } = renderHook(() => useNodes(7, true));
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-    expect(result.current).toEqual([]);
+    await waitFor(() => expect(result.current).toEqual({ nodes: [], status: 'error' }));
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
