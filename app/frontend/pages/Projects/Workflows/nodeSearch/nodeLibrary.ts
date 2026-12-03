@@ -1,6 +1,7 @@
-import type { CompanyBlock, Node } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock, Node } from '@/types/generated';
 
-import { type DataTarget, KIND_LABELS, type StepKind } from '../builderDraft';
+import type { DataTarget, StepKind } from '../builderDraft';
+import { isCompositeBlock } from '../useBlocks';
 
 export type OriginFilter = 'all' | 'project' | 'company' | 'aixle';
 
@@ -28,6 +29,8 @@ export interface LibraryEntry {
 
 interface LibraryInput {
   nodes: Node[];
+  /** The project's installed blocks: the contract does not say which blocks are composites. */
+  blocks: ModuleBlock[];
   company: CompanyBlock[];
   actionsEnabled: boolean;
   logicEnabled: boolean;
@@ -36,11 +39,14 @@ interface LibraryInput {
 
 const CATEGORIES: Node['category'][] = ['Start', 'AI', 'Apps', 'Data', 'Logic', 'Review', 'Delivery', 'Media'];
 
-const STEP_CATEGORIES: Record<'agent' | 'approval' | 'wait' | 'action', Node['category']> = {
-  agent: 'AI',
-  approval: 'Review',
-  wait: 'Review',
-  action: 'Apps',
+type PlainKind = 'agent' | 'approval' | 'wait' | 'action';
+
+/** The contract's own names and categories, for when it could not be loaded. */
+const STEP_FALLBACKS: Record<PlainKind, { name: string; category: Node['category'] }> = {
+  agent: { name: 'Agent step', category: 'AI' },
+  approval: { name: 'Approval', category: 'Review' },
+  wait: { name: 'Wait', category: 'Review' },
+  action: { name: 'Action', category: 'Apps' },
 };
 
 const DATA_TARGETS: DataTarget[] = ['transform', 'http_request'];
@@ -94,14 +100,13 @@ const fromNode = (node: Node, pick: LibraryPick): LibraryEntry => ({
   unavailableReason: null,
 });
 
-const stepEntry = (kind: keyof typeof STEP_CATEGORIES, byId: Map<string, Node>): LibraryEntry => {
+const stepEntry = (kind: PlainKind, byId: Map<string, Node>): LibraryEntry => {
   const pick: LibraryPick = { kind: 'step', step: kind };
   const node = byId.get(`step:${kind}`);
   if (node) return fromNode(node, pick);
   return {
     id: `step:${kind}`,
-    name: KIND_LABELS[kind],
-    category: STEP_CATEGORIES[kind],
+    ...STEP_FALLBACKS[kind],
     origin: 'core',
     effect: null,
     inPorts: {},
@@ -128,16 +133,17 @@ const logicPick = (node: Node): LibraryPick | null => {
 const BLOCK = 'block:';
 
 /** The pick for a contract node past the step kinds, or null when the palette would not show it. */
-const contractPick = (node: Node, logicEnabled: boolean, canInsertComposites: boolean): LibraryPick | null => {
+const contractPick = (node: Node, logicEnabled: boolean, composites: Set<string> | null): LibraryPick | null => {
   if (node.category === 'Data') {
     const target = targetOf(node, DATA_TARGETS);
     return target ? { kind: 'data', target } : null;
   }
   if (node.category === 'Logic') return logicEnabled ? logicPick(node) : null;
   if (!node.id.startsWith(BLOCK)) return null;
-  // Every built-in block is a composite; the contract does not say which project blocks are.
-  if (node.origin === 'builtin' && !canInsertComposites) return null;
-  return { kind: 'block', key: node.id.slice(BLOCK.length) };
+  const key = node.id.slice(BLOCK.length);
+  // Every built-in block is a composite.
+  if (composites && (node.origin === 'builtin' || composites.has(key))) return null;
+  return { kind: 'block', key };
 };
 
 const companyCategory = (block: CompanyBlock): Node['category'] =>
@@ -147,7 +153,7 @@ const installEntry = (block: CompanyBlock): LibraryEntry => {
   const inPorts = block.ports.in ?? {};
   const outPorts = block.ports.out ?? {};
   return {
-    id: `company:${block.key}`,
+    id: `company:${block.package.ref}#${block.key}`,
     name: block.label,
     category: companyCategory(block),
     origin: 'company',
@@ -164,20 +170,20 @@ const installEntry = (block: CompanyBlock): LibraryEntry => {
 /** Every node the palette may offer, with the same gates the palette applies. */
 export function libraryEntries({
   nodes,
+  blocks,
   company,
   actionsEnabled,
   logicEnabled,
   canInsertComposites,
 }: LibraryInput): LibraryEntry[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const kinds: (keyof typeof STEP_CATEGORIES)[] = actionsEnabled
-    ? ['agent', 'approval', 'wait', 'action']
-    : ['agent', 'approval', 'wait'];
+  const kinds: PlainKind[] = actionsEnabled ? ['agent', 'approval', 'wait', 'action'] : ['agent', 'approval', 'wait'];
   const entries = kinds.map((kind) => stepEntry(kind, byId));
   if (!actionsEnabled) return entries;
 
+  const composites = canInsertComposites ? null : new Set(blocks.filter(isCompositeBlock).map((block) => block.key));
   for (const node of nodes) {
-    const pick = contractPick(node, logicEnabled, canInsertComposites);
+    const pick = contractPick(node, logicEnabled, composites);
     if (pick) entries.push(fromNode(node, pick));
   }
   for (const block of company) {
@@ -200,12 +206,17 @@ const inOrigin = (entry: LibraryEntry, origin: OriginFilter) => {
   return entry.origin === origin;
 };
 
+const searchable = (entry: LibraryEntry) => [
+  entry.name,
+  entry.category,
+  ...[...Object.values(entry.inPorts), ...Object.values(entry.outPorts)].map(typeName),
+];
+
 export function filterEntries(entries: LibraryEntry[], query: string, origin: OriginFilter): LibraryEntry[] {
   const wanted = fold(query.trim());
   return entries.filter(
     (entry) =>
-      inOrigin(entry, origin) &&
-      (wanted === '' || [entry.name, entry.category, entry.portSummary].some((text) => fold(text).includes(wanted))),
+      inOrigin(entry, origin) && (wanted === '' || searchable(entry).some((text) => fold(text).includes(wanted))),
   );
 }
 
@@ -217,6 +228,6 @@ export function groupByCategory(entries: LibraryEntry[]): { category: Node['cate
 }
 
 export function originsPresent(entries: LibraryEntry[]): OriginFilter[] {
-  const company = entries.some((entry) => entry.origin === 'company');
-  return company ? ['all', 'project', 'company', 'aixle'] : ['all', 'project', 'aixle'];
+  const origins: OriginFilter[] = ['project', 'company', 'aixle'];
+  return ['all', ...origins.filter((origin) => entries.some((entry) => inOrigin(entry, origin)))];
 }

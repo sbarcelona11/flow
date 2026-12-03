@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Node } from '@/types/generated';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
+import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
 import { buildNode } from 'test/factories/node';
 
 import { filterEntries, groupByCategory, libraryEntries, originsPresent } from './nodeLibrary';
@@ -19,21 +20,38 @@ const contract: Node[] = [
   buildNode({ id: 'action:rest_operation', name: 'Call an API', category: 'Data', effect: 'read' }),
   buildNode({ id: 'action:switch', name: 'Switch', category: 'Logic', effect: 'read' }),
   buildNode({ id: 'block:acme/lookup@1', name: 'Lookup', category: 'Apps', origin: 'project', effect: 'read' }),
+  buildNode({ id: 'block:acme/invoice-flow@1', name: 'Invoice flow', category: 'Apps', origin: 'project' }),
+  buildNode({ id: 'block:acme/bundle@2', name: 'Bundle', category: 'Apps', origin: 'company' }),
   buildNode({ id: 'block:aixle/summarize-text@1', name: 'Summarize text', category: 'AI', origin: 'builtin' }),
 ];
 
-const notInstalled = buildCompanyBlock({ key: 'acme/notify@1', label: 'Notify', effect: 'send' });
-const compositeNotInstalled = buildCompanyBlock({ key: 'acme/triage@1', label: 'Triage', executor: 'composite' });
+const installed = [
+  buildBlock({ key: 'acme/lookup@1' }),
+  buildCompositeBlock({ key: 'acme/invoice-flow@1' }),
+  buildCompositeBlock({ key: 'acme/bundle@2', label: 'Bundle' }),
+];
 
-const ids = (input: Partial<Parameters<typeof libraryEntries>[0]>) =>
+type Input = Parameters<typeof libraryEntries>[0];
+
+const entriesFor = (input: Partial<Input>) =>
   libraryEntries({
     nodes: contract,
-    company: [notInstalled, compositeNotInstalled],
+    blocks: installed,
+    company: [],
     actionsEnabled: true,
     logicEnabled: true,
     canInsertComposites: true,
     ...input,
-  }).map((entry) => entry.id);
+  });
+
+const notInstalled = buildCompanyBlock({ key: 'acme/notify@1', label: 'Notify', effect: 'send' });
+const compositeNotInstalled = buildCompanyBlock({ key: 'acme/triage@1', label: 'Triage', executor: 'composite' });
+
+const NOTIFY = 'company:acme/crm@1#acme/notify@1';
+const TRIAGE = 'company:acme/crm@1#acme/triage@1';
+
+const ids = (input: Partial<Input>) =>
+  entriesFor({ company: [notInstalled, compositeNotInstalled], ...input }).map((entry) => entry.id);
 
 describe('libraryEntries', () => {
   it('offers only the three step kinds with actions off', () => {
@@ -50,9 +68,11 @@ describe('libraryEntries', () => {
       'action:transform',
       'action:http_request',
       'block:acme/lookup@1',
+      'block:acme/invoice-flow@1',
+      'block:acme/bundle@2',
       'block:aixle/summarize-text@1',
-      'company:acme/notify@1',
-      'company:acme/triage@1',
+      NOTIFY,
+      TRIAGE,
     ]);
   });
 
@@ -68,9 +88,11 @@ describe('libraryEntries', () => {
       'action:http_request',
       'action:condition',
       'block:acme/lookup@1',
+      'block:acme/invoice-flow@1',
+      'block:acme/bundle@2',
       'block:aixle/summarize-text@1',
-      'company:acme/notify@1',
-      'company:acme/triage@1',
+      NOTIFY,
+      TRIAGE,
     ]);
   });
 
@@ -86,20 +108,12 @@ describe('libraryEntries', () => {
       'action:http_request',
       'action:condition',
       'block:acme/lookup@1',
-      'company:acme/notify@1',
+      NOTIFY,
     ]);
   });
 
   it('maps each entry onto the insertion it stands for', () => {
-    const picks = Object.fromEntries(
-      libraryEntries({
-        nodes: contract,
-        company: [notInstalled],
-        actionsEnabled: true,
-        logicEnabled: true,
-        canInsertComposites: true,
-      }).map((entry) => [entry.id, entry.pick]),
-    );
+    const picks = Object.fromEntries(entriesFor({ company: [notInstalled] }).map((entry) => [entry.id, entry.pick]));
     expect(picks).toEqual({
       'step:agent': { kind: 'step', step: 'agent' },
       'step:approval': { kind: 'step', step: 'approval' },
@@ -111,21 +125,17 @@ describe('libraryEntries', () => {
       'action:http_request': { kind: 'data', target: 'http_request' },
       'action:condition': { kind: 'data', target: 'condition' },
       'block:acme/lookup@1': { kind: 'block', key: 'acme/lookup@1' },
+      'block:acme/invoice-flow@1': { kind: 'block', key: 'acme/invoice-flow@1' },
+      'block:acme/bundle@2': { kind: 'block', key: 'acme/bundle@2' },
       'block:aixle/summarize-text@1': { kind: 'block', key: 'aixle/summarize-text@1' },
-      'company:acme/notify@1': { kind: 'install', entry: notInstalled },
+      [NOTIFY]: { kind: 'install', entry: notInstalled },
     });
   });
 
   it('lists the four step kinds when the contract is empty', () => {
-    const entries = libraryEntries({
-      nodes: [],
-      company: [],
-      actionsEnabled: true,
-      logicEnabled: true,
-      canInsertComposites: true,
-    });
+    const entries = entriesFor({ nodes: [], blocks: [] });
     expect(entries.map(({ id, name, category, origin, pick }) => ({ id, name, category, origin, pick }))).toEqual([
-      { id: 'step:agent', name: 'Session', category: 'AI', origin: 'core', pick: { kind: 'step', step: 'agent' } },
+      { id: 'step:agent', name: 'Agent step', category: 'AI', origin: 'core', pick: { kind: 'step', step: 'agent' } },
       {
         id: 'step:approval',
         name: 'Approval',
@@ -140,7 +150,7 @@ describe('libraryEntries', () => {
 
   it('does not list an installed company block twice', () => {
     const installedNode = buildNode({ id: 'block:acme/crm@2', name: 'CRM', category: 'Apps', origin: 'company' });
-    const entries = libraryEntries({
+    const entries = entriesFor({
       nodes: [installedNode],
       company: [
         buildCompanyBlock({ key: 'acme/crm@2', label: 'CRM', state: 'installed' }),
@@ -148,9 +158,6 @@ describe('libraryEntries', () => {
         buildCompanyBlock({ key: 'acme/gone@1', label: 'Gone', state: 'revoked' }),
         buildCompanyBlock({ key: 'acme/crm@2', label: 'CRM', state: 'available' }),
       ],
-      actionsEnabled: true,
-      logicEnabled: false,
-      canInsertComposites: true,
     });
     expect(entries.filter((entry) => entry.name === 'CRM')).toEqual([
       expect.objectContaining({
@@ -164,15 +171,11 @@ describe('libraryEntries', () => {
 
   it('carries the reason a company block cannot be installed', () => {
     const blocked = buildCompanyBlock({ available: false, unavailableReason: 'Needs a Slack connector.' });
-    const [entry] = libraryEntries({
-      nodes: [],
-      company: [blocked, notInstalled],
-      actionsEnabled: true,
-      logicEnabled: false,
-      canInsertComposites: true,
-    }).filter((each) => each.origin === 'company');
+    const [entry] = entriesFor({ nodes: [], company: [blocked, notInstalled] }).filter(
+      (each) => each.origin === 'company',
+    );
     expect(entry).toMatchObject({
-      id: 'company:acme/lookup@1',
+      id: 'company:acme/crm@1#acme/lookup@1',
       name: 'Lookup',
       category: 'Apps',
       origin: 'company',
@@ -180,19 +183,14 @@ describe('libraryEntries', () => {
       outPorts: { items: 'aixle/string@1' },
       unavailableReason: 'Needs a Slack connector.',
     });
-    expect(
-      libraryEntries({
-        nodes: [],
-        company: [notInstalled],
-        actionsEnabled: true,
-        logicEnabled: false,
-        canInsertComposites: true,
-      }).find((each) => each.origin === 'company'),
-    ).toMatchObject({ category: 'Delivery', unavailableReason: null });
+    expect(entriesFor({ nodes: [], company: [notInstalled] }).find((each) => each.origin === 'company')).toMatchObject({
+      category: 'Delivery',
+      unavailableReason: null,
+    });
   });
 
   it('summarises ports with short type names', () => {
-    const [entry] = libraryEntries({
+    const [entry] = entriesFor({
       nodes: [
         buildNode({
           id: 'block:acme/report@1',
@@ -203,10 +201,6 @@ describe('libraryEntries', () => {
           settings: { type: 'object', properties: { zeta: {}, alpha: {} } },
         }),
       ],
-      company: [],
-      actionsEnabled: true,
-      logicEnabled: false,
-      canInsertComposites: true,
     }).filter((each) => each.origin === 'project');
     expect(entry.portSummary).toBe('in: text, record, list of record → out: file, acme/thing@3');
     expect(entry.settingNames).toEqual(['alpha', 'zeta']);
@@ -214,20 +208,14 @@ describe('libraryEntries', () => {
   });
 
   it('gives an empty summary to a node without ports and a one-sided one otherwise', () => {
-    const entries = libraryEntries({
-      nodes: contract,
-      company: [],
-      actionsEnabled: true,
-      logicEnabled: false,
-      canInsertComposites: true,
-    });
+    const entries = entriesFor({});
     expect(entries.find((entry) => entry.id === 'step:wait')?.portSummary).toBe('');
     expect(entries.find((entry) => entry.id === 'step:agent')?.portSummary).toBe('out: file');
   });
 });
 
 describe('filterEntries', () => {
-  const entries = libraryEntries({
+  const entries = entriesFor({
     nodes: [
       ...contract,
       buildNode({ id: 'block:acme/resume@1', name: 'Résumé parser', category: 'Apps', origin: 'project' }),
@@ -240,9 +228,6 @@ describe('filterEntries', () => {
       }),
     ],
     company: [notInstalled],
-    actionsEnabled: true,
-    logicEnabled: true,
-    canInsertComposites: true,
   });
   const found = (query: string, origin: Parameters<typeof filterEntries>[2] = 'all') =>
     filterEntries(entries, query, origin).map((entry) => entry.id);
@@ -252,17 +237,24 @@ describe('filterEntries', () => {
     expect(found('   ')).toEqual(entries.map((entry) => entry.id));
   });
 
-  it('matches name, category and port summary regardless of case and accents', () => {
+  it('matches name, category and port types regardless of case and accents', () => {
     expect(found('RESUME')).toEqual(['block:acme/resume@1']);
     expect(found('résumé')).toEqual(['block:acme/resume@1']);
     expect(found('read a')).toEqual(['action:http_request']);
     expect(found('review')).toEqual(['step:approval', 'step:wait']);
-    expect(found('in: text')).toEqual(['block:acme/crm@2']);
+    expect(found('TEXT')).toEqual(['block:aixle/summarize-text@1', 'block:acme/crm@2', NOTIFY]);
+    expect(found('file')).toEqual(['step:agent']);
+  });
+
+  it('does not match the in and out labels of the port summary', () => {
+    expect(found('in:')).toEqual([]);
+    expect(found('out')).toEqual([]);
+    expect(found('→')).toEqual([]);
   });
 
   it('narrows by origin, with Aixle keeping core and built-in nodes', () => {
-    expect(found('', 'company')).toEqual(['block:acme/crm@2', 'company:acme/notify@1']);
-    expect(found('', 'project')).toEqual(['block:acme/lookup@1', 'block:acme/resume@1']);
+    expect(found('', 'company')).toEqual(['block:acme/bundle@2', 'block:acme/crm@2', NOTIFY]);
+    expect(found('', 'project')).toEqual(['block:acme/lookup@1', 'block:acme/invoice-flow@1', 'block:acme/resume@1']);
     expect(found('', 'aixle')).toEqual([
       'step:agent',
       'step:approval',
@@ -281,7 +273,7 @@ describe('filterEntries', () => {
 
 describe('groupByCategory', () => {
   it('groups in the contract category order and leaves empty categories out', () => {
-    const entries = libraryEntries({
+    const entries = entriesFor({
       nodes: [
         buildNode({ id: 'step:wait', name: 'Wait', category: 'Review' }),
         buildNode({ id: 'block:acme/post@1', name: 'Post', category: 'Delivery', origin: 'project' }),
@@ -289,10 +281,7 @@ describe('groupByCategory', () => {
         buildNode({ id: 'block:acme/image@1', name: 'Image', category: 'Media', origin: 'project' }),
         buildNode({ id: 'action:transform', name: 'Transform data', category: 'Data' }),
       ],
-      company: [],
-      actionsEnabled: true,
       logicEnabled: false,
-      canInsertComposites: true,
     });
     expect(
       groupByCategory(entries).map(({ category, entries: inside }) => [category, inside.map((e) => e.id)]),
@@ -308,19 +297,31 @@ describe('groupByCategory', () => {
 });
 
 describe('originsPresent', () => {
-  const input = { actionsEnabled: true, logicEnabled: false, canInsertComposites: true };
-
-  it('offers Company only when some entry comes from the company', () => {
-    expect(originsPresent(libraryEntries({ ...input, nodes: contract, company: [] }))).toEqual([
+  it('offers only the origins some entry has, All first', () => {
+    expect(originsPresent(entriesFor({ actionsEnabled: false }))).toEqual(['all', 'aixle']);
+    expect(originsPresent(entriesFor({ nodes: [], blocks: [], company: [notInstalled] }))).toEqual([
       'all',
-      'project',
-      'aixle',
-    ]);
-    expect(originsPresent(libraryEntries({ ...input, nodes: contract, company: [notInstalled] }))).toEqual([
-      'all',
-      'project',
       'company',
       'aixle',
     ]);
+    expect(
+      originsPresent(entriesFor({ nodes: contract.filter((node) => node.origin !== 'company'), company: [] })),
+    ).toEqual(['all', 'project', 'aixle']);
+    expect(originsPresent(entriesFor({ company: [notInstalled] }))).toEqual(['all', 'project', 'company', 'aixle']);
+  });
+});
+
+describe('company blocks not installed', () => {
+  it('keeps the same block key from two packages apart', () => {
+    const fromCrm = buildCompanyBlock({ key: 'acme/notify@1' });
+    const fromOps = buildCompanyBlock({
+      key: 'acme/notify@1',
+      package: { ref: 'acme/ops@3', namespace: 'acme', slug: 'ops', version: 3, name: 'Ops' },
+    });
+    expect(
+      entriesFor({ nodes: [], blocks: [], company: [fromCrm, fromOps] })
+        .filter((entry) => entry.origin === 'company')
+        .map((entry) => entry.id),
+    ).toEqual(['company:acme/crm@1#acme/notify@1', 'company:acme/ops@3#acme/notify@1']);
   });
 });

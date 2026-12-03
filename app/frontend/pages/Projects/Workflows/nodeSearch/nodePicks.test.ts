@@ -68,7 +68,7 @@ describe('node picks', () => {
   });
 
   it('gives empty picks when localStorage throws', () => {
-    recordPick(3, 7, 'step:agent');
+    recordPick(5, 9, 'step:agent');
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new DOMException('denied', 'SecurityError');
     });
@@ -76,9 +76,34 @@ describe('node picks', () => {
       throw new DOMException('full', 'QuotaExceededError');
     });
 
-    expect(readPicks(3, 7, ALL)).toEqual({ recents: [], favourites: [] });
-    expect(() => recordPick(3, 7, 'step:wait')).not.toThrow();
-    expect(toggleFavourite(3, 7, 'step:wait')).toEqual({ recents: [], favourites: ['step:wait'] });
+    expect(readPicks(5, 9, ALL)).toEqual({ recents: [], favourites: [] });
+    expect(() => recordPick(5, 9, 'step:wait')).not.toThrow();
+    expect(toggleFavourite(5, 9, 'step:wait')).toEqual({ recents: ['step:wait'], favourites: ['step:wait'] });
+  });
+
+  it('keeps the picks for the page when localStorage refuses to save them', () => {
+    toggleFavourite(6, 9, 'step:wait');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+
+    expect(toggleFavourite(6, 9, 'step:agent')).toEqual({ recents: [], favourites: ['step:wait', 'step:agent'] });
+    recordPick(6, 9, 'step:agent');
+    expect(readPicks(6, 9, ALL)).toEqual({ recents: ['step:agent'], favourites: ['step:wait', 'step:agent'] });
+    expect(toggleFavourite(6, 9, 'step:agent')).toEqual({ recents: ['step:agent'], favourites: ['step:wait'] });
+    expect(readPicks(6, 9, ALL).favourites).toEqual(['step:wait']);
+  });
+
+  it('reads localStorage again once it saves', () => {
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    toggleFavourite(7, 9, 'step:wait');
+    refuse.mockRestore();
+    recordPick(7, 9, 'step:agent');
+    localStorage.setItem('aixle.nodes.7.9', JSON.stringify({ recents: ['step:1'], favourites: [] }));
+
+    expect(readPicks(7, 9, ALL)).toEqual({ recents: ['step:1'], favourites: [] });
   });
 
   it('gives empty picks when localStorage holds something else', () => {

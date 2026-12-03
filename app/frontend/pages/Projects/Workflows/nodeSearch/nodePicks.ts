@@ -7,6 +7,9 @@ const RECENTS = 8;
 
 const empty = (): NodePicks => ({ recents: [], favourites: [] });
 
+/** Picks localStorage refused to save, kept for the life of the page. */
+const unsaved = new Map<string, NodePicks>();
+
 const keyFor = (userId: number | null, projectId: number | null) =>
   userId == null || projectId == null ? null : `aixle.nodes.${userId}.${projectId}`;
 
@@ -14,6 +17,8 @@ const ids = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 
 function load(key: string): NodePicks {
+  const kept = unsaved.get(key);
+  if (kept) return kept;
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
     const { recents, favourites } = (stored ?? {}) as Record<string, unknown>;
@@ -26,8 +31,9 @@ function load(key: string): NodePicks {
 function save(key: string, picks: NodePicks) {
   try {
     localStorage.setItem(key, JSON.stringify(picks));
+    unsaved.delete(key);
   } catch {
-    // Private browsing or a full quota: the picks last only as long as the page.
+    unsaved.set(key, picks);
   }
 }
 
