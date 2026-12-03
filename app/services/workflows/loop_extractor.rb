@@ -229,7 +229,7 @@ module Workflows
 
     def load_steps!
       ids = parse_ids
-      @all = @workflow.steps.not_deleted.reorder(:position).to_a.index_by(&:id)
+      @all = @workflow.steps.not_deleted.includes(:sub_steps, :resource_links).reorder(:position).to_a.index_by(&:id)
       missing = ids - @all.keys
       raise Invalid, "Steps #{missing.join(', ')} are not in this workflow. Save the workflow first, then pick again." if missing.any?
 
