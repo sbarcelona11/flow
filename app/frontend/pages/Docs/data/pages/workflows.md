@@ -312,7 +312,7 @@ started may still complete. An action cannot be approved or rejected.
 A **Transform data** step shapes data without an agent: it reads named inputs, runs
 one expression and saves the result as a file. It is an action step with the effect
 **read**, so it never needs an approval before it. Add it from the **Data** list in
-the canvas palette (the list view cannot add it yet), behind the
+the canvas palette or from the node search (see "Adding a node"), behind the
 `workflow_action_steps` flag.
 
 - **Inputs** are names you choose, each filled with `{{output:<step>:<file>}}` or
@@ -373,7 +373,7 @@ blocks don't carry Transform data or Read a URL steps, Condition steps, Run a wo
 
 A **Condition** step checks a yes/no expression and sends the run down its **then** or its **else**
 branch. It needs no agent and is an action step with the effect **read**. Add it from the **Logic** list in
-the canvas palette, behind the `workflow_control_nodes` flag (the flag is needed to add one; a Condition already
+the canvas palette or from the node search, behind the `workflow_control_nodes` flag (the flag is needed to add one; a Condition already
 saved still runs without it).
 
 - **Inputs** work as in Transform data: names you choose, each filled with `{{output:<step>:<file>}}` or
@@ -413,7 +413,7 @@ show which branch a run took; the run page does. A template or package carries a
 A **Run a workflow** step starts another workflow of the same project once, passes it values, waits for it to
 finish and gives the steps after it the outputs you choose. Use it to reuse a workflow as a building block, such as
 one that makes the report while this one sends it. It needs no agent of its own. Add it from the **Logic** list in
-the canvas palette. Adding one needs both the `workflow_action_steps` and `workflow_control_nodes` flags, and a run
+the canvas palette or from the node search. Adding one needs both the `workflow_action_steps` and `workflow_control_nodes` flags, and a run
 that reaches one when either flag is off fails the step ("Run a workflow steps are not enabled for this company.").
 
 - **Workflow to run** lists the active workflows of this project (not drafts, not this workflow). Choosing one that
@@ -448,7 +448,7 @@ A Run a workflow step is not an agent step: it can never start an agent session 
 
 A **For each item** step runs another workflow of the same project once for every item of a list: one run per item,
 with the item as that workflow's run input `item`. Use it for one report per client or one probe per prompt. Add it from
-the **Logic** list in the canvas palette; it needs the same two flags as Run a workflow (`workflow_action_steps` and
+the **Logic** list in the canvas palette or from the node search; it needs the same two flags as Run a workflow (`workflow_action_steps` and
 `workflow_control_nodes`).
 
 - **Workflow to run** is a workflow of this project with a run input named `item` of the type **Record (JSON object)**.
@@ -687,7 +687,8 @@ also works from the keyboard), then name the block. The workflow must be saved f
 steps and no Wrapper action, and a step that sends something or can't be undone must come with its approval step in
 the selection. Choose **Replace the selection with the block** to turn the steps into one group at once.
 
-To use a block, choose it from the palette on the canvas or from **Add from a block** in the list. You can connect
+To use a block, choose it from the palette on the canvas, from the node search (see "Adding a node") or from **Add
+from a block** in the list. You can connect
 its inputs to earlier outputs as you insert it, or later from the group. Its steps arrive as **ordinary steps**,
 and every check runs on **Save** as for any other step.
 
@@ -1031,8 +1032,8 @@ and Run, so a change made in one view shows in the other.
 
 - Each step is a node and each dependency a line from the step that runs first. Block steps
   show their input and output ports with their types.
-- Add a step or block from the palette: it appears to the right of the selected step and
-  runs after it. Use the step's **Run after** menu to connect it to other steps, and
+- Add a step or block from the palette or the node search (see "Adding a node" below): from the palette it appears
+  to the right of the selected step and runs after it. Use the step's **Run after** menu to connect it to other steps, and
   **Tidy up** to lay the whole graph out again.
 - To pass data between blocks, drag from an output port to an input port, or open the input's **Bind to…**
   menu and pick an output. The step then runs after it. A bound port whose types differ is marked
@@ -1051,7 +1052,35 @@ selected step, and Delete removes the selected connection or, after a confirmati
 Delete only works while focus is inside the canvas.
 
 Not available yet: warnings about approvals on the canvas itself. The Data nodes, the reviewers field and the
-run inputs editor were tested without a real browser. The list view can't add Data nodes.
+run inputs editor were tested without a real browser.
+
+### Adding a node
+
+The node search finds every node you can add, by name, category or port type. Open it:
+
+- on the canvas: double-click an empty spot, press `/` anywhere in the canvas except in a text field, press Space while
+  the canvas itself (not a step) has focus, or choose **Search nodes** in the palette;
+- in the list view: choose **Add node**. It adds every node the canvas can, Data and Logic nodes included.
+
+Type to filter, move with the arrow keys and press Enter to add; Escape closes the search.
+
+- **Where the node goes.** After a double-click the node lands where you clicked and does not run after the selected
+  step; connect it yourself. Opened with `/`, Space or **Search nodes**, it goes after the selected step and runs after
+  it, as the palette does. In the list view it is added at the end and selected.
+- **Where nodes come from.** **All**, **Project**, **Company** and **Aixle** filter the list: Project is the project's
+  own blocks, Company the blocks installed from your company's packages, Aixle the built-in steps and blocks. Only the
+  ones that have nodes are shown. A company block not yet in the project is installed when you pick it; one that can't
+  be used here shows the reason.
+- **What it lists.** The same nodes as the palette: a block the palette hides (a control block, an agent executor, or a block of several steps
+  where one can't be inserted) is not offered here either.
+- **Rows and the node card.** Each row shows the node's category, effect and ports. The card beside the list shows the
+  highlighted node's ports, effect, origin and settings, and its **Favourite** button.
+- **Recent and Favourites.** Recent holds your last 8 picks, and the star marks a favourite. Both are kept in this
+  browser, for you and this project: another browser, or clearing the site's data, starts empty.
+
+A double-click on the canvas no longer zooms in and Space no longer pans; drag the canvas or use the zoom controls.
+On the first open, while the node list is still loading, recents and favourites of nodes not loaded yet are not shown;
+they show the next time you open the search.
 
 ## Connecting blocks on the canvas
 

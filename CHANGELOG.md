@@ -14,6 +14,7 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- **Workflows**: Search to add a node: double-click the canvas or press / to find any node by name or category, filter by where it comes from, and keep favourites. The list view can now add Data nodes.
 - **Workflows**: Select steps on the canvas and turn them into a loop with one action; the loop's steps become a workflow of their own that you can expand in place and open.
 - **Workflows**: From a For each's run page you can review what each waiting item would send and approve the ones you pick in one step. Each item is still its own decision.
 - **Workflows**: A **For each item** step runs another workflow once per item of a list (up to 100, 25 by default; up to 10 at once, 3 by default), with the item as its `item` run input. If some items fail the step fails; retrying it runs only the failed items, also when the whole run is retried. Each item's approvals are decided on its own run.
@@ -75,6 +76,7 @@ governance, community health — carry none.
 - **Workflows**: Drag a block from the library onto the canvas to insert it where you drop it.
 
 ### Changed
+- **Workflows**: On the canvas a double-click no longer zooms in and Space no longer pans: both open the node search. Dragging and the zoom controls still move the view.
 - **Workflows**: Operators run `bin/rails db:migrate` for the new migration that adds `workflow_runs.parent_step_run_id` (foreign key to `step_runs`, cleared when that step run is deleted), `workflow_runs.root_run_id` (no foreign key), `workflow_runs.item_index` and `workflow_runs.item_key`, and a unique index on `parent_step_run_id` and `item_index`. Runs started by a Run a workflow step are hidden from the runs list, the board, the feed and the run counts of the analytics (what they spend still counts), and are reached from the run that started them.
 - **Workflows**: Operators run `bin/rails db:migrate` for the new migration that adds `steps.branch_dependencies`, `step_runs.branch_verdict` and `workflow_runs.step_graph`. A run that was already queued before the deploy has no branches and runs as before.
 - **Templates**: Publishing a template stops when a secret value of the project appears anywhere in the package (an agent's text, a skill or a block's definition as well as the steps), not only in the workflows.

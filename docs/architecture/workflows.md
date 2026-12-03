@@ -2209,14 +2209,16 @@ as one list of descriptors (`id`, `name`, `origin`, `category`, `in_ports`, `out
 by `GET /api/v1/projects/:project_id/nodes` (`NodeResource`; `requires_feature :workflow_action_steps`, so it is 404
 without the flag; policy `Api::V1::Projects::NodesPolicy`). Ids are `step:<kind>` for each of `Step::KINDS`,
 `action:transform`, `action:http_request` and `action:condition` (`DATA_TARGETS`), and `block:<key>` for each built-in and project block
-(registry-invalid blocks are skipped). Categories (`Start AI Apps Data Logic Review Delivery Media`) are derived by the contract, never
+(registry-invalid blocks are skipped). `origin` is `core` for the kinds and targets, `builtin` for built-in blocks, and
+`company` for a project block whose definition came from a `TemplateInstall` of a package version owned by the project's
+company (one `pluck` per request); every other project block, a public-catalog install included, is `project`. Categories (`Start AI Apps Data Logic Review Delivery Media`) are derived by the contract, never
 stored in a manifest: `wait` is Review, the generic action kind is Apps, the transform and request targets are Data, the Condition, Run a workflow and For each item are Logic, an
 `aixle/*` block comes from a fixed table (Review or AI), any other block with effect `send` or `irreversible` is Delivery
 and the rest are Apps. Start and Media have no node yet. A node's `effect` is the registry entry's: nil for the
 built-in composite blocks (every built-in is a composite and `Registry::Entry#effect` is nil without an operation), so a
 composite's effect is not derived from its action steps; that is deferred to the library UI (P15). The canvas palette
-fetches it once (`useNodes`) and lists the Data nodes in a **Data** section, and the Condition, Run a workflow and For each item (`step:for_each`, which creates a `run_workflow` step with `for_each` defaults; its in port is `items` and its out ports are typed lists) in a **Logic** section only with `workflow_control_nodes`; the list view
-(`SessionTreeNav`) cannot add them. `Nodes::Contract.output_type` types a data step's output (a transform's JSON is
+fetches it once (`useNodes`, which also exposes its loading status) and lists the Data nodes in a **Data** section, and the Condition, Run a workflow and For each item (`step:for_each`, which creates a `run_workflow` step with `for_each` defaults; its in port is `items` and its out ports are typed lists) in a **Logic** section only with `workflow_control_nodes`; the list view
+adds them through the node search (see "Node library and search"). `Nodes::Contract.output_type` types a data step's output (a transform's JSON is
 `aixle/record@1`, its text `aixle/string@1`, a request's file `aixle/file@1`) for `DataFlow::Check`.
 Deferred: the `step:agent` and `step:action` `settings` schemas have empty `properties` with
 `additionalProperties: false`, so they describe but would reject any config if validated.
@@ -2224,8 +2226,39 @@ Deferred: the `step:agent` and `step:action` `settings` schemas have empty `prop
 UI limits: the data panels, the reviewers field and the run drawer (its form) are exercised in a real browser by the system tests
 listed under [Browser tests of the builder](#browser-tests-of-the-builder); the inputs editor and the
 native date and time widget are not (jsdom, or the [manual checklist](../operations/canvas-browser-checklist.md)); the transform panel's function list is static text (keep it in step with
-`Transforms::Functions::REGISTRY`); step validation errors reach the author as the save-failure notice, with no inline channel;
-and the palette's Data section exists on the canvas only.
+`Transforms::Functions::REGISTRY`); and step validation errors reach the author as the save-failure notice, with no inline channel.
+
+### Node library and search
+
+Built 2026-12-03 (P15 slice 1). One list, `libraryEntries` (`pages/Projects/Workflows/nodeSearch/nodeLibrary.ts`), is
+built from the node contract (`useNodes`), the project's installed blocks (`useBlocks`) and the company's packages; the
+canvas palette's Steps, Data and Logic sections and the `NodeSearch` combobox are both views of it. The palette keeps its
+`BlockLibrary` section (tabs, install, drag); the search covers the same blocks.
+
+- **What is listed.** Step kinds (action only with `workflow_action_steps`), the Data targets, the Logic nodes (only with
+  `workflow_control_nodes`) and blocks. A block is listed only when `isListedBlock` (`blockSections.ts`, shared with the
+  palette) holds: an action or composite block, or an unavailable one whose reason is shown. Composites are dropped where
+  the host cannot insert them. A company block that is available but not installed becomes an install entry
+  (`company:<package ref>#<key>`) and is installed through `installBlock` when picked. An empty or failed contract keeps
+  the four step kinds searchable.
+- **Origin filter.** All, Project, Company, Aixle (`core` and `builtin`); `originsPresent` shows only origins some entry
+  has. Search matches name, category and short port type names, accent- and case-insensitive.
+- **Triggers.** On the canvas: a double-click on `.react-flow__pane` (opens at the pointer; `zoomOnDoubleClick` is off),
+  `/` anywhere in the canvas region except text fields, `Space` only when the target is the region or the pane (Space
+  still selects a focused node, so `panActivationKeyCode` is off; drag and the Controls still pan and zoom), and the
+  palette's **Search nodes** button. Keys with Ctrl, Meta or Alt, already-handled events and targets outside the region's
+  DOM (portalled menus, dialogs) are ignored; a read-only canvas has no triggers. In the list view, **Add node** in
+  `SessionTreeNav` opens it centred, and enables `useNodes` there.
+- **Insertion.** `routePick` (`nodeSearch/pickRoute.ts`) maps a pick to the existing paths (draft maker, block, install,
+  or a refusal with its message), shared by both hosts. A double-click pick is placed at the pointer with no dependency; a
+  key or button pick goes after the selected step, as the palette does; in the list view the step is appended and selected.
+- **Recents and favourites.** `localStorage["aixle.nodes.<userId>.<projectId>"]`: the last 8 picks, newest first, and
+  favourites; every access in try/catch, ids the library no longer lists dropped on read. A failed write keeps the picks
+  in memory for the session.
+- **Layering.** The search sits above the canvas and its controls but below Mantine modals, so a dialog opened from a
+  pick covers it.
+- **Known limit.** `NodeSearch` reads the picks once on open, against the entries it has: on a first open while the
+  contract is still loading, recents and favourites of nodes not loaded yet are not shown until the next open.
 
 ### Browser tests of the builder
 

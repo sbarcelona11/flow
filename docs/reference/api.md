@@ -133,7 +133,7 @@ GET /api/v1/projects/:project_id/nodes
 ```
 
 It lists every node a workflow can place: one per step kind (`step:<kind>`), one per data target
-(`action:transform`, `action:http_request`, `action:condition`) and one per block (`block:<key>`). Each has `id`, `name`, `origin` (`core`, `builtin` or `project`), `category`
+(`action:transform`, `action:http_request`, `action:condition`) and one per block (`block:<key>`). Each has `id`, `name`, `origin` (`core`, `builtin`, `project`, or `company` for a block installed from a package of the project's company), `category`
 (`Start`, `AI`, `Apps`, `Data`, `Logic`, `Review`, `Delivery` or `Media`), `in_ports`, `out_ports` (typed), `effect` and a JSON-schema
 `settings`, and `connection`. The category is derived by Flow, not stored in a block manifest; a built-in block is a composite and
 has no `effect` (null). `connection` is null unless the block calls a REST connector; then it is
