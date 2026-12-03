@@ -66,7 +66,7 @@ const TYPE_NAMES: Record<string, string> = {
 
 const LIST = /^list<(.+)>$/;
 
-const typeName = (type: string): string => {
+export const typeName = (type: string): string => {
   const list = LIST.exec(type);
   if (list) return `list of ${typeName(list[1])}`;
   return TYPE_NAMES[type] ?? type;
