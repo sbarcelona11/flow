@@ -47,15 +47,19 @@ module Workflows
       result = nil
       Versions.save!(@workflow, actor: Versions::Actor.ui(@user)) do
         plan = self.plan
+        flow_before = data_flow_errors(@workflow)
         body = create_body(plan)
         node = add_node(plan, body)
         repoint!(plan, node)
         @steps.each(&:soft_delete!)
+        check_data_flow!(flow_before, body)
         result = { body: body, node: node, plan: plan }
       end
       result
     rescue ActiveRecord::RecordInvalid => e
       raise Invalid, "This selection can't be made a loop: #{e.record.errors.full_messages.to_sentence}"
+    rescue ActiveRecord::RecordNotUnique
+      raise Invalid, "A workflow named #{@workflow.name} / #{@name} already exists in this project. Pick another name for the loop."
     end
 
     def plan
@@ -85,8 +89,21 @@ module Workflows
       raise Invalid, "You can't edit this workflow and run the loop's body, so you can't make a loop here." unless allowed
     end
 
+    # What WorkflowService.enqueue refuses a run for, over the whole workflow; only what the move created is held against it.
+    def data_flow_errors(workflow)
+      DataFlow::Check.for_workflow(workflow, project: @workflow.scope, run_input_asset_ids: [], **Triggers::OutputCatalog.check_options(workflow)).errors
+    end
+
+    def check_data_flow!(before, body)
+      known = before.map { |issue| [ issue.code, issue.message ] }
+      created = (data_flow_errors(@workflow) + data_flow_errors(body)).reject { |issue| known.include?([ issue.code, issue.message ]) }
+      return if created.empty?
+
+      raise Invalid, "This selection can't be made a loop: #{created.map(&:message).first(3).join(' ')}"
+    end
+
     def create_body(plan)
-      body = @workflow.scope.workflows.new(name: "#{@workflow.name} / #{@name}", config: body_config(plan))
+      body = @workflow.scope.workflows.new(name: "#{@workflow.name} / #{@name}", config: body_config(plan), runner_id: @workflow.runner_id)
       Versions.save!(body, actor: Versions::Actor.ui(@user), metadata: { "loop_of" => @workflow.id }) do
         body.save!
         copy_steps(body, plan)
@@ -354,6 +371,10 @@ module Workflows
     end
 
     def body_step(step)
+      if step.aws_oidc_role_ids.any? || @workflow.base_aws_oidc_role_ids.any?
+        @warnings << "#{step.name} assumes an AWS role. The copy runs as another workflow and step, so update the role's trust policy " \
+                     "for the new subject (workflow:<body id>:step:<step id>) before the loop runs."
+      end
       entry = { source_step_id: step.id, key: @keys.fetch(step.id), name: step.name, kind: step.kind.to_s,
                 instructions: rewrite(step, step.instructions), kind_config: config_for(step),
                 depends_on: depends_on_keys(step) }

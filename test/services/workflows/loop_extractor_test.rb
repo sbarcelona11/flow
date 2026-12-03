@@ -27,7 +27,7 @@ module Workflows
     end
 
     def counts
-      [ Workflow.count, Step.unscoped.count, SubStep.unscoped.count, EntityVersion.count ]
+      [ Workflow.count, Step.unscoped.count, SubStep.unscoped.count, EntityVersion.count, StepResourceLink.count ]
     end
 
     def assert_rolled_back(&)
@@ -165,21 +165,98 @@ module Workflows
     end
 
     test "a failing check rolls the body and the node back" do
-      RunWorkflowCheck.stubs(:verify!).returns(nil).then.raises(ActiveRecord::RecordInvalid.new(@report))
+      body_existed = []
+      RunWorkflowCheck.stubs(:verify!)
+      RunWorkflowCheck.expects(:verify!).with { |wf| wf.id == @workflow.id && (body_existed << Workflow.exists?(name: "Invoices / Per client")) }
+                      .raises(ActiveRecord::RecordInvalid.new(@report))
 
       assert_rolled_back { extractor.call }
+      assert_equal [ true ], body_existed
       assert_not @summarise.reload.deleted?
     end
 
     test "an exception raised after the body is written rolls it back" do
-      Actions::Governance.stubs(:verify!).returns(nil).then.raises(ActiveRecord::StatementInvalid, "boom")
+      body_existed = []
+      Actions::Governance.stubs(:verify!)
+      Actions::Governance.expects(:verify!).with { |wf| wf.id == @workflow.id && (body_existed << Workflow.exists?(name: "Invoices / Per client")) }
+                         .raises(ActiveRecord::StatementInvalid, "boom")
 
       before = counts
       assert_raises(ActiveRecord::StatementInvalid) { extractor.call }
 
+      assert_equal [ true ], body_existed
+
       assert_equal before, counts
       assert_not @summarise.reload.deleted?
       assert_equal [ @report.id ], @workflow.steps.not_deleted.where("instructions LIKE ?", "Report {{output:#{@summarise.id}:%").pluck(:id)
+    end
+
+    test "a name taken by a concurrent create is refused with the name sentence" do
+      RunWorkflowCheck.stubs(:verify!)
+      RunWorkflowCheck.expects(:verify!).with { |wf| wf.id != @workflow.id }.raises(ActiveRecord::RecordNotUnique, "duplicate")
+
+      before = counts
+      error = assert_raises(LoopExtractor::Invalid) { extractor.call }
+
+      assert_match(/A workflow named Invoices \/ Per client already exists/, error.message)
+      assert_equal before, counts
+    end
+
+    test "the parent is locked before the plan reads its steps" do
+      queries = []
+      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| queries << payload[:sql] }
+      extractor.call
+    ensure
+      ActiveSupport::Notifications.unsubscribe(subscriber)
+      lock = queries.index { |sql| sql.match?(/FROM "workflows".* FOR UPDATE/m) }
+      read = queries.index { |sql| sql.match?(/FROM "steps".*"deleted_at" IS NULL/m) && sql.include?("ORDER BY") }
+      assert lock, "the parent row was never locked"
+      assert_operator lock, :<, read
+    end
+
+    test "the body keeps the parent's runner" do
+      runner = create(:runner, company: @company)
+      @workflow.update_columns(runner_id: runner.id)
+
+      assert_equal runner.id, extractor.call[:body].reload.runner_id
+    end
+
+    test "a step that assumes an AWS role warns that the copy has another trust subject" do
+      role = create(:aws_oidc_role, integration: create(:integration, :aws_oidc, company: @company, project: @project))
+      @summarise.update!(aws_oidc_role_ids: [ role.id ])
+
+      warnings = extractor.plan.warnings
+
+      assert_includes warnings.join(" "), "Summarise assumes an AWS role"
+      assert_match(/trust polic/, warnings.join(" "))
+    end
+
+    test "a reader whose sub-step reads a moved output is repointed" do
+      reader = create(:sub_step, step: @report, name: "Cite", position: 1, instructions: "See {{output:#{@summarise.id}:summary.md}}")
+
+      node = extractor.call[:node]
+
+      assert_equal "See {{output:#{node.id}:run/summary.md.json}}", reader.reload.instructions
+    end
+
+    test "a move that leaves the body unable to start is refused, as the enqueue would" do
+      @summarise.update!(input_asset_specs: [ { "name" => "invoice.json", "required" => true } ])
+      assert_empty DataFlow::Check.for_workflow(@workflow, project: @project, run_input_asset_ids: [], **Triggers::OutputCatalog.check_options(@workflow)).errors
+      before = counts
+
+      error = assert_raises(LoopExtractor::Invalid) { extractor.call }
+
+      assert_equal before, counts
+      assert_match(/Summarise" requires invoice\.json/, error.message)
+      assert_not @summarise.reload.deleted?
+    end
+
+    test "an error the parent already had does not stop the conversion" do
+      create(:step, workflow: @workflow, name: "Broken", position: 40, depends_on_step_ids: [ @fetch.id ],
+                    instructions: "Read {{output:#{@fetch.id}:nope.md}}")
+      assert DataFlow::Check.for_workflow(@workflow, project: @project, run_input_asset_ids: [], **Triggers::OutputCatalog.check_options(@workflow)).errors.any?
+
+      assert_nothing_raised { extractor.call }
     end
 
     test "a step deleted by someone else meanwhile is refused and nothing is created" do
