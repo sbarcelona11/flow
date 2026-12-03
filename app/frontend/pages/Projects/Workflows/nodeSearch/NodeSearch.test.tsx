@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { useState } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Node } from '@/types/generated';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
@@ -56,28 +56,40 @@ const notifyId = 'company:acme/crm@1#acme/notify@1';
 const entryNamed = (entries: LibraryEntry[], name: string) => entries.find((entry) => entry.name === name)!;
 const known = (entries: LibraryEntry[]) => new Set(entries.map((entry) => entry.id));
 
-function Host({
-  entries,
-  contractFailed = false,
-  onPick,
-}: {
+interface HostProps {
   entries: LibraryEntry[];
-  contractFailed?: boolean;
+  contractFailed: boolean;
   onPick: (entry: LibraryEntry) => void;
-}) {
+  userId: number | null;
+  restoreFocus?: boolean;
+  /** False: the opener leaves the page when the search closes. */
+  openerStays: boolean;
+}
+
+function Host({ entries, contractFailed, onPick, userId, restoreFocus, openerStays }: HostProps) {
   const [opened, setOpened] = useState(false);
+  const [openedOnce, setOpenedOnce] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpened(true)}>
-        Add node
-      </button>
+      {(openerStays || !openedOnce || opened) && (
+        <button
+          type="button"
+          onClick={() => {
+            setOpened(true);
+            setOpenedOnce(true);
+          }}
+        >
+          Add node
+        </button>
+      )}
       <NodeSearch
         opened={opened}
         anchor={null}
         entries={entries}
         contractFailed={contractFailed}
-        userId={1}
+        userId={userId}
         projectId={2}
+        restoreFocus={restoreFocus}
         onPick={onPick}
         onClose={() => setOpened(false)}
       />
@@ -85,9 +97,25 @@ function Host({
   );
 }
 
-async function open({ entries = build(), contractFailed = false, onPick = vi.fn() } = {}) {
+async function open({
+  entries = build(),
+  contractFailed = false,
+  onPick = vi.fn(),
+  userId = 1 as number | null,
+  restoreFocus = undefined as boolean | undefined,
+  openerStays = true,
+} = {}) {
   const user = userEvent.setup();
-  renderPage(<Host entries={entries} contractFailed={contractFailed} onPick={onPick} />);
+  renderPage(
+    <Host
+      entries={entries}
+      contractFailed={contractFailed}
+      onPick={onPick}
+      userId={userId}
+      restoreFocus={restoreFocus}
+      openerStays={openerStays}
+    />,
+  );
   await user.click(screen.getByRole('button', { name: 'Add node' }));
   return { user, onPick, input: screen.getByRole('combobox', { name: 'Search nodes' }) };
 }
@@ -97,10 +125,11 @@ const activeOption = (input: HTMLElement) =>
   screen.getAllByRole('option').find((option) => option.id === input.getAttribute('aria-activedescendant'));
 
 beforeEach(() => localStorage.clear());
+afterEach(() => vi.restoreAllMocks());
 
 describe('NodeSearch', () => {
   it('filters as you type and announces the count', async () => {
-    const { user, input } = await open();
+    const { user, input, onPick } = await open();
 
     expect(input).toHaveFocus();
     expect(screen.getByRole('status')).toHaveTextContent('9 nodes');
@@ -109,10 +138,17 @@ describe('NodeSearch', () => {
     expect(screen.getAllByRole('option')).toHaveLength(1);
     expect(screen.getByRole('option', { name: 'Transform data' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(/^1 node$/);
+    expect(screen.queryByText('No nodes match.')).not.toBeInTheDocument();
 
     await user.type(input, 'x');
     expect(screen.queryByRole('option')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('0 nodes');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(input).not.toHaveAttribute('aria-controls');
+    expect(screen.getByText('No nodes match.')).toBeInTheDocument();
+    await user.keyboard('{ArrowDown}{ArrowUp}{End}{Home}{Enter}');
+    expect(onPick).not.toHaveBeenCalled();
 
     const announced = screen.getByRole('status').textContent;
     await user.type(input, 'y');
@@ -133,6 +169,8 @@ describe('NodeSearch', () => {
     );
     expect(within(groups[0]).getByRole('option', { name: 'Lookup' })).toBeInTheDocument();
     expect(within(groups[1]).getByRole('option', { name: 'Wait' })).toBeInTheDocument();
+    const ids = screen.getAllByRole('option').map((option) => option.id);
+    expect(new Set(ids).size).toBe(ids.length);
     expect(screen.getByRole('status')).toHaveTextContent('9 nodes');
 
     await user.type(input, 'a');
@@ -206,6 +244,48 @@ describe('NodeSearch', () => {
     expect(onPick).toHaveBeenCalledExactlyOnceWith(entryNamed(entries, 'Transform data'));
     expect(recentsAtPick).toEqual(['action:transform']);
     expect(screen.queryByRole('combobox', { name: 'Search nodes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add node' })).toHaveFocus();
+  });
+
+  it('leaves focus to the host after a pick when asked, and still returns it on Escape', async () => {
+    const { user, onPick } = await open({ restoreFocus: false });
+
+    await user.keyboard('{Enter}');
+    expect(onPick).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Add node' })).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: 'Add node' }));
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Add node' })).toHaveFocus();
+  });
+
+  it('closes quietly when the opener has left the page', async () => {
+    const { user } = await open({ openerStays: false });
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('combobox', { name: 'Search nodes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add node' })).not.toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+  });
+
+  it('scrolls only when the active option changes', async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
+    toggleFavourite(1, 2, 'step:wait');
+    const { user } = await open();
+    const options = screen.getAllByRole('option');
+    scroll.mockClear();
+
+    await user.keyboard('{ArrowDown}');
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(scroll.mock.contexts[0]).toBe(options[1]);
+
+    await user.keyboard('{ArrowUp}');
+    scroll.mockClear();
+    await user.click(within(screen.getByRole('group', { name: 'Review' })).getByLabelText('Favourite Approval'));
+    expect(screen.getAllByRole('option')[1]).toHaveAccessibleName('Approval');
+    expect(scroll).not.toHaveBeenCalled();
   });
 
   it('picks an option on click', async () => {
@@ -264,24 +344,71 @@ describe('NodeSearch', () => {
     );
   });
 
-  it('toggles a favourite from the star', async () => {
+  it('toggles the active node as a favourite from the node card', async () => {
     const entries = build();
-    const { user } = await open({ entries });
+    const { user, input } = await open({ entries });
+    const review = () => screen.getByRole('group', { name: 'Review' });
 
-    const star = screen.getByRole('button', { name: 'Favourite Approval' });
+    await user.keyboard('{ArrowDown>5/}');
+    expect(activeOption(input)).toBe(within(review()).getByRole('option', { name: 'Approval' }));
+    expect(screen.getAllByRole('button', { name: 'Favourite Approval' })).toHaveLength(1);
+    expect(within(screen.getByRole('listbox')).queryAllByRole('button')).toEqual([]);
+
+    await user.tab();
+    const star = within(screen.getByRole('region', { name: 'Approval' })).getByRole('button', {
+      name: 'Favourite Approval',
+    });
+    expect(star).toHaveFocus();
     expect(star).toHaveAttribute('aria-pressed', 'false');
-    await user.click(star);
 
+    await user.keyboard('{Enter}');
     expect(readPicks(1, 2, known(entries)).favourites).toEqual(['step:approval']);
     expect(within(screen.getByRole('group', { name: 'Favourites' })).getByRole('option')).toHaveAccessibleName(
       'Approval',
     );
-    expect(screen.getAllByRole('button', { name: 'Favourite Approval' })[0]).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('combobox', { name: 'Search nodes' })).toBeInTheDocument();
+    expect(star).toHaveAttribute('aria-pressed', 'true');
+    expect(activeOption(input)).toBe(within(review()).getByRole('option', { name: 'Approval' }));
 
-    await user.click(screen.getAllByRole('button', { name: 'Favourite Approval' })[0]);
+    await user.keyboard('{Enter}');
     expect(readPicks(1, 2, known(entries)).favourites).toEqual([]);
     expect(screen.queryByRole('group', { name: 'Favourites' })).not.toBeInTheDocument();
+    expect(activeOption(input)).toBe(within(review()).getByRole('option', { name: 'Approval' }));
+
+    await user.keyboard('{Enter}');
+    await user.click(input);
+    await user.keyboard('{Home}');
+    expect(activeOption(input)).toBe(
+      within(screen.getByRole('group', { name: 'Favourites' })).getByRole('option', { name: 'Approval' }),
+    );
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(activeOption(input)).toBe(within(review()).getByRole('option', { name: 'Approval' }));
+  });
+
+  it('toggles a favourite from a row star with the mouse and keeps the active option', async () => {
+    const entries = build();
+    const { user, input } = await open({ entries });
+    const rowStar = within(screen.getByRole('group', { name: 'Review' })).getByLabelText('Favourite Wait');
+    expect(rowStar).toHaveAttribute('tabindex', '-1');
+
+    await user.click(rowStar);
+
+    expect(readPicks(1, 2, known(entries)).favourites).toEqual(['step:wait']);
+    expect(within(screen.getByRole('group', { name: 'Favourites' })).getByLabelText('Favourite Wait')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(input).toHaveFocus();
+    expect(activeOption(input)).toBe(
+      within(screen.getByRole('group', { name: 'AI' })).getByRole('option', { name: 'Agent step' }),
+    );
+  });
+
+  it('offers no favourites without a user', async () => {
+    await open({ userId: null });
+
+    expect(screen.queryAllByLabelText(/^Favourite/)).toEqual([]);
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(0);
   });
 
   it('does not pick an unavailable company block', async () => {
@@ -304,6 +431,9 @@ describe('NodeSearch', () => {
     await open({ entries: build([], []), contractFailed: true });
 
     expect(screen.getByText('Some nodes could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Search nodes' })).toHaveAccessibleDescription(
+      'Some nodes could not be loaded.',
+    );
     expect(optionNames()).toEqual(
       ['Agent step', 'Action', 'Approval', 'Wait'].map((name) => expect.stringContaining(name)),
     );
@@ -313,5 +443,6 @@ describe('NodeSearch', () => {
     await open();
 
     expect(screen.queryByText('Some nodes could not be loaded.')).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Search nodes' })).toHaveAccessibleDescription('');
   });
 });

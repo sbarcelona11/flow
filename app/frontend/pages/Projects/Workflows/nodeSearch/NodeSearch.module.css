@@ -85,6 +85,13 @@
   font-size: 12px;
 }
 
+.cardHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+}
+
 .cardList {
   margin: 0;
   padding: 0;
