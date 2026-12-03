@@ -46,9 +46,6 @@ import {
   ungroup as ungroupSteps,
   withProvenance,
   draftBlockStep,
-  draftDataStep,
-  newForEachStep,
-  draftStep,
   pinAll,
   withApprovalBefore,
   withBranchDependency,
@@ -60,9 +57,10 @@ import { frameNodeId, groupNodeId, instanceOfNode, instancesOf, membersOf } from
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import { type LibraryEntry, libraryEntries } from '../nodeSearch/nodeLibrary';
 import { NodeSearch } from '../nodeSearch/NodeSearch';
+import { blockRefusal, routePick } from '../nodeSearch/pickRoute';
 import { isLegacyInstance, withoutStoredBinding, withStoredBinding } from '../portBindings';
 import type { Selection } from '../SessionTreeNav';
-import { type Blocks, isActionBlock, isCompositeBlock, projectBlocks } from '../useBlocks';
+import { type Blocks, isCompositeBlock, projectBlocks } from '../useBlocks';
 
 import { type CanvasActions, CanvasActionsContext } from './CanvasActions';
 import { CanvasPalette } from './CanvasPalette';
@@ -863,17 +861,11 @@ function Canvas({
 
   const addBlock = useCallback(
     (block: ModuleBlock, target: InsertTarget) => {
-      if (!block.available) {
-        say(`${block.label} was not added: ${block.unavailableReason ?? 'it is not available'}`);
-        return;
-      }
-      if (isCompositeBlock(block)) {
+      const refusal = blockRefusal(block);
+      if (refusal) say(refusal);
+      else if (isCompositeBlock(block))
         onInsertComposite?.(block, target.at ?? placeNew(null, target.anchor), target.afterId);
-      } else if (isActionBlock(block)) {
-        addFromPalette((current, at) => draftBlockStep(current, block, at), target);
-      } else {
-        say(`${block.label} was not added: it cannot be added to a workflow`);
-      }
+      else addFromPalette((current, at) => draftBlockStep(current, block, at), target);
     },
     [say, onInsertComposite, placeNew, addFromPalette],
   );
@@ -899,20 +891,15 @@ function Canvas({
 
   const addEntry = useCallback(
     (entry: LibraryEntry, target: InsertTarget = pickTarget()) => {
-      const { pick } = entry;
-      if (pick.kind === 'step') addFromPalette((current, at) => draftStep(current, '', pick.step, at), target);
-      else if (pick.kind === 'data') addFromPalette((current, at) => draftDataStep(current, pick.target, at), target);
-      else if (pick.kind === 'for_each') addFromPalette((current, at) => newForEachStep(current, at), target);
-      else if (pick.kind === 'install') installBlockHere(pick.entry, target);
-      else {
-        const block = knownBlock(pick.key);
-        const builtin = entry.origin === 'builtin';
-        const failed = (builtin ? library?.aixleStatus : (library?.status ?? blocksStatus)) === 'error';
-        if (block) addBlock(block, target);
-        else if (failed)
-          say(`${entry.name} was not added: the ${builtin ? 'Aixle blocks' : 'blocks'} could not be loaded`);
-        else say(`${entry.name} was not added: the block is still loading`);
-      }
+      const picked = routePick(entry, {
+        find: knownBlock,
+        status: library?.status ?? blocksStatus,
+        aixleStatus: library?.aixleStatus ?? 'idle',
+      });
+      if (picked.route === 'draft') addFromPalette(picked.make, target);
+      else if (picked.route === 'install') installBlockHere(picked.entry, target);
+      else if (picked.route === 'block') addBlock(picked.block, target);
+      else say(picked.message);
     },
     [pickTarget, addFromPalette, installBlockHere, knownBlock, addBlock, say, library, blocksStatus],
   );

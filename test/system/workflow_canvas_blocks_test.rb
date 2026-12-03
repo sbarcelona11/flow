@@ -96,5 +96,34 @@ class WorkflowCanvasBlocksTest < ApplicationSystemTestCase
     assert_selector @canvas.edge_selector("bind:#{summary}.text"), count: 1
     assert_in_delta seeded_x + (moved / zoom), @notes.reload.canvas_position["x"], 3
     assert_no_browser_errors
+
+    x, y = @canvas.open_search_by_double_click
+    @canvas.search_and_pick("transform", origin: "Aixle")
+    transform = @canvas.step_node("Transform data")
+    assert_in_delta x, transform.rect["x"], 40
+    assert_in_delta y, transform.rect["y"], 40
+    fill_in "Expression", with: "items"
+
+    @canvas.press(transform, "/")
+    within(@canvas.search_panel) do
+      within(:xpath, ".//*[@role='group'][./*[normalize-space(.)='Recent']]") do
+        assert_selector "[role='option'][aria-selected='true']", text: "Transform data"
+      end
+      find("input[role='combobox']").send_keys(:enter)
+    end
+    assert_selector ".react-flow__node-step", text: "Transform data", count: 2
+    fill_in "Expression", with: "items"
+
+    find("label", text: "List", exact_text: true).click
+    click_button "Add node"
+    @canvas.search_and_pick("Read a URL")
+    fill_in "URL", with: "https://api.example.com/items"
+    @canvas.save!
+
+    added = @s.workflow.reload.visible_steps
+    assert_equal 2, added.count { |step| step.name == "Transform data" && step.kind_config["target"] == "transform" }
+    read = added.find { |step| step.name == "Read a URL" }
+    assert_equal "https://api.example.com/items", read.kind_config.dig("arguments", "url")
+    assert_no_browser_errors
   end
 end

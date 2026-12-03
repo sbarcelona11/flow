@@ -197,6 +197,7 @@
 /* ── Sessions split layout (AC5) ─────────────────────────────────────────── */
 
 .sessionsLayout {
+  position: relative;
   display: flex;
   height: 100%;
   overflow: hidden;

@@ -15,7 +15,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Tooltip } from '@mantine/core';
-import { IconGripVertical, IconPlus, IconTrash } from '@tabler/icons-react';
+import { IconGripVertical, IconPlus, IconSearch, IconTrash } from '@tabler/icons-react';
 import { useRef, useState } from 'react';
 
 import type { CompanyBlock, ModuleBlock, Step, SubStep } from '@/types/generated';
@@ -464,6 +464,8 @@ interface SessionTreeNavProps {
   onDeleteSession: (id: number) => void;
   onDeleteStep: (sessionId: number, stepId: number) => void;
   onAddSession: (name: string, kind?: StepKind) => void;
+  /** Opens the node search. */
+  onAddNode?: () => void;
   actionsEnabled: boolean;
   blocks: Blocks;
   onWantBlocks: () => void;
@@ -527,6 +529,7 @@ export function SessionTreeNav({
   onDeleteSession,
   onDeleteStep,
   onAddSession,
+  onAddNode,
   actionsEnabled,
   blocks,
   onWantBlocks,
@@ -579,6 +582,12 @@ export function SessionTreeNav({
         </SortableContext>
       </DndContext>
 
+      {!readOnly && onAddNode && (
+        <button type="button" className={classes.ghostRowSession} onClick={onAddNode}>
+          <IconSearch size={12} />
+          Add node
+        </button>
+      )}
       {/* Global "Add a session…" ghost row */}
       {!readOnly && <AddSessionGhost onAdd={onAddSession} />}
       {!readOnly && (

@@ -173,6 +173,31 @@ class WorkflowCanvasPage < SitePrism::Page
     point
   end
 
+  def open_search_by_double_click(point = pane_point)
+    x, y = point
+    mouse = page.driver.browser.mouse
+    mouse.move(x: x, y: y)
+    [ 1, 2 ].each do |count|
+      mouse.down(count: count)
+      mouse.up(count: count)
+    end
+    search_panel
+    point
+  end
+
+  def search_panel
+    page.find(:xpath, "//input[@role='combobox'][@aria-label='Search nodes']/ancestor::div[contains(@class,'mantine-Paper-root')][1]")
+  end
+
+  def search_and_pick(text, origin: nil)
+    panel = search_panel
+    panel.find("label", text: origin, exact_text: true).click if origin
+    panel.find("input[role='combobox']").send_keys(text)
+    panel.assert_selector "[role='option'][aria-selected='true']", text: /#{Regexp.escape(text)}/i
+    panel.find("input[role='combobox']").send_keys(:enter)
+    page.assert_no_selector "input[role='combobox'][aria-label='Search nodes']"
+  end
+
   def zoom
     page.evaluate_script("new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a")
   end

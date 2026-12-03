@@ -3048,6 +3048,87 @@ describe('Projects/Workflows/BuilderPage block steps', () => {
   });
 });
 
+describe('Projects/Workflows/BuilderPage list view Add node', () => {
+  const listProps = (features: Record<string, boolean>) =>
+    projectProps({ steps: [makeStep({ id: 1, name: 'Draft spec', position: 1 })], features });
+
+  function answerList(routes: Record<string, unknown> = {}) {
+    const bodies: SaveBody[] = [];
+    answerFetch({
+      ...routes,
+      [SAVE_ROUTE]: (init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as SaveBody;
+        bodies.push(body);
+        return savedState(body, makeWorkflow());
+      },
+      [CHECK_ROUTE]: { issues: [] },
+    });
+    return { bodies };
+  }
+
+  async function addNode(query: string) {
+    await userEvent.click(screen.getByRole('button', { name: 'Add node' }));
+    await userEvent.type(screen.getByRole('combobox', { name: 'Search nodes' }), query);
+    await userEvent.keyboard('{Enter}');
+  }
+
+  it('adds a Transform data node from the list view', async () => {
+    const { bodies } = answerList({
+      'GET /api/v1/projects/7/action_targets': [],
+      'GET /api/v1/projects/7/blocks': [],
+      'GET /api/v1/projects/7/blocks/company': { blocks: [], truncated: false },
+      'GET /api/v1/projects/7/blocks/aixle': { blocks: [] },
+      'GET /api/v1/projects/7/nodes': {
+        nodes: [buildNode({ id: 'action:transform', name: 'Transform data', category: 'Data' })],
+      },
+    });
+    renderAuthedPage(<BuilderPage />, { props: listProps({ workflowActionSteps: true }) });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add node' }));
+    await screen.findByRole('option', { name: 'Transform data' });
+    await userEvent.type(screen.getByRole('combobox', { name: 'Search nodes' }), 'transform');
+    await userEvent.keyboard('{Enter}');
+
+    expect(screen.queryByRole('combobox', { name: 'Search nodes' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: 'Expression' })).toBeInTheDocument();
+    const aggregate = await save(bodies);
+    expect(aggregate.steps[1]).toMatchObject({
+      name: 'Transform data',
+      kind: 'action',
+      kindConfig: { target: 'transform', effect: 'read', outputName: 'result.json' },
+      dependsOnStepIds: [],
+    });
+  });
+
+  it('adds an Agent step from Add node', async () => {
+    const { bodies } = answerList();
+    renderAuthedPage(<BuilderPage />, { props: listProps({}) });
+
+    await addNode('agent');
+
+    expect(await screen.findByRole('textbox', { name: 'Session name' })).toHaveValue('Session 2');
+    const aggregate = await save(bodies);
+    expect(aggregate.steps[1]).toMatchObject({ name: 'Session 2', kind: 'agent' });
+  });
+
+  it('closes the search on a pointer down outside it', async () => {
+    answerList();
+    renderAuthedPage(<BuilderPage />, { props: listProps({}) });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add node' }));
+    await userEvent.click(screen.getByRole('textbox', { name: 'Workflow name' }));
+
+    expect(screen.queryByRole('combobox', { name: 'Search nodes' })).not.toBeInTheDocument();
+  });
+
+  it('keeps Add node out of a read-only workflow', () => {
+    answerList();
+    renderAuthedPage(<BuilderPage />, { props: { ...listProps({}), readOnly: true } });
+
+    expect(screen.queryByRole('button', { name: 'Add node' })).not.toBeInTheDocument();
+  });
+});
+
 describe('Projects/Workflows/BuilderPage canvas view', () => {
   const canvasSteps = [
     makeStep({ id: 1, name: 'Draft spec', position: 1 }),

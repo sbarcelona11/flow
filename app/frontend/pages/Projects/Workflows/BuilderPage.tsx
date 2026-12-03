@@ -66,6 +66,9 @@ import { type IssueFix, isPlainSpecName, sessionLabel, type WorkflowIssue } from
 import { DraftActions } from './DraftActions';
 import { InstallBlockDialog } from './InstallBlockDialog';
 import { EditInDraftButton, SaveToLiveModal } from './LiveDraftControls';
+import { type LibraryEntry, libraryEntries } from './nodeSearch/nodeLibrary';
+import { NodeSearch } from './nodeSearch/NodeSearch';
+import { routePick } from './nodeSearch/pickRoute';
 import { availableInputs, buildReferenceCatalog } from './referenceCatalog';
 import { SessionTreeNav } from './SessionTreeNav';
 import type { Selection } from './SessionTreeNav';
@@ -226,8 +229,10 @@ const BuilderPage = () => {
     url.searchParams.set('select', String(stepId));
     router.visit(`${url.pathname}${url.search}`, { preserveState: false });
   }, []);
+  const [listSearch, setListSearch] = useState(false);
   const changeView = useCallback((next: 'list' | 'canvas') => {
     setView(next);
+    setListSearch(false);
     const url = new URL(window.location.href);
     if (next === 'canvas') url.searchParams.set('view', 'canvas');
     else url.searchParams.delete('view');
@@ -248,7 +253,12 @@ const BuilderPage = () => {
     actionsEnabled && (blocksWanted || steps.some((s) => s.kindConfig.block || s.composite)),
   );
 
-  const { nodes, status: nodesStatus } = useNodes(projectId, canvasView && actionsEnabled && blocksWanted);
+  const [nodesWanted, setNodesWanted] = useState(false);
+  const { nodes, status: nodesStatus } = useNodes(
+    projectId,
+    actionsEnabled && ((canvasView && blocksWanted) || nodesWanted),
+  );
+  const contractFailed = nodesStatus === 'error' || (nodesStatus === 'ready' && nodes.length === 0);
 
   // Read again each time the canvas comes back into view, so triggers edited on their tab are reflected.
   const start = useStartOutputs(projectId, workflow.id, canvasView && actionsEnabled && activeTab === 'sessions');
@@ -324,6 +334,54 @@ const BuilderPage = () => {
   );
   const reloadBlocks = blocks.reload;
   const reloadForInstall = useCallback(() => reloadBlocks?.() ?? Promise.resolve([]), [reloadBlocks]);
+
+  const listEntries = useMemo(
+    () =>
+      libraryEntries({
+        nodes,
+        blocks: blocks.blocks,
+        company: blocks.company,
+        actionsEnabled,
+        logicEnabled,
+        canInsertComposites: true,
+      }),
+    [nodes, blocks.blocks, blocks.company, actionsEnabled, logicEnabled],
+  );
+  const openListSearch = useCallback(() => {
+    setNodesWanted(true);
+    wantBlocks();
+    wantSource?.('company');
+    wantSource?.('aixle');
+    setListSearch(true);
+  }, [wantBlocks, wantSource]);
+  const closeListSearch = useCallback(() => setListSearch(false), []);
+  const listSearchRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!listSearch) return;
+    const away = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && listSearchRef.current?.contains(event.target))) setListSearch(false);
+    };
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  }, [listSearch]);
+
+  const addListEntry = useCallback(
+    (entry: LibraryEntry) => {
+      const picked = routePick(entry, {
+        find: (key) => known.blocks.find((block) => block.key === key),
+        status: blocks.status,
+        aixleStatus: blocks.aixleStatus,
+      });
+      if (picked.route === 'draft') {
+        const step = picked.make(steps, null);
+        setSteps([...steps, step]);
+        setSelection({ mode: 'session', sessionId: step.id });
+      } else if (picked.route === 'install') installBlock(picked.entry);
+      else if (picked.route === 'block') addBlock(picked.block);
+      else notifications.show({ color: 'red', message: picked.message });
+    },
+    [known.blocks, blocks.status, blocks.aixleStatus, steps, installBlock, addBlock],
+  );
 
   const ungroupInstance = useCallback(
     (instance: string) => {
@@ -875,7 +933,7 @@ const BuilderPage = () => {
                         blocksStatus={blocks.status}
                         library={blocks}
                         dataNodes={nodes}
-                        contractFailed={nodesStatus === 'error' || (nodesStatus === 'ready' && nodes.length === 0)}
+                        contractFailed={contractFailed}
                         userId={currentUser?.id ?? null}
                         onInstallBlock={installBlockAt}
                         actionsEnabled={actionsEnabled}
@@ -918,6 +976,7 @@ const BuilderPage = () => {
                     onDeleteSession={(id) => setDeleteStepConfirm(id)}
                     onDeleteStep={removeSubStep}
                     onAddSession={createSession}
+                    onAddNode={openListSearch}
                     actionsEnabled={actionsEnabled}
                     blocks={blocks}
                     onWantBlocks={wantBlocks}
@@ -930,6 +989,18 @@ const BuilderPage = () => {
                     problemCounts={problemCounts}
                   />
                 )}
+                <div ref={listSearchRef}>
+                  <NodeSearch
+                    opened={listSearch && !canvasView && !readOnly}
+                    anchor={null}
+                    entries={listEntries}
+                    contractFailed={contractFailed}
+                    userId={currentUser?.id ?? null}
+                    projectId={projectId}
+                    onPick={addListEntry}
+                    onClose={closeListSearch}
+                  />
+                </div>
 
                 <div className={canvasView ? classes.canvasEditor : classes.editorSlot}>
                   <StepEditorArea
