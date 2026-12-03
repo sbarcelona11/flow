@@ -133,7 +133,64 @@ class Nodes::ContractTest < ActiveSupport::TestCase
     end
   end
 
+  test "a block installed from this company's package is listed as company" do
+    id = installed_block("lookup", company: @project.company)
+
+    assert_equal "company", node_for(id).origin
+  end
+
+  test "a block installed from the public catalog stays project" do
+    id = installed_block("lookup", company: nil)
+
+    assert_equal "project", node_for(id).origin
+  end
+
+  test "a block another company published is never company" do
+    id = installed_block("lookup", company: create(:company))
+
+    assert_equal "project", node_for(id).origin
+  end
+
+  test "a block the project wrote itself stays project" do
+    create(:module_definition, :control_block, scope: @project, slug: "own")
+
+    assert_equal "project", node_for("block:acme/own@1").origin
+  end
+
+  test "listing the origins runs one query for the installs" do
+    installed_block("first", company: @project.company)
+    one = queries_during { nodes }
+    installed_block("second", company: @project.company)
+    installed_block("third", company: @project.company)
+
+    assert_equal one, queries_during { nodes }
+    assert_equal 3, nodes.count { |node| node.origin == "company" }
+  end
+
   test "Read a URL takes its url from the step's arguments, not from a port" do
     assert_empty nodes.find { |n| n.id == "action:http_request" }.in_ports
+  end
+
+  private
+
+  def node_for(id) = nodes.find { |node| node.id == id } || flunk("#{id} is not listed")
+
+  def installed_block(slug, company:)
+    version = if company
+                create(:package_version, :company, company: company, kind: "module")
+    else
+                create(:package_version, kind: "module")
+    end
+    install = TemplateInstall.create!(project: @project, package_version: version, namespace: version.namespace, slug: version.slug,
+                                      version: version.version, package_digest: version.package_digest, idempotency_key: SecureRandom.uuid)
+    create(:module_definition, :control_block, scope: @project, slug: slug, origin: "package", template_install: install)
+    "block:acme/#{slug}@1"
+  end
+
+  def queries_during(&)
+    count = 0
+    counter = ->(*, payload) { count += 1 unless payload[:name] == "SCHEMA" }
+    ActiveSupport::Notifications.subscribed(counter, "sql.active_record", &)
+    count
   end
 end

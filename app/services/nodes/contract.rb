@@ -93,13 +93,21 @@ module Nodes
         nodes << block_node(manifest, origin: "builtin", effect: effects[manifest.key], project: project, user: user)
       end
       listed = nodes.map(&:id)
+      from_company = company_block_keys(project)
       entries.each do |entry|
         next unless entry.status == "valid" && entry.manifest
         next if listed.include?("block:#{entry.key}")
 
-        nodes << block_node(entry.manifest, origin: "project", effect: entry.effect, project: project, user: user)
+        origin = from_company.include?(entry.key) ? "company" : "project"
+        nodes << block_node(entry.manifest, origin: origin, effect: entry.effect, project: project, user: user)
       end
       nodes
+    end
+
+    def company_block_keys(project)
+      ModuleDefinition.for_project(project).where(kind: "block").joins(template_install: :package_version)
+                      .where(package_versions: { company_id: project.company_id })
+                      .pluck("module_definitions.namespace", "module_definitions.slug", "module_definitions.version").to_set { |namespace, slug, version| "#{namespace}/#{slug}@#{version}" }
     end
 
     def category_for_block(key, effect:)
