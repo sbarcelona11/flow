@@ -43,6 +43,21 @@ module Web
           assert p.destroy?
         end
 
+        test "LoopsPolicy: viewer cannot preview or create, employee collaborator can" do
+          viewer = Workflows::LoopsPolicy.new(context_for(@viewer), nil)
+          assert_not viewer.preview?
+          assert_not viewer.create?
+          employee = Workflows::LoopsPolicy.new(context_for(@employee), nil)
+          assert employee.preview?
+          assert employee.create?
+        end
+
+        test "LoopBodiesPolicy: viewer can read, a company member outside the project cannot" do
+          assert Workflows::LoopBodiesPolicy.new(context_for(@viewer), nil).show?
+          outsider = create(:user, :employee, :onboarding_completed, company: @company)
+          assert_not Workflows::LoopBodiesPolicy.new(context_for(outsider), nil).show?
+        end
+
         test "WorkflowsPolicy: company admin (non-member) can read and write" do
           p = WorkflowsPolicy.new(context_for(@admin), nil)
           assert p.index?

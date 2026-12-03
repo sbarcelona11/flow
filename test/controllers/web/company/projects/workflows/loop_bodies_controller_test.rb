@@ -64,6 +64,10 @@ class Web::Company::Projects::Workflows::LoopBodiesControllerTest < ActionDispat
     plain.update_columns(kind: "run_workflow", kind_config: @node.kind_config.except("for_each"))
     read(plain.id)
     assert_response :not_found
+    read([ @node.id ])
+    assert_response :not_found
+    read({ "a" => @node.id })
+    assert_response :not_found
     read(99_999_999)
     assert_response :not_found
   end
@@ -74,6 +78,16 @@ class Web::Company::Projects::Workflows::LoopBodiesControllerTest < ActionDispat
     read
     assert_response :success
     assert_equal({ "bodyId" => @body.id, "name" => nil, "available" => false, "steps" => [], "editPath" => nil }, response.parsed_body)
+  end
+
+  test "a draft body reads as not available" do
+    draft = create(:workflow, scope: @project, name: "Draft body")
+    draft.update_columns(draft_of_id: @workflow.id)
+    @node.update_columns(kind_config: @node.kind_config.merge("workflow_id" => draft.id))
+    sign_in_as(@owner)
+    read
+    assert_response :success
+    assert_equal({ "bodyId" => draft.id, "name" => nil, "available" => false, "steps" => [], "editPath" => nil }, response.parsed_body)
   end
 
   test "a body of another project reads as not available" do

@@ -5,8 +5,11 @@ class Web::Company::Projects::Workflows::LoopBodiesController < Web::Company::Pr
              with: -> { render json: { error: "Too many requests. Try again in a minute." }, status: :too_many_requests }
 
   def show
+    step_id = params[:step_id]
+    return render_not_found unless step_id.is_a?(String) || step_id.is_a?(Integer)
+
     node = Workflow.editable_for_project(current_project).find(params[:workflow_id])
-                   .steps.not_deleted.where(kind: "run_workflow").find(params.require(:step_id))
+                   .steps.not_deleted.where(kind: "run_workflow").find(step_id)
     return render_not_found unless ::Workflows::ForEach.present?(node.kind_config)
 
     body_id = node.kind_config["workflow_id"]

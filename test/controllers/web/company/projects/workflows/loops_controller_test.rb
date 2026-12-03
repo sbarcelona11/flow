@@ -104,10 +104,22 @@ class Web::Company::Projects::Workflows::LoopsControllerTest < ActionDispatch::I
     assert_equal before, row_counts
     assert_response :success
     plan = response.parsed_body["plan"]
-    assert_equal [ "summarise" ], plan["body_steps"].map { |step| step["key"] }
-    assert_equal "item", plan["body_inputs"].first["name"]
+    assert_equal [ "summarise" ], plan["bodySteps"].map { |step| step["key"] }
+    assert_equal "item", plan["bodyInputs"].first["name"]
     assert_predicate @summarise.reload, :present?
     assert_nil @summarise.deleted_at
+  end
+
+  test "preview is limited to 60 a minute per user" do
+    sign_in_as(@owner)
+    limits = ActiveSupport::Cache::MemoryStore.new
+    store = Web::Company::Projects::Workflows::LoopsController.cache_store
+    store.stub(:increment, ->(*args, **options) { limits.increment(*args, **options) }) do
+      60.times { preview }
+      assert_response :success
+      preview
+    end
+    assert_response :too_many_requests
   end
 
   test "create makes the body and the loop step and returns the plan" do
@@ -117,11 +129,11 @@ class Web::Company::Projects::Workflows::LoopsControllerTest < ActionDispatch::I
     end
     assert_response :created
     json = response.parsed_body
-    body_workflow = Workflow.find(json["body_id"])
+    body_workflow = Workflow.find(json["bodyId"])
     assert_equal "Invoices / Per client", body_workflow.name
-    node = Step.find(json["node_step_id"])
+    node = Step.find(json["nodeStepId"])
     assert_equal [ @workflow.id, "run_workflow", body_workflow.id ], [ node.workflow_id, node.kind.to_s, node.kind_config["workflow_id"] ]
-    assert_equal [ "summarise" ], json["plan"]["body_steps"].map { |step| step["key"] }
+    assert_equal [ "summarise" ], json["plan"]["bodySteps"].map { |step| step["key"] }
     assert_not_nil @summarise.reload.deleted_at
   end
 end

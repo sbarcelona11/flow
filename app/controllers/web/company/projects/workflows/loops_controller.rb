@@ -4,6 +4,8 @@ class Web::Company::Projects::Workflows::LoopsController < Web::Company::Project
   requires_feature :workflow_control_nodes
   rate_limit to: 20, within: 1.minute, only: :create, by: -> { current_user.id },
              with: -> { render json: { error: "Too many new loops. Try again in a minute." }, status: :too_many_requests }
+  rate_limit to: 60, within: 1.minute, only: :preview, name: "previews", by: -> { current_user.id },
+             with: -> { render json: { error: "Too many previews. Try again in a minute." }, status: :too_many_requests }
 
   class BadRequest < StandardError; end
 
@@ -14,12 +16,12 @@ class Web::Company::Projects::Workflows::LoopsController < Web::Company::Project
   end
 
   def preview
-    render json: { plan: extractor.plan.to_h }
+    render json: { plan: camelize(extractor.plan.to_h) }
   end
 
   def create
     result = extractor.call
-    render json: { body_id: result[:body].id, node_step_id: result[:node].id, plan: result[:plan].to_h }, status: :created
+    render json: { bodyId: result[:body].id, nodeStepId: result[:node].id, plan: camelize(result[:plan].to_h) }, status: :created
   end
 
   private
@@ -52,5 +54,9 @@ class Web::Company::Projects::Workflows::LoopsController < Web::Company::Project
     raise BadRequest, "#{key} must be text." unless value.nil? || value.is_a?(String)
 
     value
+  end
+
+  def camelize(value)
+    value.deep_transform_keys { |key| key.to_s.camelize(:lower) }
   end
 end
