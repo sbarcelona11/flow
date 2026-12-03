@@ -2,7 +2,13 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChatChannel } from 'test/factories/chatChannel';
-import { buildChatTrigger, buildPullRequestTrigger, buildTriggerRepository } from 'test/factories/trigger';
+import {
+  buildChatActionTrigger,
+  buildChatTrigger,
+  buildEmailTrigger,
+  buildPullRequestTrigger,
+  buildTriggerRepository,
+} from 'test/factories/trigger';
 import { renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
 import { TriggersContent } from './TriggersContent';
@@ -101,6 +107,36 @@ describe('TriggersContent', () => {
     expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['Task enters "Backlog"']);
   });
 
+  it('names a button-click trigger by the button it listens for', async () => {
+    const owned = { workflow_id: 4, workflow_name: 'Release', created_by: { id: 1, name: 'Ida Ferris' } };
+    installFetch([
+      buildChatActionTrigger(owned),
+      buildChatActionTrigger({
+        ...owned,
+        id: 5,
+        filter_predicate: {
+          provider: 'slack',
+          'action.id': { op: 'starts_with', value: 'review_' },
+          'action.value': { op: 'contains', value: 'PR' },
+        },
+      }),
+      buildChatActionTrigger({
+        ...owned,
+        id: 6,
+        filter_predicate: { provider: 'slack', 'action.id': { op: 'regex', value: '^deploy_(eu|us)$' } },
+      }),
+    ]);
+    render();
+
+    const exact = await screen.findByRole('article', { name: 'Button review_approve clicked' });
+    expect(within(exact).getByText('SLACK.BUTTON_CLICKED')).toBeInTheDocument();
+    expect(within(exact).getByText('Slack · #deploys')).toBeInTheDocument();
+    expect(
+      screen.getByRole('article', { name: 'Button starting with review_ clicked with value containing "PR"' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Button matching ^deploy_(eu|us)$ clicked' })).toBeInTheDocument();
+  });
+
   it('files pull-request triggers under their own source, with the repository each listens to', async () => {
     const review = buildPullRequestTrigger({
       id: 7,
@@ -129,6 +165,42 @@ describe('TriggersContent', () => {
 
     expect(screen.getAllByRole('article')).toHaveLength(1);
     expect(screen.getByText('1 of 4')).toBeInTheDocument();
+  });
+
+  it('files email triggers under Email, with the address each listens on', async () => {
+    const intake = buildEmailTrigger({
+      workflow_id: 3,
+      workflow_name: 'Intake',
+      created_by: { id: 1, name: 'Ida Ferris' },
+    });
+    installFetch([...triggers, intake]);
+    render();
+
+    const card = await screen.findByRole('article', { name: 'Deck review' });
+    expect(within(card).getByText('k7f3q9m2xa4tb8wd@in.flow.example.com')).toBeInTheDocument();
+    expect(within(card).getByText('Runs as Ida Ferris')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Filter by source' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Email' }));
+
+    expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['Deck review']);
+    expect(screen.getByText('1 of 4')).toBeInTheDocument();
+  });
+
+  it('offers an email trigger in the form once the deployment receives email', async () => {
+    installFetch();
+    renderPage(
+      <TriggersContent projectId={7} workflows={workflows} columns={[]} trackers={[]} emailTriggersAvailable />,
+    );
+    await screen.findByRole('article', { name: 'Task enters "Backlog"' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add trigger' }));
+    await userEvent.click(screen.getByDisplayValue('Task enters column'));
+    await userEvent.click(await screen.findByRole('option', { name: 'Email' }));
+
+    expect(
+      screen.getByText('Flow generates the address when the trigger is saved: random, so nobody can guess it.'),
+    ).toBeInTheDocument();
   });
 
   it('switches a trigger off through its own workflow, and has no switch on a column trigger', async () => {

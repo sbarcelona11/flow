@@ -30,6 +30,7 @@ class Project < ApplicationRecord
   has_many :runners, dependent: :destroy
   has_many :integrations, dependent: :destroy
   has_many :project_trackers, dependent: :destroy
+  has_many :email_inboxes, dependent: :destroy
   # Board must be destroyed before workflows: Workflow#check_column_bindings aborts
   # while ColumnWorkflowBindings exist, and column_transitions.workflow_run_id is RESTRICT.
   has_one :board, dependent: :destroy
@@ -51,6 +52,9 @@ class Project < ApplicationRecord
 
   # Callbacks
   before_validation :generate_slug, on: :create
+  # Prepended so it runs before :terminal_sessions' nullify, after which nothing finds them.
+  before_destroy :mark_sessions_for_purge, prepend: true
+  after_destroy_commit :cancel_active_sessions
 
   # Scopes
   scope :with_computed_counts, -> {
@@ -239,5 +243,23 @@ class Project < ApplicationRecord
     return if owner.company_memberships.active.exists?(company_id: company_id)
 
     errors.add(:owner, "must have an active membership in the project's company")
+  end
+
+  # The sessions go with their logs in the daily purge (Sessions::DetachedPurge), which
+  # waits for each runtime to be released; deleting them here would refuse while one runs.
+  def mark_sessions_for_purge
+    @detached_session_ids = terminal_sessions.ids
+    terminal_sessions.update_all(purge_requested_at: Time.current)
+  end
+
+  # After the commit, so a rolled-back delete stops nothing; the project is gone by then,
+  # so a session that cannot be cancelled is logged rather than failing the delete. A
+  # session already finishing ends by itself.
+  def cancel_active_sessions
+    TerminalSession.active.where(id: @detached_session_ids).find_each do |session|
+      Sessions::Lifecycle.cancel(session, error_message: "Project deleted")
+    rescue StandardError => e
+      Rails.logger.error("[Project#destroy] session=#{session.id} not cancelled: #{e.class}: #{e.message}")
+    end
   end
 end

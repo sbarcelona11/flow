@@ -16,7 +16,7 @@ import { notifications } from '@mantine/notifications';
 import { IconAdjustments, IconForms, IconPlayerPlay, IconRobot, IconSitemap } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import type { RunnerSummary } from '@/types/generated';
+import type { IntegrationPicker, RunnerSummary } from '@/types/generated';
 
 import { AssetPicker, type AssetPickerItem } from 'shared/components/AssetPicker';
 import { forEachEstimateLine } from 'shared/lib/forEachEstimate';
@@ -58,6 +58,8 @@ export interface RunWorkflowOption {
   name: string;
   /** The workflow's runner, null for hosted: what "Runs on" starts from. */
   runnerId?: number | null;
+  /** The integrations the workflow attaches; a run gets these and no others. */
+  integrationIds?: number[];
   steps: RunWorkflowStep[];
   /** The values the workflow asks for when it starts by hand. */
   inputs?: RunInput[];
@@ -94,6 +96,8 @@ interface RunWorkflowDrawerProps {
   defaultAgentRuntime?: string | null;
   agentModels?: AgentModelsEntry[];
   repositories: NamedItem[];
+  /** Names the workflow's integrations, shown read-only. */
+  integrations?: IntegrationPicker[];
   assets: AssetPickerItem[];
   /** The runners the project can see; only read with the externalRunners flag. */
   runners?: RunnerSummary[];
@@ -109,8 +113,8 @@ const API_MODE_MAP: Record<ExecutionMode, string> = {
 
 const MODE_OPTIONS = [
   { value: 'automatic' as const, title: 'Fully automatic', description: 'Runs end-to-end' },
-  { value: 'interactive' as const, title: 'Interactive', description: 'Approve each step' },
-  { value: 'custom' as const, title: 'Custom', description: 'Pick per step' },
+  { value: 'interactive' as const, title: 'Interactive', description: 'Approve each session' },
+  { value: 'custom' as const, title: 'Custom', description: 'Pick per session' },
 ];
 
 const SHOWN_STEP_NAMES = 3;
@@ -150,6 +154,7 @@ export function RunWorkflowDrawer({
   defaultAgentRuntime,
   agentModels = [],
   repositories,
+  integrations = [],
   assets,
   runners = [],
 }: RunWorkflowDrawerProps) {
@@ -332,6 +337,14 @@ export function RunWorkflowDrawer({
             ))}
           </Stack>
         )}
+        {workflow && (workflow.integrationIds?.length ?? 0) > 0 && (
+          <Text size="xs" c="dimmed">
+            Integrations (set on the workflow):{' '}
+            {(workflow.integrationIds ?? [])
+              .map((id) => integrations.find((i) => i.id === id)?.name ?? `#${id}`)
+              .join(', ')}
+          </Text>
+        )}
 
         {externalRunners && workflow && (
           <Box>
@@ -441,8 +454,8 @@ export function RunWorkflowDrawer({
             {modelOptions.length > 0 && (
               <Select
                 label="Fallback model"
-                description="Used for steps without a preferred model"
-                placeholder="Default (per-step or credential)"
+                description="Used for sessions without a preferred model"
+                placeholder="Default (per-session or credential)"
                 value={requestedModel}
                 onChange={setRequestedModel}
                 data={modelOptions}

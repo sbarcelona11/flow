@@ -14,6 +14,7 @@ const workflow = {
   baseRepositoryIds: [],
   baseConfigItemIds: [],
   baseAwsOidcRoleIds: [],
+  baseIntegrationIds: [],
   runnerId: null,
   budgetCents: null,
   runInputs: [{ name: 'since', label: 'Since', type: 'aixle/date@1' as const, required: true }],

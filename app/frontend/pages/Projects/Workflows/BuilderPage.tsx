@@ -9,6 +9,7 @@ import type {
   AwsOidcRolePicker,
   CompanyBlock,
   ConfigItemPicker,
+  IntegrationPicker,
   MCPServerPicker,
   ModuleBlock,
   Picker,
@@ -113,6 +114,8 @@ interface Props {
   reviewerOptions?: ReviewerOptions;
   /** Roles of the project's AWS integration; empty without one. */
   awsOidcRoles?: AwsOidcRolePicker[];
+  /** Coder, Slack and Teams integrations a workflow or a step can attach. */
+  integrations?: IntegrationPicker[];
   agentModels?: AgentModelsEntry[];
   runners?: RunnerSummary[];
   /** The project's other workflows a Run a workflow node can pick; deferred. */
@@ -125,6 +128,7 @@ interface Props {
   // Not `repositories`: that deferred prop is the step pickers' list.
   triggerRepositories?: TriggerRepository[];
   chatProviders?: ChatProviderOption[];
+  emailTriggersAvailable?: boolean;
   /** Data-flow issues of the saved workflow; absent from a server that predates the check. */
   issues?: WorkflowIssue[];
   draft?: OpenDraft | null;
@@ -157,6 +161,7 @@ const BuilderPage = () => {
     configItems: rawConfigItems,
     reviewerOptions,
     awsOidcRoles: rawAwsOidcRoles,
+    integrations: rawIntegrations,
     agentModels: rawAgentModels,
     runners: rawRunners,
     runnableWorkflows: rawRunnable,
@@ -167,6 +172,7 @@ const BuilderPage = () => {
     trackers,
     triggerRepositories,
     chatProviders,
+    emailTriggersAvailable,
     issues: initialIssues,
     draft: openDraft = null,
     draftOf = null,
@@ -185,6 +191,7 @@ const BuilderPage = () => {
   const configItems = useMemo(() => rawConfigItems ?? [], [rawConfigItems]);
   const repositories = rawRepositories ?? [];
   const awsOidcRoles = rawAwsOidcRoles ?? [];
+  const integrations = rawIntegrations ?? [];
   const agentModels = rawAgentModels ?? [];
   const runners = rawRunners ?? [];
   const runnableWorkflows = useMemo(() => rawRunnable ?? [], [rawRunnable]);
@@ -1019,6 +1026,7 @@ const BuilderPage = () => {
                     configItems={configItems}
                     reviewerOptions={reviewerOptions}
                     awsOidcRoles={awsOidcRoles}
+                    integrations={integrations}
                     agentModels={agentModels}
                     readOnly={readOnly}
                     references={references}
@@ -1059,6 +1067,8 @@ const BuilderPage = () => {
               trackers={trackers ?? []}
               repositories={triggerRepositories ?? []}
               chatProviders={chatProviders ?? []}
+              emailTriggersAvailable={emailTriggersAvailable ?? false}
+              projectName={project.name}
               readOnly={readOnly}
             />
           )}
@@ -1075,6 +1085,7 @@ const BuilderPage = () => {
               repositories={repositories}
               configItems={configItems}
               awsOidcRoles={awsOidcRoles}
+              integrations={integrations}
               runners={runners}
               readOnly={readOnly}
               actionsEnabled={actionsEnabled}

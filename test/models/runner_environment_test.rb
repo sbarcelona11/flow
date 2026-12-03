@@ -21,6 +21,55 @@ class RunnerEnvironmentTest < ActiveSupport::TestCase
     assert environment.errors.added?(:display_name, :blank)
   end
 
+  test "an allocated environment needs no name until its machine registers into it" do
+    environment = build(:runner_environment, :allocated)
+
+    assert environment.valid?, environment.errors.full_messages.to_sentence
+    assert environment.origin_allocated?
+    assert environment.provisioning?
+  end
+
+  test "in_service? is registered or idle, and the free scope reads it" do
+    states = %w[registered provisioning booting idle failed tearing_down gone]
+    environments = states.index_with { |state| create(:runner_environment, runner: @runner, state: state) }
+
+    assert_equal %w[registered idle], environments.select { |_, environment| environment.in_service? }.keys
+    assert_equal %w[registered idle], RunnerEnvironment.free.where(runner: @runner).map(&:state).sort.reverse
+    create(:runner_session, :holding, environment: environments["idle"])
+    assert_equal %w[registered], RunnerEnvironment.free.where(runner: @runner).map(&:state)
+  end
+
+  test "being_built? is provisioning or booting, and the being_built scope reads it" do
+    states = %w[registered provisioning booting idle failed tearing_down gone]
+    environments = states.index_with { |state| create(:runner_environment, runner: @runner, state: state) }
+
+    assert_equal %w[provisioning booting], environments.select { |_, environment| environment.being_built? }.keys
+    assert_equal %w[booting provisioning], RunnerEnvironment.being_built.where(runner: @runner).map(&:state).sort
+  end
+
+  test "an environment takes no more calls once it failed, is torn down or left" do
+    out = %w[failed tearing_down gone]
+
+    %w[registered provisioning booting idle failed tearing_down gone].each do |state|
+      assert_equal out.include?(state), build(:runner_environment, runner: @runner, state: state).out_of_service?, state
+    end
+  end
+
+  test "not_gone is what max_environments counts: a failed or a tearing down environment is still one" do
+    %w[provisioning booting idle failed tearing_down gone].each { |state| create(:runner_environment, runner: @runner, state: state) }
+
+    assert_equal 5, RunnerEnvironment.where(runner: @runner).not_gone.count
+  end
+
+  test "an idle environment shows as the other in-service one does, and the rest as their state" do
+    now = Time.current
+    idle = create(:runner_environment, runner: @runner, state: "idle", last_heartbeat_at: now)
+
+    assert_equal "idle", idle.display_state(now)
+    assert_equal "offline", idle.display_state(now + 5.minutes)
+    assert_equal "tearing_down", build(:runner_environment, runner: @runner, state: "tearing_down").display_state
+  end
+
   test "facts are an object" do
     environment = build(:runner_environment, runner: @runner, facts: [ "docker" ])
 
@@ -96,7 +145,7 @@ class RunnerEnvironmentTest < ActiveSupport::TestCase
     now = Time.current
     machine = create(:runner_environment, runner: @runner, last_heartbeat_at: now - 5.minutes)
     session = create(:runner_session, :holding, environment: machine)
-    operation = Runners::Operations.enqueue!(machine.reload, op: "exec", payload: { "cmd" => "true" }, session: session,
+    operation = Runners::Infrastructure::Operations::Queue.enqueue!(machine.reload, op: "exec", payload: { "cmd" => "true" }, session: session,
                                                              deadline_at: now + 10.minutes)
     operation.update!(state: :delivered, delivered_at: now - 4.minutes)
 
@@ -109,7 +158,7 @@ class RunnerEnvironmentTest < ActiveSupport::TestCase
   test "display_state: failed and gone machines show as such, however recently they were heard" do
     gone = create(:runner_environment, runner: @runner, state: :gone)
     failed = create(:runner_environment, runner: @runner)
-    Runners::Machines.fail!(failed, "env.reset failed")
+    Runners::Adapters::Manual.new.fail!(failed, "env.reset failed")
 
     assert_equal "gone", gone.display_state
     assert_equal "failed", failed.reload.display_state
@@ -123,6 +172,12 @@ class RunnerEnvironmentTest < ActiveSupport::TestCase
     assert_not idle.reload.busy?
     assert holder.reload.busy?
     assert_equal [ holder.id ], RunnerEnvironment.where(id: [ idle.id, holder.id ]).holding_session.pluck(:id)
+  end
+
+  test "out_of_service? is true for a gone or a failed machine and false for the others" do
+    assert create(:runner_environment, runner: @runner, state: :gone).out_of_service?
+    assert create(:runner_environment, runner: @runner, state: :failed, state_reason: "Docker is stopped").out_of_service?
+    assert_not create(:runner_environment, runner: @runner, state: :registered).out_of_service?
   end
 
   test "revoked_by_operator? is true only for a gone machine that a Revoke on the runner page ended" do

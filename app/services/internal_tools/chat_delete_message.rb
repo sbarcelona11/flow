@@ -10,13 +10,13 @@ module InternalTools
       display_name "Chat Delete Message"
       description "Delete a message the bot posted in Slack or Microsoft Teams, by the message_id chat_post_message returned. Only the bot's own messages can be deleted. Pass the same conversation and thread the message was posted to when they are not the ones this run was started from."
       tags :messaging, :chat
-      inject_when :workflow_step_session
       requires_integration :chat
       destructive
       input_schema({
         type: "object",
         required: %w[message_id],
         properties: {
+          integration_id: Concerns::ChatContext::INTEGRATION_ID_SCHEMA,
           provider: {
             type: "string", enum: %w[slack teams],
             description: "slack or teams. Defaults to the messenger this run was started from, or the only one connected."

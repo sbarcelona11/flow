@@ -11,12 +11,32 @@ schedules:
     cron: "20 * * * *"
     enabled: true
 
+  # Destroys the sessions of deleted projects, with their logs, once their runtime
+  # is released (Sessions::DetachedPurge).
+  - workflow: detached_session_purge_workflow
+    cron: "40 3 * * *"
+    enabled: true
+    overlap: skip
+
   # Settles WorkflowRun rows still running/paused after their Temporal execution
   # closed or disappeared without writing a final status — they hold pod quota and
   # read as live. Each sweep is one describe per candidate run, so it runs often.
   - workflow: stale_run_cleanup_workflow
     cron: "*/15 * * * *"
     enabled: true
+
+  # Received email and reply delivery events from SES (docs/design/email-triggers.md
+  # §5.2). Each run long-polls the queue, so a drain may outlast a minute: skip.
+  - workflow: inbound_email_workflow
+    cron: "* * * * *"
+    overlap: skip
+    enabled: true
+
+  # Deletes the email journal past its 90 days.
+  - workflow: email_retention_workflow
+    cron: "50 3 * * *"
+    enabled: true
+    overlap: skip
 
   - workflow: dismissed_asset_cleanup_workflow
     cron: "0 3 * * *"
@@ -29,7 +49,7 @@ schedules:
     enabled: true
     overlap: skip
 
-  # The external runners' op queue (Runners::Operations): expires ops past their
+  # The external runners' op queue (Runners::Infrastructure::Operations::Queue): expires ops past their
   # deadline that no runner answered, `delivered` ones included, and prunes
   # finished ops after seven days, keeping each machine's newest. An op someone
   # waits for is expired by that wait itself, so the cadence only bounds how
@@ -39,11 +59,27 @@ schedules:
     enabled: true
     overlap: skip
 
-  # Each live runner's health status from its machines (Runners::HealthCheck,
+  # The machines that a stale session still holds (Runners::Interface.sweep_abandoned!):
+  # the session ended and its container workflow's cleanup will never run, so
+  # nothing resets its machine. Each gets the `env.reset` a failed session gets,
+  # under the lifecycle budget, and is free when it succeeds and `failed` when it
+  # fails. The sweep waits for no op: it creates op rows and reads their outcomes,
+  # so a silent machine holds nothing up. Every minute; usually it finds nothing.
+  # SKIP overlap: a slow pass must not be joined by the next one over the same machines.
+  - workflow: runner_abandoned_machines_workflow
+    cron: "* * * * *"
+    overlap: skip
+    enabled: true
+
+  # Each live runner's health status from its machines (Runners::Interface.check_health!,
   # DESIGN.md §2.5): connected, degraded or unreachable, with the reason. Every
   # minute, so the status may lag a machine's state by up to a minute. It
-  # reads the machines' last heartbeat and calls nothing outbound. Nothing
-  # else sets the status, and a launch's refusal does not read it.
+  # reads the machines' last heartbeat; a `coder` runner's check asks Coder to verify its
+  # integration's token, at most every five minutes. Nothing else sets the status, and a
+  # launch's refusal does not read it. The same run then reconciles the environments the
+  # platform made (Runners::Interface.reconcile!): it fails one that outlived its build
+  # timeout under a session that no longer retries, begins the teardown of a failed one,
+  # retries the deletion of one that is `tearing_down` and sweeps the holds of `gone` ones.
   # SKIP overlap: a slow pass must not be joined by the next one applying the
   # same statuses.
   - workflow: runner_health_check_workflow

@@ -709,7 +709,8 @@ module Templates
       else
         attributes = entry.slice("name", "event_type", "trigger_mode", "subject_policy", "filter_predicate",
                                  "cooldown_seconds", "status_reporting", "chat_provider",
-                                 "verification_strategy", "aixle_changes", "copy_attachments").symbolize_keys
+                                 "verification_strategy", "aixle_changes", "copy_attachments", "clickable_by",
+                                 "lock_buttons").symbolize_keys
         attributes[:enabled] = false
         # Templates published before channels were connected per company still name one.
         if entry["kind"] == "chat" && attributes[:filter_predicate].is_a?(Hash)
@@ -718,6 +719,11 @@ module Templates
         attributes[:subject_title_template] = substitute(entry["subject_title_template"]) if entry["subject_title_template"]
         attributes[:subject_column_id] = @ids["columns"][entry["subject_column"]] if entry["subject_column"]
         attributes[:schedule_config] = { "cron" => substitute(entry["cron"]), "timezone" => entry["timezone"].presence || "UTC" } if entry["cron"]
+        if entry["kind"] == "email"
+          return nil unless EmailTriggers::Config.configured?
+
+          attributes[:email] = { sender_policy: entry["sender_policy"].presence || "anyone" }
+        end
       end
       WorkflowTriggers::Creator.call(project: @project, workflow: workflow, user: @user, kind: entry["kind"],
                                      attributes: attributes.compact)

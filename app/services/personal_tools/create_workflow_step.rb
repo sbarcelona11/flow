@@ -95,6 +95,12 @@ module PersonalTools
                          "attach only the roles this step needs. Replaces the whole list — read the " \
                          "current value with get_workflow_step first.",
             items: { type: "integer" }
+      param :integration_ids, type: :array,
+            description: "Integration ids (list_integrations) of Coder, Slack or Teams this step may act through, " \
+                         "in addition to the workflow's own list. An integration is access to an external account: attach " \
+                         "only what this step needs. Replaces the whole list — read the current value with " \
+                         "get_workflow_step first.",
+            items: { type: "integer" }
       param :depends_on_step_ids, type: :array,
             description: "Step ids this step depends on; they must already exist. " \
                          "The /workspace/outputs files of these steps, and of every step they run after, are copied " \
@@ -120,8 +126,8 @@ module PersonalTools
 
     OPTIONAL = %i[required_agent_runtime preferred_model reasoning_effort tool_ids skill_ids mcp_server_ids
                 repository_ids asset_ids input_asset_specs output_asset_specs on_failure max_retries skip_policy
-                kind kind_config config_item_ids aws_oidc_role_ids depends_on_step_ids branch_dependencies bmad_enabled
-                allow_non_interactive budget_cents].freeze
+                kind kind_config config_item_ids aws_oidc_role_ids integration_ids depends_on_step_ids branch_dependencies
+                bmad_enabled allow_non_interactive budget_cents].freeze
 
     def execute
       project = find_project!
@@ -147,6 +153,7 @@ module PersonalTools
               on_failure: step.on_failure.to_s, max_retries: step.max_retries, skip_policy: step.skip_policy.to_s,
               kind: step.kind.to_s, kind_config: step.kind_config,
               config_item_ids: step.config_item_ids, aws_oidc_role_ids: step.aws_oidc_role_ids,
+              integration_ids: step.integration_ids,
               depends_on_step_ids: step.depends_on_step_ids, branch_dependencies: step.branch_dependencies, bmad_enabled: step.bmad_enabled,
               allow_non_interactive: step.allow_non_interactive,
               required_agent_runtime: step.required_agent_runtime, preferred_model: step.preferred_model,

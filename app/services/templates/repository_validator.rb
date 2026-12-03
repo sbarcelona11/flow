@@ -22,11 +22,6 @@ module Templates
 
     def self.call(...) = new(...).call
 
-    # Notes that do not fail CI (a dependency pinned to an older version than the head), by
-    # "namespace/slug". Filled by #call.
-    # @return [Hash{String => Array<String>}]
-    attr_reader :warnings
-
     def initialize(root:, namespace: nil, base_root: nil, author: nil, author_is_maintainer: false)
       @warnings = Hash.new { |h, k| h[k] = [] }
       @tree = {}
@@ -56,7 +51,32 @@ module Templates
       errors.reject { |_, problems| problems.empty? }
     end
 
+    # Advice that does not fail the gate, by "namespace/slug": what #call noted (a dependency
+    # pinned to an older version than the head, an ignored namespaces file), and a step whose
+    # text names a platform tool the step does not list (docs/design/tool-attachment.md §5.2).
+    # A session gets only the tools its workflow or step lists, so the step could not call it.
+    # A prohibition ("do not call board_move_task") warns too; that is accepted for a warning.
+    #
+    # @return [Hash{String => Array<String>}] "namespace/slug" → warnings
+    def warnings
+      found = @warnings.reject { |_, notes| notes.empty? }.transform_values(&:dup)
+      tool_warnings.each { |identifier, messages| (found[identifier] ||= []).concat(messages) }
+      found
+    end
+
     private
+
+    def tool_warnings
+      template_dirs(@root).each_with_object({}) do |dir, found|
+        package = loadable_package(dir)
+        next unless package
+
+        messages = unlisted_tool_warnings(package)
+        found[identifier_for(dir)] = messages if messages.any?
+      rescue Psych::Exception
+        next # call reports the malformed definition
+      end
+    end
 
     def partner_call(errors)
       @warnings[REGISTRY_KEY] << "#{REGISTRY_KEY} is ignored by Flow; the namespace is set by an administrator" if @root.join(REGISTRY_KEY).file?
@@ -70,6 +90,51 @@ module Templates
         errors[identifier].concat(check(dir, identifier, nil))
       end
       errors.reject { |_, problems| problems.empty? }
+    end
+
+    # A directory that does not load or does not validate is reported by `call`, so
+    # `warnings` skips it instead of raising.
+    def loadable_package(dir)
+      return unless dir.join(Package::DEFINITION_FILE).file?
+
+      package = Package.from_directory(dir)
+      package if Validator.new(package).errors.empty?
+    end
+
+    def unlisted_tool_warnings(package)
+      platform_names = platform_tool_names
+      keys_to_names = package.section("tools").to_h { |tool| [ tool["key"].to_s.downcase, tool["platform"] || tool["name"] ] }
+      agents = package.section("agents").index_by { |agent| agent["key"] }
+
+      package.section("workflows").flat_map do |workflow|
+        base_tools = Array(workflow.dig("base", "tools"))
+        Array(workflow["steps"]).flat_map do |step|
+          listed = (base_tools + Array(step["tools"])).map { |key| keys_to_names[key.to_s.downcase] || key }
+          named = named_tools(step_texts(step, agents[step["agent"]]), platform_names, keys_to_names)
+          (named - listed).sort.map do |name|
+            "workflow #{workflow['key']} step #{step['key']} names #{name} but does not list it in tools"
+          end
+        end
+      end
+    end
+
+    def step_texts(step, agent)
+      texts = [ step["instructions"] ]
+      texts += Array(step["sub_steps"]).flat_map { |sub| [ sub["name"], sub["instructions"] ] }
+      texts += agent.values_at("persona", "principles", "title", "communication_style") if agent
+      texts.compact.map(&:to_s)
+    end
+
+    # Names of the platform tools in the text, plain or as a {{tool:<key>}} reference.
+    def named_tools(texts, platform_names, keys_to_names)
+      text = texts.join("\n")
+      plain = platform_names.select { |name| text.match?(/(?<![a-z0-9_])#{Regexp.escape(name)}(?![a-z0-9_])/i) }
+      referenced = text.scan(/\{\{tool:([^}\s]+)\}\}/i).flatten.filter_map { |key| keys_to_names[key.downcase] }
+      (plain + referenced).uniq
+    end
+
+    def platform_tool_names
+      Tools::Registry.definitions.values.select { |d| d.audience == :session && d.user_attachable && d.inject_rules.empty? }.map(&:name)
     end
 
     def read(root, file)

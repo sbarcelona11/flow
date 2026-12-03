@@ -171,6 +171,21 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_equal "object", board.dig("inputSchema", "type")
   end
 
+  test "tools/list asks clients that defer tools behind search to keep finish_session loaded" do
+    attach_platform_tool("finish_session")
+    attach_platform_tool("board_list_tasks")
+
+    tools = listed_tools(rpc("tools/list"))
+    finish = tools.find { |t| t["name"] == "finish_session" }
+    board = tools.find { |t| t["name"] == "board_list_tasks" }
+
+    assert finish.dig("_meta", "anthropic/alwaysLoad")
+    assert finish.dig("_meta", "antigravity/alwaysLoad")
+    assert_equal [ "session_lifecycle" ], finish.dig("_meta", "ai.aixle/tags")
+    assert_nil board.dig("_meta", "anthropic/alwaysLoad")
+    assert_nil board.dig("_meta", "antigravity/alwaysLoad")
+  end
+
   test "tools/list hides an integration-gated tool until the integration is active" do
     attach_platform_tool("chat_post_message")
     attach_platform_tool("board_list_tasks")
@@ -178,8 +193,12 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     names = listed_tools(rpc("tools/list")).map { |t| t["name"] }
     refute_includes names, "chat_post_message"
 
-    create(:integration, company: @company, project: @project, provider: :slack,
-                         status: :active, connected_by: @user)
+    slack = create(:integration, company: @company, project: @project, provider: :slack,
+                                 status: :active, connected_by: @user)
+    names = listed_tools(rpc("tools/list")).map { |t| t["name"] }
+    refute_includes names, "chat_post_message", "an install the session was not given is not reachable"
+
+    @session.integrations << slack
     names = listed_tools(rpc("tools/list")).map { |t| t["name"] }
     assert_includes names, "chat_post_message"
   end
@@ -208,6 +227,58 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_match(/workflow context/i, text)
   end
 
+  # ── tool usage counters (docs/design/session-tool-usage-analytics.md) ──
+
+  def tool_stat(name)
+    SessionToolStat.find_by(terminal_session: @session, tool_name: name)
+  end
+
+  test "tools/call counts each call, and the counters equal the calls made" do
+    attach_platform_tool("list_sub_steps")
+
+    3.times { rpc("tools/call", { name: "list_sub_steps", arguments: {} }) }
+
+    # Without a workflow context the tool answers with a non-zero exit code: a failure each time.
+    assert_equal [ 3, 3 ], [ tool_stat("list_sub_steps").calls, tool_stat("list_sub_steps").failures ]
+  end
+
+  test "a call to an entitled-but-disconnected tool is counted as a failure" do
+    attach_platform_tool("chat_post_message")
+
+    rpc("tools/call", { name: "chat_post_message", arguments: { text: "hi" } })
+
+    assert_equal [ 1, 1 ], [ tool_stat("chat_post_message").calls, tool_stat("chat_post_message").failures ]
+  end
+
+  test "a tool outside the entitlement and tools/list record nothing" do
+    attach_platform_tool("list_sub_steps")
+
+    rpc("tools/call", { name: "no_such_tool", arguments: {} })
+    rpc("tools/list")
+
+    assert_equal 0, SessionToolStat.where(terminal_session: @session).count
+  end
+
+  test "a failing recording does not change the tool's response" do
+    attach_platform_tool("list_sub_steps")
+    SessionToolStat.connection.stubs(:exec_update).raises(ActiveRecord::StatementInvalid, "down")
+
+    body = rpc("tools/call", { name: "list_sub_steps", arguments: {} })
+
+    assert_match(/workflow context/i, body.dig("result", "content").map { |c| c["text"] }.join("\n"))
+  end
+
+  test "the counters hold the tool name only, never an argument" do
+    attach_platform_tool("chat_post_message")
+    marker = "marker-#{SecureRandom.hex(6)}"
+
+    rpc("tools/call", { name: "chat_post_message", arguments: { text: marker } })
+
+    row = SessionToolStat.where(terminal_session: @session).sole
+    assert_equal "chat_post_message", row.tool_name
+    assert_not_includes row.attributes.values.map(&:to_s).join(" "), marker
+  end
+
   test "tools/call on an entitled-but-disconnected tool returns an actionable in-band error" do
     attach_platform_tool("chat_post_message")
 
@@ -217,6 +288,20 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     text = body.dig("result", "content").map { |c| c["text"] }.join("\n")
     assert_match(/chat integration is not connected/i, text)
     assert_match(/Project Settings/, text)
+  end
+
+  test "tools/call on a tool whose integration is connected to the project but not attached to the session says to attach it" do
+    create(:integration, company: @company, project: @project, provider: :slack,
+                         status: :active, connected_by: @user)
+    attach_platform_tool("chat_post_message")
+
+    body = rpc("tools/call", { name: "chat_post_message", arguments: { text: "hi" } })
+
+    assert body.dig("result", "isError")
+    text = body.dig("result", "content").map { |c| c["text"] }.join("\n")
+    assert_match(/chat integration is not attached to this session/i, text)
+    assert_match(/Attach it to the workflow, the step or the session/, text)
+    assert_no_match(/Project Settings/, text)
   end
 
   test "the in-band error for a disconnected tool is stamped on the modern wire" do
@@ -295,6 +380,17 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     refute_match(/Project Settings/, body["error"]["message"].to_s)
   end
 
+  test "a Coder connection does not put coder tools in tools/list or make them callable" do
+    create(:integration, :coder, :active, company: @company, project: @project, connected_by: @user)
+
+    names = listed_tools(rpc("tools/list")).map { |t| t["name"] }
+    assert names.none? { |n| n.start_with?("coder_") }
+
+    body = rpc("tools/call", { name: "coder_ssh_exec", arguments: {} })
+    assert_nil body["result"]
+    assert body["error"].present?
+  end
+
   test "the /mcp alias serves the same endpoint" do
     attach_platform_tool("board_list_tasks")
 
@@ -334,13 +430,17 @@ class McpControllerTest < ActionDispatch::IntegrationTest
 
   # ── integration-gated Coder tools ──
 
-  test "Coder tools surface through aixle-tools once the Coder integration is active" do
+  test "an attached Coder tool surfaces once the Coder integration is active" do
+    attach_platform_tool("coder_ssh_exec")
     names = listed_tools(rpc("tools/list")).map { |t| t["name"] }
     refute_includes names, "coder_ssh_exec"
 
-    create(:integration, company: @company, project: @project,
-                         provider: :coder, status: :active, connected_by: @user)
+    coder = create(:integration, company: @company, project: @project,
+                                 provider: :coder, status: :active, connected_by: @user)
+    names = listed_tools(rpc("tools/list")).map { |t| t["name"] }
+    refute_includes names, "coder_ssh_exec", "a connected integration is not reachable until it is in the session's set"
 
+    @session.integrations << coder
     names = listed_tools(rpc("tools/list")).map { |t| t["name"] }
     assert_includes names, "coder_ssh_exec"
   end

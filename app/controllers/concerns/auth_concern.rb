@@ -136,8 +136,12 @@ module AuthConcern
     head(:unauthorized) unless signed_in?
   end
 
+  # AD-19: /admin takes a session that proved the operator's authentication codes
+  # as well as the password. An impersonation passes on the strength of the
+  # session that started it, which could only do so from /admin.
   def authenticate_admin!
-    redirect_to(admin_login_path) unless signed_in? && true_user&.super_admin?
+    redirect_to(admin_login_path) unless signed_in? && true_user&.super_admin? &&
+                                         (impersonated? || Auth::OperatorTotp.proved?(current_user_session))
   end
 
   # The signed-in user: the owner of a live UserSession who is still
@@ -204,7 +208,14 @@ module AuthConcern
   # Someone in no company — a super admin — has no company page to open, and
   # the root sends them on to theirs.
   def app_home_path
-    current_company ? company_projects_path : root_path
+    return root_path unless current_company
+    return company_getting_started_path if land_on_getting_started?
+
+    company_projects_path
+  end
+
+  def land_on_getting_started?
+    Feature.enabled?(:product_tour, company: current_company) && current_membership.getting_started_pending?
   end
 
   def current_company
@@ -232,11 +243,14 @@ module AuthConcern
     session[IMPERSONATION_KEY] = admin.id
   end
 
+  # The operator's own session ended when the impersonation started, so the proofs
+  # it held for /admin move to the one that replaces it.
   def stop_impersonating_user
     admin = true_user if impersonated?
     return sign_out if admin.nil?
 
-    sign_in(admin)
+    user_session = sign_in(admin, provider: IdentityProvider.password)
+    Auth::SessionService.record_proof(user_session, IdentityProvider.deployment!("totp"))
   end
 
   def impersonated?
@@ -248,7 +262,7 @@ module AuthConcern
   # never an unscoped page.
   #
   # An impersonated request passes: the operator's own authentication backs it,
-  # and AD-19 already restricts operators to a password.
+  # a password and authentication codes (AD-19).
   def company_auth_policy_satisfied?(company = current_company)
     return true if company.nil? || impersonated?
 

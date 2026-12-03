@@ -12,7 +12,7 @@ Each integration has its own page:
 | **GitHub** | Repositories cloned in sessions with `git` and `gh` authenticated, the `pull_request_*` tools, CI gates on checks and workflow runs, GitHub Projects as trackers | [GitHub](/docs/github) |
 | **GitLab** | Repositories cloned in sessions, the `pull_request_*` tools for merge requests, CI gates on pipelines, pull request triggers on merge request reviews and comments, GitLab projects' issues as trackers | [GitLab](/docs/gitlab) |
 | **Bitbucket** | Repositories cloned in sessions, the `pull_request_*` tools, CI gates on pull-request builds — through the Aixle Flow app or an access token | [Bitbucket](/docs/bitbucket) |
-| **Azure DevOps** | Repositories and pull requests, Azure Boards as a tracker, Service Hooks | [Azure DevOps](/docs/azure-devops) |
+| **Azure DevOps** | Repositories cloned in sessions, the `pull_request_*` tools, Azure Boards as a tracker, Service Hooks | [Azure DevOps](/docs/azure-devops) |
 | **Jira** | Jira Cloud projects as trackers: tracker triggers and the `tracker_*` tools | [Jira](/docs/jira) |
 | **Linear** | Linear teams as trackers: tracker triggers and the `tracker_*` tools | [Linear](/docs/linear) |
 | **YouTrack** | YouTrack projects, Cloud or self-hosted, as trackers: tracker triggers and the `tracker_*` tools | [YouTrack](/docs/youtrack) |
@@ -27,7 +27,7 @@ Azure Boards, Jira, GitHub Projects, GitLab issues, Linear and YouTrack are all 
 tracker is, the project's **Trackers** page, the one-column intake and tracker
 triggers are described once, on [Trackers](/docs/trackers).
 
-Two things look like integrations but live elsewhere:
+Three things look like integrations but live elsewhere:
 
 - **Sign-in with Google or Microsoft** is configured by whoever runs the
   installation: [Configuring sign-in methods](/docs/configuring-sso).
@@ -35,6 +35,9 @@ Two things look like integrations but live elsewhere:
   servers, added on the project's **Connectors** page:
   [MCP servers](/docs/mcp). Linear's own MCP server is one too, apart from the
   Linear tracker.
+- **Email** needs no connection: an **Email** trigger gets an address of its
+  own, and the agent answers with the `email_*` tools. See
+  [Email triggers](/docs/email-triggers).
 
 ## Webhooks reference
 
@@ -53,6 +56,7 @@ each verifies the caller its own way.
 | Slack | `POST /webhooks/slack/events`, `POST /webhooks/slack/interactions` (the **Run workflow** shortcut and its form) and `POST /webhooks/slack/commands` (the slash command) | Slack's request signature with `SLACK_SIGNING_SECRET` |
 | Microsoft Teams | `POST /webhooks/teams/activities` | The Bot Framework's signed token: its keys, issuer, audience (the bot's app id) and service URL |
 | Incoming webhook trigger | `POST /webhooks/in/<slug>` | What the trigger is set to: HMAC SHA-256, a shared token header, or nothing |
+| Email, from a self-hosted installation's own mail server | `POST /webhooks/email/raw` ([Configuration reference](/docs/config-schema#inbound-email)) | `INBOUND_EMAIL_RAW_TOKEN` in `Authorization: Bearer` |
 
 Azure DevOps sends no signature, so the subscription's own password is the
 whole credential. That is why the endpoint id in its URL is only a route, never

@@ -8,6 +8,13 @@ module Admin
       super
     end
 
+    # Operators are added, changed and removed from the console only
+    # (docs/operations/operator-accounts.md): an operator who could edit another
+    # one here could reset their password and codes and take the account over.
+    def scoped_resource
+      super.non_operators
+    end
+
     def resource_params
       params_hash = super
       if params_hash[:password].blank? && params_hash[:password_confirmation].blank?
@@ -17,30 +24,22 @@ module Admin
       params_hash
     end
 
+    # Soft delete instead of a hard destroy: board activities (and other
+    # historical records) referencing this user must be preserved, and a real
+    # DELETE would violate the FK on board_activities.actor_id.
     def destroy
-      if requested_resource.super_admin?
-        redirect_to admin_users_path, alert: "Cannot delete super admin user"
-      else
-        # Soft delete instead of a hard destroy: board activities (and other
-        # historical records) referencing this user must be preserved, and a real
-        # DELETE would violate the FK on board_activities.actor_id.
-        requested_resource.soft_delete!
-        redirect_to(
-          after_resource_destroyed_path(requested_resource),
-          notice: "User was successfully deleted."
-        )
-      end
+      requested_resource.soft_delete!
+      redirect_to(
+        after_resource_destroyed_path(requested_resource),
+        notice: "User was successfully deleted."
+      )
     end
 
     # Irreversible hard delete, distinct from the soft-delete #destroy above.
-    # Guarded three ways: super-admin accounts are refused, the admin must type
-    # the exact email to confirm, and the view adds a data-turbo-confirm prompt.
+    # The admin must type the exact email to confirm, and the view adds a
+    # data-turbo-confirm prompt.
     def permanent_destroy
       user = requested_resource
-
-      if user.super_admin?
-        return redirect_to admin_users_path, alert: "Cannot permanently delete a super admin user"
-      end
 
       if params[:confirm_email].to_s.strip.casecmp?(user.email)
         Users::PermanentDeletionService.call(user: user, actor: true_user)
@@ -83,7 +82,7 @@ module Admin
     end
 
     def stop_impersonate
-      impersonated = current_user
+      impersonated = acted_on(current_user)
       audit!(impersonated, "impersonate_stop", "#{true_user.email} stopped impersonating #{impersonated.email}")
       stop_impersonating_user
       redirect_to admin_users_path

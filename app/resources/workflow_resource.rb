@@ -94,4 +94,9 @@ class WorkflowResource < ApplicationResource
   attribute :run_inputs do |workflow|
     Workflows::RunInputs.declared(workflow).map(&:to_h)
   end
+
+  typelize "number[]"
+  attribute :base_integration_ids do |workflow|
+    workflow.base_integration_ids
+  end
 end

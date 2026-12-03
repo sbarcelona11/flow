@@ -72,7 +72,7 @@ Every session's context is assembled by an ordered chain of builders:
 10. **BoardContext** *(runs about a board task)* — task details.
 11. **Tools** — the shell tools, the MCP servers, and the names of the available tools. Each runtime gets a tool's description and parameters from the MCP server itself.
 12. **Resources** — repositories, input assets, skills.
-13. **ConfigItems** *(when config items are attached)* — the names of the secrets and variables the agent may read with `get_config_item`.
+13. **ConfigItems** *(when config items are attached)* — the names of the secrets and variables the agent may read with `get_config_item`, and, when a secret is attached, the rule that a secret's value is never posted anywhere: the agent writes the secret's name instead.
 14. **BmadMethod** *(if enabled)* — BMAD methodology framework.
 15. **OutputRules** — output formatting expectations.
 16. **SessionCompletion** *(automatic sessions only)* — the session ends only when the agent calls `finish_session` or `fail_session`.
@@ -104,7 +104,7 @@ of them names one and the workflow has `inherit_all_project_resources`.
 | Step starts then immediately fails with "no credentials"      | The runtime's credentials aren't configured for the user who triggered the run.             |
 | Agent has no access to the codebase                           | No repository is selected on the step, the workflow, or the run.                            |
 | Agent can't reach an MCP server                               | MCP server credentials missing in **Config Items**, or wrong `transport`.                   |
-| Container hangs in "pulling image"                            | Run `make build-agents` to rebuild the runtime images locally.                              |
+| Container hangs in "pulling image"                            | The runtime image is missing locally. Run `make pull-agents`, or `make build-agents` to build it. |
 | `cost_cents` is `null` on a finished session                  | The runtime didn't emit usage events. Check the session logs in **Admin → Session Logs**.   |
 
 For how to write the instructions a step gives its agent, see the [Prompt guide](/docs/prompt-guide).

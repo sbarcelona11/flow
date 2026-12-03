@@ -124,7 +124,7 @@ module ContextBuilders
         - **Files** land in `/workspace/assets/` from the workflow's `base_asset_ids`,
           the step's `asset_ids`, and the files picked when a run starts. Files
           attached to a board task are NOT mounted — the step agent reads them with
-          its board tools. Declare expectations with `input_asset_specs` /
+          board tools attached to the step (`board_get_task_assets`). Declare expectations with `input_asset_specs` /
           `output_asset_specs`. A step receives the outputs of every step it runs
           after, directly or through others.
         - **References** in instructions (`{{asset:<id>}}`, `{{output:<step id>:<file>}}`,
@@ -173,16 +173,22 @@ module ContextBuilders
         issue in a connected task tracker is created, moves to a status — a column
         on its board — is assigned, or gets a comment), `pull_request` (a review
         is submitted or a comment is added on a pull request of a connected
-        repository), or `event`.
+        repository), `email` (an email to the address the trigger gets; returned in
+        `email_inbox.address`), or `event`.
         - Unattended kinds (chat, schedule, webhook, event, tracker, pull_request,
-          and an `auto` column trigger) need `allow_non_interactive` on every step.
+          email, and an `auto` column trigger) need `allow_non_interactive` on every step.
+        - An email trigger usually wants `subject_policy: find_or_create_task`, so a
+          thread's emails land on one card. The trigger does not grant tools: attach
+          `email_reply` (and `email_read_thread`) to the step that answers.
         - A chat trigger listens in one channel connected to the company
           (`chat_channel_id` from `list_chat_channels`). To connect another, call
           `create_chat_connect_code` and give the user its `invite`, `mention` and
-          `command` to post in that channel.
+          `command` to post in that channel. The trigger does not grant tools: attach
+          `chat_post_message` to the step that replies.
         - A tracker trigger usually wants `subject_policy: find_or_create_task`, so
           every event about one issue lands on the same board task. Moving the
-          issue on is the workflow's job, with the tracker_* tools.
+          issue on is the workflow's job, with the tracker_* tools: attach the tracker
+          tools the step needs, a tracker trigger does not grant them.
         - A pull request trigger that fixes review feedback wants
           `filter_predicate: {"review.verdict": "changes_requested"}`, a step with
           the repository attached, and `subject_policy: existing_task` to land on

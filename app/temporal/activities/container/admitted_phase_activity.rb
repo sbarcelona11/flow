@@ -15,7 +15,7 @@ module Activities
       # stay usable instead of needing an operator. Every client we speak to
       # raises its own error class on the wire — Kubeclient::HttpError,
       # Docker::Error::*, Errno, OpenSSL, Timeout — so none of these can be a
-      # half-sent RPC. Runners::Machines::NoMachine is raised by
+      # half-sent RPC. Runners::Errors::NoEnvironment is raised by
       # RunnerRuntime#create_container's machine acquisition, before this
       # attempt sends any runner op: a machine unregistered or failed after the
       # launch resolved its runner. A replayed create whose first attempt was
@@ -24,7 +24,7 @@ module Activities
       # AD-5's default: unknown means the slot is held.
       NEVER_DISPATCHED = [
         ActiveRecord::ActiveRecordError, NoMethodError, NameError, ArgumentError, TypeError, KeyError,
-        Runners::Machines::NoMachine
+        Runners::Errors::NoEnvironment
       ].freeze
 
       def run(input)
@@ -64,7 +64,9 @@ module Activities
         result = ContainerService.new(strategy: session.strategy, state: strategy_state(state)).run_phase(phase)
         ActiveRecord::Base.transaction do
           operation&.update!(state: "completed", result: result)
-          admission.update!(phase_state: result, runtime_id: result[:container_id] || admission.runtime_id, wait_reason: nil)
+          admission.assign_attributes(phase_state: result, runtime_id: result[:container_id] || admission.runtime_id)
+          admission.stop_waiting
+          admission.save!
         end
         result
       rescue ContainerService::PhaseError => e
@@ -73,6 +75,10 @@ module Activities
           admission.update!(wait_reason: e.original_error.reason, last_error: e.original_error.message)
           return { "capacity_wait" => true }
         end
+        # The phase failed for a reason of its own: the wait's message goes, and
+        # the failure is the session's.
+        admission.clear_wait_error
+        admission.save!
         record_failed_operation(operation, e)
         raise TemporalExceptions.non_retryable(e, benign: expected_phase_failure?(admission, e.original_error))
       rescue SessionAdmissionService::Stopped, SessionAdmissionService::UncertainOperation => e
@@ -141,7 +147,7 @@ module Activities
         if !absent && runtime.cleanup_ready?(admission.runtime_id)
           state = collect_outputs(admission, session, state)
           # A session on a runner's machine that failed gets a reset, whatever
-          # its policy (DESIGN.md §7.2), and counts toward the machine's streak.
+          # its policy (DESIGN.md §7.2).
           runtime.cleanup_session(admission.runtime_id, failed: session_failed?(session, state))
           absent = runtime.session_absent?(admission.runtime_id)
         end

@@ -98,6 +98,10 @@ module Tools
       # Refuse keys the schema does not list, for clients that validate against it.
       def strict = @h[:input_schema]["additionalProperties"] = false
 
+      # Keep the tool in the model's initial tool list where the client would otherwise
+      # defer it behind tool search (Tools::MCPRequestHandler::ALWAYS_LOAD_META).
+      def always_load(value = true) = @h[:always_load] = value
+
       # Raw JSON-Schema hash, used verbatim (normalized to the JSON type
       # system — symbol keys and values become strings). For simple shapes
       # prefer the param sugar below.

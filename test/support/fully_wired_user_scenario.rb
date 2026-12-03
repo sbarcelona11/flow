@@ -87,6 +87,7 @@ class FullyWiredUserScenario
     create(:trigger_event, actor: @user, event_type: "webhook.deploy", source: "webhook", project: @project,
                            company: @company)
     WebhookEndpoint.create_for_trigger!(project: @project, created_by: @user)
+    create(:email_inbox, project: @project, created_by: @user)
     TemplateInstall.create!(project: @project, installed_by: @user, namespace: "aixle", slug: "starter", version: 1,
                             commit_sha: "abc123", package_digest: "digest", idempotency_key: "install-1")
 
@@ -140,7 +141,7 @@ class FullyWiredUserScenario
   def build_company_records
     create(:integration, company: @company, connected_by: @user)
     runner = create(:runner, :manual, company: @company, created_by: @user)
-    Runners::Credentials.mint_registration!(runner, created_by: @user)
+    Runners::Infrastructure::Credentials::Tokens.mint_unbound_registration!(runner, created_by: @user)
     create(:runner_environment, runner: runner, created_by: @user)
     create(:azure_devops_installation, company: @company, approved_by: @user, approved_at: Time.current)
     create(:bitbucket_installation, :bound, company: @company, bound_by: @user)

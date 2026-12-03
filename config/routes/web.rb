@@ -59,6 +59,8 @@ post "/webhooks/azure_devops/:endpoint_id", to: "webhooks/azure_devops#receive",
 # Generic inbound webhook gateway (arbitrary sources, public — verified
 # per-endpoint via WebhookEndpoint#verification_strategy on the raw body).
 post "/webhooks/in/:slug", to: "webhooks/ingress#receive", as: :webhook_ingress
+# Raw MIME from a self-hoster's mail server (docs/design/email-triggers.md §5.2).
+post "/webhooks/email/raw", to: "webhooks/email_raw#receive", as: :email_raw_webhook
 post "/webhooks/trackers/app/jira", to: "webhooks/trackers#receive_app", as: :tracker_app_webhook
 post "/webhooks/trackers/app/linear", to: "webhooks/trackers#receive_linear_app", as: :tracker_linear_app_webhook
 post "/webhooks/trackers/:endpoint_token", to: "webhooks/trackers#receive", as: :tracker_webhook
@@ -300,6 +302,12 @@ namespace :api, defaults: { format: :json } do
             end
             resources :triggers, only: %i[index create update destroy] do
               get :outputs, on: :collection
+              # An email trigger's address: a new one, its paused replies, what reached it.
+              member do
+                post :rotate_email_address
+                post :resume_email_replies
+                get :emails
+              end
             end
             resource :aggregate, only: %i[update] do
               post :check
@@ -368,6 +376,10 @@ end
 namespace :admin do
   root to: "dashboards#show"
 
+  concern :file_downloads do
+    get :download, on: :member
+  end
+
   resources :users do
     member do
       post :impersonate
@@ -388,10 +400,10 @@ namespace :admin do
   resources :project_collaborators
   resources :agent_credentials
   resources :terminal_sessions, only: %i[index show]
-  resources :session_logs, only: %i[index show]
+  resources :session_logs, only: %i[index show], concerns: :file_downloads
   resources :assets, only: %i[index show]
-  resources :asset_versions, only: %i[index show]
-  resources :tool_results, only: %i[index show]
+  resources :asset_versions, only: %i[index show], concerns: :file_downloads
+  resources :tool_results, only: %i[index show], concerns: :file_downloads
 
   resources :agents, only: %i[index show]
   resources :boards, only: %i[index show]
@@ -409,18 +421,19 @@ namespace :admin do
   resources :repositories, only: %i[index show]
   resources :skills, only: %i[index show]
   resources :tools, only: %i[index show]
-  resources :tool_files, only: %i[index show]
+  resources :tool_files, only: %i[index show], concerns: :file_downloads
   resources :workflows, only: %i[index show]
   resources :workflow_runs, only: %i[index show]
-  resources :workflow_run_assets, only: %i[index show]
+  resources :workflow_run_assets, only: %i[index show], concerns: :file_downloads
   resources :steps, only: %i[index show]
   resources :step_runs, only: %i[index show]
   resources :sub_steps, only: %i[index show]
   resources :sub_step_runs, only: %i[index show]
   resources :task_comments, only: %i[index show]
-  resources :task_assets, only: %i[index show]
+  resources :task_assets, only: %i[index show], concerns: :file_downloads
   resources :usage_statistics, only: %i[index show]
   resources :session_concurrency_limits
+  resources :operator_actions, only: %i[index show]
   # Not an Administrate resource: manual triggers for the mirrored catalogs, so a
   # fresh deployment does not sit on an empty catalog until the first scheduled run.
   resources :catalog_syncs, only: %i[index create]
@@ -493,7 +506,8 @@ scope module: :web, defaults: { format: :html } do
 
   # The platform operator's own door. /login decides what to offer by the
   # address's domain, and the operator's domain belongs to no workspace, so
-  # that screen never reaches a password for them (AD-19: password only).
+  # that screen never reaches a password for them (AD-19: a password and
+  # authentication codes, nothing else).
   get "admin/login", to: "admin_sessions#new", as: :admin_login
   post "admin/login", to: "admin_sessions#create"
 
@@ -514,6 +528,7 @@ scope module: :web, defaults: { format: :html } do
   scope "legal", controller: "legal", as: "legal" do
     get "/", action: :index
     get "privacy_policy", action: :privacy_policy
+    get "subprocessors", action: :subprocessors
     get "terms_of_service", action: :terms_of_service
     get "terms_of_use", action: :terms_of_use
   end
@@ -641,6 +656,10 @@ scope module: :web, defaults: { format: :html } do
 
   scope "company/:company_slug", module: :company, as: :company do
     post "feedback", to: "feedback#create", as: :feedback
+    # Getting started and the product tour (docs/design/product-tour.md).
+    resource :getting_started, only: :show, controller: "getting_started"
+    post "getting_started/build_with_ai", to: "getting_started#build_with_ai", as: :getting_started_build_with_ai
+    resource :product_tour, only: :update
     resources :members, only: %i[index create update destroy] do
       post :resend, on: :member
     end
@@ -673,10 +692,8 @@ scope module: :web, defaults: { format: :html } do
         post :revoke
         post :registration_token
       end
-      # A machine belongs to its runner. Return to service: a failed machine of
-      # the runner is reset (§5.2). Revoke: the machine leaves for good (§9.3).
+      # A machine belongs to its runner. Revoke: the machine leaves for good (§9.3).
       resources :machines, only: [], controller: "runners/machines" do
-        post :return_to_service, on: :member
         post :revoke, on: :member
       end
     end
@@ -750,6 +767,7 @@ scope module: :web, defaults: { format: :html } do
         end
         resources :workflow_runs, only: %i[index show create] do
           member do
+            get :status
             post :cancel
             post :approve_step
             post :approve_items
@@ -802,6 +820,8 @@ scope module: :web, defaults: { format: :html } do
             post :linear_inspect
             # GitLab: the OAuth app redirect that starts a service-account connection.
             get :gitlab_oauth_start
+            # Coder: the templates a token can see, before the connection is saved.
+            post :coder_templates
             # YouTrack: a pairing for the Aixle Flow app on the instance.
             post :youtrack_connect
             # Microsoft Teams: a pending connection and its approval link.
@@ -812,6 +832,7 @@ scope module: :web, defaults: { format: :html } do
             get :teams_package
             post :teams_link
             get :jira_projects
+            get :coder_template_list
             get :github_projects
             get :linear_teams
             get :gitlab_projects
@@ -844,11 +865,9 @@ scope module: :web, defaults: { format: :html } do
             post :revoke
             post :registration_token
           end
-          # A machine belongs to its runner. Return to service: a failed machine
-          # of the project's runner is reset (§5.2). Revoke: the machine leaves
-          # for good (§9.3).
+          # A machine belongs to its runner. Revoke: the machine leaves for good
+          # (§9.3).
           resources :machines, only: [], controller: "runners/machines" do
-            post :return_to_service, on: :member
             post :revoke, on: :member
           end
         end

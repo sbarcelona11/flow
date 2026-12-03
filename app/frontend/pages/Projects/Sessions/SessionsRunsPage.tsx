@@ -444,7 +444,7 @@ const SessionsRunsPage = ({
             </Center>
           )}
         >
-          <div className={classes.tableWrap}>
+          <div className={classes.tableWrap} data-tour="sessions-list">
             <div className={classes.table}>
               <div className={classes.thead}>
                 <span />
@@ -551,7 +551,7 @@ function EntryRow({
             {isRun && (
               <>
                 <span className={classes.nameSubSep}>·</span>
-                {entry.stepsCompleted}/{entry.stepsTotal} steps
+                {entry.stepsCompleted}/{entry.stepsTotal} {entry.stepsTotal === 1 ? 'session' : 'sessions'}
               </>
             )}
             {task && (

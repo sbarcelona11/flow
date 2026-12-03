@@ -163,6 +163,11 @@ export function webhookIngressPath(slug: ScalarType, options?: object): string {
   return "/" + "webhooks" + "/" + "in" + "/" + slug + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["slug","format"]);
 }
 
+/** /webhooks/email/raw(.:format) */
+export function emailRawWebhookPath(options?: object): string {
+  return "/" + "webhooks" + "/" + "email" + "/" + "raw" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
+}
+
 /** /webhooks/trackers/app/jira(.:format) */
 export function trackerAppWebhookPath(options?: object): string {
   return "/" + "webhooks" + "/" + "trackers" + "/" + "app" + "/" + "jira" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
@@ -663,6 +668,21 @@ export function outputsApiV1ProjectWorkflowTriggersPath(project_id: ScalarType, 
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "triggers" + "/" + "outputs" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","workflow_id","format"]);
 }
 
+/** /api/v1/projects/:project_id/workflows/:workflow_id/triggers/:id/rotate_email_address(.:format) */
+export function rotateEmailAddressApiV1ProjectWorkflowTriggerPath(project_id: ScalarType, workflow_id: ScalarType, id: ScalarType, options?: object): string {
+  return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "triggers" + "/" + id + "/" + "rotate_email_address" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","workflow_id","id","format"]);
+}
+
+/** /api/v1/projects/:project_id/workflows/:workflow_id/triggers/:id/resume_email_replies(.:format) */
+export function resumeEmailRepliesApiV1ProjectWorkflowTriggerPath(project_id: ScalarType, workflow_id: ScalarType, id: ScalarType, options?: object): string {
+  return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "triggers" + "/" + id + "/" + "resume_email_replies" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","workflow_id","id","format"]);
+}
+
+/** /api/v1/projects/:project_id/workflows/:workflow_id/triggers/:id/emails(.:format) */
+export function emailsApiV1ProjectWorkflowTriggerPath(project_id: ScalarType, workflow_id: ScalarType, id: ScalarType, options?: object): string {
+  return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "triggers" + "/" + id + "/" + "emails" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","workflow_id","id","format"]);
+}
+
 /** /api/v1/projects/:project_id/workflows/:workflow_id/triggers(.:format) */
 export function apiV1ProjectWorkflowTriggersPath(project_id: ScalarType, workflow_id: ScalarType, options?: object): string {
   return "/" + "api" + "/" + "v1" + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + workflow_id + "/" + "triggers" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["project_id","workflow_id","format"]);
@@ -1048,6 +1068,11 @@ export function adminTerminalSessionPath(id: ScalarType, options?: object): stri
   return "/" + "admin" + "/" + "terminal_sessions" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
 }
 
+/** /admin/session_logs/:id/download(.:format) */
+export function downloadAdminSessionLogPath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "session_logs" + "/" + id + "/" + "download" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
 /** /admin/session_logs(.:format) */
 export function adminSessionLogsPath(options?: object): string {
   return "/" + "admin" + "/" + "session_logs" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
@@ -1068,6 +1093,11 @@ export function adminAssetPath(id: ScalarType, options?: object): string {
   return "/" + "admin" + "/" + "assets" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
 }
 
+/** /admin/asset_versions/:id/download(.:format) */
+export function downloadAdminAssetVersionPath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "asset_versions" + "/" + id + "/" + "download" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
 /** /admin/asset_versions(.:format) */
 export function adminAssetVersionsPath(options?: object): string {
   return "/" + "admin" + "/" + "asset_versions" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
@@ -1076,6 +1106,11 @@ export function adminAssetVersionsPath(options?: object): string {
 /** /admin/asset_versions/:id(.:format) */
 export function adminAssetVersionPath(id: ScalarType, options?: object): string {
   return "/" + "admin" + "/" + "asset_versions" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
+/** /admin/tool_results/:id/download(.:format) */
+export function downloadAdminToolResultPath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "tool_results" + "/" + id + "/" + "download" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
 }
 
 /** /admin/tool_results(.:format) */
@@ -1248,6 +1283,11 @@ export function adminToolPath(id: ScalarType, options?: object): string {
   return "/" + "admin" + "/" + "tools" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
 }
 
+/** /admin/tool_files/:id/download(.:format) */
+export function downloadAdminToolFilePath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "tool_files" + "/" + id + "/" + "download" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
 /** /admin/tool_files(.:format) */
 export function adminToolFilesPath(options?: object): string {
   return "/" + "admin" + "/" + "tool_files" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
@@ -1276,6 +1316,11 @@ export function adminWorkflowRunsPath(options?: object): string {
 /** /admin/workflow_runs/:id(.:format) */
 export function adminWorkflowRunPath(id: ScalarType, options?: object): string {
   return "/" + "admin" + "/" + "workflow_runs" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
+/** /admin/workflow_run_assets/:id/download(.:format) */
+export function downloadAdminWorkflowRunAssetPath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "workflow_run_assets" + "/" + id + "/" + "download" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
 }
 
 /** /admin/workflow_run_assets(.:format) */
@@ -1338,6 +1383,11 @@ export function adminTaskCommentPath(id: ScalarType, options?: object): string {
   return "/" + "admin" + "/" + "task_comments" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
 }
 
+/** /admin/task_assets/:id/download(.:format) */
+export function downloadAdminTaskAssetPath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "task_assets" + "/" + id + "/" + "download" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
 /** /admin/task_assets(.:format) */
 export function adminTaskAssetsPath(options?: object): string {
   return "/" + "admin" + "/" + "task_assets" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
@@ -1376,6 +1426,16 @@ export function editAdminSessionConcurrencyLimitPath(id: ScalarType, options?: o
 /** /admin/session_concurrency_limits/:id(.:format) */
 export function adminSessionConcurrencyLimitPath(id: ScalarType, options?: object): string {
   return "/" + "admin" + "/" + "session_concurrency_limits" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
+}
+
+/** /admin/operator_actions(.:format) */
+export function adminOperatorActionsPath(options?: object): string {
+  return "/" + "admin" + "/" + "operator_actions" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
+}
+
+/** /admin/operator_actions/:id(.:format) */
+export function adminOperatorActionPath(id: ScalarType, options?: object): string {
+  return "/" + "admin" + "/" + "operator_actions" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["id","format"]);
 }
 
 /** /admin/catalog_syncs(.:format) */
@@ -1616,6 +1676,11 @@ export function legalPath(options?: object): string {
 /** /legal/privacy_policy(.:format) */
 export function legalPrivacyPolicyPath(options?: object): string {
   return "/" + "legal" + "/" + "privacy_policy" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
+}
+
+/** /legal/subprocessors(.:format) */
+export function legalSubprocessorsPath(options?: object): string {
+  return "/" + "legal" + "/" + "subprocessors" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["format"]);
 }
 
 /** /legal/terms_of_service(.:format) */
@@ -1908,6 +1973,21 @@ export function companyFeedbackPath(options?: object): string {
   return "/" + "company" + $companySegment(options) + "/" + "feedback" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","format"]);
 }
 
+/** /company/:company_slug/getting_started(.:format) */
+export function companyGettingStartedPath(options?: object): string {
+  return "/" + "company" + $companySegment(options) + "/" + "getting_started" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","format"]);
+}
+
+/** /company/:company_slug/getting_started/build_with_ai(.:format) */
+export function companyGettingStartedBuildWithAiPath(options?: object): string {
+  return "/" + "company" + $companySegment(options) + "/" + "getting_started" + "/" + "build_with_ai" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","format"]);
+}
+
+/** /company/:company_slug/product_tour(.:format) */
+export function companyProductTourPath(options?: object): string {
+  return "/" + "company" + $companySegment(options) + "/" + "product_tour" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","format"]);
+}
+
 /** /company/:company_slug/members/:id/resend(.:format) */
 export function resendCompanyMemberPath(id: ScalarType, options?: object): string {
   return "/" + "company" + $companySegment(options) + "/" + "members" + "/" + id + "/" + "resend" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","id","format"]);
@@ -1971,11 +2051,6 @@ export function revokeCompanySettingsRunnerPath(id: ScalarType, options?: object
 /** /company/:company_slug/settings/runners/:id/registration_token(.:format) */
 export function registrationTokenCompanySettingsRunnerPath(id: ScalarType, options?: object): string {
   return "/" + "company" + $companySegment(options) + "/" + "settings" + "/" + "runners" + "/" + id + "/" + "registration_token" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","id","format"]);
-}
-
-/** /company/:company_slug/settings/runners/:settings_runner_id/machines/:id/return_to_service(.:format) */
-export function returnToServiceCompanySettingsRunnerMachinePath(settings_runner_id: ScalarType, id: ScalarType, options?: object): string {
-  return "/" + "company" + $companySegment(options) + "/" + "settings" + "/" + "runners" + "/" + settings_runner_id + "/" + "machines" + "/" + id + "/" + "return_to_service" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","settings_runner_id","id","format"]);
 }
 
 /** /company/:company_slug/settings/runners/:settings_runner_id/machines/:id/revoke(.:format) */
@@ -2193,6 +2268,11 @@ export function companyProjectWorkflowPath(project_id: ScalarType, id: ScalarTyp
   return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "workflows" + "/" + id + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","id","format"]);
 }
 
+/** /company/:company_slug/projects/:project_id/workflow_runs/:id/status(.:format) */
+export function statusCompanyProjectWorkflowRunPath(project_id: ScalarType, id: ScalarType, options?: object): string {
+  return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "workflow_runs" + "/" + id + "/" + "status" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","id","format"]);
+}
+
 /** /company/:company_slug/projects/:project_id/workflow_runs/:id/cancel(.:format) */
 export function cancelCompanyProjectWorkflowRunPath(project_id: ScalarType, id: ScalarType, options?: object): string {
   return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "workflow_runs" + "/" + id + "/" + "cancel" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","id","format"]);
@@ -2368,6 +2448,11 @@ export function gitlabOauthStartCompanyProjectIntegrationsPath(project_id: Scala
   return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "integrations" + "/" + "gitlab_oauth_start" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","format"]);
 }
 
+/** /company/:company_slug/projects/:project_id/integrations/coder_templates(.:format) */
+export function coderTemplatesCompanyProjectIntegrationsPath(project_id: ScalarType, options?: object): string {
+  return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "integrations" + "/" + "coder_templates" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","format"]);
+}
+
 /** /company/:company_slug/projects/:project_id/integrations/youtrack_connect(.:format) */
 export function youtrackConnectCompanyProjectIntegrationsPath(project_id: ScalarType, options?: object): string {
   return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "integrations" + "/" + "youtrack_connect" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","format"]);
@@ -2396,6 +2481,11 @@ export function teamsLinkCompanyProjectIntegrationPath(project_id: ScalarType, i
 /** /company/:company_slug/projects/:project_id/integrations/:id/jira_projects(.:format) */
 export function jiraProjectsCompanyProjectIntegrationPath(project_id: ScalarType, id: ScalarType, options?: object): string {
   return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "integrations" + "/" + id + "/" + "jira_projects" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","id","format"]);
+}
+
+/** /company/:company_slug/projects/:project_id/integrations/:id/coder_template_list(.:format) */
+export function coderTemplateListCompanyProjectIntegrationPath(project_id: ScalarType, id: ScalarType, options?: object): string {
+  return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "integrations" + "/" + id + "/" + "coder_template_list" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","id","format"]);
 }
 
 /** /company/:company_slug/projects/:project_id/integrations/:id/github_projects(.:format) */
@@ -2511,11 +2601,6 @@ export function revokeCompanyProjectRunnerPath(project_id: ScalarType, id: Scala
 /** /company/:company_slug/projects/:project_id/runners/:id/registration_token(.:format) */
 export function registrationTokenCompanyProjectRunnerPath(project_id: ScalarType, id: ScalarType, options?: object): string {
   return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "runners" + "/" + id + "/" + "registration_token" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","id","format"]);
-}
-
-/** /company/:company_slug/projects/:project_id/runners/:runner_id/machines/:id/return_to_service(.:format) */
-export function returnToServiceCompanyProjectRunnerMachinePath(project_id: ScalarType, runner_id: ScalarType, id: ScalarType, options?: object): string {
-  return "/" + "company" + $companySegment(options) + "/" + "projects" + "/" + project_id + "/" + "runners" + "/" + runner_id + "/" + "machines" + "/" + id + "/" + "return_to_service" + ($hasPresentOwnProperty(options, "format") ? "." + (options as any).format : "") + $buildOptions(options, ["company_slug","project_id","runner_id","id","format"]);
 }
 
 /** /company/:company_slug/projects/:project_id/runners/:runner_id/machines/:id/revoke(.:format) */

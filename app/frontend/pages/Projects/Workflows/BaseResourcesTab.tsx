@@ -1,11 +1,18 @@
 import { Alert, Button, MultiSelect, Switch } from '@mantine/core';
 import type { ReactNode } from 'react';
 
-import type { AwsOidcRolePicker, ConfigItemPicker, RunnerSummary, Workflow } from '@/types/generated';
+import type {
+  AwsOidcRolePicker,
+  ConfigItemPicker,
+  IntegrationPicker,
+  RunnerSummary,
+  Workflow,
+} from '@/types/generated';
 
 import { AssetPicker, type AssetPickerItem } from 'shared/components/AssetPicker';
 import { ToolPicker } from 'shared/components/ToolPicker';
 import { useFeatureFlag } from 'shared/lib/hooks/useFeatureFlag';
+import { integrationLabel } from 'shared/lib/integrationLabel';
 import { type ToolGroup } from 'shared/lib/toolPicker';
 import { RunnerSelect } from 'shared/resources/runners/runnerChoice';
 import { runnerUnusableReason } from 'shared/resources/runners/runnerCopy';
@@ -28,6 +35,7 @@ type BaseResources = Pick<
   | 'baseRepositoryIds'
   | 'baseConfigItemIds'
   | 'baseAwsOidcRoleIds'
+  | 'baseIntegrationIds'
   | 'runnerId'
   | 'budgetCents'
   | 'runInputs'
@@ -44,6 +52,8 @@ interface BaseResourcesTabProps {
   configItems: ConfigItemPicker[];
   /** The picker shows only when the project has roles to offer. */
   awsOidcRoles?: AwsOidcRolePicker[];
+  /** The picker shows only when the project has integrations to offer. */
+  integrations?: IntegrationPicker[];
   runners: RunnerSummary[];
   readOnly: boolean;
   /** Declaring run inputs is part of the action-steps feature. */
@@ -61,6 +71,7 @@ export function BaseResourcesTab({
   repositories,
   configItems,
   awsOidcRoles = [],
+  integrations = [],
   runners,
   readOnly,
   actionsEnabled = false,
@@ -84,6 +95,7 @@ export function BaseResourcesTab({
 
   const baseConfigItemIds = workflow.baseConfigItemIds ?? [];
   const baseAwsOidcRoleIds = workflow.baseAwsOidcRoleIds ?? [];
+  const baseIntegrationIds = workflow.baseIntegrationIds ?? [];
 
   return (
     <div style={{ overflowY: 'auto', height: '100%', background: 'var(--bg)' }}>
@@ -248,7 +260,7 @@ export function BaseResourcesTab({
                 supersededByInherit: false,
                 emptyHint: workflow.inheritAllProjectResources
                   ? 'All project repositories — select to narrow'
-                  : 'None added — steps get code only from their own selection',
+                  : 'None added — sessions get code only from their own selection',
               },
             ] as const
           ).map(({ label, placeholder, data, value, onChange, isEmpty, supersededByInherit, emptyHint }) => (
@@ -288,7 +300,7 @@ export function BaseResourcesTab({
             <Field
               label="AWS roles"
               isEmpty={baseAwsOidcRoleIds.length === 0}
-              emptyHint="None added — steps can attach their own"
+              emptyHint="None added — sessions can attach their own"
             >
               <MultiSelect
                 data={awsOidcRoles.map((r) => ({ value: String(r.id), label: `${r.name} (${r.accountId})` }))}
@@ -298,6 +310,33 @@ export function BaseResourcesTab({
                 searchable
                 placeholder="Select AWS roles…"
                 aria-label="AWS roles"
+                styles={{
+                  input: {
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 5,
+                    fontSize: 13,
+                    minHeight: 36,
+                  },
+                }}
+              />
+            </Field>
+          )}
+          {/* "Inherit all" never attaches an integration either: access to an external account is picked by hand (docs/design/session-integrations.md §3). */}
+          {integrations.length > 0 && (
+            <Field
+              label="Integrations"
+              isEmpty={baseIntegrationIds.length === 0}
+              emptyHint="None added — sessions can attach their own"
+            >
+              <MultiSelect
+                data={integrations.map((i) => ({ value: String(i.id), label: integrationLabel(i) }))}
+                value={toStringArr(baseIntegrationIds)}
+                onChange={(v) => onWorkflowChange('baseIntegrationIds', toNumberArr(v))}
+                disabled={readOnly}
+                searchable
+                placeholder="Select integrations…"
+                aria-label="Integrations"
                 styles={{
                   input: {
                     background: 'var(--bg-card)',

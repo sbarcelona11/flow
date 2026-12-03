@@ -207,7 +207,7 @@ const InstallPage = () => {
         mb={24}
       />
 
-      <Stack gap="lg" maw={860}>
+      <Stack gap="lg" maw={860} data-tour="install-form">
         <Card withBorder padding="lg" radius="md">
           <Stack gap="sm">
             <Title order={2} size="h4">
@@ -440,12 +440,22 @@ const InstallPage = () => {
                     <Button variant="default" onClick={() => install(false)} loading={submitting} disabled={!!blocked}>
                       Install for review
                     </Button>
-                    <Button onClick={() => install(true)} loading={submitting} disabled={!!blocked}>
+                    <Button
+                      onClick={() => install(true)}
+                      loading={submitting}
+                      disabled={!!blocked}
+                      data-tour="install-submit"
+                    >
                       Install and enable
                     </Button>
                   </>
                 ) : (
-                  <Button onClick={() => install(false)} loading={submitting} disabled={!!blocked}>
+                  <Button
+                    onClick={() => install(false)}
+                    loading={submitting}
+                    disabled={!!blocked}
+                    data-tour="install-submit"
+                  >
                     {blocked ?? 'Install'}
                   </Button>
                 )}

@@ -21,9 +21,11 @@ class TriggerBinding < ApplicationRecord
   # pull_request.* events only: the repository this binding listens to; none
   # means any repository of the project on a code host.
   belongs_to :repository, optional: true
-  # chat.message only: the one channel the trigger listens to. It must be
+  # chat.message and chat.action only: the one channel the trigger listens to. It must be
   # connected to the trigger's company (docs/design/shared-chat-workspaces.md §9).
   belongs_to :chat_conversation, optional: true
+  # email.received only: the address the trigger listens on (docs/design/email-triggers.md).
+  belongs_to :email_inbox, optional: true
   # What the API and MCP call it: a connected chat channel.
   alias_attribute :chat_channel_id, :chat_conversation_id
 
@@ -38,6 +40,11 @@ class TriggerBinding < ApplicationRecord
   # it failed (a comment on the issue, a message in the thread), or — chat
   # only — a status card that follows the run (docs/design/teams-integration.md §8.2).
   enumerize :status_reporting, in: %i[none failures lifecycle], default: :failures
+  # chat.action only (docs/design/chat-button-triggers.md): who may start a run
+  # with a click. A button usually stands for a decision, so by default only
+  # people whose linked account can open the project. `lock_buttons` closes a
+  # button block on its first click that starts a run.
+  enumerize :clickable_by, in: %i[project_members anyone], default: :project_members
 
   TRACKER_EVENT_PREFIX = "tracker."
   TRACKER_SOURCE = "tracker"
@@ -48,6 +55,7 @@ class TriggerBinding < ApplicationRecord
   RUN_EVENT_PREFIX = "workflow_run."
   RUN_EVENT_SOURCE = "aixle.workflow_run"
   SCHEDULE_EVENT_TYPE = "schedule.fired"
+  EMAIL_EVENT_TYPE = "email.received"
 
   # Where a chat message came from. The trigger's channel says that, so its
   # conditions may not.
@@ -63,7 +71,8 @@ class TriggerBinding < ApplicationRecord
   validate :workflow_supports_auto_run
   validate :template_setup_done, if: -> { enabled? && will_save_change_to_enabled? }
   validate :chat_command_not_reserved
-  validate :chat_provider_named, if: -> { event_type == Chat::EVENT_TYPE }
+  validate :chat_provider_named, if: :chat?
+  validate :chat_action_named, if: :chat_action?
   validates :status_reporting, inclusion: { in: %w[none failures], message: "lifecycle is for chat triggers" },
                                unless: :chat?
   before_validation :normalize_chat_trigger
@@ -79,6 +88,8 @@ class TriggerBinding < ApplicationRecord
   validate :pull_request_event_type_known, if: :pull_request_event?
   validate :repository_in_project, if: -> { repository_id.present? && will_save_change_to_repository_id? }
   validates :repository_id, absence: { message: "is only for pull-request triggers" }, unless: :pull_request_event?
+  validate :email_inbox_in_project, if: :email?
+  validates :email_inbox_id, absence: { message: "is only for email triggers" }, unless: :email?
   validate :tracker_binding_not_duplicated, if: -> {
     tracker_event? && (new_record? || will_save_change_to_filter_predicate? || will_save_change_to_project_tracker_id?)
   }
@@ -95,10 +106,12 @@ class TriggerBinding < ApplicationRecord
     next none if event.event_type.to_s.start_with?(PULL_REQUEST_EVENT_PREFIX) && event.source != PullRequests::EventPipeline::SOURCE
     next none if event.event_type.to_s.start_with?(RUN_EVENT_PREFIX) && event.source != RUN_EVENT_SOURCE
     next none if Chat.event?(event) && Chat.provider_for(event).nil?
+    next none if event.event_type.to_s == EMAIL_EVENT_TYPE && event.source != EmailTriggers::TriggerSupport::SOURCE
 
     rel = active.where(event_type: event.event_type)
                 .joins(:workflow).merge(Workflow.active)
     rel = rel.merge(listening_in(event)) if Chat.event?(event)
+    rel = rel.where(email_inbox_id: event.data.to_h.dig("email", "inbox_id")) if event.event_type.to_s == EMAIL_EVENT_TYPE
     if event.project_id
       rel.where(project_id: event.project_id)
     elsif event.company_id
@@ -125,6 +138,8 @@ class TriggerBinding < ApplicationRecord
   # A webhook trigger's endpoint is found by its event type, not by a key, so
   # nothing else turns it off: removing the trigger would leave its URL live.
   after_destroy_commit :disable_webhook_endpoint, if: :webhook?
+  # The address is the trigger's own; nothing else would ever turn it off.
+  after_destroy_commit :destroy_unused_email_inbox, if: :email?
 
   def schedule?
     event_type == SCHEDULE_EVENT_TYPE
@@ -136,7 +151,12 @@ class TriggerBinding < ApplicationRecord
   end
 
   def chat?
-    event_type == Chat::EVENT_TYPE
+    Chat::EVENT_TYPES.include?(event_type)
+  end
+
+  # Starts on a click on a button an agent posted, not on a message.
+  def chat_action?
+    event_type == Chat::ACTION_EVENT_TYPE
   end
 
   # The messenger a chat trigger listens to: the `provider` condition every
@@ -177,7 +197,7 @@ class TriggerBinding < ApplicationRecord
   # Switches off the chat triggers among `scope` and drops their channel: what
   # removing a connection, a workspace or a project's company leaves behind.
   def self.release_chat_channels!(scope)
-    scope.where(event_type: Chat::EVENT_TYPE).where.not(chat_conversation_id: nil)
+    scope.where(event_type: Chat::EVENT_TYPES).where.not(chat_conversation_id: nil)
          .update_all([ "enabled = FALSE, chat_conversation_id = NULL, filter_predicate = filter_predicate - 'channel', " \
                        "updated_at = ?", Time.current ])
   end
@@ -219,10 +239,26 @@ class TriggerBinding < ApplicationRecord
   # "Deploy" and "deploy" for the same command. A chat trigger's channel is
   # matched by .listening_in, before this.
   def matches?(data)
+    return matches_action?(data) && clicker_allowed?(data) if chat_action?
     return false unless tracker_scope_matches?(data) && repository_scope_matches?(data) && aixle_change_allowed?(data)
 
     conditions = chat? ? filter_predicate.to_h.except("channel") : filter_predicate
     TriggerFilter.match?(conditions, data, ignore_case: chat? ? %w[text] : [])
+  end
+
+  # A button trigger's conditions (the button, its value), whoever clicked.
+  def matches_action?(data)
+    chat_action? && TriggerFilter.match?(filter_predicate.to_h.except("channel"), data)
+  end
+
+  # The person behind a click, by the Aixle account their messenger account is
+  # linked to — never by name or email.
+  def clicker_allowed?(data)
+    return true if clickable_by.anyone?
+
+    id = data.to_h["aixle_user_id"]
+    user = id.present? ? User.authenticatable.find_by(id: id) : nil
+    project.present? && project.accessible_by?(user)
   end
 
   def webhook?
@@ -231,6 +267,10 @@ class TriggerBinding < ApplicationRecord
 
   def tracker_event?
     event_type.to_s.start_with?(TRACKER_EVENT_PREFIX)
+  end
+
+  def email?
+    event_type == EMAIL_EVENT_TYPE
   end
 
   def pull_request_event?
@@ -288,6 +328,16 @@ class TriggerBinding < ApplicationRecord
 
     WebhookEndpoint.where(project_id: project_id).where("config ->> 'event_type' = ?", event_type)
                    .update_all(enabled: false, updated_at: Time.current)
+  end
+
+  def email_inbox_in_project
+    errors.add(:email_inbox, "is required") if email_inbox.nil?
+    errors.add(:email_inbox, "must be an address of this project") if email_inbox && email_inbox.project_id != project_id
+  end
+
+  def destroy_unused_email_inbox
+    inbox = EmailInbox.find_by(id: email_inbox_id)
+    inbox.destroy if inbox && !inbox.trigger_bindings.exists?
   end
 
   def normalize_chat_trigger
@@ -427,12 +477,23 @@ class TriggerBinding < ApplicationRecord
     self.filter_predicate = filter_predicate.to_h.merge("provider" => previous)
   end
 
-  # A `chat.message` trigger matches whichever messenger it names, so it must name one.
+  # A chat trigger matches whichever messenger it names, so it must name one.
   def chat_provider_named
     provider = filter_predicate.to_h["provider"]
     return if provider.is_a?(String) && Chat::PROVIDERS.key?(provider)
 
     errors.add(:filter_predicate, "must name the messenger: provider is one of #{Chat::PROVIDERS.keys.join(', ')}")
+  end
+
+  # Clicks reach Aixle from Slack only, and a trigger with no button named would
+  # start on every click on any of the project's messages in its channel.
+  def chat_action_named
+    if chat_provider.present? && chat_provider != Chat::SlackProvider::KEY
+      errors.add(:filter_predicate, "can't listen for button clicks in #{Chat.provider(chat_provider)&.label || chat_provider} yet — only in Slack")
+    end
+    condition = filter_predicate.to_h["action.id"]
+    value = condition.is_a?(Hash) ? condition["value"] : condition
+    errors.add(:filter_predicate, "must name the button: set action.id to the button's action_id") if value.to_s.strip.empty?
   end
 
   def chat_text_command

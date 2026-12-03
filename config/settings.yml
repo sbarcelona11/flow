@@ -112,6 +112,24 @@ mailer:
   password: <%= ENV['MAILER_PASSWORD'] %>
   authentication: <%= ENV["MAILER_AUTHENTICATION"] || 'plain' %>
 
+# Email triggers (docs/design/email-triggers.md §13). With no domain the Email
+# trigger kind is greyed out and nothing reads the inbound queue.
+inbound_email:
+  domain: <%= ENV['INBOUND_EMAIL_DOMAIN'].to_s.strip.downcase %>
+  ingress: <%= ENV['INBOUND_EMAIL_INGRESS'].presence || 'ses' %>
+  queue_url: <%= ENV['INBOUND_EMAIL_QUEUE_URL'] %>
+  bucket: <%= ENV['INBOUND_EMAIL_BUCKET'] %>
+  raw_token: <%= ENV['INBOUND_EMAIL_RAW_TOKEN'] %>
+  trusted_authserv_id: <%= ENV['INBOUND_EMAIL_TRUSTED_AUTHSERV_ID'] %>
+
+# SMTP for agents' email replies. Unset, replies go through `mailer` above.
+email_reply:
+  address: <%= ENV['EMAIL_REPLY_SMTP_ADDRESS'] %>
+  port: <%= ENV['EMAIL_REPLY_SMTP_PORT'] %>
+  user_name: <%= ENV['EMAIL_REPLY_SMTP_USERNAME'] %>
+  password: <%= ENV['EMAIL_REPLY_SMTP_PASSWORD'] %>
+  configuration_set: <%= ENV['EMAIL_REPLY_CONFIGURATION_SET'] %>
+
 redis:
   url: <%= ENV['REDIS_URL'] || 'redis://redis:6379/1'%>
 
@@ -482,8 +500,8 @@ coder:
   # allocation, health gating, ssh runner).
   #
   # Template and machine prefix are deliberately NOT here: both are columns on
-  # the integration row and are read straight off it (Coder::Allocator,
-  # Coder::DeadWorkspaceReaper), with no fallback to a setting — so the
+  # the integration row and are read straight off it (Coder::Core::Allocator,
+  # Coder::Core::DeadWorkspaceReaper), with no fallback to a setting — so the
   # deployment-wide defaults that used to sit here were read by nobody.
   #
   # Single total-response budget for `coder_ssh_exec` (DD-15). Picked below
@@ -513,7 +531,7 @@ coder:
   # Log tail returned by `coder_job_status` when the caller does not ask for a
   # specific size.
   job_status_tail_lines:     <%= (ENV['CODER_JOB_STATUS_TAIL_LINES'] || 40).to_i %>
-  # Dead-workspace reaper (`Coder::DeadWorkspaceReaper`). Deletes a workspace
+  # Dead-workspace reaper (`Coder::Core::DeadWorkspaceReaper`). Deletes a workspace
   # only on positive evidence that its agent is gone AND an SSH probe that fails
   # to reach it, seen twice `reap_confirmation_minutes` apart, with no live lock
   # on it. Deletion is irreversible, so `reap_max_deletions_per_run` caps how
@@ -634,8 +652,9 @@ kubernetes:
   # raw sockets.
   restricted_agent_pods: <%= ENV['K8S_RESTRICTED_AGENT_PODS'] || 'false' %>
   agents_image_pull_secrets: <%= (ENV['K8S_AGENTS_IMAGE_PULL_SECRETS'] || '').split(',').map(&:strip).reject(&:empty?) %>
-  # Dedicated node group for agent session pods (the `terminal-*` pods) — a
-  # runaway agent then only starves other agents, never a platform pod.
+  # Dedicated node group for the pods the runtime starts: agent sessions (the
+  # `terminal-*` pods) and tool runs (`aixle-<hex>`) — a runaway agent or tool
+  # then only starves other agents and tools, never a platform pod.
   #
   # FORMAT: comma-separated `key=value[:Effect]` entries. `Effect` is optional
   # and defaults to NoSchedule (NoSchedule | PreferNoSchedule | NoExecute).
@@ -650,12 +669,15 @@ kubernetes:
   # EMPTY (the default) emits neither `nodeSelector` nor `tolerations` — not
   # even empty ones. Any environment without such a node group (dev, staging,
   # a cluster where the group has not been created yet) must leave it unset,
-  # otherwise every agent pod stays Pending forever.
+  # otherwise every agent and tool pod stays Pending forever.
   agents_node_pool: <%= (ENV['K8S_AGENTS_NODE_POOL'] || '').split(',').map(&:strip).reject(&:empty?) %>
   kubeconfig_path: <%= ENV['KUBECONFIG'] || File.join(ENV.fetch('HOME', '/root'), '.kube', 'config') %>
   service_account_token_path: <%= ENV['K8S_SA_TOKEN_PATH'] || '/var/run/secrets/kubernetes.io/serviceaccount/token' %>
   service_account_ca_path: <%= ENV['K8S_SA_CA_PATH'] || '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt' %>
   ready_timeout: <%= ENV['K8S_READY_TIMEOUT'] || 60 %>
+  # Seconds a pod may spend pulling its image before ready_timeout starts. It must stay
+  # inside the start_container activity's 300 s, which also covers the readiness waits.
+  image_pull_timeout: <%= ENV['K8S_IMAGE_PULL_TIMEOUT'] || 240 %>
   ready_interval: <%= ENV['K8S_READY_INTERVAL'] || 1 %>
 
 # Container Execution Framework (Epic 8)
@@ -704,10 +726,6 @@ runners:
     grok: <%= ENV['RUNNER_AGENT_IMAGE_GROK'] %>
     kiro_cli: <%= ENV['RUNNER_AGENT_IMAGE_KIRO_CLI'] %>
     copilot_cli: <%= ENV['RUNNER_AGENT_IMAGE_COPILOT_CLI'] %>
-  # How many sessions in a row may fail on one machine before it is taken out of
-  # rotation (`failed`, until someone presses Return to service). A session that
-  # ends well sets the count back to 0 (DESIGN.md §7.2).
-  max_consecutive_failures: 3
   # How long ContainerRuntime::RunnerRuntime first waits between two looks at
   # an op's result, in seconds. It doubles up to one second.
   op_poll_interval: 0.25
@@ -718,6 +736,22 @@ runners:
   # The deadline of an image pull, a container start or stop, or a reset that
   # no activity bounds, in seconds.
   lifecycle_op_timeout: 600
+  # How long an environment the platform creates may take to build, boot and
+  # check in, in seconds (runner-coder.md §5.2, D5). Its clock starts when the
+  # integration hands over a machine (`boot_started_at`), not before: a session
+  # waiting for the integration's capacity waits with no time limit.
+  bootstrap_timeout: 900
+  # How long the install of `aixle-runner` on a workspace the platform made may run,
+  # in seconds (runner-coder.md §8.2). It is well under the container phase's 300 s
+  # `start_to_close_timeout`, so the outcome is known before the activity can be cut
+  # off. A call that outlives it fails the environment: there is no second install.
+  install_timeout: 120
+  # How many workspace deletions the reconciler (Runners::Interface.reconcile!) may
+  # start or retry in one pass, for its own retries and its sweep of the holds of
+  # `gone` environments (runner-coder.md §11). The deletion a session's own cleanup
+  # starts is not counted. A provider outage that fails every build at once must not
+  # empty a pool in a single sweep.
+  max_teardowns_per_run: 3
   # The cap on an op of a sweep that reads every session in turn (the dead
   # container, quota and no-output scans), in seconds: a machine that does not
   # answer reads as unknown, never as dead or idle, and costs the sweep no more.
@@ -757,14 +791,14 @@ runners:
   # platform has turned the tunnel on for the machine. A session takes five
   # consecutive ports of the machine, base + (session id mod 1000) * 8 + 0..4, so
   # the range is base...base + 8000. It must stay clear of the proxy's host ports
-  # above and of the agent image's own ports (Runners::Tunnel.settings_problems).
+  # above and of the agent image's own ports (Runners::Interface.tunnel_settings_problems).
   tunnel:
     host_port_base: <%= ENV['RUNNERS_TUNNEL_HOST_PORT_BASE'] || 30_000 %>
   # The interactive tunnel's relay (docs/design/agent-runtimes/runner-relay.md §2.2,
   # §3.1): the `runner-relay` service that holds one WebSocket per machine.
   #
   # - ticket_key: the HMAC key of the tunnel tickets this app mints
-  #   (Runners::TunnelTicket) and the relay verifies (RUNNER_RELAY_TICKET_KEY, the
+  #   (Runners::Infrastructure::Relay::TunnelTicket) and the relay verifies (RUNNER_RELAY_TICKET_KEY, the
   #   same value). A key of its own, never `encryption.runners_key`: a compromised
   #   relay must not be able to read `runner_operations`. Blank: no ticket is minted.
   # - internal_token: the bearer the relay presents on its short calls to this app
@@ -781,7 +815,7 @@ runners:
     public_path: <%= ENV['RUNNERS_RELAY_PUBLIC_PATH'] || '/runner/v1/tunnel' %>
     tunnel_mode: <%= ENV['RUNNERS_RELAY_TUNNEL_MODE'] %>
   # The platform's runner pins (docs/design/agent-runtimes/DESIGN.md §14.2),
-  # read through Runners::Release. Plain values, no ENV: they are the same for
+  # read through Runners::Infrastructure::Gateway::Release. Plain values, no ENV: they are the same for
   # every installation. Committed, not derived from a release: publishing
   # `runner-vX.Y.Z` changes nothing until an application PR edits this block,
   # and the application changelog mentions every such edit
@@ -806,7 +840,7 @@ runners:
   release:
     protocol_supported: [1]
     min_version: null
-    recommended_version: "0.6.0"
+    recommended_version: "0.6.1"
     download_url: "https://github.com/AixleHQ/flow/releases/download/runner-v%{version}/aixle-runner-%{platform}"
     binaries:
       # runner-v0.1.0: https://github.com/AixleHQ/flow/releases/tag/runner-v0.1.0
@@ -837,6 +871,10 @@ runners:
       "0.6.0":
         linux-amd64: { sha256: "9ca7aab8e25c2afbfb7688f2127a1ff1f8ef87d5aa553b0f46c1cc69da52df17" }
         linux-arm64: { sha256: "4817b53e928718b119ca2daf40451935b2b8c4bb65ee4597176dcef549845c5b" }
+      # runner-v0.6.1: https://github.com/AixleHQ/flow/releases/tag/runner-v0.6.1
+      "0.6.1":
+        linux-amd64: { sha256: "3112acdad398821b5f453683df62b3cdd45f7c3ff650bd3756234461dd2d1c16" }
+        linux-arm64: { sha256: "94cc1f708b30bf53d2194bdcb41337509d8a123f83161d5b533785fae6365ef1" }
 
 # Which product this installation is: `self_hosted`, `saas` or `aws_marketplace`.
 # It decides who may move a company's session limit and who is billed for it.

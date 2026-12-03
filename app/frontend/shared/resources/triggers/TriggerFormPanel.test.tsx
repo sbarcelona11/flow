@@ -9,7 +9,15 @@ import {
   buildChatProviderOption,
 } from 'test/factories/chatChannel';
 import { buildSharedProps, buildSharedUser } from 'test/factories/sharedProps';
-import { buildChatTrigger, buildPullRequestTrigger, buildTriggerRepository } from 'test/factories/trigger';
+import {
+  buildChatActionTrigger,
+  buildChatTrigger,
+  buildEmailInbox,
+  buildEmailTrigger,
+  buildPullRequestTrigger,
+  buildTriggerEmail,
+  buildTriggerRepository,
+} from 'test/factories/trigger';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
 import { act, renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
@@ -322,6 +330,16 @@ describe('Projects/Workflows/TriggerFormPanel', () => {
         expect(trigger).not.toHaveProperty('run_as_user_id');
       });
     });
+  });
+
+  it('lists a chat trigger but will not pick it until Slack or Teams is connected', async () => {
+    renderPage(<TriggerFormPanel {...baseProps()} />);
+    await userEvent.click(screen.getByDisplayValue('Task enters column'));
+
+    const option = await screen.findByRole('option', { name: /^Chat message/ });
+    expect(option).toHaveAttribute('aria-disabled', 'true');
+    expect(option).toHaveTextContent('Connect Slack or Microsoft Teams on the Integrations page.');
+    expect(screen.getByRole('option', { name: 'Incoming webhook' })).not.toHaveAttribute('aria-disabled');
   });
 
   it('switches the rendered fields when the kind Select changes to chat', async () => {
@@ -713,6 +731,180 @@ describe('Projects/Workflows/TriggerFormPanel', () => {
 
       expect(await within(dialog).findByRole('textbox', { name: 'Message to post' })).toBeInTheDocument();
       expect(bodyOf(fetchSpy, 'POST')).toEqual({ provider: 'slack', channel: '#deploys', trigger_id: 9 });
+    });
+  });
+
+  describe('starting on a button click', () => {
+    const actionId = () => screen.getByRole('textbox', { name: 'Action ID' });
+
+    it('posts a Slack button trigger with its action_id, project members clicking and the buttons closing', async () => {
+      const fetchSpy = installFetch();
+      renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'chat', chatProviders: [slack] })} />);
+
+      expect(screen.getByRole('radio', { name: 'A message mentioning the bot' })).toBeChecked();
+      await userEvent.click(screen.getByRole('radio', { name: 'A button click' }));
+
+      expect(screen.queryByPlaceholderText('ship it (optional)')).not.toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Cooldown (s)' })).not.toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: 'Who can click' })).toHaveValue(
+        'Project members (linked Slack accounts)',
+      );
+      expect(screen.getByRole('switch', { name: 'Close the buttons after the first click' })).toBeChecked();
+
+      await chooseChannel('#deploys');
+      await userEvent.type(actionId(), 'review_approve');
+      await userEvent.click(screen.getByRole('button', { name: 'Add trigger' }));
+
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      expect(bodyOf(fetchSpy, 'POST').trigger).toEqual({
+        kind: 'chat',
+        event_type: 'chat.action',
+        chat_provider: 'slack',
+        chat_channel_id: 11,
+        filter_predicate: { provider: 'slack', 'action.id': 'review_approve' },
+        clickable_by: 'project_members',
+        lock_buttons: true,
+        status_reporting: 'lifecycle',
+        cooldown_seconds: 0,
+        subject_policy: 'none',
+      });
+    });
+
+    it('matches buttons by an action_id prefix and a value, lets anyone click and leaves the buttons open', async () => {
+      const fetchSpy = installFetch();
+      renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'chat', chatProviders: [slack] })} />);
+
+      await userEvent.click(screen.getByRole('radio', { name: 'A button click' }));
+      await chooseChannel('#deploys');
+      await pickOption('is', 'starts with');
+      await userEvent.type(actionId(), 'review_');
+      await userEvent.click(screen.getByRole('combobox', { name: 'Button value match' }));
+      await userEvent.click(await screen.findByRole('option', { name: 'is' }));
+      await userEvent.type(screen.getByRole('textbox', { name: 'Button value' }), 'PR-12');
+      await pickOption('Project members (linked Slack accounts)', 'Anyone in the channel');
+      await userEvent.click(screen.getByRole('switch', { name: 'Close the buttons after the first click' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Add trigger' }));
+
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      expect(bodyOf(fetchSpy, 'POST').trigger).toMatchObject({
+        event_type: 'chat.action',
+        filter_predicate: {
+          provider: 'slack',
+          'action.id': { op: 'starts_with', value: 'review_' },
+          'action.value': { op: 'eq', value: 'PR-12' },
+        },
+        clickable_by: 'anyone',
+        lock_buttons: false,
+      });
+    });
+
+    it('asks for the action_id before adding a button trigger', async () => {
+      const fetchSpy = installFetch();
+      renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'chat', chatProviders: [slack] })} />);
+
+      await userEvent.click(screen.getByRole('radio', { name: 'A button click' }));
+      await chooseChannel('#deploys');
+      await userEvent.click(screen.getByRole('button', { name: 'Add trigger' }));
+
+      expect(await screen.findByText('Enter the action_id of the button this trigger listens for')).toBeInTheDocument();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('offers a button click in Slack only, and falls back to a mention when the messenger turns to Teams', async () => {
+      const fetchSpy = installFetch();
+      renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'chat', chatProviders: [slack, teams] })} />);
+
+      await userEvent.click(screen.getByRole('radio', { name: 'A button click' }));
+      await pickOption('Slack', 'Microsoft Teams');
+
+      expect(screen.queryByRole('radio', { name: 'A button click' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: 'Action ID' })).not.toBeInTheDocument();
+      await chooseChannel('Onboarding');
+      await userEvent.click(screen.getByRole('button', { name: 'Add trigger' }));
+
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      const trigger = bodyOf(fetchSpy, 'POST').trigger;
+      expect(trigger).toMatchObject({ chat_provider: 'teams', filter_predicate: { provider: 'teams' } });
+      expect(trigger).not.toHaveProperty('event_type');
+    });
+
+    it('does not offer a button click on a Teams trigger', () => {
+      renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'chat', chatProviders: [teams] })} />);
+
+      expect(screen.queryByText('Starts on')).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: 'A button click' })).not.toBeInTheDocument();
+    });
+
+    it('will not add a button trigger while Slack is not connected', async () => {
+      renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'chat' })} />);
+
+      await userEvent.click(screen.getByRole('radio', { name: 'A button click' }));
+
+      expect(screen.getByText('Connect Slack on the Integrations page first.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add trigger' })).toBeDisabled();
+    });
+
+    it('seeds an edit from its button and settings, shows the start locked, and patches without the event type', async () => {
+      const fetchSpy = installFetch();
+      renderPage(
+        <TriggerFormPanel
+          {...baseProps({
+            editing: buildChatActionTrigger({ clickable_by: 'anyone', lock_buttons: false }),
+            chatProviders: [slack],
+          })}
+        />,
+      );
+
+      expect(screen.getByText('A button click')).toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: 'A button click' })).not.toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: 'Action ID match' })).toHaveValue('is');
+      expect(actionId()).toHaveValue('review_approve');
+      expect(screen.getByRole('combobox', { name: 'Who can click' })).toHaveValue('Anyone in the channel');
+      const lock = screen.getByRole('switch', { name: 'Close the buttons after the first click' });
+      expect(lock).not.toBeChecked();
+
+      await userEvent.click(lock);
+      await userEvent.click(screen.getByRole('button', { name: 'Update trigger' }));
+
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      expect(bodyOf(fetchSpy, 'PATCH').trigger).toEqual({
+        chat_channel_id: 11,
+        filter_predicate: { provider: 'slack', 'action.id': 'review_approve' },
+        clickable_by: 'anyone',
+        lock_buttons: true,
+        status_reporting: 'lifecycle',
+        cooldown_seconds: 0,
+        subject_policy: 'none',
+        enabled: true,
+      });
+    });
+
+    it('seeds a matched action_id and value, and keeps the conditions the form has no field for', async () => {
+      const fetchSpy = installFetch();
+      const editing = buildChatActionTrigger({
+        filter_predicate: {
+          provider: 'slack',
+          'action.id': { op: 'regex', value: '^review_' },
+          'action.value': { op: 'eq', value: 'PR-12' },
+          'action.block_id': 'decision',
+        },
+      });
+      renderPage(<TriggerFormPanel {...baseProps({ editing, chatProviders: [slack] })} />);
+
+      expect(screen.getByRole('combobox', { name: 'Action ID match' })).toHaveValue('matches regex');
+      expect(actionId()).toHaveValue('^review_');
+      expect(screen.getByRole('combobox', { name: 'Button value match' })).toHaveValue('is');
+      expect(screen.getByRole('textbox', { name: 'Button value' })).toHaveValue('PR-12');
+
+      await userEvent.click(screen.getByRole('button', { name: 'Update trigger' }));
+
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      expect(bodyOf(fetchSpy, 'PATCH').trigger.filter_predicate).toEqual({
+        provider: 'slack',
+        'action.id': { op: 'regex', value: '^review_' },
+        'action.value': { op: 'eq', value: 'PR-12' },
+        'action.block_id': 'decision',
+      });
     });
   });
 
@@ -1229,10 +1421,16 @@ describe('Projects/Workflows/TriggerFormPanel', () => {
       { id: 5, handle: 'boards', name: 'Customer Platform', provider: 'azure_devops' },
     ];
 
-    it('is offered only once the project has a tracker', async () => {
+    it('is listed but cannot be picked until the project has a tracker, and says where to add one', async () => {
       renderPage(<TriggerFormPanel {...baseProps()} />);
       await userEvent.click(screen.getByDisplayValue('Task enters column'));
-      expect(screen.queryByRole('option', { name: 'Task tracker event' })).not.toBeInTheDocument();
+
+      const option = await screen.findByRole('option', { name: /^Task tracker event/ });
+      expect(option).toHaveAttribute('aria-disabled', 'true');
+      expect(option).toHaveTextContent(/Add a tracker from Jira, Linear, .* on the Trackers page\./);
+
+      await userEvent.click(option);
+      expect(screen.getByDisplayValue('Task enters column')).toBeInTheDocument();
     });
 
     it("posts a status-change trigger for any tracker that reuses the issue's task", async () => {
@@ -1262,7 +1460,7 @@ describe('Projects/Workflows/TriggerFormPanel', () => {
       const fetchSpy = installFetch();
       renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'tracker', trackers })} />);
 
-      expect(screen.getByText(/People see them on the card, and every step's agent finds them/)).toBeInTheDocument();
+      expect(screen.getByText(/People see them on the card, and every session's agent finds them/)).toBeInTheDocument();
       await userEvent.click(screen.getByRole('switch', { name: 'Copy issue files to the task' }));
       await userEvent.click(screen.getByRole('button', { name: 'Add trigger' }));
 
@@ -1392,7 +1590,7 @@ describe('Projects/Workflows/TriggerFormPanel', () => {
       expect(bodyOf(fetchSpy, 'PATCH').trigger.project_tracker_id).toBe('6');
     });
 
-    it('is not offered when every tracker is detached', async () => {
+    it('cannot be picked when every tracker is detached', async () => {
       renderPage(
         <TriggerFormPanel
           {...baseProps({
@@ -1401,7 +1599,10 @@ describe('Projects/Workflows/TriggerFormPanel', () => {
         />,
       );
       await userEvent.click(screen.getByDisplayValue('Task enters column'));
-      expect(screen.queryByRole('option', { name: 'Task tracker event' })).not.toBeInTheDocument();
+      expect(await screen.findByRole('option', { name: /^Task tracker event/ })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
     });
 
     it('says when a mention cannot start the trigger yet', () => {
@@ -1442,10 +1643,14 @@ describe('Projects/Workflows/TriggerFormPanel', () => {
       await userEvent.click(await screen.findByRole('option', { name: option }));
     }
 
-    it('is offered only once the project has a repository on a code host', async () => {
+    it('can be picked only once the project has a repository on a code host', async () => {
       const { unmount } = renderPage(<TriggerFormPanel {...baseProps()} />);
       await userEvent.click(screen.getByDisplayValue('Task enters column'));
-      expect(screen.queryByRole('option', { name: 'Pull request' })).not.toBeInTheDocument();
+      const blocked = await screen.findByRole('option', { name: /^Pull request/ });
+      expect(blocked).toHaveAttribute('aria-disabled', 'true');
+      expect(blocked).toHaveTextContent(
+        'Add a repository from GitHub, GitLab, Bitbucket or Azure DevOps on the Repositories page.',
+      );
       unmount();
 
       renderPage(<TriggerFormPanel {...baseProps({ repositories: [storefront] })} />);
@@ -1563,6 +1768,310 @@ describe('Projects/Workflows/TriggerFormPanel', () => {
         subject_policy: 'none',
         enabled: true,
       });
+    });
+  });
+
+  describe('email kind', () => {
+    const triggerPath = '/api/v1/projects/7/workflows/3/triggers/51';
+    const emailsPath = `${triggerPath}/emails`;
+    const address = 'k7f3q9m2xa4tb8wd@in.flow.example.com';
+
+    it('is listed but cannot be picked while the deployment receives no email, and says who can set it up', async () => {
+      const { unmount } = renderPage(<TriggerFormPanel {...baseProps()} />);
+      await userEvent.click(screen.getByDisplayValue('Task enters column'));
+
+      const blocked = await screen.findByRole('option', { name: /^Email/ });
+      expect(blocked).toHaveAttribute('aria-disabled', 'true');
+      expect(blocked).toHaveTextContent(
+        'Inbound email is not set up on this deployment. Ask your operator to set INBOUND_EMAIL_DOMAIN.',
+      );
+      unmount();
+
+      renderPage(<TriggerFormPanel {...baseProps({ emailTriggersAvailable: true })} />);
+      await userEvent.click(screen.getByDisplayValue('Task enters column'));
+      await userEvent.click(await screen.findByRole('option', { name: 'Email' }));
+
+      expect(
+        screen.getByText('Flow generates the address when the trigger is saved: random, so nobody can guess it.'),
+      ).toBeInTheDocument();
+      expect(screen.getByText('Runs as')).toBeInTheDocument();
+    });
+
+    it('lets anyone send by default, says what that means, and can start no card and send no failure email', async () => {
+      const fetchSpy = installFetch();
+      renderPage(
+        <TriggerFormPanel
+          {...baseProps({ defaultKind: 'email', emailTriggersAvailable: true, projectName: 'Apollo' })}
+        />,
+      );
+
+      expect(screen.getByRole('radio', { name: 'Anyone' })).toBeChecked();
+      expect(
+        screen.getByText('Anyone who has the address can run this workflow and talk to its agent.'),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText('Flow generates the address when the trigger is saved: random, so nobody can guess it.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Sender name for replies' })).toHaveAttribute('placeholder', 'Apollo');
+      expect(screen.getByRole('combobox', { name: 'Card' })).toHaveValue('One card per email thread');
+      expect(screen.getByRole('checkbox', { name: 'Report failures by email' })).toBeChecked();
+
+      await pickOption('One card per email thread', 'No card');
+      await userEvent.click(screen.getByRole('checkbox', { name: 'Report failures by email' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Add trigger' }));
+
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      expect(bodyOf(fetchSpy, 'POST').trigger).toEqual({
+        kind: 'email',
+        subject_policy: 'none',
+        status_reporting: 'none',
+        email: { sender_policy: 'anyone', allowed_senders: [] },
+        filter_predicate: {},
+        enabled: true,
+      });
+    });
+
+    it('posts an email trigger for listed senders with one card per thread, and shows the address it got', async () => {
+      const onSaved = vi.fn();
+      const fetchSpy = installFetch(() =>
+        json(buildEmailTrigger({ email_inbox: buildEmailInbox({ sender_policy: 'list' }) }), 201),
+      );
+      renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'email', emailTriggersAvailable: true, onSaved })} />);
+
+      expect(screen.getByRole('textbox', { name: 'Sender name for replies' })).toHaveAttribute(
+        'placeholder',
+        'Project name',
+      );
+      await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Deck review');
+      await userEvent.click(screen.getByRole('radio', { name: 'Only these addresses and domains' }));
+      await userEvent.type(
+        screen.getByRole('combobox', { name: 'Allowed senders' }),
+        'alice@example.com{enter}@partner.test{enter}',
+      );
+      await userEvent.type(screen.getByRole('textbox', { name: 'Sender name for replies' }), 'Design team');
+      await userEvent.type(screen.getByRole('textbox', { name: 'Task title template' }), 'Deck review request');
+      await userEvent.type(screen.getByPlaceholderText('email.subject'), 'email.subject');
+      await userEvent.click(screen.getByRole('combobox', { name: 'Op' }));
+      await userEvent.click(await screen.findByRole('option', { name: 'contains' }));
+      await userEvent.type(screen.getByPlaceholderText('invoice'), 'invoice');
+      await userEvent.click(screen.getByRole('button', { name: 'Add trigger' }));
+
+      expect(await screen.findByText('Email trigger created')).toBeInTheDocument();
+      expect(bodyOf(fetchSpy, 'POST').trigger).toEqual({
+        kind: 'email',
+        name: 'Deck review',
+        subject_policy: 'find_or_create_task',
+        subject_column_id: '1',
+        subject_title_template: 'Deck review request',
+        status_reporting: 'failures',
+        email: {
+          sender_policy: 'list',
+          allowed_senders: ['alice@example.com', '@partner.test'],
+          sender_name: 'Design team',
+        },
+        filter_predicate: { 'email.subject': { op: 'contains', value: 'invoice' } },
+        enabled: true,
+      });
+      expect(screen.getByText(address)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+      expect(onSaved).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+      expect(onSaved).toHaveBeenCalled();
+    });
+
+    it('checks the sender list before saving', async () => {
+      const fetchSpy = installFetch();
+      renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'email', emailTriggersAvailable: true })} />);
+      const save = screen.getByRole('button', { name: 'Add trigger' });
+      expect(save).toBeEnabled();
+
+      await userEvent.click(screen.getByRole('radio', { name: 'Only these addresses and domains' }));
+      expect(screen.getByText('Only senders whose mail passes DMARC count.')).toBeInTheDocument();
+      await userEvent.click(save);
+      expect(await screen.findByText('Add at least one address or domain')).toBeInTheDocument();
+
+      await userEvent.type(screen.getByRole('combobox', { name: 'Allowed senders' }), 'bob{enter}');
+      expect(screen.getByText('Not an address or a domain: bob')).toBeInTheDocument();
+      expect(save).toBeDisabled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('suggests the email fields a filter can test, and sends a yes-or-no field as a boolean', async () => {
+      const fetchSpy = installFetch();
+      renderPage(<TriggerFormPanel {...baseProps({ defaultKind: 'email', emailTriggersAvailable: true })} />);
+
+      await userEvent.click(screen.getByPlaceholderText('email.subject'));
+      for (const field of [
+        'email.subject',
+        'email.from.address',
+        'email.from.domain',
+        'email.from.name',
+        'email.tag',
+        'email.is_reply',
+        'email.has_attachments',
+        'email.authenticated',
+      ]) {
+        expect(await screen.findByRole('option', { name: field })).toBeInTheDocument();
+      }
+      await userEvent.click(screen.getByRole('option', { name: 'email.is_reply' }));
+      await userEvent.type(screen.getByPlaceholderText('invoice'), 'true');
+      await userEvent.click(screen.getByRole('button', { name: 'Add trigger' }));
+
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      expect(bodyOf(fetchSpy, 'POST').trigger.filter_predicate).toEqual({ 'email.is_reply': true });
+    });
+
+    it('edits an email trigger without resending its address, and says no email has arrived yet', async () => {
+      const fetchSpy = answerFetch({
+        [`GET ${emailsPath}`]: { emails: [] },
+        [`PATCH ${triggerPath}`]: buildEmailTrigger(),
+      });
+      const editing = buildEmailTrigger({
+        filter_predicate: { 'email.from.domain': 'example.com' },
+        email_inbox: buildEmailInbox({
+          sender_policy: 'list',
+          allowed_senders: ['@example.com'],
+          sender_name: 'Design team',
+        }),
+      });
+      renderPage(<TriggerFormPanel {...baseProps({ editing })} />);
+
+      expect(await screen.findByText('No emails yet. Send one to the address above.')).toBeInTheDocument();
+      expect(screen.getByText(address)).toBeInTheDocument();
+      expect(
+        screen.queryByText('Flow generates the address when the trigger is saved: random, so nobody can guess it.'),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Deck review');
+      expect(screen.getByRole('radio', { name: 'Only these addresses and domains' })).toBeChecked();
+      expect(screen.getByRole('textbox', { name: 'Sender name for replies' })).toHaveValue('Design team');
+      expect(screen.getByPlaceholderText('email.subject')).toHaveValue('email.from.domain');
+
+      await userEvent.type(screen.getByRole('combobox', { name: 'Allowed senders' }), 'bob@partner.test{enter}');
+      await userEvent.click(screen.getByRole('button', { name: 'Update trigger' }));
+
+      await waitFor(() =>
+        expect(fetchSpy).toHaveBeenCalledWith(triggerPath, expect.objectContaining({ method: 'PATCH' })),
+      );
+      expect(bodyOf(fetchSpy, 'PATCH').trigger).toEqual({
+        name: 'Deck review',
+        subject_policy: 'find_or_create_task',
+        subject_column_id: '1',
+        status_reporting: 'failures',
+        email: {
+          sender_policy: 'list',
+          allowed_senders: ['@example.com', 'bob@partner.test'],
+          sender_name: 'Design team',
+        },
+        filter_predicate: { 'email.from.domain': 'example.com' },
+        enabled: true,
+      });
+    });
+
+    it('changes the address only after a warning, shows the new one and refreshes the list on close', async () => {
+      const onSaved = vi.fn();
+      const onClose = vi.fn();
+      const newAddress = 'deck-review-p2q8z5w4ve@in.flow.example.com';
+      const fetchSpy = answerFetch({
+        [`GET ${emailsPath}`]: { emails: [] },
+        [`POST ${triggerPath}/rotate_email_address`]: buildEmailTrigger({
+          email_inbox: buildEmailInbox({ address: newAddress }),
+        }),
+      });
+      renderPage(<TriggerFormPanel {...baseProps({ editing: buildEmailTrigger(), onSaved, onClose })} />);
+
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Change address' }));
+      const dialog = await screen.findByRole('dialog');
+      expect(
+        within(dialog).getByText(
+          'The current address stops working immediately. Replies to earlier threads sent to it will be dropped.',
+        ),
+      ).toBeInTheDocument();
+      expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining('rotate_email_address'), expect.anything());
+
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Change address' }));
+
+      expect(await screen.findByText(newAddress)).toBeInTheDocument();
+      expect(screen.queryByText(address)).not.toBeInTheDocument();
+      expect(fetchSpy).toHaveBeenCalledWith(
+        `${triggerPath}/rotate_email_address`,
+        expect.objectContaining({ method: 'POST' }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(onSaved).toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('says why replies are paused, and resumes them', async () => {
+      const fetchSpy = answerFetch({
+        [`GET ${emailsPath}`]: { emails: [] },
+        [`POST ${triggerPath}/resume_email_replies`]: buildEmailTrigger(),
+      });
+      const editing = buildEmailTrigger({ email_inbox: buildEmailInbox({ replies_paused: true }) });
+      renderPage(<TriggerFormPanel {...baseProps({ editing })} />);
+
+      expect(
+        screen.getByText('Replies from this address are paused: too many of them bounced or were reported as spam.'),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Resume replies' }));
+
+      await waitFor(() => expect(screen.queryByText(/Replies from this address are paused/)).not.toBeInTheDocument());
+      expect(fetchSpy).toHaveBeenCalledWith(
+        `${triggerPath}/resume_email_replies`,
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+
+    it('lists the recent emails with what happened to each', async () => {
+      answerFetch({
+        [`GET ${emailsPath}`]: {
+          emails: [
+            buildTriggerEmail({ id: 1, workflow_run_id: 88, board_task_number: 12 }),
+            buildTriggerEmail({
+              id: 2,
+              from: 'mallory@elsewhere.test',
+              subject: null,
+              status: 'dropped',
+              drop_reason: 'sender_not_allowed',
+            }),
+            buildTriggerEmail({
+              id: 3,
+              direction: 'out',
+              from: address,
+              to: ['alice@example.com'],
+              subject: 'Re: Review the Q3 deck',
+              status: 'bounced',
+            }),
+          ],
+        },
+      });
+      renderPage(<TriggerFormPanel {...baseProps({ editing: buildEmailTrigger() })} />);
+
+      const list = await screen.findByRole('list', { name: 'Recent emails' });
+      const [received, dropped, reply] = within(list).getAllByRole('listitem');
+
+      expect(within(received).getByRole('img', { name: 'Received' })).toBeInTheDocument();
+      expect(received).toHaveTextContent('alice@example.com → Review the Q3 deck');
+      expect(within(received).getByText('Accepted')).toBeInTheDocument();
+      expect(within(received).getByRole('link', { name: 'Run' })).toHaveAttribute(
+        'href',
+        '/company/projects/7/workflow_runs/88',
+      );
+      expect(within(received).getByRole('link', { name: 'Task #12' })).toHaveAttribute(
+        'href',
+        '/company/projects/7/tasks/12',
+      );
+
+      expect(dropped).toHaveTextContent('mallory@elsewhere.test → (no subject)');
+      expect(within(dropped).getByText('Sender not allowed')).toBeInTheDocument();
+      expect(within(dropped).queryByRole('link')).not.toBeInTheDocument();
+
+      expect(within(reply).getByRole('img', { name: 'Sent' })).toBeInTheDocument();
+      expect(reply).toHaveTextContent('alice@example.com → Re: Review the Q3 deck');
+      expect(within(reply).getByText('Bounced')).toBeInTheDocument();
     });
   });
 

@@ -62,7 +62,6 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     assert_equal %w[container.stop env.scrub], @host_runner.ops.last(2), "a reuse runner scrubs after a session that ended well"
     assert_equal "finished", session.reload.state
     assert_nil @machine.reload.current_session_id, "the machine is free after its scrub"
-    assert_equal 0, @machine.consecutive_failures
     assert admission.reload.released_at
     assert_ops_name_their_session(session)
     assert RunnerOperation.all.none?(&:deliverable?)
@@ -91,6 +90,47 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     assert_equal second.id, @machine.reload.current_session_id
   end
 
+  test "a session that waited and then started has no launch error left from the wait" do
+    first = launch
+    run_phases(first, %w[pull_image create_container])
+    second = launch
+    run_phases(second, %w[pull_image])
+    assert_equal({ "capacity_wait" => true }, run_phase(second, "create_container"))
+    assert_match(/Waiting for a free machine/, launch_error_of(second))
+
+    run_phases(first, %w[start_container exec cleanup])
+    run_phases(second, %w[create_container])
+
+    admission = second.session_admission.reload
+    assert_nil admission.last_error
+    assert_nil admission.wait_reason
+    assert_nil launch_error_of(second), "a session that is up does not show the wait"
+  end
+
+  test "a launch error that is not a wait's stays when the session's phases go on" do
+    session = launch
+    session.session_admission.update!(last_error: "Could not reach the launcher")
+
+    run_phases(session, %w[pull_image create_container])
+
+    assert_equal "Could not reach the launcher", launch_error_of(session)
+  end
+
+  test "a session that waited and then failed in its phase does not keep the wait's message" do
+    first = launch
+    run_phases(first, %w[pull_image create_container])
+    second = launch
+    run_phases(second, %w[pull_image])
+    assert_equal({ "capacity_wait" => true }, run_phase(second, "create_container"))
+    run_phases(first, %w[start_container exec cleanup])
+
+    @host_runner.answer_with("container.start", "status" => "error",
+                                                "error" => { "class" => "image_pull_failed", "message" => "pull access denied" })
+    assert_raises(Temporalio::Error::ApplicationError) { run_phase(second, "create_container") }
+
+    assert_nil launch_error_of(second)
+  end
+
   test "a pull that fails in container.start still runs the cleanup, which resets the machine, whatever the policy, and frees it" do
     @host_runner.answer_with("container.start", "status" => "error",
                                                 "error" => { "class" => "image_pull_failed", "message" => "pull access denied" })
@@ -105,7 +145,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
 
     assert_not cleaned.key?(:cleanup_pending), "cleanup left #{cleaned.inspect}"
     assert_equal %w[container.stop env.reset], @host_runner.ops.last(2), "a failed session is reset even under reuse"
-    assert_equal 1, @machine.reload.consecutive_failures
+    assert_equal "registered", @machine.reload.state
     assert_nil @machine.current_session_id, "the machine is free again"
     assert admission.reload.released_at
   end
@@ -131,7 +171,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
 
     # The runner answers late: the pull ended within the start's deadline, and the container runs.
     container = @host_runner.machine.start(session.id, @host_runner.operations.first[:payload])
-    Runners::Operations.record_result!(start, status: "ok",
+    Runners::Infrastructure::Operations::Queue.record_result!(start, status: "ok",
                                               data: { "container_id" => container.id, "name" => container.name })
     run_phase(session, "cleanup")
 
@@ -164,7 +204,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     runtime = ContainerRuntime.for_session(session)
     @host_runner.operations.clear
 
-    Runners::Registration.unregister!(@machine)
+    Runners::Core::Registration.unregister!(@machine)
 
     assert_nil @machine.reload.current_session_id
     assert runtime.session_absent?(admission.runtime_id)
@@ -181,7 +221,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     admission = session.session_admission.reload
     @host_runner.operations.clear
 
-    assert Runners::Registration.revoke!(@machine)
+    assert Runners::Core::Registration.revoke!(@machine)
 
     session.reload
     assert_equal "failed", session.state
@@ -202,7 +242,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     run_phases(waiting, %w[pull_image])
     assert_equal({ "capacity_wait" => true }, run_phase(waiting, "create_container"))
 
-    Runners::Registration.revoke!(@machine)
+    Runners::Core::Registration.revoke!(@machine)
     run_phase(first, "cleanup")
     other = create(:runner_environment, runner: @runner, key: "aixle-r#{@runner.id}-ffff0000")
     ContainerRuntime::FakeHostRunner.new(other).tap do |host|
@@ -217,14 +257,14 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
 
   test "revoking a machine that is idle, or failed, makes it gone and leaves the others alone" do
     failed = create(:runner_environment, runner: @runner)
-    Runners::Machines.fail!(failed, "boom")
+    Runners::Adapters::Manual.new.fail!(failed, "boom")
     idle = @machine
 
-    assert Runners::Registration.revoke!(failed)
-    assert Runners::Registration.revoke!(idle)
+    assert Runners::Core::Registration.revoke!(failed)
+    assert Runners::Core::Registration.revoke!(idle)
 
     assert_equal %w[gone gone], [ failed.reload.state, idle.reload.state ]
-    assert_not Runners::Registration.revoke!(idle), "a machine that is gone has nothing left to revoke"
+    assert_not Runners::Core::Registration.revoke!(idle), "a machine that is gone has nothing left to revoke"
   end
 
   test "revoking a runner fails the session running on it and ends the one waiting for a machine" do
@@ -234,7 +274,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     run_phases(waiting, %w[pull_image])
     assert_equal({ "capacity_wait" => true }, run_phase(waiting, "create_container"))
 
-    @runner.revoke!
+    Runners::Core::Registration.revoke_runner!(@runner)
 
     assert_equal "failed", running.reload.state
     assert_equal "Runner \"Build farm\" was revoked, so the session running on it ended.", running.error_message
@@ -252,7 +292,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     run_phases(finished, %w[pull_image create_container start_container exec])
     finished.update_columns(state: "finished", error_message: nil)
 
-    Runners::Registration.revoke!(@machine)
+    Runners::Core::Registration.revoke!(@machine)
 
     assert_equal [ "finished", nil ], [ finished.reload.state, finished.error_message ]
 
@@ -260,7 +300,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     cancelled = create(:runner_session, :holding, environment: other)
     cancelled.update_columns(state: "cancelled")
 
-    @runner.revoke!
+    Runners::Core::Registration.revoke_runner!(@runner)
 
     assert_equal [ "cancelled", nil ], [ cancelled.reload.state, cancelled.error_message ]
   end
@@ -273,7 +313,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     Sessions::Lifecycle.stubs(:fail_if).with { |s, **| s.id == fine.id }.returns(true)
     Sentry.expects(:capture_exception).with(instance_of(StandardError), extra: { runner_id: @runner.id, session_id: broken.id }).once
 
-    @runner.revoke!
+    Runners::Core::Registration.revoke_runner!(@runner)
 
     assert_nil other_machine.reload.current_session_id
   end
@@ -282,7 +322,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     session = launch
     run_phases(session, %w[pull_image create_container start_container exec])
 
-    @runner.soft_delete!
+    Runners::Core::Registration.delete_runner!(@runner)
 
     assert_equal "failed", session.reload.state
     assert_nil @machine.reload.current_session_id
@@ -315,13 +355,13 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     assert_empty @host_runner.operations
   end
 
-  # Runners::Machines::NoMachine is raised before any op exists, so the create
+  # Runners::Errors::NoEnvironment is raised before any op exists, so the create
   # is never dispatched: the cleanup releases the admission at once, with no
   # absence window (AdmittedPhaseActivity::NEVER_DISPATCHED).
   test "a machine lost between the launch and the create fails with the runner's message and releases the admission at once" do
     session = launch
     run_phases(session, %w[pull_image])
-    Runners::Machines.fail!(@machine, "lost after the launch")
+    Runners::Adapters::Manual.new.fail!(@machine, "lost after the launch")
 
     error = assert_raises(Temporalio::Error::ApplicationError) { run_phase(session, "create_container") }
     assert_includes error.message, "Runner \"Build farm\" has no machine that can take a session"
@@ -498,6 +538,10 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
     end
   end
 
+  def launch_error_of(session)
+    TerminalSessionResource.new(session.reload, params: { viewer: session.user }).to_h["launchError"]
+  end
+
   def run_phases(session, phases)
     phases.each { |phase| run_phase(session, phase) }
   end
@@ -524,11 +568,7 @@ class RunnerSessionLaunchTest < ActiveSupport::TestCase
 
   def assert_ops_name_their_session(session)
     RunnerOperation.order(:sequence).each do |operation|
-      if RunnerOperation::ENVIRONMENT_OPS.include?(operation.op)
-        assert_nil operation.terminal_session_id, "#{operation.op} is an environment op and names no session"
-      else
-        assert_equal session.id, operation.terminal_session_id, "#{operation.op} names the wrong session"
-      end
+      assert_equal session.id, operation.terminal_session_id, "#{operation.op} records the wrong session"
     end
   end
 end

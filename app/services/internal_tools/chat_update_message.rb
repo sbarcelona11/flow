@@ -11,13 +11,13 @@ module InternalTools
       display_name "Chat Update Message"
       description "Edit a message the bot posted in Slack or Microsoft Teams, by the message_id chat_post_message returned. The message is REPLACED, not merged: send everything it should end up with. Only the bot's own messages can be edited. Pass the same conversation and thread the message was posted to when they are not the ones this run was started from."
       tags :messaging, :chat
-      inject_when :workflow_step_session
       requires_integration :chat
       idempotent
       input_schema({
         type: "object",
         required: %w[message_id],
         properties: {
+          integration_id: Concerns::ChatContext::INTEGRATION_ID_SCHEMA,
           provider: {
             type: "string", enum: %w[slack teams],
             description: "slack or teams. Defaults to the messenger this run was started from, or the only one connected."
@@ -62,14 +62,19 @@ module InternalTools
       integration, channel, target_error = resolve_slack_target(params[:conversation])
       return target_error if target_error
 
-      foreign = foreign_message(slack_conversation(integration, channel), params[:message_id])
+      conversation = slack_conversation(integration, channel)
+      foreign = foreign_message(conversation, params[:message_id])
       return foreign if foreign
 
       _response, call_error = slack_call do
         Slack::Client.update_message(token: slack_bot_token(integration), channel: channel, ts: params[:message_id].to_s,
                                      text: params[:text].presence, blocks: blocks.presence)
       end
-      call_error || success("Updated #{params[:message_id]} in #{channel}")
+      return call_error if call_error
+
+      remember_message(conversation, params[:message_id])
+      warning = unheard_warning(unheard_buttons(blocks, conversation))
+      success([ "Updated #{params[:message_id]} in #{channel}", warning ].compact.join(". "))
     end
 
     def update_teams

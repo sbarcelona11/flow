@@ -1,6 +1,6 @@
 # Azure DevOps integration — technical design
 
-**Status:** Built 2026-09-14 (#251): the core release and the parity extension (§12 steps 1–6). Where the build departs: Boards work items are not Azure-specific tools; since #366 they go through the provider-neutral `tracker_*` tools (§8.1).  
+**Status:** Built 2026-09-14 (#251): the core release and the parity extension (§12 steps 1–6). Where the build departs: Boards work items are not Azure-specific tools; since #366 they go through the provider-neutral `tracker_*` tools (§8.1). Since #923 pull requests go through the provider-neutral `pull_request_*` tools too, and ten of the pull request tools of §8.1 are gone, deprecated first and then removed ([azure-devops-pull-requests-on-port.md](./azure-devops-pull-requests-on-port.md)).  
 **Date:** 2026-09-11 (revised after a code/API review — see §7 credential-endpoint authentication, §6.2 `Repository` changes, §1 MSA boundary)  
 **Code baseline:** `f9521f19`  
 **Audience:** Backend, frontend, and runtime engineers implementing the integration.
@@ -364,6 +364,8 @@ Disconnecting one project integration blocks its new token requests/API calls, r
 ## 8. Agent tools and authorization
 
 Implement `InternalTools::AzureDevops*` handlers with `tool do` definitions, `requires_integration :azure_devops`, and an Azure tag in `Tools::TagCatalog`. Use the existing code registry/reconciler; no separate seed registry or per-tool MCP server is needed.
+
+> **Superseded in part:** tools are no longer injected. A session gets a tool only when it is attached ([tool-attachment.md](tool-attachment.md)).
 
 The tools are **injected, not picked**. An earlier draft offered them as an attachable "Azure DevOps" picker group; that was dropped because attachment would have been a second, weaker way of saying what the project already says — and a way to attach half a working set, so an agent could open a pull request but not answer the review it triggered.
 

@@ -5,6 +5,7 @@ import {
   IconClock,
   IconColumns,
   IconGitPullRequest,
+  IconMail,
   IconMessage,
   IconPencil,
   IconPlus,
@@ -16,6 +17,7 @@ import {
 
 import { IntegrationLogo } from 'shared/ui/IntegrationLogo';
 
+import { isChatAction } from './chatActionTrigger';
 import { creatorLabel, creatorTone, needsChannel, triggerMeta, triggerSource, triggerTitle } from './describeTrigger';
 import type { TrackerOption } from './trackerTrigger';
 import type { Trigger, TriggerRepository } from './types';
@@ -25,6 +27,7 @@ const SOURCE_ICONS: Record<string, typeof IconBolt> = {
   schedule: IconClock,
   chat: IconMessage,
   webhook: IconWebhook,
+  email: IconMail,
   tracker: IconTicket,
   pull_request: IconGitPullRequest,
 };
@@ -45,6 +48,7 @@ const SOURCE_BADGES: Record<string, string> = {
   board: 'BOARD.COLUMN_CHANGED',
   schedule: 'SCHEDULE.CRON',
   webhook: 'WEBHOOK.RECEIVED',
+  email: 'EMAIL.RECEIVED',
 };
 
 const iconButton = {
@@ -207,7 +211,7 @@ export function TriggerCards({
                   }}
                 >
                   {source === 'chat'
-                    ? `${(t.chat_provider ?? 'chat').toUpperCase()}.MESSAGE`
+                    ? `${(t.chat_provider ?? 'chat').toUpperCase()}.${isChatAction(t) ? 'BUTTON_CLICKED' : 'MESSAGE'}`
                     : (SOURCE_BADGES[source] ?? t.event_type)}
                 </span>
                 {channelless && (

@@ -122,12 +122,14 @@ own:
   item resolves by itself.
 - **Triggers** — every trigger is installed **inactive**, so nothing fires
   before the setup is done. Press **Activate** when you are ready. A trigger that
-  runs unattended (schedule, Slack, webhook) still needs auto-run enabled on
+  runs unattended (schedule, Slack, webhook, email) still needs auto-run enabled on
   every step, and the checklist tells you which steps are missing it. A trigger
   can't be turned on, from the checklist, the workflow page, the API or a board
   column, while a **Connect** item or a required **Choose reviewers** item is open,
   and those two can't be dismissed. This covers the triggers the template installed;
-  a trigger you add later to the workflow is not held back.
+  a trigger you add later to the workflow is not held back. An email trigger gets a
+  new address of its own. Its sender list is not copied: a trigger that only listed
+  senders comes in as **Project members**.
 
 You can come back to the checklist at any time; items completed elsewhere are
 ticked off the next time you open it.
@@ -171,8 +173,9 @@ under a namespace you own. A new namespace is registered in the same pull
 request, in the repository's `namespaces.yaml`; the maintainers approve it, and
 from then on only its owners can change its templates.
 The easiest way is to let your own agent do it: connect it to Flow's
-[personal MCP server](/docs/mcp) and run the `publish_template` prompt on a
-project that works. It exports the project, helps you turn project-specific
+[personal MCP server](/docs/mcp) and ask it to publish a project that works:
+it follows the server's `publish-template` guide (`/flow:publish-template` in
+Claude Code). It exports the project, helps you turn project-specific
 values into install settings, and opens the pull request. Flow never stores
 your template or holds access to the repository.
 

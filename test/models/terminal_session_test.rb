@@ -246,16 +246,16 @@ class TerminalSessionTest < ActiveSupport::TestCase
     assert_includes session.available_tools, tool2
   end
 
-  test "available_tools falls back to project tools when no HABTM tools" do
+  test "available_tools does not fall back to project tools when none is attached" do
     tool = create(:tool, scope: @project)
     session = create(:terminal_session, user: @user, project: @project)
 
-    assert_includes session.available_tools, tool
+    assert_not_includes session.available_tools, tool
   end
 
-  test "available_tools returns empty when no project and no tools" do
+  test "available_tools holds only plumbing when no project and no tools" do
     session = build(:terminal_session, user: @user, project: nil)
-    assert_empty session.available_tools
+    assert_equal %w[fail_session finish_session list_sub_steps mark_sub_step], session.available_tools.map(&:name).sort
   end
 
   # == FK CASCADE / NULLIFY tests ==
@@ -781,6 +781,24 @@ class TerminalSessionTest < ActiveSupport::TestCase
 
   test "waiting_for_runner_machine? is false for a session without an admission" do
     assert_not create(:terminal_session, :agent_session, user: @user, project: @project).waiting_for_runner_machine?
+  end
+
+  test "on_runner_environment? is a runner and an environment of it, and runner_environment_being_built? reads the environment's state" do
+    environment = create(:runner_environment, state: "booting")
+    on_environment = create(:runner_session, environment: environment)
+    waiting = create(:runner_session, environment: environment, runner_environment: nil)
+    off_runner = create(:terminal_session, :agent_session, user: @user, project: @project)
+
+    assert on_environment.on_runner_environment?
+    assert_not waiting.on_runner_environment?
+    assert_not off_runner.on_runner_environment?
+
+    assert on_environment.runner_environment_being_built?
+    assert_not waiting.runner_environment_being_built?
+    assert_not off_runner.runner_environment_being_built?
+
+    environment.update_columns(state: "idle")
+    assert_not on_environment.reload.runner_environment_being_built?
   end
 
   private

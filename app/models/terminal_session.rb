@@ -42,7 +42,7 @@ class TerminalSession < ApplicationRecord
   # `suspended` and `restored` end the container as the others do: nothing runs and
   # no slot is held. A suspended session only waits for a person (Sessions::Suspension).
   TERMINAL_STATES = %w[finished failed cancelled suspended restored].freeze
-  # The metadata key that marks a session failed by Runners::ContactLoss.
+  # The metadata key that marks a session failed by Runners::Interface.scan_contact!.
   CONTACT_LOST_KEY = "contact_lost_at"
   private_constant :CONTACT_LOST_KEY
   # The metadata key Budgets::Enforcer writes, in the update that fails the session, to say
@@ -135,7 +135,7 @@ class TerminalSession < ApplicationRecord
   # create a per-company (billed) agent credential — see SessionCompany.
   belongs_to :company, optional: true
   belongs_to :configured_agent, class_name: "Agent", optional: true
-  # The runner machine the session runs on, assigned by Runners::Machines when
+  # The runner machine the session runs on, assigned by Runners::Core::Allocation when
   # its first runtime phase needs one (DESIGN.md §2.4). Kept after the session,
   # as the record of where it ran.
   belongs_to :runner_environment, optional: true
@@ -173,6 +173,10 @@ class TerminalSession < ApplicationRecord
   # through `get_config_item` — the tool resolves against this set, never against
   # the project's items. See docs/implementation-artifacts/spec-session-config-item-access.md.
   has_and_belongs_to_many :config_items, join_table: :session_config_items
+  # The integrations this session may use: the ones attached explicitly, those of its
+  # repositories and the one it was started from (docs/design/session-integrations.md §3).
+  # Tools and gates read this set, never the project's integrations.
+  has_and_belongs_to_many :integrations, join_table: :session_integrations
 
   # Callbacks
   before_create :generate_route_token
@@ -207,9 +211,12 @@ class TerminalSession < ApplicationRecord
   # config item's decrypted value — must be this tenant's. Checked on create,
   # where the ids arrive; the readers in SessionContextService scope again.
   { tools: Tool, skills: Skill, mcp_servers: MCPServer, repositories: Repository, input_assets: Asset,
-    config_items: ConfigItem }.each do |association, model|
+    config_items: ConfigItem, integrations: Integration }.each do |association, model|
     validates association, tenant_ids: { model: model, company: :company }, on: :create
   end
+  # What is named explicitly is checked before the integrations derived from repositories and
+  # the origin are added (those are added after the save), and is refused, never dropped.
+  validate :integrations_are_attachable, on: :create
   before_validation :inherit_project_company
   before_save :inherit_project_company
   validates :company_id, presence: true
@@ -247,6 +254,11 @@ class TerminalSession < ApplicationRecord
   scope :agent_sessions, -> { where(session_type: "agent_session") }
   scope :not_ended, -> { where.not(state: TERMINAL_STATES) }
   scope :ended, -> { where(state: TERMINAL_STATES) }
+  # Ended, with no admission that is still unreleased: the container workflow's
+  # cleanup, which releases it, will never run (it ended without one, or the
+  # admission is gone). A session that failed on contact loss keeps its admission
+  # until its cleanup has run, so it is not one.
+  scope :cleanup_abandoned, -> { ended.where.not(id: SessionAdmission.unreleased.select(:terminal_session_id)) }
   scope :not_auth_sessions, -> { where.not(session_type: "auth_setup") }
   scope :workflow_steps, -> { where(session_type: "workflow_step") }
   # The container is up and in use: running or ready.
@@ -353,6 +365,17 @@ class TerminalSession < ApplicationRecord
     runner_id.present?
   end
 
+  # The session runs on one environment of a runner: it has a runner and it was given
+  # an environment of it.
+  def on_runner_environment?
+    on_runner? && runner_environment.present?
+  end
+
+  # Its environment is one the platform is still building (`provisioning`, `booting`).
+  def runner_environment_being_built?
+    on_runner_environment? && runner_environment.being_built?
+  end
+
   def workflow_step?
     self.class.workflow_step_type?(session_type)
   end
@@ -369,13 +392,13 @@ class TerminalSession < ApplicationRecord
     update!(attrs) if attrs.any?
   end
 
-  # Failed because its runner's machine stopped answering (Runners::ContactLoss).
+  # Failed because its runner's machine stopped answering (Runners::Interface.scan_contact!).
   # Its machine is not given back until it is heard again.
   def contact_lost?
     metadata.is_a?(Hash) && metadata.key?(CONTACT_LOST_KEY)
   end
 
-  # Marks the session as lost to silence, before it is failed (Runners::ContactLoss).
+  # Marks the session as lost to silence, before it is failed (Runners::Interface.scan_contact!).
   def mark_contact_lost!(at)
     merge_jsonb!(:metadata, CONTACT_LOST_KEY => at.iso8601)
   end
@@ -550,13 +573,14 @@ class TerminalSession < ApplicationRecord
     @full_telemetry
   end
 
+  # The tools this session is served: the ones attached to it (resolved from its
+  # workflow, step or the session itself) plus the plumbing tools whose
+  # injection rule matches (docs/design/tool-attachment.md). A session with no
+  # custom tool attached gets no custom tool: there is no project-wide fallback.
   def available_tools(ctx: nil)
     ctx ||= Tools::Context.for_session(self)
 
     base = tools.not_deleted.enabled.where(id: TenantScope.owned(Tool, project: project, company: company || project&.company).select(:id)).to_a
-    if base.none?(&:db_source?) && project.present?
-      base += Tool.for_project(project).enabled.to_a
-    end
 
     ctx.candidate_tools = base
     injected = Tools::Registry.injectable.select { |d| d.inject?(ctx) }.map(&:name)
@@ -566,6 +590,13 @@ class TerminalSession < ApplicationRecord
   end
 
   private
+
+  def integrations_are_attachable
+    refused = integrations.reject { |integration| Integration::ATTACHABLE_PROVIDERS.include?(integration.provider.to_s) }
+    return if refused.empty?
+
+    errors.add(:integrations, "contains integrations of a provider that cannot be attached: #{refused.map(&:id).sort.join(', ')}")
+  end
 
   def runner_project = project
 

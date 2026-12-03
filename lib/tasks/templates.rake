@@ -9,8 +9,11 @@ namespace :templates do
       author_is_maintainer: ENV["AUTHOR_IS_MAINTAINER"] == "true"
     )
     errors = validator.call
-    validator.warnings.each do |identifier, notes|
-      notes.each { |note| puts "warning: #{identifier}: #{note}" }
+
+    # Warnings never fail the task.
+    validator.warnings.each do |identifier, messages|
+      puts "#{identifier}:"
+      messages.each { |message| puts "  - warning: #{message}" }
     end
 
     if errors.empty?

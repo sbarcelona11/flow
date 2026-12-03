@@ -676,6 +676,8 @@ Then:
 
 ### 7.3 Availability and injection
 
+> **Superseded in part:** tools are no longer injected. A session gets a tool only when it is attached ([tool-attachment.md](tool-attachment.md)). The `tracker_run` rule is gone; a tracker-started run has the tracker tools only when they are attached.
+
 - **Availability.** The tools are tagged `tracker` and declare an `availability` predicate: the
   project has at least one active project tracker. With one, they appear in the tool picker under
   "Trackers" and can be attached to a workflow or step like any other tool (capability 2).
@@ -760,7 +762,7 @@ several capabilities:
 | Capability | Azure DevOps | GitHub |
 |---|---|---|
 | Code hosting (repositories, clone/push credentials) | yes — `AzureDevops::RepositoryService`, `SessionGitSetup`, derived-key Git credentials | yes — GitHub App installation tokens, `refresh_github_token` |
-| Pull requests and CI gates | yes — `azure_devops_*pull_request*`, builds, `ResolveAzureDevopsEventJob` | yes — `Webhooks::GithubController` |
+| Pull requests and CI gates | yes — `pull_request_*` (since #923; reviewers, policies and work item links stay `azure_devops_*`), builds, `ResolveAzureDevopsEventJob` | yes — `Webhooks::GithubController` |
 | Boards / issues | yes — `AzureDevops::WorkItemService`, `azure_devops_*work_item*` tools | Issues and Projects — not built |
 
 Azure is built differently from this design because most of it is **not** a tracker. Its

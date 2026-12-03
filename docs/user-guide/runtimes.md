@@ -19,9 +19,10 @@ have.
 | `kiro_cli`        | AWS          | `aixle/kiro-cli`        | AWS Kiro CLI, run on its V3 engine. Metered in credits, not tokens.     |
 | `copilot_cli`     | GitHub       | `aixle/copilot-cli`     | GitHub Copilot CLI; one Copilot plan, models from several vendors.     |
 
-All eight images are built locally with `make build-agents` and used by
-the platform when starting a step's container; a deployed environment
-pulls them from its registry instead (`AGENT_IMAGE_PREFIX`,
+Locally the platform starts a step's container from these images:
+`make setup` and `make pull-agents` pull the ones a release published and
+tag them with these names, and `make build-agents` builds them from the
+checkout. A deployed environment pulls them from its registry instead (`AGENT_IMAGE_PREFIX`,
 `AGENT_IMAGE_TAG`). Each runtime has an adapter under
 `app/services/agents/` (`*_adapter.rb`) that knows how to launch the
 CLI, feed it the assembled context, wire up MCP servers, and record
@@ -62,7 +63,7 @@ the numbers come from depends on the runtime:
 | `gemini_cli`      | OpenTelemetry, streamed.                                                                   |
 | `antigravity_cli` | Per-model token totals from `agy`'s conversation transcripts, read at cleanup, priced from each model's configured pricing. |
 | `grok`            | The session's MITM log, priced from the xAI model catalogue.                              |
-| `kiro_cli`        | Credits: the CLI's own credit telemetry, else the usage summaries in the MITM log, else the change in the account's credit counter. |
+| `kiro_cli`        | Credits: the CLI's own credit telemetry, else the running total in its session transcript, else the credits on its model responses in the MITM log, else the change in the account's credit counter. |
 | `copilot_cli`     | GitHub AI credits per model call, from the CLI's OpenTelemetry traces, streamed (`COPILOT_AI_CREDIT_USD` per credit). |
 
 If `cost_cents` is `null` on a finished session, the runtime didn't emit

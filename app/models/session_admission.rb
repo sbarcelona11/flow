@@ -5,11 +5,12 @@ class SessionAdmission < ApplicationRecord
   # staleness, so the reapers must leave them alone (AD-7, AD-8).
   #
   # `runner_capacity` is a session on an external runner whose every machine is
-  # busy (Runners::Machines::RUNNER_CAPACITY): a wait like `cluster_capacity`,
-  # for a machine instead of a pod.
-  WAIT_REASONS = %w[concurrency_limit namespace_quota cluster_capacity runner_capacity].freeze
+  # busy (Runners::Reasons::CAPACITY): a wait like `cluster_capacity`,
+  # for a machine instead of a pod. `runner_provisioning` is a session whose
+  # environment the platform is building for it (Runners::Errors::Pending).
+  WAIT_REASONS = [ "concurrency_limit", "namespace_quota", "cluster_capacity", Runners::Reasons::CAPACITY, Runners::Reasons::PROVISIONING ].freeze
   # The reasons the launch itself waits on, which a screen names.
-  LAUNCH_WAITS = %w[namespace_quota cluster_capacity runner_capacity].freeze
+  LAUNCH_WAITS = [ "namespace_quota", "cluster_capacity", Runners::Reasons::CAPACITY, Runners::Reasons::PROVISIONING ].freeze
 
   belongs_to :terminal_session
   belongs_to :session_admission_pool
@@ -19,9 +20,9 @@ class SessionAdmission < ApplicationRecord
   scope :waiting, -> { unreleased.where(wait_reason: WAIT_REASONS) }
 
   # Whether this reservation waits for a machine of its session's runner: every
-  # machine is busy, or offline and not yet lapsed (Runners::Machines).
+  # machine is busy, or offline and not yet lapsed (Runners::Core::Allocation).
   def waiting_for_runner_machine?
-    wait_reason == "runner_capacity"
+    wait_reason == Runners::Reasons::CAPACITY
   end
 
   # Whether no launch has been dispatched for this reservation yet: it is still
@@ -29,6 +30,28 @@ class SessionAdmission < ApplicationRecord
   # a runtime, so it is released at once.
   def unlaunched?
     admitted_at.nil? || (launch_state == "pending" && claimed_at.nil?)
+  end
+
+  # The reservation stops waiting for the launch: its container phase goes on. The
+  # wait reason goes, and with it the message the wait wrote to `last_error`
+  # ("Waiting for a free machine ..."), which would otherwise outlive the wait and
+  # show on a session that is already running. A `last_error` that is not a wait's
+  # (a refused or failed launch) is left as it is. Assigns only; the caller saves.
+  def stop_waiting
+    clear_wait_error
+    self.wait_reason = nil
+  end
+
+  # Whether the reservation waits on something the launch itself waits on (a
+  # namespace quota, cluster capacity, a runner's machine), which a screen names.
+  def waiting_for_launch?
+    wait_reason.in?(LAUNCH_WAITS)
+  end
+
+  # Drops the message a launch wait wrote to `last_error`, and only that one: a
+  # `last_error` outside a launch wait is left as it is. Assigns only; the caller saves.
+  def clear_wait_error
+    self.last_error = nil if waiting_for_launch?
   end
 
   # What this reservation is ACTUALLY waiting on, for the screens that have to
@@ -44,7 +67,7 @@ class SessionAdmission < ApplicationRecord
   # second still told the user to wait for capacity.
   def launch_phase
     return "queued_for_slot" if admitted_at.nil?
-    return wait_reason if wait_reason.in?(LAUNCH_WAITS)
+    return wait_reason if waiting_for_launch?
     return "starting" unless launch_state == "acknowledged"
 
     "running"

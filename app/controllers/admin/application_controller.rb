@@ -8,6 +8,14 @@ module Admin
 
     before_action :authenticate_admin!
 
+    # Pages only looked at are left out of the operator trail, except where a
+    # controller sets this: the pages that show a customer's sessions, files,
+    # tool output and credentials.
+    class_attribute :reads_recorded, default: false
+
+    # After the gate, so a request it turns away is not written down as an operator's.
+    around_action :record_operator_action, if: -> { reads_recorded || !(request.get? || request.head?) }
+
     # Administrate renders HTML only, so a request for any other format has no
     # template and used to end in a 500.
     rescue_from ActionView::MissingTemplate do |error|
@@ -44,6 +52,14 @@ module Admin
 
     def records_per_page
       params[:per_page] || 20
+    end
+
+    # An operator has no page in /admin (Admin::UsersController#scoped_resource), so
+    # a field naming one shows their name instead of a link to a missing page.
+    def authorized_action?(resource, action)
+      return false if resource.is_a?(User) && resource.super_admin?
+
+      super
     end
 
     # administrate-field-jsonb edits a jsonb column as JSON text, and a String
@@ -89,6 +105,34 @@ module Admin
     end
 
     private
+
+    # Remembered for the trail: the record a create built.
+    def new_resource(...)
+      @new_resource = super
+    end
+
+    # Names the record an action worked on, for an action that finds or builds it
+    # without requested_resource or new_resource.
+    def acted_on(record)
+      @acted_on = record
+    end
+
+    def record_operator_action
+      operator = true_user
+      failure = nil
+      yield
+    rescue StandardError => e
+      failure = e
+      raise
+    ensure
+      status = failure ? ActionDispatch::ExceptionWrapper.status_code_for_exception(failure.class.name) : response.status
+      OperatorTrail.record(request:, endpoint: "#{controller_path}##{action_name}", status:,
+                           operator:, email: operator&.email, subject: operator_action_subject)
+    end
+
+    def operator_action_subject
+      @acted_on || @requested_resource || (@new_resource if @new_resource&.persisted?)
+    end
 
     # The flash travels in the session cookie, which holds 4 KB: a long pasted
     # list is counted, not echoed. Who was invited shows on the invitations page.

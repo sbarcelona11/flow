@@ -1,7 +1,7 @@
 # uv / uvx (Astral), pulled in as a stage so the version stays a single pinned
 # ARG. `COPY --from=<image>` does NOT expand build args — BuildKit rejects it
 # outright — so a named stage is the only way to keep the tag in one place.
-ARG UV_VERSION=0.9.29
+ARG UV_VERSION=0.13.4
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
 # =============================================================================
@@ -123,7 +123,7 @@ RUN chmod 0755 /usr/local/bin/aixle-aws-creds
 # -----------------------------------------------------------------------------
 # MITM proxy for request/response logging
 # -----------------------------------------------------------------------------
-RUN python3 -m pip install --no-cache-dir --break-system-packages mitmproxy==11.0.2
+RUN python3 -m pip install --no-cache-dir --break-system-packages mitmproxy==12.2.2
 
 # The interception CA is generated per container at start (logger/start-mitm.sh),
 # never here: one baked into the image put its private key in every copy of a

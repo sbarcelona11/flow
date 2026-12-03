@@ -46,6 +46,10 @@ module PersonalTools
                             description: "kind=chat: move the trigger to another messenger. Its channel is dropped."
       param :chat_channel_id, type: :integer,
                               description: "kind=chat: the channel to listen to, from list_chat_channels."
+      param :clickable_by, type: :string, enum: WorkflowTriggerSupport::CLICKABLE_BY,
+                           description: "chat.action: project_members or anyone — who may start a run with a click."
+      param :lock_buttons, type: :boolean,
+                           description: "chat.action: close a button block after the first click that starts a run."
       param :run_as_user_id, type: :integer,
                              description: "Off-board kinds: the project member (from list_project_members) whose agent " \
                                           "and limits the trigger's runs use from now on; clears run_as_team_id. Company " \
@@ -54,6 +58,9 @@ module PersonalTools
                              description: "Off-board kinds: the project team (from list_project_teams) whose members " \
                                           "run the trigger from now on, one picked per run by the team's strategy. " \
                                           "Pass 0 to stop running as a team. Company admins and the project owner only."
+      param :email, type: :object,
+                    description: "kind=email: {\"sender_policy\": \"anyone\" | \"members\" | \"list\", \"allowed_senders\": " \
+                                 "[...], \"sender_name\": \"...\"}. The address itself does not change here."
       param :filter_predicate, type: :object,
                                description: "Replaces the whole predicate: only fire when the event data contains " \
                                             "these key/value pairs. Pass {} to clear it; a chat trigger keeps its messenger."
@@ -101,7 +108,8 @@ module PersonalTools
       end
       trigger = find_event_trigger!(workflow, params[:trigger_id])
       attrs = trigger_binding_attrs
-      if attrs.empty? && params[:chat_provider].blank? && params[:run_as_user_id].blank? && !team_given
+      email = object_param(:email).slice("sender_policy", "allowed_senders", "sender_name")
+      if attrs.empty? && email.empty? && params[:chat_provider].blank? && params[:run_as_user_id].blank? && !team_given
         return error("No fields to update")
       end
 
@@ -109,7 +117,10 @@ module PersonalTools
       trigger.assign_chat_provider(params[:chat_provider])
       team_id = team_given ? params[:run_as_team_id].to_i.nonzero? : WorkflowTriggers::RunAs::KEEP_TEAM
       WorkflowTriggers::RunAs.save!(trigger, actor: user, user_id: params[:run_as_user_id], team_id: team_id) do
-        trigger.save_checking_chat!
+        ActiveRecord::Base.transaction do
+          trigger.email_inbox.update!(email) if trigger.email? && trigger.email_inbox && email.present?
+          trigger.save_checking_chat!
+        end
       end
       success(serialize_binding(trigger))
     end

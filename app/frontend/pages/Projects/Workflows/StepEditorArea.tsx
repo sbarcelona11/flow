@@ -25,6 +25,7 @@ interface Props extends Pick<
   | 'repositories'
   | 'configItems'
   | 'awsOidcRoles'
+  | 'integrations'
   | 'agentModels'
   | 'readOnly'
   | 'references'

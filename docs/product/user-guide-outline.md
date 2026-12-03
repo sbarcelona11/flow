@@ -129,7 +129,8 @@ Two halves of the same question: what starts a run, and what holds one up.
 
 - **What it is.** **Triggers** are the ways a workflow begins: a task enters a
   bound column, someone runs it by hand, a schedule fires, a Slack message
-  matches, or an external system posts to an incoming webhook. **Gates** are
+  matches, an email reaches the trigger's address, or an external system posts
+  to an incoming webhook. **Gates** are
   checks a card waits on — typically CI — before work moves on.
 - **When to use it.** Triggers: whenever a process should start without anyone
   remembering to press a button. Gates: whenever "the tests must be green"
@@ -356,4 +357,4 @@ from each other. Verified against the product as of 2026-08.
 | Human approval | A waiting step shows **Approve & continue** |
 | Live terminal | A running step embeds the agent's terminal; before the container is ready it reads **Session starting…**, then **Connecting to terminal…**; while the session ends it reads **Session finishing…** |
 | Profile | Tabs **Account**, **Usage**, **MCP** — the last is personal access for agents run outside Aixle |
-| Docs | The operator documentation portal at `/docs`, reachable from the public site (**Documentation**); there is no docs item in the app sidebar |
+| Docs | The operator documentation portal at `/docs`, reachable from the public site header (**Docs**), the app footer (**Docs**, next to the legal links) and the **Library** group of the All Projects sidebar (**Docs**); both in-app links open it in a new tab |

@@ -1421,7 +1421,8 @@
                   "webhook",
                   "event",
                   "tracker",
-                  "pull_request"
+                  "pull_request",
+                  "email"
                 ]
               },
               "workflow": {
@@ -1486,6 +1487,12 @@
                 "enum": [
                   "slack",
                   "teams"
+                ]
+              },
+              "sender_policy": {
+                "enum": [
+                  "anyone",
+                  "members"
                 ]
               },
               "verification_strategy": {

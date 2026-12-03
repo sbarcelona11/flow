@@ -38,7 +38,7 @@ under weak-copyleft licenses
 | busybox | (Alpine) | GPL-2.0-only (OS boundary; does not propagate) |
 | Linux kernel | (host/Alpine) | GPL-2.0-only (syscall boundary; does not propagate) |
 | Temporal server / UI | 1.29.0 / 2.43.3 | MIT |
-| Traefik | v3.6.6 | MIT |
+| Traefik | v3.7.20 | MIT |
 
 > The Linux kernel and busybox are GPL-2.0-only but sit at the OS boundary
 > (syscall interface); their license does not extend to application code running
@@ -139,6 +139,7 @@ Ruby-licensed.
 | @xterm/xterm (+ addon-fit, addon-web-links) | 6.0.0 | MIT |
 | date-fns | 4.1.0 | MIT |
 | dayjs | 1.11.20 | MIT |
+| driver.js | 1.10.2 | MIT |
 | lodash | 4.17.21 | MIT |
 | mantine-form-zod-resolver | 1.3.0 | MIT |
 | nanoid | 5.1.5 | MIT |
@@ -154,6 +155,7 @@ Ruby-licensed.
 | remark-gfm | 4.0.1 | MIT |
 | zod | 3.25.76 | MIT |
 | zustand | 5.0.12 | MIT |
+| Fonts: Inter, JetBrains Mono, Spline Sans Mono (`public/fonts/v1/`, from `@fontsource-variable/*`) | 5.3.0 | OFL-1.1 |
 
 ### Notable transitive npm packages
 

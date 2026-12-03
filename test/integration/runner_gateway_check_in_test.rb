@@ -17,7 +17,7 @@ class RunnerGatewayCheckInTest < ActionDispatch::IntegrationTest
     @company = create(:company)
     @runner = create(:runner, :manual, company: @company)
     FeatureFlag.find_or_create_by!(key: "external_runners").overrides.create!(company: @company, enabled: true, reason: "test")
-    post "/runner/v1/register", params: REGISTRATION, headers: headers_for(Runners::Credentials.mint_registration!(@runner), "X-Aixle-Runner-Version" => "0.1.0"), as: :json
+    post "/runner/v1/register", params: REGISTRATION, headers: headers_for(Runners::Infrastructure::Credentials::Tokens.mint_unbound_registration!(@runner), "X-Aixle-Runner-Version" => "0.1.0"), as: :json
     assert_response :created
     @pair = response.parsed_body
     @environment = RunnerEnvironment.sole
@@ -171,8 +171,8 @@ class RunnerGatewayCheckInTest < ActionDispatch::IntegrationTest
     environment = RunnerEnvironment.find(@environment.id)
     @environment.update!(state: "gone")
 
-    error = assert_raises(Runners::Credentials::Refused) do
-      Runners::CheckIn.check_in!(environment, runner_version: "0.3.0", protocol_version: "1", report: { "os" => "linux" })
+    error = assert_raises(Runners::Infrastructure::Credentials::Refused) do
+      Runners::Core::Registration.check_in!(environment, runner_version: "0.3.0", protocol_version: "1", report: { "os" => "linux" })
     end
 
     assert_equal "invalid_token", error.reason
@@ -180,7 +180,7 @@ class RunnerGatewayCheckInTest < ActionDispatch::IntegrationTest
   end
 
   test "the report is recorded as the service takes it, with named parameters and no request" do
-    result = Runners::CheckIn.check_in!(@environment, runner_version: Settings.runners.release.recommended_version, protocol_version: "1",
+    result = Runners::Core::Registration.check_in!(@environment, runner_version: Settings.runners.release.recommended_version, protocol_version: "1",
                                                       report: { "os" => "linux", "arch" => "arm64", "facts" => { "a" => 1 }, "other" => "ignored" })
 
     assert_equal Settings.runners.release.recommended_version, result.environment.runner_version
@@ -214,21 +214,14 @@ class RunnerGatewayCheckInTest < ActionDispatch::IntegrationTest
     assert_not response.parsed_body.key?("update")
   end
 
-  test "a failed machine stays failed when it reports a clean preflight, and Return to service resets it" do
+  test "a failed machine stays failed, and a later check-in, clean or not, is refused" do
     check_in({ facts: { "preflight_error" => "the Docker daemon is not reachable: down" } })
     assert_equal "failed", @environment.reload.state
 
     check_in({ facts: { "docker" => "27.1.0", "docker_api" => "1.47" } })
-    assert_equal "failed", @environment.reload.state, "only Return to service brings it back"
 
-    host = ContainerRuntime::FakeHostRunner.new(@environment)
-    assert Runners::Machines.return_to_service!(@environment)
-
-    assert_equal %w[env.reset], host.ops
-    assert_equal "registered", @environment.reload.state
-    assert_nil @environment.state_reason
-  ensure
-    host&.stop
+    assert_response :unauthorized
+    assert_equal "failed", @environment.reload.state, "nothing brings it back but a Revoke and a new Add machine"
   end
 
   test "a clean report leaves a registered machine registered" do
@@ -254,7 +247,7 @@ class RunnerGatewayCheckInTest < ActionDispatch::IntegrationTest
       "download_url" => "https://github.com/AixleHQ/flow/releases/download/runner-v%{version}/aixle-runner-%{platform}",
       "binaries" => { "1.5.0" => { "linux-amd64" => { "sha256" => AMD64 } } }
     }
-    Runners::Release.stubs(:pins).returns(Runners::Release.parse(pins.merge(overrides)))
+    Runners::Infrastructure::Gateway::Release.stubs(:pins).returns(Runners::Infrastructure::Gateway::Release.parse(pins.merge(overrides)))
   end
 
   def assert_refused(status, error)

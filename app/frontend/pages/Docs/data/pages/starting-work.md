@@ -14,8 +14,9 @@ switched off with **Enabled** without deleting it.
 | **On schedule** | A cron expression matches, in the timezone you pick | Use it for recurring work with no card behind it — a nightly report, a weekly sweep |
 | **Chat message** | Someone addresses the Flow app in Slack or Microsoft Teams and the message matches your text pattern | Optionally limited to one channel or to direct messages; a cooldown stops a busy channel from starting a run per message. The thread gets a status card that follows the run |
 | **Incoming webhook** | An external system posts to the trigger's request URL | The workflow becomes a start API for anything that can send an HTTP request |
-| **Task tracker event** | An issue in a connected tracker is created, moves to a status, is assigned, or gets a comment | Offered once the project has a tracker attached; **Connect a board column** on the Trackers page sets one up for you |
-| **Pull request** | Someone submits a review on, or comments on, a pull request of a connected repository | Offered once the project has a repository on GitHub, GitLab, Bitbucket or Azure DevOps; filter on the verdict to act on requested changes ([Pull request events](/docs/triggers-and-gates#pull-request-events)) |
+| **Task tracker event** | An issue in a connected tracker is created, moves to a status, is assigned, or gets a comment | Needs a tracker attached — until then the type is greyed out and says where to add one; **Connect a board column** on the Trackers page sets one up for you |
+| **Pull request** | Someone submits a review on, or comments on, a pull request of a connected repository | Needs a repository on GitHub, GitLab, Bitbucket or Azure DevOps — until then the type is greyed out and says where to add one; filter on the verdict to act on requested changes ([Pull request events](/docs/triggers-and-gates#pull-request-events)) |
+| **Email** | An email reaches the address Flow gives the trigger | Choose who may send; each email thread gets one card, and the agent can answer in the thread. Greyed out until the installation receives email ([Email triggers](/docs/email-triggers)) |
 
 Triggers that create a card as they fire let you template its title and give
 the run a subject, so the board does not fill up with rows called *Run 41*.
@@ -32,7 +33,7 @@ that needs no trigger at all.
 Every run belongs to a person and uses *their* agent credential. A card's run
 belongs to its assignee when they have a connected agent, else to whoever moved
 the card or pressed **Run** on it. A run from a schedule, a chat
-message, a webhook or a tracker belongs to whoever created the trigger, because
+message, a webhook, a tracker or an email belongs to whoever created the trigger, because
 nobody is at the keyboard when it fires — so the creator needs a connected
 credential for every runtime the workflow uses. The project owner or a company
 admin can point such a trigger at another member under **Runs as**.

@@ -77,30 +77,27 @@ x-web-environment: &web-environment
 
 services:
   temporal:
-    image: temporalio/auto-setup:1.29.7
+    image: temporalio/temporal:1.10.1
+    # The image runs as uid 1000 and has no /data; a fresh named volume takes the
+    # owner of an existing image path, so the store lives in the user's home.
+    command: >-
+      server start-dev --ip 0.0.0.0 --port 7233 --headless
+      --namespace default --db-filename /home/temporal/temporal.db --log-level error
     restart: on-failure
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${TEMPORAL_HOST_PORT:-7233}:7233"
-    environment:
-      - DB=postgres12
-      - DB_PORT=5432
-      - POSTGRES_USER=postgres
-      - POSTGRES_PWD=postgres
-      - POSTGRES_SEEDS=db
-      - LOG_LEVEL=error
-    depends_on:
-      db:
-        condition: service_healthy
+    volumes:
+      - temporal_data:/home/temporal
     healthcheck:
-      test: ["CMD-SHELL", "temporal operator cluster health --address $(hostname -i):7233"]
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
       interval: 5s
       timeout: 5s
       retries: 60
-      start_period: 60s
+      start_period: 10s
     attach: false
 
   temporal-ui:
-    image: temporalio/ui:2.43.3
+    image: temporalio/ui:2.58.1
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${TEMPORAL_UI_HOST_PORT:-8080}:8080"
     depends_on:
@@ -172,11 +169,14 @@ services:
         condition: service_healthy
       temporal:
         condition: service_healthy
+        # The worker creates the schedules only when it starts, and a new
+        # temporal_data volume starts empty.
+        restart: true
     stop_grace_period: 20m
     restart: on-failure:5
 
   db:
-    image: postgres:15.3-alpine
+    image: postgres:15.20-alpine
     # The lock table is sized at startup, as max_locks_per_transaction ×
     # max_connections, and relation locks are taken on indexes as well as
     # tables. The suite runs one worker per core, each in a transaction over a
@@ -207,7 +207,7 @@ services:
     attach: false
 
   traefik:
-    image: traefik:v3.6.6
+    image: traefik:v3.7.20
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${HTTP_HOST_PORT:-80}:80"
       - "${BIND_ADDRESS:-127.0.0.1}:${HTTPS_HOST_PORT:-443}:443"
@@ -321,6 +321,7 @@ services:
 volumes:
   pg_data:
   redis_data:
+  temporal_data:
   runner_local_docker_root:
 
 networks:

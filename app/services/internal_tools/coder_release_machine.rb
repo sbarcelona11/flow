@@ -9,12 +9,12 @@ module InternalTools
       display_name "Coder: Release Machine"
       description "Release the Coder workspace lock for the given workspace. Idempotent — returns success whether or not a lock was held. The step's teardown also auto-releases any locks held by this session."
       tags :coder
-      inject_when :coder_integration_connected
       requires_integration :coder
       input_schema({
         type: "object",
         required: %w[workspace_name],
         properties: {
+          integration_id: Concerns::CoderResolver::INTEGRATION_ID_SCHEMA,
           workspace_name: {
             type: "string",
             description: "Workspace name returned by coder_allocate_machine."
@@ -34,9 +34,10 @@ module InternalTools
       # DD-13: only the lock holder may release. The ownership check lives in
       # the delete statement itself, so a lock that expired and was reclaimed
       # by another session between check and delete cannot be dropped here.
-      released = Coder::LockService.new(coder_integration).release_owned(
-        workspace_name:      workspace_name,
-        terminal_session_id: session.id
+      released = Coder::Interface.release(
+        integration:    coder_integration,
+        holder:         Coder::Holder.session(session.id),
+        workspace_name: workspace_name
       )
 
       success({

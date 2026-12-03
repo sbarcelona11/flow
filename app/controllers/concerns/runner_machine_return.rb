@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-# Return to service and Revoke for a machine of a `manual` runner, for the two
-# machines controllers (docs/design/agent-runtimes/DESIGN.md §5.2, §7.2, §9.3). The controller
+# Revoke for an environment of a runner, for the two machines controllers
+# (docs/design/agent-runtimes/DESIGN.md §9.3). The controller
 # has already found the runner in its own scope and the policy has authorized
 # the action; the machine is looked up among that runner's own.
 module RunnerMachineReturn
@@ -9,32 +9,25 @@ module RunnerMachineReturn
 
   private
 
-  # The flash for the redirect: the machine is `resetting` now, or it was not
-  # `failed`, or its runner is not `manual`, and nothing was sent.
-  def return_machine_to_service(runner)
-    machine = runner.environments.find(params[:id])
-    name = Runners::Machines.label(machine)
-    if Runners::Machines.return_to_service!(machine)
-      { notice: "#{name} is being reset. It takes sessions again once the reset succeeds." }
-    else
-      { alert: "#{name} is not failed, so there is nothing to return to service." }
-    end
-  rescue Runners::Machines::NotManual => e
-    { alert: e.message }
-  end
-
-  # Revoke of one machine (§9.3): the machine is `gone` and its credentials are
-  # revoked, and the session it held ends. A machine already `gone`, or whose
-  # runner was revoked meanwhile, has nothing left to revoke.
+  # Revoke of one machine or environment (§9.3): the machine is `gone` and its credentials are
+  # revoked, and the session it held ends (`Core::Registration.end_registration!`, which
+  # accepts a runner revoked meanwhile). A machine already `gone` has nothing
+  # left to revoke.
   def revoke_machine(runner)
     machine = runner.environments.find(params[:id])
-    name = Runners::Machines.label(machine)
-    if Runners::Registration.revoke!(machine)
-      { notice: "#{name} is revoked. Its credentials stopped working; remove what is left on the machine yourself." }
+    name = machine.label
+    if Runners::Interface.revoke!(machine)
+      { notice: revoked_notice(machine, name) }
     else
       { alert: "#{name} is already gone." }
     end
-  rescue Runners::Credentials::Refused
-    { alert: "This runner is revoked, so its machines are no longer usable." }
+  end
+
+  # What a revoke leaves to do: nothing for an environment the platform made (its workspace is
+  # deleted), the machine's cleanup for one an operator registered.
+  def revoked_notice(machine, name)
+    return "#{name} is revoked. Its workspace is deleted." if machine.runner.provisioned?
+
+    "#{name} is revoked. Its credentials stopped working; remove what is left on the machine yourself."
   end
 end

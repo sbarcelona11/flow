@@ -10,11 +10,113 @@ admin or the project's owner manages the project's own.
 Runners are behind the `external_runners` feature flag: without it the pages
 do not exist for your company.
 
-This page covers adding machines to a `manual` runner and reading the
+This page covers `coder` runners, whose machines are workspaces of a Coder
+integration, then adding machines to a `manual` runner and reading the
 machines list on its page, what the runner's status means, what a session shows
-while it waits for a free machine, the reuse policy and Return to service, what
+while it waits for a free machine, the reuse policy and what a failed machine needs, what
 you take on with a `manual` machine, what it reaches outbound and its known
 limits, and interactive sessions.
+
+---
+
+## Coder runners
+
+A `coder` runner does not use machines you register. Its machines are
+**workspaces of a Coder integration**: for each session the platform asks the
+integration for a free workspace of its pool, or has it create a new one from
+its default template, installs `aixle-runner` on it, and runs the session
+there. Connect the Coder integration first (see **Connecting Coder**); a
+`coder` runner needs an active one.
+
+### Creating one
+
+On the Runners page choose **New runner → Coder**. The type is offered when
+there is an active Coder integration the runner may use: a project's own runner
+can use a Coder integration of its project or one of the company; a company
+runner can use a company-wide one only.
+
+1. **Coder integration.** Pick the one the runner takes its workspaces from.
+   It is chosen once: the runner's page shows it read-only, and to use another
+   integration you create a new runner. Editing the integration's token or
+   settings is still done on the Integrations page.
+2. **Container options.** The same `container` settings as a `manual` runner.
+3. **Limits.** **Max concurrency**, and **Max environments**: how many
+   workspaces the runner may hold at once (empty means the same as max
+   concurrency).
+
+There is no reuse choice: a `coder` runner is **fresh** only. Every session
+gets a workspace of its own and sees nothing of earlier runner sessions.
+
+When you press **Create runner** the platform checks the runner's
+configuration and its integration at once, so the page opens on Connected, or
+on the reason it is not.
+
+### What it shares, and what it deletes
+
+- **The pool and the quota are the integration's.** The runner shares them with
+  whatever else uses that integration: agents that use the `coder_*` tools take
+  workspaces from the same pool.
+- **A fresh runner takes free workspaces of the pool and deletes them.** On an
+  integration that hosted sessions also use, a workspace that is free when the
+  runner asks may be one an agent would have borrowed, and it is deleted after
+  the runner's session. Keeping the runner's integration apart from the
+  agents' is your job: connect a second Coder integration (with its own
+  machine name prefix) for the runner.
+- **Workspaces come from the integration's default template.** The runner has
+  no template, version or parameter of its own.
+- **Workspaces are deleted** after each session, for an environment that
+  breaks, when you Revoke an environment or the runner, and when you delete the
+  runner.
+
+### What the workspace must be
+
+- **A virtual machine**, not a container or a pod. The platform checks before
+  it installs the runner and fails the session with the reason when the
+  workspace is a container.
+- **Root or passwordless `sudo`**: the runner is installed as a system service.
+- **systemd**, and **Docker**: sessions run in containers, as on a `manual`
+  machine.
+- **Autostop off, or longer than a session.** If the template stops the
+  workspace while a session runs, the session fails. Turn the template's
+  autostop off, or set it longer than your longest session.
+
+### Egress
+
+The workspace connects out, and the platform never connects in. It needs the
+same egress as a `manual` machine (see **What the machine reaches outbound**),
+and the platform host on port 443 so that `aixle-runner` can check in.
+
+### The Environments section
+
+On a `coder` runner's page the **Machines** section is **Environments**. Each
+row shows the environment's key, its state with the reason, the session it
+holds (a link), when it was last heard, the version of `aixle-runner` on it and
+a link to the workspace in Coder.
+
+| State | What it means |
+| --- | --- |
+| Provisioning | The integration is creating or starting the workspace and the runner is being installed. |
+| Booting | The runner is installed and has not checked in yet. |
+| Idle | Checked in, with no session. |
+| Busy | Running a session. |
+| Failed | The environment broke (a failed check, install or check-in). The reason says why. Its workspace is deleted. |
+| Tearing down | The workspace is being deleted. |
+| Gone | The workspace is deleted. |
+
+One action, **Revoke**, ends the environment for good: it deletes the
+workspace and ends the session the environment holds. A Coder runner has no
+Rebuild. A `fresh` runner makes a new workspace for the next session anyway, and
+Rebuild comes with the `reuse` and `reset` policies, which are not built on Coder
+yet.
+
+The runners list shows **environments busy/total**: the environments that are
+not Gone.
+
+### Removing the integration
+
+An integration that a runner uses cannot be removed. The message names the
+runners. Delete them first: a deleted runner's workspaces are deleted through
+the integration, so the removal also waits until they are gone.
 
 ---
 
@@ -115,11 +217,8 @@ machine appears as soon as it has run `configure`. Each row shows:
   - **Offline**: the platform has not heard from the machine for 90 seconds, or
     never has. Stop `aixle-runner` on a machine, or lose its network, and it
     turns offline within about two minutes;
-  - **Resetting**: a reset started by Return to service is running, and the
-    machine takes no session;
-  - **Failed**: the machine is out of rotation after a failed reset or three
-    failed sessions in a row, with the reason shown and a **Return to service**
-    button (see below);
+  - **Failed**: the machine is out of rotation after a failed reset, with the
+    reason shown. It stays so until you revoke it (see below);
   - **Gone**: the machine was unregistered or revoked, and the line under it says which;
 - the runner **version** and the **OS / arch** it reported at `configure`
   (updated every time the runner starts);
@@ -209,7 +308,7 @@ the runner and how many of its machines are busy:
 are offline or failed are not counted. A session that waits for a hosted
 cluster still says **Waiting for cluster capacity**.
 
-## Reuse policy, scrub and Return to service
+## Reuse policy and scrub
 
 A `manual` runner's **reuse policy** decides what happens on a machine after
 every session. There are two values:
@@ -235,8 +334,10 @@ Two things apply whatever the policy:
 
 - **A session that fails is followed by a reset**, even under Reuse, and so is a
   scrub that fails.
-- **A machine is taken out of rotation** (state **Failed**, with the reason) when
-  its reset fails, or when 3 sessions in a row fail on it.
+- **A machine is taken out of rotation** (state **Failed**, with the reason) only
+  for its own failure: its reset fails, or its runner reports that Docker or the
+  disk is not fit to run sessions. A session that fails, however many in a row,
+  does not fail the machine once its reset succeeds.
 
 **Who sees what a scrub keeps.** A company runner's machines are shared by every
 project of the company. On a company runner with Reuse, the next session on a
@@ -281,20 +382,18 @@ one waiting for one of its machines ends with the message a launch gives for a
 revoked runner. Nothing stays in Finishing or waiting because its runner was
 revoked.
 
-### Return to service
+### A failed machine
 
 A **Failed** machine takes no session and shows why, for example *build-01
-failed to reset after session 12: reset_failed: …. Fix the machine and press
-Return to service.* Fix what the reason names (start Docker, free a volume that
-is in use), then press **Return to service** in the machine's row. The machine
-shows **Resetting** and takes no session meanwhile. When the reset succeeds the
-machine is **Idle** again. When it fails, the machine stays **Failed** with the
-new reason. Pressing the button is available to whoever can edit or revoke the
-runner: a company admin on a company runner, and a project admin or owner on a
-project runner.
+failed to reset after session 12: reset_failed: …*. Failed is final: the
+machine's credentials stop working, and nothing returns it to rotation. Fix what
+the reason names (start Docker, free a volume that is in use), then **Revoke**
+the machine and register the host again with **Add machine**. Return to service
+was removed.
 
 While every machine of a runner is Failed, a launch on it is refused with a
-message that points to Return to service.
+message that says to revoke the machine and add it again, or to pick another
+runner.
 
 ## A machine that stops answering
 
@@ -359,7 +458,7 @@ yours to run and secure. Know this before you add one:
   checkouts and caches. **Reset** wipes the workspace and cache volumes after
   every session, at the cost of a fresh clone each time. A session that fails
   gets a reset under either policy (see
-  [Reuse policy, scrub and Return to service](#reuse-policy-scrub-and-return-to-service)).
+  [Reuse policy and scrub](#reuse-policy-and-scrub)).
 - **The launching user's agent login reaches the machine.** The session runs
   with the credentials of the user who started it, as on every runner.
 - **On a company runner the machine is reused across projects.** What a scrub

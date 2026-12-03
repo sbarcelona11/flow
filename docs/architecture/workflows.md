@@ -139,7 +139,7 @@ class Workflow < ApplicationRecord
   # description: text
   has_many :base_resource_links, class_name: 'WorkflowResourceLink'
   # base_tool_ids / base_skill_ids / base_mcp_server_ids / base_asset_ids /
-  #   base_repository_ids / base_config_item_ids / base_aws_oidc_role_ids: read and written as id lists,
+  #   base_repository_ids / base_config_item_ids / base_aws_oidc_role_ids / base_integration_ids: read and written as id lists,
   #   stored as WorkflowResourceLink rows (one resource per row, with a position)
   # config: jsonb (inherit_all_project_resources; the builder and API send the
   #   base_* lists inside it, and Workflow#config= moves them to the links)
@@ -196,7 +196,7 @@ class Step < ApplicationRecord
   # preferred_model: string (optional model override, e.g. "claude-sonnet-4")
   # required_agent_runtime: string (optional — one of Step::SUPPORTED_AGENT_RUNTIMES)
   # bmad_enabled: boolean (default: false — inject BMAD-method context)
-  # tool_ids / mcp_server_ids / skill_ids / asset_ids / config_item_ids / aws_oidc_role_ids: id lists stored as
+  # tool_ids / mcp_server_ids / skill_ids / asset_ids / config_item_ids / aws_oidc_role_ids / integration_ids: id lists stored as
   #   StepResourceLink rows (has_many :resource_links; one resource per row, with a position)
   # repository_ids: the same, repositories cloned for this step, merged with the workflow's base_repository_ids
   # deleted_at: datetime (soft delete — steps with runs are soft-deleted, not destroyed)
@@ -2857,13 +2857,15 @@ end
 ## 6. Internal Tools (Workflow-specific)
 
 Internal tools are code-defined (`app/services/internal_tools/`, subclasses of
-`InternalTools::Base`) and injected into a session based on an `inject_when`
-condition rather than by hardcoding to one session type. The ones relevant to
-workflow execution:
+`InternalTools::Base`). Only the plumbing tools below are served without an
+attachment, through an `inject_when` rule; every other tool (board, chat, Coder,
+Azure DevOps, tracker, `share_asset`, `promote_asset`) must be attached to the
+workflow or the step ([design](../design/tool-attachment.md)). The ones relevant
+to workflow execution:
 
-- **list_sub_steps** / **mark_sub_step** — injected when `workflow_step_session`;
+- **list_sub_steps** / **mark_sub_step** — served to every session;
   the two sub-step tracking tools (below).
-- **finish_session** / **fail_session** — injected for a `non_interactive_session`;
+- **finish_session** / **fail_session** — served to every session, interactive too;
   signal completion/failure and terminate the session. Their optional `note` is
   saved to `StepRun.step_note` when running inside a workflow.
   A session ends only through these (or a watchdog), so an agent that ends its
@@ -2871,11 +2873,11 @@ workflow execution:
 - **read_tool_result** — injected when container tools are present; fetches status
   and presigned download URLs for an async tool execution.
 
-- **promote_asset** — injected when `workflow_step_session`; promotes a file in
+- **promote_asset** — attached like any tool; promotes a file in
   `/workspace/outputs/` or an output an earlier step of the run produced to a
   versioned project-level Asset (into a folder, `/` nesting), through
   `AssetExportService`, the same service the post-workflow export UI uses.
-- **share_asset** — injected when `workflow_step_session`; publishes a file at a
+- **share_asset** — attached like any tool; publishes a file at a
   public link (see [§8](#8-asset-public-sharing)).
 
 There is **no** `write_step_note` internal tool. Step notes are written through
@@ -3172,7 +3174,7 @@ looks it up in each.
   `X-Content-Type-Options: nosniff`: the content is untrusted, since an agent may
   have written arbitrary HTML or JavaScript. For an `Asset` it serves the latest
   version, so the link stays the same as new versions arrive.
-- **Making a link:** the `share_asset` tool, injected into workflow step sessions, is
+- **Making a link:** the `share_asset` tool, once attached to the step, is
   what shares a file: a project asset, an output of the session's run, or an
   attachment of a task on the project's board. A company asset is never shared, since
   every project of the company sees it. `share!` is idempotent (a shared file keeps its

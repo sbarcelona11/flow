@@ -7,16 +7,18 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
     @company     = create(:company)
     @user        = create(:user, :admin, company: @company)
     @project     = create(:project, company: @company, owner: @user)
-    # Company-wide (project_id nil) active Coder integration — resolved directly
-    # from the session's project by Concerns::CoderResolver.
+    # The integration is in the session's set: Concerns::CoderResolver reads the set,
+    # not the project's integrations.
     @integration = create(:integration, :coder, :active, company: @company, connected_by: @user)
 
     project = @project
+    integration_ids = -> { [ @integration.id ] }
     @session = Object.new
     @session.define_singleton_method(:id) { 4242 }
     @session.define_singleton_method(:project) { project }
     @session.define_singleton_method(:step_run) { OpenStruct.new(id: 1) }
     @session.define_singleton_method(:user) { nil }
+    @session.define_singleton_method(:integrations) { Integration.where(id: integration_ids.call) }
 
     # Same project (so the integration still resolves) but no step_run — exercises
     # the tools running outside of a workflow context.
@@ -25,6 +27,7 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
     @no_workflow_session.define_singleton_method(:project) { project }
     @no_workflow_session.define_singleton_method(:step_run) { nil }
     @no_workflow_session.define_singleton_method(:user) { nil }
+    @no_workflow_session.define_singleton_method(:integrations) { Integration.where(id: integration_ids.call) }
   end
 
   class FakeAllocator
@@ -34,7 +37,7 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
       attr_accessor :last_options
     end
 
-    def initialize(integration:, terminal_session:)
+    def initialize(integration:, holder:)
       @integration = integration
     end
 
@@ -44,7 +47,7 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
     end
   end
 
-  # Stands in for the app-owned Coder::SshRunner adapter through the
+  # Stands in for the app-owned Coder::Infrastructure::SshRunner adapter through the
   # `SshRunner.new` seam.
   class FakeSshRunner
     attr_reader :detached, :status_calls
@@ -67,20 +70,80 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
 
   # ---------- coder_allocate_machine ----------
 
-  test "allocate: errors when there is no active Coder integration for the project" do
+  test "allocate: errors when the session's Coder integration is not active" do
     @integration.update!(status: :error)
 
     result = InternalTools::CoderAllocateMachine.new(params: {}, session: @session).execute
 
     assert_equal 1, result[:exit_code]
-    assert_match(/No active Coder integration for this project/, result[:stderr])
+    assert_match(/is error, not active/, result[:stderr])
+  end
+
+  test "allocate: errors when no Coder integration is attached to the session" do
+    @session.define_singleton_method(:integrations) { Integration.none }
+
+    result = InternalTools::CoderAllocateMachine.new(params: {}, session: @session).execute
+
+    assert_equal 1, result[:exit_code]
+    assert_match(/No Coder integration is attached to this session/, result[:stderr])
+  end
+
+  test "allocate: with several attached integrations, leaving integration_id out lists them" do
+    second = create(:integration, :coder, :active, company: @company, connected_by: @user, name: "Coder (second)")
+    integration = @integration
+    @session.define_singleton_method(:integrations) { Integration.where(id: [ integration.id, second.id ]) }
+
+    result = InternalTools::CoderAllocateMachine.new(params: {}, session: @session).execute
+
+    assert_equal 1, result[:exit_code]
+    assert_match(/several Coder integrations: pass `integration_id`/, result[:stderr])
+    assert_includes result[:stderr], "#{second.id} (Coder (second)"
+  end
+
+  test "allocate: integration_id picks one of several attached integrations" do
+    second = create(:integration, :coder, :active, company: @company, connected_by: @user)
+    integration = @integration
+    @session.define_singleton_method(:integrations) { Integration.where(id: [ integration.id, second.id ]) }
+    captured = nil
+
+    Coder::Core::Allocator.stub(:new, ->(integration:, **holder) { captured = integration; FakeAllocator.new(integration: integration, **holder) }) do
+      result = InternalTools::CoderAllocateMachine.new(params: { integration_id: second.id }, session: @session).execute
+      assert_equal 0, result[:exit_code], result[:stderr]
+    end
+
+    assert_equal second.id, captured.id
+  end
+
+  test "allocate: an integration_id outside the session's set is refused, whatever the project has" do
+    outside = create(:integration, :coder, :active, company: @company, connected_by: @user)
+
+    result = InternalTools::CoderAllocateMachine.new(params: { integration_id: outside.id }, session: @session).execute
+
+    assert_equal 1, result[:exit_code]
+    assert_match(/Coder integration #{outside.id} is not attached to this session/, result[:stderr])
+  end
+
+  test "allocate: an integration_id that is not a number is refused" do
+    result = InternalTools::CoderAllocateMachine.new(params: { integration_id: "abc" }, session: @session).execute
+
+    assert_equal 1, result[:exit_code]
+    assert_match(/integration_id must be an integer/, result[:stderr])
+  end
+
+  test "every Coder tool advertises an optional integration_id" do
+    [ InternalTools::CoderAllocateMachine, InternalTools::CoderSshExec, InternalTools::CoderPrepareRepo,
+      InternalTools::CoderJobStatus, InternalTools::CoderReleaseMachine ].each do |tool|
+      schema = tool.tool_definition.input_schema
+      assert schema.dig(:properties, :integration_id) || schema.dig("properties", "integration_id"), tool.name
+      assert_not Array(schema[:required] || schema["required"]).include?("integration_id"), tool.name
+    end
   end
 
   test "allocate: dispatches to the allocator with the integration resolved from the session project" do
     captured = nil
-    Coder::Allocator.stub(:new, ->(integration:, terminal_session:) {
+    Coder::Core::Allocator.stub(:new, ->(integration:, holder:) {
       captured = integration
-      FakeAllocator.new(integration: integration, terminal_session: terminal_session)
+      FakeAllocator.new(integration: integration, holder: holder)
     }) do
       result = InternalTools::CoderAllocateMachine.new(params: {}, session: @session).execute
 
@@ -93,8 +156,8 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   end
 
   test "allocate: works without workflow context when an active integration is present" do
-    Coder::Allocator.stub(:new, ->(integration:, terminal_session:) {
-      FakeAllocator.new(integration: integration, terminal_session: terminal_session)
+    Coder::Core::Allocator.stub(:new, ->(integration:, holder:) {
+      FakeAllocator.new(integration: integration, holder: holder)
     }) do
       result = InternalTools::CoderAllocateMachine.new(
         params: {}, session: @no_workflow_session
@@ -120,11 +183,11 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   end
 
   test "ssh_exec: works without workflow context when the session holds the lock" do
-    Coder::LockService.new(@integration).acquire(
-      workspace_name: "ws-1", workspace_id: "u1", terminal_session_id: @no_workflow_session.id
+    Coder::Infrastructure::LockService.new(@integration).acquire(
+      workspace_name: "ws-1", workspace_id: "u1", holder: Coder::Holder.session(@no_workflow_session.id)
     )
 
-    Coder::SshRunner.any_instance.stubs(:exec).returns(
+    Coder::Infrastructure::SshRunner.any_instance.stubs(:exec).returns(
       exit_code: 0, stdout: "hello", stderr: "", truncated: false
     )
 
@@ -139,11 +202,11 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   end
 
   test "ssh_exec: runs the command when the session holds the lock" do
-    Coder::LockService.new(@integration).acquire(
-      workspace_name: "ws-1", workspace_id: "u1", terminal_session_id: @session.id
+    Coder::Infrastructure::LockService.new(@integration).acquire(
+      workspace_name: "ws-1", workspace_id: "u1", holder: Coder::Holder.session(@session.id)
     )
 
-    Coder::SshRunner.any_instance.stubs(:exec).returns(
+    Coder::Infrastructure::SshRunner.any_instance.stubs(:exec).returns(
       exit_code: 0, stdout: "hello", stderr: "", truncated: false
     )
 
@@ -159,8 +222,8 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   end
 
   test "allocate: passes the caller's exclude list through to the allocator" do
-    Coder::Allocator.stub(:new, ->(integration:, terminal_session:) {
-      FakeAllocator.new(integration: integration, terminal_session: terminal_session)
+    Coder::Core::Allocator.stub(:new, ->(integration:, holder:) {
+      FakeAllocator.new(integration: integration, holder: holder)
     }) do
       InternalTools::CoderAllocateMachine.new(
         params: { exclude: [ "ws-dead" ] }, session: @session
@@ -173,12 +236,12 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   # The lock TTL has to measure silence rather than time since allocation, so
   # every use of the workspace renews it.
   test "ssh_exec: renews the lock it just used" do
-    lock_service = Coder::LockService.new(@integration)
-    lock_service.acquire(workspace_name: "ws-1", workspace_id: "u1", terminal_session_id: @session.id)
+    lock_service = Coder::Infrastructure::LockService.new(@integration)
+    lock_service.acquire(workspace_name: "ws-1", workspace_id: "u1", holder: Coder::Holder.session(@session.id))
     original = @integration.integration_data.find_by(key: "coder:workspace_lock:ws-1").expires_at
 
     travel 5.minutes do
-      Coder::SshRunner.stub(:new, ->(_integration) { FakeSshRunner.new }) do
+      Coder::Infrastructure::SshRunner.stub(:new, ->(_integration) { FakeSshRunner.new }) do
         InternalTools::CoderSshExec.new(
           params: { workspace_name: "ws-1", command: "true" }, session: @session
         ).execute
@@ -190,11 +253,11 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   end
 
   test "ssh_exec: detach returns a job id and points the caller at coder_job_status" do
-    Coder::LockService.new(@integration).acquire(
-      workspace_name: "ws-1", workspace_id: "u1", terminal_session_id: @session.id
+    Coder::Infrastructure::LockService.new(@integration).acquire(
+      workspace_name: "ws-1", workspace_id: "u1", holder: Coder::Holder.session(@session.id)
     )
 
-    result = Coder::SshRunner.stub(:new, ->(_integration) { FakeSshRunner.new }) do
+    result = Coder::Infrastructure::SshRunner.stub(:new, ->(_integration) { FakeSshRunner.new }) do
       InternalTools::CoderSshExec.new(
         params: { workspace_name: "ws-1", command: "make check_all", detach: true },
         session: @session
@@ -211,12 +274,12 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   # ---------- coder_job_status ----------
 
   test "job_status: returns the state and log tail of a detached job" do
-    Coder::LockService.new(@integration).acquire(
-      workspace_name: "ws-1", workspace_id: "u1", terminal_session_id: @session.id
+    Coder::Infrastructure::LockService.new(@integration).acquire(
+      workspace_name: "ws-1", workspace_id: "u1", holder: Coder::Holder.session(@session.id)
     )
     runner = FakeSshRunner.new
 
-    result = Coder::SshRunner.stub(:new, ->(_integration) { runner }) do
+    result = Coder::Infrastructure::SshRunner.stub(:new, ->(_integration) { runner }) do
       InternalTools::CoderJobStatus.new(
         params: { workspace_name: "ws-1", job_id: "j1", tail_lines: 10 }, session: @session
       ).execute
@@ -257,8 +320,8 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   end
 
   def hold_lock(workspace_name = "ws-1")
-    Coder::LockService.new(@integration).acquire(
-      workspace_name: workspace_name, workspace_id: "u1", terminal_session_id: @session.id
+    Coder::Infrastructure::LockService.new(@integration).acquire(
+      workspace_name: workspace_name, workspace_id: "u1", holder: Coder::Holder.session(@session.id)
     )
   end
 
@@ -268,7 +331,7 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
     @session.define_singleton_method(:repositories) { Repository.where(id: repo.id) }
     hold_lock
 
-    result = Coder::RepoBootstrap.stub(:new, ->(integration) { FakeRepoBootstrap.new(integration) }) do
+    result = Coder::Infrastructure::RepoBootstrap.stub(:new, ->(integration) { FakeRepoBootstrap.new(integration) }) do
       InternalTools::CoderPrepareRepo.new(
         params: { workspace_name: "ws-1", path: "/root/app" }, session: @session
       ).execute
@@ -291,7 +354,7 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
     @session.define_singleton_method(:repositories) { Repository.where(id: repo.id) }
     hold_lock
 
-    result = Coder::RepoBootstrap.stub(:new, ->(integration) { FakeRepoBootstrap.new(integration) }) do
+    result = Coder::Infrastructure::RepoBootstrap.stub(:new, ->(integration) { FakeRepoBootstrap.new(integration) }) do
       InternalTools::CoderPrepareRepo.new(
         params: { workspace_name: "ws-1", ref: "feature/login" }, session: @session
       ).execute
@@ -302,7 +365,7 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
     assert_equal "feature/login", payload["ref"]
     assert_equal "feature/login", FakeRepoBootstrap.last_call[:ref]
     assert_match(/head_sha/, payload["next_step"])
-    assert_match(/exit_code #{Coder::RepoBootstrap::REF_NOT_FOUND_EXIT_CODE}/, payload["next_step"])
+    assert_match(/exit_code #{Coder::Errors::REF_NOT_FOUND_EXIT_CODE}/, payload["next_step"])
   end
 
   test "prepare_repo: refuses an unsafe ref before it reaches the workspace" do
@@ -354,8 +417,8 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   # ---------- coder_release_machine ----------
 
   test "release: idempotently releases the workspace lock" do
-    Coder::LockService.new(@integration).acquire(
-      workspace_name: "ws-1", workspace_id: "u1", terminal_session_id: @session.id
+    Coder::Infrastructure::LockService.new(@integration).acquire(
+      workspace_name: "ws-1", workspace_id: "u1", holder: Coder::Holder.session(@session.id)
     )
 
     result = InternalTools::CoderReleaseMachine.new(
@@ -367,7 +430,7 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
     payload = JSON.parse(result[:stdout])
     assert_equal "ws-1", payload["workspace_name"]
     assert payload["released"]
-    assert_not Coder::LockService.new(@integration).held?(workspace_name: "ws-1")
+    assert_not Coder::Infrastructure::LockService.new(@integration).held?(workspace_name: "ws-1")
   end
 
   test "release: returns released=false when nothing was held" do
@@ -382,8 +445,8 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   end
 
   test "release: works without workflow context" do
-    Coder::LockService.new(@integration).acquire(
-      workspace_name: "ws-1", workspace_id: "u1", terminal_session_id: @no_workflow_session.id
+    Coder::Infrastructure::LockService.new(@integration).acquire(
+      workspace_name: "ws-1", workspace_id: "u1", holder: Coder::Holder.session(@no_workflow_session.id)
     )
 
     result = InternalTools::CoderReleaseMachine.new(
@@ -401,8 +464,8 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
   # to delete the owning session's row.
   test "release: does not delete a lock held by a different session" do
     owner_session_id = 9001
-    Coder::LockService.new(@integration).acquire(
-      workspace_name: "ws-1", workspace_id: "u1", terminal_session_id: owner_session_id
+    Coder::Infrastructure::LockService.new(@integration).acquire(
+      workspace_name: "ws-1", workspace_id: "u1", holder: Coder::Holder.session(owner_session_id)
     )
 
     # @session.id is 4242, so this call comes from a non-owning session.
@@ -414,8 +477,8 @@ class InternalTools::CoderToolsTest < ActiveSupport::TestCase
     assert_equal 0, result[:exit_code]
     payload = JSON.parse(result[:stdout])
     assert_not payload["released"], "non-owner must see released=false"
-    assert Coder::LockService.new(@integration).held_by_session?(
-      workspace_name: "ws-1", terminal_session_id: owner_session_id
+    assert Coder::Infrastructure::LockService.new(@integration).held_by?(
+      workspace_name: "ws-1", holder: Coder::Holder.session(owner_session_id)
     ), "owner's lock row must survive"
   end
 end

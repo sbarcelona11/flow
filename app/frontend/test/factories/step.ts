@@ -35,6 +35,7 @@ export const buildStep = (overrides: Partial<Step> = {}): Step => ({
   skillIds: [],
   configItemIds: [],
   awsOidcRoleIds: [],
+  integrationIds: [],
   assetIds: [],
   subSteps: [],
   ...overrides,

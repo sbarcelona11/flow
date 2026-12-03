@@ -41,8 +41,6 @@ governance, community health — carry none.
 - **Workflows**: A block your company shared can be installed and added from the builder: press **Install and add**, check what will be installed and confirm. A block made in a project can be shared from its details with **Share with your company**, which also shows where it is shared and which projects use it. Behind the `workflow_action_steps` flag.
 - **Workflows**: A REST connector can sign in with OAuth 2.0, by authorization code (press **Connect** and approve at the provider) or by client credentials (press **Test**). The connector shows whether it is connected and the redirect URI to register at the provider; a read answered with 401 is retried once with a fresh token. Packages install such a connector not connected, and an upgrade asks to reconnect when its sign-in server, scopes, client or flow change. Operators: run `bin/rails db:migrate`; it adds `oauth_credentials.api_connector_id`, `oauth_credentials.grant_type` and `api_operations.pagination_config`.
 - **Workflows**: A read operation can follow pages (cursor, page number, offset or Link header), up to 50 pages and 120 seconds, and return one combined list; set it up in the REST wizard, in a package's `pagination` section or through the Aixle Builder. An API that reads through POST can't paginate or retry yet.
-- Runners: **Add machine** shows one command per tab. **Docker** (the default) is a single `docker run` that registers the machine on its first start, keeps nothing and unregisters the machine when it stops, with boxes for a private registry and for keeping the registration in a volume or a directory. **Linux service** is one `curl … | sudo sh` line that runs the platform's new public `machine-install.sh`, which checks the binary's SHA-256 before it runs it. Removal and the step-by-step install are collapsed sections. The Docker command needs Docker 26 or later, or the directory box on older Docker. The platform now recommends `aixle-runner` 0.6.0 and pins the `linux-amd64` and `linux-arm64` binaries of [runner-v0.6.0](https://github.com/AixleHQ/flow/releases/tag/runner-v0.6.0) by their SHA-256. No minimum runner version: older runners keep working.
-- **Tasks**: a card's Assets tab has a drop zone that takes several files at once, dropped or picked, so many files can be attached to a card in one go.
 - **Workflows**: Operators: deploy the Temporal workers no later than the web app for the release that adds **Request another version**; a request that reaches an old worker first leaves that approval unable to be decided. Run `bin/rails db:migrate`; it adds the revision columns on `step_runs` and an index on `workflow_run_assets.edited_by_id`.
 - **Workflows**: A reviewer can ask for another version from an approval: the step before it runs again with the reviewer's feedback and its previous text, then the same approval opens again, up to the limit set on the approval (0 to 5, off by default; the builder shows the field when the approval follows exactly one agent step).
 - **Workflows**: An approval step can let the reviewer edit the text: tick **Allow the reviewer to edit the text** in the builder, and the reviewer changes the step's `.md` and `.txt` outputs (up to 200 KB each) from the run page before approving. Packages set `allow_edit: true` on the approval step.
@@ -94,21 +92,166 @@ governance, community health — carry none.
 - **Connectors**: The scheduled tool check no longer switches a server to OAuth sign-in, which took approved servers out of use; it shows **Needs sign-in** on the server instead.
 - **Workflows**: Inputs of a newly inserted block can be reconnected later; blocks inserted before this release keep their inputs and are marked "Inputs fixed when inserted". Operators: run `bin/rails db:migrate`; it adds `steps.port_bindings`.
 - **Workflows**: Ungroup, Save as block and copying a workflow into another project write a block's connected values into its steps' text, so the steps run as before; an input that reads a Start value can't be written into an agent's text, and the change is refused until that input is connected to something else. The builder now warns about an input that is no longer connected, and the canvas's type check treats a whole JSON argument the way Save does.
-
-### Removed
-- **Tasks**: the **Upload new** button in a card's Assets tab. The drop zone remains: drop files on it, or click it to select several files.
+- **Wrappers**: on Kubernetes with `K8S_AGENTS_NODE_POOL` set, custom tool runs schedule on the agent node pool too, like agent sessions, instead of on the nodes that run the platform.
 
 ### Fixed
 - **Templates**: A workflow that uses a block brought by an installed package can be published as a template again.
 - **Integrations**: A Slack approval notice is not sent for an approval that was decided while it waited in the queue.
 - **Templates**: The **Review** button on an install's checklist item for a server waiting for review shows up.
 - **Triggers & gates**: A webhook trigger's condition on a field with capital letters in its name, such as `eventType`, is saved as typed. It was saved in lower case with underscores, so the trigger never fired.
-- **Assets**: the file drop zone, in the Assets upload dialog and on a card's Assets tab, can be reached with Tab and opens the file picker with Enter or Space.
-- **Tasks**: pressing `n` or `/` while a task's drawer is open, with the cursor outside a field, no longer opens Create task over it or jumps to the board search.
 - **Tasks**: Retrying a failed task from the board ("Retry run" on a card or in the Runs tab) now asks first when the retry would send actions again, such as a call to a connected tool whose outcome succeeded, is unknown or never finished. The dialog lists those calls and the retry starts only once you confirm; the board endpoint refuses an unconfirmed retry (`confirm_resend`).
 - **Companies & projects**: A project that has a REST connector or a block could not be moved to another company (a database error); it moves now. Operators: the migration `make_authored_project_keys_deferrable` changes two foreign keys, and `db:migrate` also works again for the MCP review migration, whose class name made it abort.
 - **Templates**: Installing a template with **Install for review** no longer approves the MCP servers it brings: they stay off until a project writer approves them, and only **Install and enable** approves them, as you, for the address or command and the Config Items the install page now shows. A secret or variable the project already has under the template's name is no longer used without your choice. A company package can no longer bring an MCP server other than a built-in one.
 - **Templates**: A public template revoked by the maintainers stays revoked if the revocation list later becomes unreadable or drops it.
+- **Triggers & gates**: a run an email or a chat message started no longer tells the agent to answer with `email_reply` or `chat_post_message`, or to read the thread with `email_read_thread` or `chat_read_thread`, when the step does not have that tool. The agent is told instead that nothing it writes reaches the sender or the thread.
+- The `flow-web` image runs Rack 3.2.9, Puma 8.1.4 and jwt 3.3.2. Rack 3.2.9 fixes five
+  advisories (among them GHSA-58mf-c3jj-277p, a multipart upload that ties up the server by
+  naming unknown charsets), and now rejects a multipart request whose `Content-Type` boundary
+  is not a well-formed parameter. Puma 8.1.3 fixes five advisories (among them
+  GHSA-w67v-xw8r-x55m, a request path that slips past a proxy's URL rules), and 8.1.4 answers
+  `400` to a request that carries both `Content-Length` and `Transfer-Encoding`. jwt 3.3.2
+  rejects a token whose `exp` or `nbf` is not a number (GHSA-gp6v-qjfx-hrxc).
+
+## [1.24.0] - 2026-12-03
+
+### Added
+- `flow-web`, `flow-otlp-ingest` and `flow-runner-relay` are published for `linux/arm64` as well as `linux/amd64`, so every image a release publishes runs natively on arm64 hosts (AWS Graviton, Apple silicon) instead of under emulation.
+- **Admin**: the dashboard, in the admin and at `/dashboard`, keeps its period, search, filters and sort in the page's URL, so a reload shows the same view and a copied link opens it for someone else.
+- **Sign-in & onboarding**: behind the `product_tour` flag, new members land on a Getting started page after
+  onboarding (connect an agent, take the product tour, browse templates, build with AI or set up Personal
+  MCP) until they finish or skip their tour. The tour installs the Hello Flow starter template, switches on
+  its trigger and runs it from the board: the member adds a card named after a company, drags it to
+  Researching and follows the run to the one-page profile. Viewers get a short tour of projects, the board
+  and Sessions & Runs. Until an agent is connected the tour, Browse templates and Build with AI wait
+  for one; Personal MCP does not. Closing a tour step pauses the tour: **Continue tour** on Getting
+  started or **Continue product tour** in the user menu picks it up at the same step, and **I'll
+  explore on my own** on Getting started turns it down for good. **Start product tour** in the user
+  menu starts it again. Members who finished onboarding before this release count as having seen the tour.
+- **Docs**: the app links the documentation portal: a **Docs** link in the footer of every page, next to the legal links (also on installations that publish no legal pages), and a **Docs** item in the **Library** group of the All Projects sidebar. Both open `/docs` in a new tab.
+- Runners: a runner can run its sessions on Coder workspaces. **New runner → Coder** is offered where an active Coder integration is connected to the project or company-wide. For each session the platform takes a free workspace of the integration's pool, or creates one from its default template, installs `aixle-runner` on it, and deletes the workspace after the session. A Coder runner's page lists its workspaces under **Environments**, each with its state, its session and a link to it in Coder, and **Rebuild** or **Revoke** deletes one. A Coder integration that a runner uses cannot be removed; the refusal names the runners.
+
+### Changed
+- **Sessions & Runs**: agent CLIs raised to Claude Code 2.1.334, Codex 0.173.0,
+  Cursor CLI 2026.12.02-5c6ebdc, Grok 1.0.98, Antigravity CLI 1.5.22, Kiro CLI 3.8.1
+  and Copilot CLI 1.0.119. Cursor CLI and Grok logins stay plain bearer tokens: both
+  CLIs can now bind a login to a key on the login machine when their vendor switches it
+  on, and such a login could not be refreshed in a session. More quota stops fail the
+  step with the CLI's own message instead of waiting for the no-output watchdog: a Codex
+  API key, project or organization spend limit and an empty workspace, a Grok plan's
+  credit limit or spending cap, a Kiro hourly, daily or weekly limit, and an empty
+  prepaid wallet in Antigravity CLI. A Cursor session back at its sign-in screen, and
+  a refused Grok API key, are reported as a failed login. Claude Code, Codex and
+  Antigravity CLI keep `finish_session` in the agent's tool list even when a project
+  has enough MCP tools for the CLI to hide them behind a tool search, so an automatic
+  run can always end itself. Gemini CLI stays at 0.60.0: 0.72.0 still stops `--yolo`
+  at a prompt when the agent edits a build file or runs a workspace script.
+- **Company settings**: the number of workers on **Settings → General** has its own **Save workers** button, and where workers are billed it asks you to confirm the change first, since it changes your bill. Saving branding, pressing Enter in the field, or leaving the page no longer saves a changed worker count, and each change is recorded in the audit trail.
+- **Aixle Builder**: **Build with AI** in the sidebar is disabled, with "Connect an agent first", until you have connected an agent of your own.
+- Local development: the Docker Compose `temporal` service is now the Temporal CLI dev server (`temporalio/temporal` 1.10.1), which keeps its data in the `temporal_data` volume instead of the `temporal` databases in PostgreSQL, because `temporalio/auto-setup` is no longer published. Port 7233, the `default` namespace and the Temporal UI are unchanged. Workflow history from before the switch is not carried over; the worker recreates the schedules on start. The old `temporal` and `temporal_visibility` databases can be dropped.
+- Local development: `make setup` pulls the agent images that the newest release in the checkout's history published to GHCR, instead of building them, and builds them only when the pull fails. `make pull-agents` fetches them again (`VERSION=X.Y.Z` for another release). To run changes to the images or their CLI pins made since that release, build from the checkout with `make build-agents`.
+
+### Removed
+- **Workflows**: the integrations backfill rake tasks and service are removed. Existing workflows and sessions got their integrations once, from the data migration at the deploy of the release that added them, and no second run will be done.
+
+### Fixed
+- **Integrations**: the `flow-web` image ships the Coder CLI v2.34.22 instead of v2.34.5. It carries every
+  security fix Coder has published for the 2.34 line, among them GHSA-6g9g-vmp7-r45p (a session-token leak in
+  `coder open app`) and GHSA-9c6q-59rp-6fcm (an SSH hostname prefix that matches every host in
+  `coder config-ssh`). Self-hosted installations: rebuild the image or upgrade to this release.
+- The `flow-web` image ships websocket-driver 0.9.2, which fixes three advisories in 0.8.2 in the
+  server side of the app's live updates (among them the critical GHSA-pf93-24xc-xgxc). WebSocket
+  handshakes of the draft-75 and draft-76 protocols, which no browser has used since 2012, are now
+  refused.
+- **Sessions & Runs**: the agent images ship mitmproxy 12.2.2, which fixes three advisories in
+  11.0.2 (CVE-2025-23217, CVE-2026-40606 and GHSA-63cx-g855-hvv4). The proxy logs each agent
+  session's requests and refreshes its tokens. Self-hosted installations: pull the new agent images.
+- **Sessions & Runs**: on Kubernetes, a session no longer fails with "Pod failed to start within 60s"
+  while its node pulls a new agent image for the first time, as after a deploy. Pulling the image has
+  its own budget, `K8S_IMAGE_PULL_TIMEOUT` (240 seconds), and `K8S_READY_TIMEOUT` starts once the
+  container exists. A pod that still fails says why, such as `(ImagePullBackOff: …)`, and an image
+  name that can never be pulled fails at once.
+- **Workflows**: the model pickers offer the Kiro CLI models the account has today, such as Amazon Ergo (`amazon-ergo`), within a day of Kiro adding them and without signing in to Kiro again. They used to list only the models the account had at its last Kiro login or interactive session.
+
+## [1.23.0] - 2026-12-01
+
+### Added
+- **Tasks**: the **Analytics** tab of a board task has a **Tools** section: the platform tools its agents called, with calls, failures and duration, in total and for each workflow and step. Only calls from this release on are counted, and only the tool name and the counts are kept, never the arguments or the result.
+- **Tasks**: a board task lists the pull requests its agents opened with `pull_request_create` in a **Pull requests** section of its side panel, each with its repository and number, title, link and the workflow it came from, next to those a pull request trigger linked to it. Pull requests agents opened before this release are linked to their tasks by a migration.
+- **Triggers & gates**: a workflow can start from an email. An **Email** trigger gets its own random, unguessable address on `in.flow.aixle.com`; each email thread gets one card, the run gets the email in `/workspace/assets/email.json` and its attachments as input assets, and a step given the new `email_reply` and `email_read_thread` tools answers in the thread. **Who can send** is anyone, the project's members, or a list of addresses and domains (only senders that pass DMARC count), and **Recent emails** shows what each email started or why it was dropped.
+- **Triggers & gates**: for operators, email triggers stay greyed out until `INBOUND_EMAIL_DOMAIN` is set, with mail arriving through Amazon SES (`INBOUND_EMAIL_QUEUE_URL`, `INBOUND_EMAIL_BUCKET`) or posted by your own mail server to `/webhooks/email/raw` (`INBOUND_EMAIL_INGRESS=raw`, `INBOUND_EMAIL_RAW_TOKEN`, `INBOUND_EMAIL_TRUSTED_AUTHSERV_ID`). Replies go through `MAILER_*` unless `EMAIL_REPLY_SMTP_*` is set. See `docs/reference/configuration.md`.
+
+### Changed
+- Runners: the platform now recommends `aixle-runner` 0.6.1 and pins its `linux-amd64` and `linux-arm64` binaries of [runner-v0.6.1](https://github.com/AixleHQ/flow/releases/tag/runner-v0.6.1) by their SHA-256. It fixes two volume bugs: after a Docker restart the runner no longer reports `volume_not_owned` and drops the workspace and cache volumes ([#915](https://github.com/AixleHQ/flow/pull/915)), and a machine that unregisters itself removes its workspace and cache volumes ([#918](https://github.com/AixleHQ/flow/pull/918)). Machines update themselves unless they opted out; the Docker variant does not update itself.
+- **Admin**: operators (super admins) are managed from the console only. `/admin` → **Users** no longer lists them or has a **Super admin** box, an operator has no page there, and nobody can change, sign out, impersonate or delete an operator, or set up their authentication codes, from `/admin`. Add one with `bin/rails runner 'a = Auth::OperatorAccounts.add!(email: "<address>", name: "<name>"); puts a.password, a.totp_uri'`, which prints their password and codes once, and remove one with `bin/rails runner 'Auth::OperatorAccounts.remove!(email: "<address>")'`. See `docs/operations/operator-accounts.md`.
+- **Tasks**: a task card on the board shows at most 300 characters of a long title, with the full title on hover. The title itself is not limited.
+- **Secrets & Variables**: an agent with a secret attached is told, at the top of its list of secrets and again with each value it reads, to use a secret's value only in the command that needs it and never to post it — not in a board comment or task, a pull request, an issue, a chat message, a commit, a file or the terminal — and to write the secret's name instead.
+- **Integrations**: the GitHub, GitLab and Bitbucket tokens an agent gets to act as a person come with the same rule: use the token only in the command that needs it and never post it anywhere.
+
+### Removed
+- **Admin**: `bin/rails admin:totp`. Set up an operator's codes from the console: `bin/rails runner 'puts Auth::OperatorTotp.provision!(User.find_by!(email: "<operator address>"))'` prints the `otpauth://` URI to add to the authenticator app. See `docs/operations/operator-accounts.md`.
+
+### Fixed
+- **Members**: removing someone from a company, suspending or deleting a user in `/admin`, and signing out of other browsers close the live connection of the pages they still have open, so those pages stop receiving live updates at once. Before, an open page kept receiving them until it was reloaded.
+- **Sessions & Runs**: the app calls a workflow's steps sessions everywhere, as the workflow builder already did. The counter under a run's name reads `2/3 sessions` instead of `2/3 steps`, a workflow session's page reads `Session 2 of 3 · Workflow session`, and the session lists, usage, the run page and run options, the board's run timeline, the workflow catalog, templates, version history, workflow resources and the AWS role screens say session where they said step. A session's checklist items stay steps.
+- **Sessions & Runs**: a session that waited for a free machine on a runner no longer keeps showing "Waiting for a free machine on runner …" once it runs, or after it is cancelled or stopped while waiting. A real launch error is still shown.
+
+## [1.22.0] - 2026-12-01
+
+### Added
+- **Sign-in & onboarding**: the hosted product publishes its list of subprocessors at `/legal/subprocessors`, the page Section 7.3 of the Data Processing Addendum points to. It is public, listed on `/legal` and linked from the legal pages' footer.
+- **Profile**: the personal MCP server serves its four guides (setting up a project, building a workflow, writing a step, publishing a template) as skills, `skill://setup-project/SKILL.md` and so on, which your agent loads when a task calls for one. Claude Code also lists them as commands (`/flow:setup-project`), and Codex reads them as resources. The server's instructions point the agent at these skills rather than at prompts, which it cannot run.
+- **Profile**: three personal MCP commands that fetch live data with your access before your agent starts: `debug_run` loads a run's steps, errors and the failing step's log and asks why it failed (`/flow:debug_run 4821` in Claude Code), `review_workflow` loads a workflow and its validation and asks for a review, with changes proposed as a draft, and `my_tasks` lists the board tasks assigned to you and asks what to pick up next. Codex does not show prompts, so the commands are not available there.
+- **Admin**: every change an operator makes in `/admin` is recorded — what they created, changed, deleted or started (impersonations included), the fields a change touched (passwords, tokens and other secrets masked), and their sign-ins, refused ones included. Opening a page that shows a customer's data — a terminal session, a session log, tool results, credentials, config items, assets — is recorded too, and so is downloading a file from one; other pages only looked at are not. **Operator actions** in `/admin` lists it with the company each action concerns, has filters for operator, company, days and text, and is linked from each operator's and company's page. What an operator does in the app while impersonating someone is not recorded there; the impersonation itself is, and each request made while impersonating names the operator in the request log (`impersonator=`).
+- **Tasks**: a workflow step can archive a board task, or unarchive it, with the new `board_archive_task` tool. Like the other board tools it must be attached to the step or its workflow; the board's activity feed shows the archive as the agent's.
+
+### Changed
+- **Admin**: signing in to `/admin` takes a 6-digit code from an authenticator app as well as the password, and operators sign in at `/admin/login` only: `/login` refuses them like an unknown address. An operator's codes are set up by another operator on the operator's page in `/admin` (**Authentication codes**). Operator sessions and impersonations open at the upgrade end. **After upgrading, set up the codes of the first operator from the console**, since nobody can sign in to `/admin` before that: `bin/rails admin:totp EMAIL=<operator address>`; it prints a QR code to scan. See `docs/operations/operator-accounts.md`.
+- **Triggers & gates**: **Trigger type** lists every kind of trigger. A kind the project cannot use yet is greyed out and says what to set up and where: Slack or Microsoft Teams for **Chat message**, a tracker for **Task tracker event**, a repository on a code host for **Pull request**. Before, the tracker and pull request kinds were left out until the project had one.
+- **Integrations**: the ten deprecated Azure DevOps pull request tools are replaced by their `pull_request_*` tools: a migration gives every workflow, step and unfinished session that had one its replacement, and the agent of an Azure DevOps pull request trigger is pointed at `pull_request_get`, `pull_request_list_comments` and `pull_request_add_comment`. Azure DevOps connections attached to a workflow or a step before they left the Integrations list are detached; a session reaches a connection through its repositories. Step instructions and skills that name a removed tool should name its replacement.
+- Fonts are served by Flow itself: no page, error page or admin screen loads anything from Google Fonts any more, so visitors' browsers no longer send their IP address to Google. Emails no longer link a web font and use the system font stack. For operators: the Content Security Policy's `font-src` and `style-src` allow only this origin and the asset host (`font-src` also `data:`), no longer any HTTPS host.
+
+### Removed
+- **Profile**: the personal MCP server's guide prompts. Each guide is now a skill: `setup_project` is `skill://setup-project/SKILL.md` (`/flow:setup-project` in Claude Code), `build_workflow` is `build-workflow`, `author_step` is `author-step` and `publish_template` is `publish-template`. `tool_catalog` stays.
+- **Integrations**: ten Azure DevOps pull request tools, replaced by the `pull_request_*` tools: `azure_devops_list_pull_requests`, `azure_devops_get_pull_request`, `azure_devops_get_pull_request_changes`, `azure_devops_create_pull_request`, `azure_devops_update_pull_request`, `azure_devops_list_pull_request_threads`, `azure_devops_create_pull_request_thread`, `azure_devops_reply_pull_request_thread`, `azure_devops_complete_pull_request` and `azure_devops_vote_pull_request`. The votes "approve with suggestions" and "reject" are no longer offered.
+
+### Fixed
+- **Aixle Builder**: a builder session opens with the agent asking what you want to automate, instead of an empty prompt.
+- **Sessions & Runs**: an interactive session's terminal opens on the agent, without the shell command that launched it above.
+- **Settings**: deleting a project deletes its sessions too, with their logs and recordings. A running session is stopped, and the sessions go in a daily cleanup once their containers are gone. Before, the sessions stayed with no project and no way to delete them; a migration marks those, and every other session with no project except logins, for the same cleanup.
+- **Repositories**: when GitHub refuses a connection a repository it lists, such as a classic token in an organization that has turned classic tokens off, the **Source branch** field shows GitHub's reason instead of staying empty, and the repository is refused when added instead of failing at the first session's clone.
+
+## [1.21.0] - 2026-11-30
+
+### Added
+- **Workflows**: integrations are chosen per session. A workflow and a workflow step can attach Coder, Slack and Teams integrations (the builder's **Integrations** list, `integration_ids` and `base_integration_ids` over the API and MCP, the new `list_integrations` MCP tool), and a new session picks them in its form. A session gets only the integrations in its set: the ones attached, those of its repositories, and the Slack or Teams install or tracker that started it. The agent is told them (name, provider, id) and passes the id as `integration_id` to the Coder, Slack and Teams tools; a tool called with an id outside the set is refused.
+- **Integrations**: several Coder integrations can be connected in one project or company, including the same account twice. The Coder default template (chosen from the templates the token can see) and the machine name prefix (prefilled from the project's name) are now required; integrations connected before keep working and show what they lack until their next settings save. A workspace belongs to a pool when it is named `<prefix>-<suffix>`; the new `bin/rails coder:audit_pools` lists, before release, the workspaces that would leave a pool.
+- Runners: **Add machine** shows one command per tab. **Docker** (the default) is a single `docker run` that registers the machine on its first start, keeps nothing and unregisters the machine when it stops, with boxes for a private registry and for keeping the registration in a volume or a directory. **Linux service** is one `curl … | sudo sh` line that runs the platform's new public `machine-install.sh`, which checks the binary's SHA-256 before it runs it. Removal and the step-by-step install are collapsed sections. The Docker command needs Docker 26 or later, or the directory box on older Docker. The platform now recommends `aixle-runner` 0.6.0 and pins the `linux-amd64` and `linux-arm64` binaries of [runner-v0.6.0](https://github.com/AixleHQ/flow/releases/tag/runner-v0.6.0) by their SHA-256. No minimum runner version: older runners keep working.
+- **Triggers & gates**: a Slack button can start a workflow. Agents post buttons with `chat_post_message` (`actions` blocks with `button` elements), and a **Chat** trigger set to start on **a button click** runs when someone clicks a button whose `action_id` it names. The run gets who clicked (their Slack id and linked Aixle account), the button's `action_id`, label and value, and the run that posted the button. By default only people linked to someone who can open the project can click, and the first click that starts a run replaces the buttons with who chose what. A click reaches only the project whose run posted the message. Slack only; Microsoft Teams cards stay without clickable actions.
+- **Tasks**: a card's Assets tab has a drop zone that takes several files at once, dropped or picked, so many files can be attached to a card in one go.
+- **Tasks**: each run in a task's **Runs** tab shows how long it took, next to when it started.
+- **Assets**: agents using personal access can open binary files, such as an Excel workbook, a PDF or an image, that a run produced, a card holds or the project keeps. `read_asset` used to refuse them; now every answer carries a `download_url` valid for 15 minutes, and a binary file comes back marked `binary: true` with no inline content.
+
+### Changed
+- **Integrations**: Azure DevOps pull requests are read, opened, commented on, reviewed and merged with the same `pull_request_*` tools as on GitHub, GitLab and Bitbucket, so a workflow written for one code host runs on the others. On Azure a review is the connection's vote, a comment id is `<thread>/<comment>`, and checks are the pull request's branch policies. Reviewers, branch policies in detail, resolving a thread, linking a work item and builds stay in the Azure DevOps tools. The ten `azure_devops_*` tools the `pull_request_*` tools replace still work, stay attached where they are, and are deprecated: a later release replaces them, so step instructions and skills that name one should name its replacement. An Azure DevOps connection is no longer offered in a workflow's, a step's or a new session's integrations: a session reaches it through its repositories, and connections attached before stay.
+- **Workflows**: **an interactive or API session that passes no `integration_ids` has no integrations**, and a Coder, Slack, Teams or Azure DevOps tool is served only when its integration is in the session's set. A migration attaches to each existing workflow the integrations it reached before (the project's Coder and every Slack and Teams install the project sees) and gives the running, queued and suspended sessions the same, so existing workflows keep working. After the rollout, run `bin/rails integrations:backfill_sessions SINCE=<release start>` once to cover sessions that old pods started during it. An integration connected after the deploy is not usable by existing workflows until it is attached. `POST /api/v1/terminal_sessions` takes `integration_ids`.
+- **Workflows**: a session gets a tool only when its workflow, its step or the session itself attached it. A connected integration, an attached repository or a tracker trigger no longer grants tools, and a session with no custom tool no longer gets every custom tool of the project. Only `finish_session`, `fail_session`, `list_sub_steps` and `mark_sub_step` stay automatic for every session (plus `read_tool_result` and `get_config_item` next to the tools that need them). `finish_session` and `fail_session` now work in interactive sessions. The Azure DevOps tools and `refresh_github_token` can be attached, and the tool picker has an Azure DevOps section. A migration attaches the tools each existing workflow step used to receive, so existing workflows keep working; workflows created through the builder, the API, the MCP tools or a template install must attach their tools, and sessions running at deploy lose the tools that were injected.
+- **Tasks**: the task title and its status chips sit above the tabs in the task drawer and on the task page, so the title shows on every tab. The copy of the title in the drawer's top bar is gone.
+- **Tasks**: a task's Details are read-only until you press a pencil icon, so text can be selected and copied without opening a field. The title and the description each have their own pencil, which turns into a green check to save and a red cross to cancel, so each can be edited and saved separately. The properties have no pencil: each one saves as soon as it is changed. In Activity, an edit names the fields it changed, and **Show changes** opens their old and new values.
+- **Admin**: saving a company whose limit is now below what its projects reserve shows a warning: the limit is saved, but its projects without a reservation cannot start a session until the reservations are lowered to fit.
+
+### Removed
+- Runners: **Return to service** on a failed machine, and the rule that failed a machine after 3 failed sessions in a row. A machine now fails only for its own failure (a reset that fails, missing prerequisites on the host, a refresh token used twice); a failed session no longer takes it out of rotation, and a stale session's machine is reset instead of failed. A **Failed** machine stays so: revoke it and register the host again with **Add machine**. Its credentials stop working. A machine that was **Resetting** at the update becomes **Failed**.
+- **Tasks**: the **Upload new** button in a card's Assets tab. The drop zone remains: drop files on it, or click it to select several files.
+
+### Fixed
+- **Connectors**: the agent images ship uv / uvx 0.13.4, which fixes three advisories in
+  0.9.29 (among them the critical GHSA-hq85-5cpj-mr62, a compromised root in uv's bundled
+  CA store). Connectors from PyPI start through this `uvx`. Self-hosted installations:
+  pull the new agent images.
+- **Assets**: the file drop zone, in the Assets upload dialog and on a card's Assets tab, can be reached with Tab and opens the file picker with Enter or Space.
+- **Tasks**: pressing `n` or `/` while a task's drawer is open, with the cursor outside a field, no longer opens Create task over it or jumps to the board search.
+- **Profile**: a Kiro login made with GitHub or Google that Kiro has revoked now asks its owner to sign in again at once. Kiro's `401` answer was retried as a passing failure for three sweeps first.
+- **Sessions & Runs**: a Kiro session's cost is what the CLI recorded for that session, including sessions Kiro runs on its `GenerateAssistantResponse` API. Those were priced from the account's credit counter, which counts every other session on the account too, so agents that shared one Kiro login were each charged for all of them. After the upgrade a background job prices the sessions already recorded that way again from their stored transcripts.
 
 ## [1.20.0] - 2026-11-26
 
@@ -1968,7 +2111,11 @@ For deployments that ran a build from before this release:
   no effect; they can be dropped from ConfigMaps, compose files and CI build
   args.
 
-[Unreleased]: https://github.com/AixleHQ/flow/compare/v1.20.0...develop
+[Unreleased]: https://github.com/AixleHQ/flow/compare/v1.24.0...develop
+[1.24.0]: https://github.com/AixleHQ/flow/compare/v1.23.0...v1.24.0
+[1.23.0]: https://github.com/AixleHQ/flow/compare/v1.22.0...v1.23.0
+[1.22.0]: https://github.com/AixleHQ/flow/compare/v1.21.0...v1.22.0
+[1.21.0]: https://github.com/AixleHQ/flow/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/AixleHQ/flow/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/AixleHQ/flow/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/AixleHQ/flow/compare/v1.17.0...v1.18.0

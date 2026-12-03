@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_130821) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -767,8 +767,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.string "message_id", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "project_id"
+    t.bigint "workflow_run_id"
+    t.jsonb "decisions", default: {}, null: false
     t.index ["chat_conversation_id", "message_id"], name: "index_chat_messages_on_chat_conversation_id_and_message_id", unique: true
     t.index ["company_id"], name: "index_chat_messages_on_company_id"
+    t.index ["project_id"], name: "index_chat_messages_on_project_id"
   end
 
   create_table "chat_workspaces", force: :cascade do |t|
@@ -903,6 +907,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.string "onboarding_state", default: "step1", null: false
     t.string "position"
     t.string "preferred_agent_language", default: "en"
+    t.datetime "product_tour_a_finished_at"
+    t.datetime "product_tour_b_finished_at"
     t.datetime "reminded_at"
     t.string "role", default: "employee", null: false
     t.text "selected_agents", default: [], array: true
@@ -995,6 +1001,57 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.index ["registry_updated_at"], name: "index_connectors_on_registry_updated_at"
     t.index ["search_vector"], name: "index_connectors_on_search_vector", using: :gin
     t.index ["status"], name: "index_connectors_on_status"
+  end
+
+  create_table "email_inboxes", force: :cascade do |t|
+    t.bigint "project_id", null: false
+    t.string "local_part", null: false
+    t.string "sender_policy", default: "anyone", null: false
+    t.jsonb "allowed_senders", default: [], null: false
+    t.string "sender_name"
+    t.datetime "replies_paused_at"
+    t.string "replies_paused_reason"
+    t.bigint "created_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_by_id"], name: "index_email_inboxes_on_created_by_id"
+    t.index ["local_part"], name: "index_email_inboxes_on_local_part", unique: true
+    t.index ["project_id"], name: "index_email_inboxes_on_project_id"
+  end
+
+  create_table "email_messages", force: :cascade do |t|
+    t.bigint "email_inbox_id", null: false
+    t.string "direction", null: false
+    t.string "message_id", null: false
+    t.string "thread_key"
+    t.string "in_reply_to"
+    t.string "from_address"
+    t.string "from_name"
+    t.jsonb "to_addresses", default: [], null: false
+    t.jsonb "cc_addresses", default: [], null: false
+    t.string "subject"
+    t.text "text"
+    t.boolean "authenticated", default: false, null: false
+    t.jsonb "verdicts", default: {}, null: false
+    t.string "status", null: false
+    t.string "drop_reason"
+    t.jsonb "raw_location", default: {}, null: false
+    t.jsonb "attachments", default: [], null: false
+    t.jsonb "asset_ids", default: [], null: false
+    t.string "ses_message_id"
+    t.bigint "trigger_event_id"
+    t.bigint "board_task_id"
+    t.bigint "workflow_run_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["board_task_id"], name: "index_email_messages_on_board_task_id"
+    t.index ["created_at"], name: "index_email_messages_on_created_at"
+    t.index ["email_inbox_id", "created_at"], name: "index_email_messages_on_email_inbox_id_and_created_at"
+    t.index ["email_inbox_id", "message_id"], name: "index_email_messages_on_email_inbox_id_and_message_id", unique: true
+    t.index ["email_inbox_id", "thread_key"], name: "index_email_messages_on_email_inbox_id_and_thread_key"
+    t.index ["ses_message_id"], name: "index_email_messages_on_ses_message_id", where: "(ses_message_id IS NOT NULL)"
+    t.index ["trigger_event_id"], name: "index_email_messages_on_trigger_event_id"
+    t.index ["workflow_run_id"], name: "index_email_messages_on_workflow_run_id"
   end
 
   create_table "entity_versions", force: :cascade do |t|
@@ -1524,6 +1581,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.check_constraint "state::text = ANY (ARRAY['next'::character varying, 'current'::character varying, 'retired'::character varying]::text[])", name: "oidc_signing_keys_state"
   end
 
+  create_table "operator_actions", force: :cascade do |t|
+    t.bigint "operator_id"
+    t.string "operator_email", null: false
+    t.string "endpoint", null: false
+    t.string "http_method", null: false
+    t.text "path", null: false
+    t.integer "status", null: false
+    t.string "subject_type"
+    t.string "subject_id"
+    t.string "subject_label"
+    t.jsonb "request_params", default: {}, null: false
+    t.jsonb "record_changes", default: {}, null: false
+    t.string "remote_address"
+    t.string "request_uuid"
+    t.string "user_agent"
+    t.datetime "created_at", null: false
+    t.bigint "company_id"
+    t.index ["company_id", "created_at"], name: "index_operator_actions_on_company_id_and_created_at"
+    t.index ["created_at"], name: "index_operator_actions_on_created_at"
+    t.index ["operator_id", "created_at"], name: "index_operator_actions_on_operator_id_and_created_at"
+    t.index ["subject_type", "subject_id"], name: "index_operator_actions_on_subject_type_and_subject_id"
+  end
+
   create_table "project_collaborators", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.bigint "project_id", null: false
@@ -1722,13 +1802,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.bigint "op_sequence", default: 0, null: false
     t.boolean "auto_update", default: true, null: false
     t.datetime "last_heartbeat_at"
-    t.integer "consecutive_failures", default: 0, null: false
     t.string "first_seen_ip"
     t.bigint "created_by_id"
+    t.string "external_id"
+    t.datetime "boot_started_at"
     t.index ["company_id"], name: "index_runner_environments_on_company_id"
     t.index ["created_by_id"], name: "index_runner_environments_on_created_by_id"
     t.index ["current_session_id"], name: "index_runner_environments_on_current_session_id", unique: true
     t.index ["id", "runner_id"], name: "index_runner_environments_on_id_and_runner_id", unique: true
+    t.index ["runner_id", "external_id"], name: "index_runner_environments_on_runner_id_and_external_id", unique: true, where: "(external_id IS NOT NULL)"
     t.index ["runner_id", "key"], name: "index_runner_environments_on_runner_id_and_key", unique: true
     t.index ["runner_id"], name: "index_runner_environments_on_runner_id"
   end
@@ -1782,7 +1864,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.index ["id", "company_id"], name: "index_runners_on_id_and_company_id", unique: true
     t.index ["integration_id"], name: "index_runners_on_integration_id"
     t.index ["project_id"], name: "index_runners_on_project_id"
-    t.check_constraint "(runner_type::text = 'coder'::text) = (integration_id IS NOT NULL)", name: "runners_coder_integration"
+    t.check_constraint "runner_type::text = 'coder'::text AND (integration_id IS NOT NULL OR deleted_at IS NOT NULL) OR runner_type::text <> 'coder'::text AND integration_id IS NULL", name: "runners_coder_integration"
     t.check_constraint "max_concurrency > 0", name: "runners_max_concurrency_positive"
     t.check_constraint "max_environments IS NULL OR max_environments > 0", name: "runners_max_environments_positive"
     t.check_constraint "runner_type::text <> 'manual'::text OR max_environments IS NULL", name: "runners_manual_no_pool_size"
@@ -1885,6 +1967,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.index ["terminal_session_id", "asset_id"], name: "index_session_input_assets_on_terminal_session_id_and_asset_id", unique: true
   end
 
+  create_table "session_integrations", id: false, force: :cascade do |t|
+    t.bigint "integration_id", null: false
+    t.bigint "terminal_session_id", null: false
+    t.index ["integration_id"], name: "index_session_integrations_on_integration_id"
+    t.index ["terminal_session_id", "integration_id"], name: "index_session_integrations_on_pair", unique: true
+  end
+
   create_table "session_logs", force: :cascade do |t|
     t.string "content_type"
     t.datetime "created_at", null: false
@@ -1925,6 +2014,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.bigint "skill_id", null: false
     t.bigint "terminal_session_id", null: false
     t.index ["terminal_session_id", "skill_id"], name: "index_session_skills_on_terminal_session_id_and_skill_id", unique: true
+  end
+
+  create_table "session_tool_stats", force: :cascade do |t|
+    t.integer "calls", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.bigint "duration_ms", default: 0, null: false
+    t.integer "failures", default: 0, null: false
+    t.datetime "first_called_at", null: false
+    t.datetime "last_called_at", null: false
+    t.string "source", default: "platform", null: false
+    t.bigint "step_run_id"
+    t.bigint "terminal_session_id", null: false
+    t.string "tool_name", null: false
+    t.datetime "updated_at", null: false
+    t.index ["step_run_id"], name: "index_session_tool_stats_on_step_run_id"
+    t.index ["terminal_session_id", "source", "tool_name"], name: "index_session_tool_stats_on_session_source_tool", unique: true
   end
 
   create_table "session_tools", id: false, force: :cascade do |t|
@@ -2094,22 +2199,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.bigint "config_item_id"
     t.integer "position", null: false
     t.bigint "aws_oidc_role_id"
+    t.bigint "integration_id"
     t.index ["asset_id"], name: "index_step_resource_links_on_asset_id", where: "(asset_id IS NOT NULL)"
     t.index ["aws_oidc_role_id"], name: "index_step_resource_links_on_aws_oidc_role_id", where: "(aws_oidc_role_id IS NOT NULL)"
     t.index ["config_item_id"], name: "index_step_resource_links_on_config_item_id", where: "(config_item_id IS NOT NULL)"
+    t.index ["integration_id"], name: "index_step_resource_links_on_integration_id", where: "(integration_id IS NOT NULL)"
     t.index ["mcp_server_id"], name: "index_step_resource_links_on_mcp_server_id", where: "(mcp_server_id IS NOT NULL)"
     t.index ["repository_id"], name: "index_step_resource_links_on_repository_id", where: "(repository_id IS NOT NULL)"
     t.index ["skill_id"], name: "index_step_resource_links_on_skill_id", where: "(skill_id IS NOT NULL)"
     t.index ["step_id", "asset_id"], name: "index_step_resource_links_on_step_id_and_asset_id", unique: true, where: "(asset_id IS NOT NULL)"
     t.index ["step_id", "aws_oidc_role_id"], name: "index_step_resource_links_on_step_id_and_aws_oidc_role_id", unique: true, where: "(aws_oidc_role_id IS NOT NULL)"
     t.index ["step_id", "config_item_id"], name: "index_step_resource_links_on_step_id_and_config_item_id", unique: true, where: "(config_item_id IS NOT NULL)"
+    t.index ["step_id", "integration_id"], name: "index_step_resource_links_on_step_id_and_integration_id", unique: true, where: "(integration_id IS NOT NULL)"
     t.index ["step_id", "mcp_server_id"], name: "index_step_resource_links_on_step_id_and_mcp_server_id", unique: true, where: "(mcp_server_id IS NOT NULL)"
     t.index ["step_id", "repository_id"], name: "index_step_resource_links_on_step_id_and_repository_id", unique: true, where: "(repository_id IS NOT NULL)"
     t.index ["step_id", "skill_id"], name: "index_step_resource_links_on_step_id_and_skill_id", unique: true, where: "(skill_id IS NOT NULL)"
     t.index ["step_id", "tool_id"], name: "index_step_resource_links_on_step_id_and_tool_id", unique: true, where: "(tool_id IS NOT NULL)"
     t.index ["step_id"], name: "index_step_resource_links_on_step_id"
     t.index ["tool_id"], name: "index_step_resource_links_on_tool_id", where: "(tool_id IS NOT NULL)"
-    t.check_constraint "num_nonnulls(tool_id, skill_id, mcp_server_id, asset_id, repository_id, config_item_id, aws_oidc_role_id) = 1", name: "step_resource_links_one_resource"
+    t.check_constraint "num_nonnulls(tool_id, skill_id, mcp_server_id, asset_id, repository_id, config_item_id, aws_oidc_role_id, integration_id) = 1", name: "step_resource_links_one_resource"
   end
 
   create_table "step_runs", force: :cascade do |t|
@@ -2328,12 +2436,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.bigint "restored_from_session_id"
     t.datetime "suspended_at"
     t.datetime "restore_expires_at"
+    t.datetime "purge_requested_at"
     t.index ["company_id"], name: "index_terminal_sessions_on_company_id"
     t.index ["configured_agent_id"], name: "index_terminal_sessions_on_configured_agent_id"
     t.index ["finished_at"], name: "index_terminal_sessions_on_finished_at"
     t.index ["id", "company_id"], name: "index_terminal_sessions_on_id_and_company_id", unique: true
     t.index ["mcp_key"], name: "index_terminal_sessions_on_mcp_key", unique: true
     t.index ["project_id"], name: "index_terminal_sessions_on_project_id"
+    t.index ["purge_requested_at"], name: "index_terminal_sessions_on_purge_requested_at", where: "(purge_requested_at IS NOT NULL)"
     t.index ["restore_expires_at"], name: "index_terminal_sessions_on_restore_expires_at", where: "(restore_expires_at IS NOT NULL)"
     t.index ["restored_from_session_id"], name: "index_terminal_sessions_on_restored_from_session_id"
     t.index ["route_token"], name: "index_terminal_sessions_on_route_token", unique: true
@@ -2524,8 +2634,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.bigint "chat_conversation_id"
     t.bigint "run_as_team_id"
     t.bigint "repository_id"
+    t.string "clickable_by", default: "project_members", null: false
+    t.boolean "lock_buttons", default: true, null: false
+    t.bigint "email_inbox_id"
     t.index ["chat_conversation_id"], name: "index_trigger_bindings_on_chat_conversation_id"
     t.index ["created_by_id"], name: "index_trigger_bindings_on_created_by_id"
+    t.index ["email_inbox_id"], name: "index_trigger_bindings_on_email_inbox_id"
     t.index ["project_id", "event_type", "enabled"], name: "idx_on_project_id_event_type_enabled_44a9c97a71"
     t.index ["project_id"], name: "index_trigger_bindings_on_project_id"
     t.index ["project_tracker_id"], name: "index_trigger_bindings_on_project_tracker_id"
@@ -2731,9 +2845,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.bigint "config_item_id"
     t.integer "position", null: false
     t.bigint "aws_oidc_role_id"
+    t.bigint "integration_id"
     t.index ["asset_id"], name: "index_workflow_resource_links_on_asset_id", where: "(asset_id IS NOT NULL)"
     t.index ["aws_oidc_role_id"], name: "index_workflow_resource_links_on_aws_oidc_role_id", where: "(aws_oidc_role_id IS NOT NULL)"
     t.index ["config_item_id"], name: "index_workflow_resource_links_on_config_item_id", where: "(config_item_id IS NOT NULL)"
+    t.index ["integration_id"], name: "index_workflow_resource_links_on_integration_id", where: "(integration_id IS NOT NULL)"
     t.index ["mcp_server_id"], name: "index_workflow_resource_links_on_mcp_server_id", where: "(mcp_server_id IS NOT NULL)"
     t.index ["repository_id"], name: "index_workflow_resource_links_on_repository_id", where: "(repository_id IS NOT NULL)"
     t.index ["skill_id"], name: "index_workflow_resource_links_on_skill_id", where: "(skill_id IS NOT NULL)"
@@ -2741,12 +2857,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
     t.index ["workflow_id", "asset_id"], name: "index_workflow_resource_links_on_workflow_id_and_asset_id", unique: true, where: "(asset_id IS NOT NULL)"
     t.index ["workflow_id", "aws_oidc_role_id"], name: "idx_on_workflow_id_aws_oidc_role_id_959f9c144b", unique: true, where: "(aws_oidc_role_id IS NOT NULL)"
     t.index ["workflow_id", "config_item_id"], name: "idx_on_workflow_id_config_item_id_44574998dd", unique: true, where: "(config_item_id IS NOT NULL)"
+    t.index ["workflow_id", "integration_id"], name: "idx_on_workflow_id_integration_id_e8fbb99549", unique: true, where: "(integration_id IS NOT NULL)"
     t.index ["workflow_id", "mcp_server_id"], name: "index_workflow_resource_links_on_workflow_id_and_mcp_server_id", unique: true, where: "(mcp_server_id IS NOT NULL)"
     t.index ["workflow_id", "repository_id"], name: "index_workflow_resource_links_on_workflow_id_and_repository_id", unique: true, where: "(repository_id IS NOT NULL)"
     t.index ["workflow_id", "skill_id"], name: "index_workflow_resource_links_on_workflow_id_and_skill_id", unique: true, where: "(skill_id IS NOT NULL)"
     t.index ["workflow_id", "tool_id"], name: "index_workflow_resource_links_on_workflow_id_and_tool_id", unique: true, where: "(tool_id IS NOT NULL)"
     t.index ["workflow_id"], name: "index_workflow_resource_links_on_workflow_id"
-    t.check_constraint "num_nonnulls(tool_id, skill_id, mcp_server_id, asset_id, repository_id, config_item_id, aws_oidc_role_id) = 1", name: "workflow_resource_links_one_resource"
+    t.check_constraint "num_nonnulls(tool_id, skill_id, mcp_server_id, asset_id, repository_id, config_item_id, aws_oidc_role_id, integration_id) = 1", name: "workflow_resource_links_one_resource"
   end
 
   create_table "workflow_run_assets", force: :cascade do |t|
@@ -2977,6 +3094,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "chat_identities", "users", on_delete: :cascade
   add_foreign_key "chat_messages", "chat_conversations", on_delete: :cascade
   add_foreign_key "chat_messages", "companies", on_delete: :cascade
+  add_foreign_key "chat_messages", "projects", on_delete: :nullify
+  add_foreign_key "chat_messages", "workflow_runs", on_delete: :nullify
   add_foreign_key "column_transitions", "board_columns", column: "from_column_id", on_delete: :cascade
   add_foreign_key "column_transitions", "board_columns", column: "to_column_id", on_delete: :cascade
   add_foreign_key "column_transitions", "board_tasks", on_delete: :cascade
@@ -2998,6 +3117,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "config_items", "companies", on_delete: :cascade, validate: false
   add_foreign_key "config_items", "projects", column: ["project_id", "company_id"], primary_key: ["id", "company_id"], name: "fk_config_items_project_company", on_delete: :cascade, validate: false
   add_foreign_key "config_items", "projects", on_delete: :cascade, validate: false
+  add_foreign_key "email_inboxes", "projects", on_delete: :cascade
+  add_foreign_key "email_inboxes", "users", column: "created_by_id", on_delete: :nullify
+  add_foreign_key "email_messages", "board_tasks", on_delete: :nullify
+  add_foreign_key "email_messages", "email_inboxes", on_delete: :cascade
+  add_foreign_key "email_messages", "trigger_events", on_delete: :nullify
+  add_foreign_key "email_messages", "workflow_runs", on_delete: :nullify
   add_foreign_key "entity_versions", "companies", on_delete: :cascade
   add_foreign_key "entity_versions", "entity_versions", column: "restored_from_id", on_delete: :nullify
   add_foreign_key "entity_versions", "projects", on_delete: :cascade
@@ -3114,6 +3239,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "session_concurrency_limits", "projects", on_delete: :cascade, validate: false
   add_foreign_key "session_input_assets", "assets", on_delete: :cascade
   add_foreign_key "session_input_assets", "terminal_sessions", on_delete: :cascade
+  add_foreign_key "session_integrations", "integrations", on_delete: :cascade
+  add_foreign_key "session_integrations", "terminal_sessions", on_delete: :cascade
   add_foreign_key "session_logs", "terminal_sessions", on_delete: :cascade
   add_foreign_key "session_mcp_servers", "mcp_servers", on_delete: :cascade
   add_foreign_key "session_mcp_servers", "terminal_sessions", on_delete: :cascade
@@ -3122,6 +3249,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "session_runtime_operations", "session_admissions"
   add_foreign_key "session_skills", "skills", on_delete: :cascade
   add_foreign_key "session_skills", "terminal_sessions", on_delete: :cascade
+  add_foreign_key "session_tool_stats", "step_runs", on_delete: :nullify
+  add_foreign_key "session_tool_stats", "terminal_sessions", on_delete: :cascade
   add_foreign_key "session_tools", "terminal_sessions", on_delete: :cascade
   add_foreign_key "session_tools", "tools", on_delete: :cascade
   add_foreign_key "skills", "companies", on_delete: :cascade, validate: false
@@ -3136,6 +3265,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "step_resource_links", "assets", on_delete: :cascade
   add_foreign_key "step_resource_links", "aws_oidc_roles", on_delete: :cascade
   add_foreign_key "step_resource_links", "config_items", on_delete: :cascade
+  add_foreign_key "step_resource_links", "integrations", on_delete: :cascade
   add_foreign_key "step_resource_links", "mcp_servers", on_delete: :cascade
   add_foreign_key "step_resource_links", "repositories", on_delete: :cascade
   add_foreign_key "step_resource_links", "skills", on_delete: :cascade
@@ -3189,6 +3319,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "tracker_subscriptions", "integrations", on_delete: :cascade
   add_foreign_key "trigger_bindings", "board_columns", column: "subject_column_id", on_delete: :nullify
   add_foreign_key "trigger_bindings", "chat_conversations", on_delete: :nullify
+  add_foreign_key "trigger_bindings", "email_inboxes", on_delete: :nullify
   add_foreign_key "trigger_bindings", "project_teams", column: "run_as_team_id", on_delete: :nullify
   add_foreign_key "trigger_bindings", "project_trackers", on_delete: :restrict
   add_foreign_key "trigger_bindings", "projects", on_delete: :cascade
@@ -3224,6 +3355,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_140000) do
   add_foreign_key "workflow_resource_links", "assets", on_delete: :cascade
   add_foreign_key "workflow_resource_links", "aws_oidc_roles", on_delete: :cascade
   add_foreign_key "workflow_resource_links", "config_items", on_delete: :cascade
+  add_foreign_key "workflow_resource_links", "integrations", on_delete: :cascade
   add_foreign_key "workflow_resource_links", "mcp_servers", on_delete: :cascade
   add_foreign_key "workflow_resource_links", "repositories", on_delete: :cascade
   add_foreign_key "workflow_resource_links", "skills", on_delete: :cascade

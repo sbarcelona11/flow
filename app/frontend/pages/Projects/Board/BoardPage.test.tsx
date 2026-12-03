@@ -502,8 +502,8 @@ describe('Projects/Board/BoardPage', () => {
 
     // The title also renders on the board card, so scope to the drawer dialog.
     const drawer = within(screen.getByRole('dialog'));
-    // The drawer header shows the title, its ID, plus type and priority badges.
-    expect(drawer.getAllByText('Wire up authentication')).toHaveLength(2);
+    // The drawer header shows the title once, its ID, plus type and priority badges.
+    expect(drawer.getAllByText('Wire up authentication')).toHaveLength(1);
     expect(drawer.getByText('#1')).toBeInTheDocument();
     expect(drawer.getByText('bug')).toBeInTheDocument();
     expect(drawer.getByText('high')).toBeInTheDocument();
@@ -512,7 +512,7 @@ describe('Projects/Board/BoardPage', () => {
     expect(drawer.getByText('Created')).toBeInTheDocument();
   });
 
-  describe('panel bar title', () => {
+  describe('header title', () => {
     const drawerProps = (task: Partial<BoardTask> = {}) => ({
       ...populatedProps,
       selectedTask: makeTask({ id: 1, number: 11, title: 'Wire up authentication', boardColumnId: 100, ...task }),
@@ -521,9 +521,9 @@ describe('Projects/Board/BoardPage', () => {
       taskActivities: [],
       taskWorkflowRuns: [],
     });
-    const barTitle = () => within(screen.getByRole('dialog')).getByTestId('panel-bar-title');
+    const barTitle = () => within(screen.getByRole('dialog')).getByTestId('task-title');
 
-    it('keeps the title in the panel bar on every tab, with the full title on hover', async () => {
+    it('keeps the title above the tabs on every tab and drops the panel bar copy', async () => {
       const user = userEvent.setup();
       // The Runs tab only exists for a task with runs or a workflow-bound column.
       renderAuthedPage(<BoardPage />, {
@@ -533,7 +533,7 @@ describe('Projects/Board/BoardPage', () => {
       for (const name of [/Details/, /Runs/, /Comments/, /Assets/, /Activity/, /Analytics/]) {
         await user.click(within(screen.getByRole('dialog')).getByRole('tab', { name }));
         expect(barTitle()).toHaveTextContent('Wire up authentication');
-        expect(barTitle()).toHaveAttribute('title', 'Wire up authentication');
+        expect(within(screen.getByRole('dialog')).getAllByText('Wire up authentication')).toHaveLength(1);
       }
     });
 
@@ -554,11 +554,11 @@ describe('Projects/Board/BoardPage', () => {
       const { rerender } = renderAuthedPage(<BoardPage />, { props: drawerProps() });
       const drawer = within(screen.getByRole('dialog'));
 
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
       const input = drawer.getByRole('textbox', { name: 'Title' });
       await userEvent.clear(input);
       await userEvent.type(input, 'Local name');
-      await userEvent.click(drawer.getByRole('button', { name: 'Save' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Save title' }));
       await waitFor(() => expect(barTitle()).toHaveTextContent('Local name'));
 
       inertiaState.pageProps = {
@@ -580,11 +580,11 @@ describe('Projects/Board/BoardPage', () => {
       const { rerender } = renderAuthedPage(<BoardPage />, { props: drawerProps() });
       const drawer = within(screen.getByRole('dialog'));
 
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
       const input = drawer.getByRole('textbox', { name: 'Title' });
       await userEvent.clear(input);
       await userEvent.type(input, 'Local name');
-      await userEvent.click(drawer.getByRole('button', { name: 'Save' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Save title' }));
       await waitFor(() => expect(barTitle()).toHaveTextContent('Local name'));
 
       inertiaState.pageProps = {
@@ -932,18 +932,39 @@ describe('Projects/Board/BoardPage', () => {
       expect(drawer.queryByRole('textbox', { name: 'Title' })).not.toBeInTheDocument();
     });
 
-    it('shows the fields as editable after Edit', async () => {
+    it('opens only the title for editing from its pencil', async () => {
       renderDetails();
 
       const drawer = within(screen.getByRole('dialog'));
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
 
       expect(drawer.getByRole('textbox', { name: 'Title' })).toHaveValue('Wire up authentication');
+      expect(drawer.queryByRole('textbox', { name: 'Description' })).not.toBeInTheDocument();
+      expect(drawer.getByRole('button', { name: 'Save title' })).toBeInTheDocument();
+      expect(drawer.getByRole('button', { name: 'Cancel title' })).toBeInTheDocument();
+      expect(drawer.queryByRole('button', { name: 'Edit title' })).not.toBeInTheDocument();
+    });
+
+    it('opens only the description for editing from its pencil', async () => {
+      renderDetails();
+
+      const drawer = within(screen.getByRole('dialog'));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit description' }));
+
       expect(drawer.getByRole('textbox', { name: 'Description' })).toHaveValue('Editable description text');
+      expect(drawer.queryByRole('textbox', { name: 'Title' })).not.toBeInTheDocument();
+      expect(drawer.getByRole('button', { name: 'Save description' })).toBeInTheDocument();
+      expect(drawer.getByRole('button', { name: 'Cancel description' })).toBeInTheDocument();
+    });
+
+    it('shows the properties as editable fields without a pencil of their own', () => {
+      renderDetails();
+
+      const drawer = within(screen.getByRole('dialog'));
+
+      expect(drawer.queryByRole('button', { name: 'Edit properties' })).not.toBeInTheDocument();
       expect(drawer.getByRole('combobox', { name: 'Type' })).toBeInTheDocument();
       expect(drawer.getByRole('button', { name: '+ Add' })).toBeInTheDocument();
-      expect(drawer.getByRole('button', { name: 'Save' })).toBeInTheDocument();
-      expect(drawer.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     });
 
     it('saves only the changed fields in one PATCH and returns to view mode', async () => {
@@ -951,19 +972,19 @@ describe('Projects/Board/BoardPage', () => {
       renderDetails();
 
       const drawer = within(screen.getByRole('dialog'));
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
       const title = drawer.getByRole('textbox', { name: 'Title' });
       await userEvent.clear(title);
       await userEvent.type(title, 'Renamed task');
-      await userEvent.click(drawer.getByRole('button', { name: 'Save' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Save title' }));
 
       await waitFor(() => expect(patchCalls(fetchSpy)).toHaveLength(1));
       const [url, init] = patchCalls(fetchSpy)[0];
       expect(url).toBe('/api/v1/projects/7/tasks/1');
       expect(JSON.parse((init as RequestInit).body as string)).toEqual({ boardTask: { title: 'Renamed task' } });
       await waitFor(() => expect(drawer.queryByRole('textbox', { name: 'Title' })).not.toBeInTheDocument());
-      expect(drawer.getAllByText('Renamed task')).toHaveLength(2);
-      expect(drawer.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+      expect(drawer.getByText('Renamed task')).toBeInTheDocument();
+      expect(drawer.getByRole('button', { name: 'Edit title' })).toBeInTheDocument();
     });
 
     it('discards the draft on Cancel without a request, and the next Edit starts from the saved values', async () => {
@@ -971,12 +992,12 @@ describe('Projects/Board/BoardPage', () => {
       renderDetails();
 
       const drawer = within(screen.getByRole('dialog'));
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit description' }));
       await userEvent.type(drawer.getByRole('textbox', { name: 'Description' }), ' and more');
-      await userEvent.click(drawer.getByRole('button', { name: 'Cancel' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Cancel description' }));
 
       expect(drawer.getByText('Editable description text')).toBeInTheDocument();
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit description' }));
       expect(drawer.getByRole('textbox', { name: 'Description' })).toHaveValue('Editable description text');
       expect(fetchSpy).not.toHaveBeenCalled();
     });
@@ -986,11 +1007,11 @@ describe('Projects/Board/BoardPage', () => {
       renderDetails();
 
       const drawer = within(screen.getByRole('dialog'));
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
-      await userEvent.click(drawer.getByRole('button', { name: 'Save' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Save title' }));
 
       expect(fetchSpy).not.toHaveBeenCalled();
-      expect(drawer.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+      expect(drawer.getByRole('button', { name: 'Edit title' })).toBeInTheDocument();
     });
 
     it('stays in edit mode with the draft when the save fails', async () => {
@@ -998,11 +1019,11 @@ describe('Projects/Board/BoardPage', () => {
       renderDetails();
 
       const drawer = within(screen.getByRole('dialog'));
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit description' }));
       await userEvent.type(drawer.getByRole('textbox', { name: 'Description' }), ' more');
-      await userEvent.click(drawer.getByRole('button', { name: 'Save' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Save description' }));
 
-      await waitFor(() => expect(drawer.getByRole('button', { name: 'Save' })).toBeEnabled());
+      await waitFor(() => expect(drawer.getByRole('button', { name: 'Save description' })).toBeEnabled());
       expect(drawer.getByRole('textbox', { name: 'Description' })).toHaveValue('Editable description text more');
     });
 
@@ -1011,7 +1032,6 @@ describe('Projects/Board/BoardPage', () => {
       const { rerender } = renderDetails({ selectedTask: detailsTask({ tags: ['frontend'] }) });
 
       const drawer = within(screen.getByRole('dialog'));
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
       inertiaState.pageProps = {
         ...inertiaState.pageProps,
         selectedTask: detailsTask({ tags: ['frontend', 'TD succeeded'], updatedAt: '2026-06-25T00:01:00Z' }),
@@ -1019,10 +1039,11 @@ describe('Projects/Board/BoardPage', () => {
       rerender(<BoardPage />);
       expect(drawer.getByText('TD succeeded')).toBeInTheDocument();
 
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
       const title = drawer.getByRole('textbox', { name: 'Title' });
       await userEvent.clear(title);
       await userEvent.type(title, 'Renamed task');
-      await userEvent.click(drawer.getByRole('button', { name: 'Save' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Save title' }));
 
       await waitFor(() => expect(patchCalls(fetchSpy)).toHaveLength(1));
       const [, init] = patchCalls(fetchSpy)[0];
@@ -1034,13 +1055,13 @@ describe('Projects/Board/BoardPage', () => {
       renderDetails();
 
       const drawer = within(screen.getByRole('dialog'));
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
       await userEvent.type(drawer.getByRole('textbox', { name: 'Title' }), ' v2');
       await userEvent.keyboard('{Escape}');
 
       expect(drawer.queryByRole('textbox', { name: 'Title' })).not.toBeInTheDocument();
       expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument();
-      expect(drawer.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+      expect(drawer.getByRole('button', { name: 'Edit title' })).toBeInTheDocument();
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
@@ -1048,7 +1069,7 @@ describe('Projects/Board/BoardPage', () => {
       renderDetails();
 
       const drawer = within(screen.getByRole('dialog'));
-      await userEvent.click(drawer.getByRole('button', { name: 'Edit' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
       await userEvent.type(drawer.getByRole('textbox', { name: 'Title' }), ' v2');
       await userEvent.click(drawer.getByRole('combobox', { name: 'Priority' }));
       expect(await screen.findByRole('option', { name: 'Critical' })).toBeInTheDocument();
@@ -1057,10 +1078,90 @@ describe('Projects/Board/BoardPage', () => {
       expect(drawer.getByRole('textbox', { name: 'Title' })).toHaveValue('Wire up authentication v2');
     });
 
-    it('hides Edit from users who cannot execute', () => {
+    it('saves the title and description separately, leaving the other open edit untouched', async () => {
+      const fetchSpy = answerFetch({ 'PATCH /api/v1/projects/7/tasks/1': {} });
+      renderDetails();
+
+      const drawer = within(screen.getByRole('dialog'));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit description' }));
+      await userEvent.type(drawer.getByRole('textbox', { name: 'Title' }), ' v2');
+      await userEvent.type(drawer.getByRole('textbox', { name: 'Description' }), ' more');
+      await userEvent.click(drawer.getByRole('button', { name: 'Save title' }));
+
+      await waitFor(() => expect(patchCalls(fetchSpy)).toHaveLength(1));
+      const [, init] = patchCalls(fetchSpy)[0];
+      expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+        boardTask: { title: 'Wire up authentication v2' },
+      });
+      await waitFor(() => expect(drawer.queryByRole('textbox', { name: 'Title' })).not.toBeInTheDocument());
+      expect(drawer.getByRole('textbox', { name: 'Description' })).toHaveValue('Editable description text more');
+    });
+
+    it('saves only the description from its check', async () => {
+      const fetchSpy = answerFetch({ 'PATCH /api/v1/projects/7/tasks/1': {} });
+      renderDetails();
+
+      const drawer = within(screen.getByRole('dialog'));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit description' }));
+      await userEvent.type(drawer.getByRole('textbox', { name: 'Description' }), ' more');
+      await userEvent.click(drawer.getByRole('button', { name: 'Save description' }));
+
+      await waitFor(() => expect(patchCalls(fetchSpy)).toHaveLength(1));
+      const [, init] = patchCalls(fetchSpy)[0];
+      expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+        boardTask: { description: 'Editable description text more' },
+      });
+    });
+
+    it('saves a property on its own when it changes, leaving an open title edit alone', async () => {
+      const fetchSpy = answerFetch({ 'PATCH /api/v1/projects/7/tasks/1': {} });
+      renderDetails();
+
+      const drawer = within(screen.getByRole('dialog'));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
+      await userEvent.type(drawer.getByRole('textbox', { name: 'Title' }), ' v2');
+      await userEvent.click(drawer.getByRole('combobox', { name: 'Priority' }));
+      await userEvent.click(await screen.findByRole('option', { name: 'Critical' }));
+
+      await waitFor(() => expect(patchCalls(fetchSpy)).toHaveLength(1));
+      const [, init] = patchCalls(fetchSpy)[0];
+      expect(JSON.parse((init as RequestInit).body as string)).toEqual({ boardTask: { priority: 'critical' } });
+    });
+
+    it('disables the title check when the title is empty and cancels without a request', async () => {
+      const fetchSpy = answerFetch({});
+      renderDetails();
+
+      const drawer = within(screen.getByRole('dialog'));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
+      await userEvent.clear(drawer.getByRole('textbox', { name: 'Title' }));
+      expect(drawer.getByRole('button', { name: 'Save title' })).toBeDisabled();
+
+      await userEvent.click(drawer.getByRole('button', { name: 'Cancel title' }));
+
+      expect(drawer.getByTestId('task-title')).toHaveTextContent('Wire up authentication');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('saves the title on Enter', async () => {
+      const fetchSpy = answerFetch({ 'PATCH /api/v1/projects/7/tasks/1': {} });
+      renderDetails();
+
+      const drawer = within(screen.getByRole('dialog'));
+      await userEvent.click(drawer.getByRole('button', { name: 'Edit title' }));
+      await userEvent.type(drawer.getByRole('textbox', { name: 'Title' }), ' v2{Enter}');
+
+      await waitFor(() => expect(patchCalls(fetchSpy)).toHaveLength(1));
+    });
+
+    it('hides the edit pencils from users who cannot execute', () => {
       renderDetails({ projectPermissions: { canExecute: false, canManage: false } });
 
-      expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+      const drawer = within(screen.getByRole('dialog'));
+      for (const name of ['Edit title', 'Edit description']) {
+        expect(drawer.queryByRole('button', { name })).not.toBeInTheDocument();
+      }
     });
   });
 
@@ -1390,6 +1491,59 @@ describe('Projects/Board/BoardPage', () => {
     expect(screen.getByText('$2.50')).toBeInTheDocument();
     expect(screen.getByText('12.5k')).toBeInTheDocument();
     expect(screen.getByText('1m 35s')).toBeInTheDocument();
+  });
+
+  it('lists the tools the agents used in the Analytics tab, in total and per workflow step', async () => {
+    const tools = [{ toolName: 'tracker_get_issue', calls: 3, failures: 1, durationMs: 2400 }];
+    renderAuthedPage(<BoardPage />, {
+      props: {
+        ...populatedProps,
+        selectedTask: makeTask({ id: 1, title: 'Wire up authentication', boardColumnId: 100 }),
+        taskComments: [],
+        taskAssets: [],
+        taskActivities: [],
+        taskWorkflowRuns: [],
+        taskStatistics: buildTaskStatistics({
+          toolUsage: {
+            totals: tools,
+            workflows: [
+              {
+                workflowId: 7,
+                workflowName: 'Implement',
+                tools,
+                steps: [{ stepId: 9, stepName: 'Code', tools }],
+              },
+            ],
+          },
+        }),
+      },
+    });
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Analytics' }));
+    await userEvent.click(screen.getByText('Implement'));
+
+    expect(screen.getAllByText('tracker_get_issue')).toHaveLength(3);
+    expect(screen.getByText('Code')).toBeInTheDocument();
+    expect(screen.getAllByText('2s').length).toBeGreaterThan(0);
+    expect(screen.queryByText('No tool calls recorded.')).not.toBeInTheDocument();
+  });
+
+  it('says so when no tool call is recorded for the task', async () => {
+    renderAuthedPage(<BoardPage />, {
+      props: {
+        ...populatedProps,
+        selectedTask: makeTask({ id: 1, title: 'Wire up authentication', boardColumnId: 100 }),
+        taskComments: [],
+        taskAssets: [],
+        taskActivities: [],
+        taskWorkflowRuns: [],
+        taskStatistics: buildTaskStatistics(),
+      },
+    });
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Analytics' }));
+
+    expect(screen.getByText('No tool calls recorded.')).toBeInTheDocument();
   });
 
   it('counts stale gates as their own bucket in the Analytics Waits panel', async () => {
@@ -2467,8 +2621,7 @@ describe('Projects/Board/BoardPage', () => {
       { n: 5 },
       expect.objectContaining({ preserveState: true }),
     );
-    // …and Edit turns the parent into a select carrying the current parent, addressable by its own label.
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Edit' }));
+    // …and the parent is a select carrying the current parent, addressable by its own label.
     expect(within(drawer).getByRole('combobox', { name: 'Parent Epic' })).toHaveValue('Checkout revamp');
   });
 
@@ -2518,7 +2671,6 @@ describe('Projects/Board/BoardPage', () => {
     expect(within(drawer).getAllByText('Checkout revamp').length).toBeGreaterThan(0);
     // There is no board card to open, so the epic is named as static text, not a dead link.
     expect(within(drawer).queryByRole('button', { name: 'Checkout revamp' })).not.toBeInTheDocument();
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Edit' }));
     expect(within(drawer).getByRole('combobox', { name: 'Parent Epic' })).toHaveValue('Checkout revamp');
   });
 
@@ -2543,6 +2695,58 @@ describe('Projects/Board/BoardPage', () => {
     );
   });
 
+  it('lists the pull requests linked to a task, with how each got there', () => {
+    renderAuthedPage(<BoardPage />, {
+      props: {
+        ...epicProps,
+        tasks: [story],
+        selectedTask: {
+          ...story,
+          pullRequests: [
+            {
+              id: 1,
+              repository: 'acme/api',
+              number: '12',
+              title: 'Add retries',
+              url: 'https://github.com/acme/api/pull/12',
+              key: 'acme/api#12',
+              openedBy: 'agent',
+              workflowName: 'Implement',
+            },
+            {
+              id: 2,
+              repository: 'acme/web',
+              number: '3',
+              title: null,
+              url: null,
+              key: 'acme/web#3',
+              openedBy: 'trigger',
+              workflowName: null,
+            },
+          ],
+        },
+      },
+    });
+
+    const drawer = screen.getAllByRole('dialog')[0];
+    expect(within(drawer).getByRole('link', { name: 'acme/api#12 · Add retries' })).toHaveAttribute(
+      'href',
+      'https://github.com/acme/api/pull/12',
+    );
+    expect(within(drawer).getByText('Opened by an agent in Implement')).toBeInTheDocument();
+    expect(within(drawer).getByText('acme/web#3')).toBeInTheDocument();
+    expect(within(drawer).getByText('Linked by a trigger')).toBeInTheDocument();
+  });
+
+  it('shows no pull requests section for a task without any', () => {
+    renderAuthedPage(<BoardPage />, {
+      props: { ...epicProps, tasks: [story], selectedTask: { ...story, pullRequests: [] } },
+    });
+
+    const drawer = screen.getAllByRole('dialog')[0];
+    expect(within(drawer).queryByText(/Pull requests/)).not.toBeInTheDocument();
+  });
+
   it('saves the epic picked in the task detail Parent Epic select', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
     const unparented = makeTask({ id: 51, title: 'Add card form', boardColumnId: 100, position: 1 });
@@ -2552,10 +2756,8 @@ describe('Projects/Board/BoardPage', () => {
     });
 
     const drawer = screen.getAllByRole('dialog')[0];
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Edit' }));
     await userEvent.click(within(drawer).getByRole('combobox', { name: 'Parent Epic' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Checkout revamp' }));
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       const call = fetchSpy.mock.calls.find(([url]) => url === '/api/v1/projects/7/tasks/51');
@@ -2659,10 +2861,8 @@ describe('Projects/Board/BoardPage', () => {
     });
 
     const drawer = screen.getAllByRole('dialog')[0];
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Edit' }));
     await userEvent.click(within(drawer).getByRole('combobox', { name: 'Assignee' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Planner' }));
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       const call = fetchSpy.mock.calls.find(([url]) => url === '/api/v1/projects/7/tasks/1');
@@ -2861,11 +3061,9 @@ describe('Projects/Board/BoardPage', () => {
     });
 
     const drawer = screen.getAllByRole('dialog')[0];
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Edit' }));
     await userEvent.click(within(drawer).getByRole('button', { name: '+ Add' }));
     await userEvent.type(within(drawer).getByRole('textbox', { name: 'Tag name' }), 'off');
     await userEvent.click(await screen.findByRole('option', { name: 'offscreen-only' }));
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       const call = fetchSpy.mock.calls.find(([url]) => url === '/api/v1/projects/7/tasks/3');

@@ -64,12 +64,13 @@ class Admin::FeatureFlagsTest < ActionDispatch::IntegrationTest
     get admin_feature_flags_path
     assert_not_includes response.body, "past remove-by"
 
-    travel_to FeatureFlags.registry.fetch(:external_runners).remove_by + 1.day do
+    first_to_expire = FeatureFlags.registry.definitions.select(&:release?).min_by(&:remove_by)
+    travel_to first_to_expire.remove_by + 1.day do
       sign_in_as(@admin)
       get admin_feature_flags_path
     end
     assert_response :success
-    row = css_select("tr").find { |tr| tr.css("a").any? { |link| link.text == "external_runners" } }
+    row = css_select("tr").find { |tr| tr.css("a").any? { |link| link.text == first_to_expire.key.to_s } }
     assert_equal [ "past remove-by" ], row.css(".flag-badge--danger").map { |badge| badge.text.strip }
   end
 

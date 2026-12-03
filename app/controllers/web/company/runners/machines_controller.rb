@@ -8,13 +8,7 @@ class Web::Company::Runners::MachinesController < Web::Company::ApplicationContr
 
   requires_feature :external_runners
 
-  # Return to service for a `failed` machine of a `manual` runner (§5.2, §7.2).
-  def return_to_service
-    runner = company_runners.find(params[:settings_runner_id])
-    redirect_to company_settings_runner_path(runner), **return_machine_to_service(runner)
-  end
-
-  # Revoke for a machine of a `manual` runner (§9.3).
+  # Revoke for a machine or environment of the runner (§9.3).
   def revoke
     runner = company_runners.find(params[:settings_runner_id])
     redirect_to company_settings_runner_path(runner), **revoke_machine(runner)

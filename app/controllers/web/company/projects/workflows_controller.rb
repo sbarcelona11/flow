@@ -111,6 +111,7 @@ class Web::Company::Projects::WorkflowsController < Web::Company::Projects::Appl
       },
       chat_providers: Chat.trigger_options(current_project),
       trigger_repositories: PullRequests.trigger_repositories(current_project),
+      email_triggers_available: EmailTriggers::Config.configured?,
       configured_agents: current_project_membership&.configured_agents || [],
       default_agent_runtime: current_project_membership&.default_agent_runtime,
       agents: InertiaRails.defer(group: "resources") {
@@ -147,6 +148,7 @@ class Web::Company::Projects::WorkflowsController < Web::Company::Projects::Appl
         ConfigItem.visible_for_project(current_project).map { |r| ConfigItemPickerResource.new(r).to_h }
       },
       aws_oidc_roles: InertiaRails.defer(group: "resources") { aws_oidc_role_options },
+      integrations: InertiaRails.defer(group: "resources") { integration_options },
       agent_models: InertiaRails.defer(group: "resources") {
         current_project_membership&.agent_models_for_props || []
       },

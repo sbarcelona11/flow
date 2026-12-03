@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # A runner as the runners pages see it. `config` holds only what the runner
-# sets; defaults come from the type's schema (Runners::ConfigSchema), which the
+# sets; defaults come from the type's schema (Runners::Infrastructure::ConfigSchema), which the
 # page receives alongside.
 class RunnerResource < ApplicationResource
   # Typed from the model: the columns by Typelizer, and the values of
@@ -32,15 +32,19 @@ class RunnerResource < ApplicationResource
     runner.capabilities
   end
 
+  # Which Coder integration a `coder` runner's environments come from; null on a `manual` runner.
+  one :integration, resource: IntegrationPickerResource
+
   typelize "string | null"
   attribute :created_by_name do |runner|
     runner.created_by&.name
   end
 
-  # A `manual` runner's machines busy/total (DESIGN.md §11), from the
-  # machines the list loaded (`includes(:environments)`).
+  # Machines busy/total of a `manual` runner, and environments busy/total of a provisioned one
+  # (DESIGN.md §11, runner-coder.md §12), from the environments the list loaded
+  # (`includes(:environments)`).
   typelize "{ busy: number; total: number } | null"
   attribute :machines do |runner|
-    runner.machine_counts
+    Runners::Interface.machine_counts(runner)
   end
 end

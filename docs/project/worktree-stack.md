@@ -74,7 +74,7 @@ own agent containers; leave them unset and nothing changes.
 
 ## Things that bite
 
-- **Tests can now run in parallel — but only because of this.** CLAUDE.md bans
+- **Tests can now run in parallel — but only because of this.** AGENTS.md bans
   two concurrent backend test runs *that share a Postgres*. An isolated stack has
   its own `db` container and its own `aixle_test-N` databases, so a suite here
   does not touch the main checkout's. Note that the `make` flock lives at
@@ -91,6 +91,12 @@ own agent containers; leave them unset and nothing changes.
   network.
 - **The worker does not autoreload.** Changing container-launch code needs
   `docker compose restart worker`.
+- **Agent images are shared.** Every stack starts `aixle/<image>:latest` from
+  the one Docker daemon, so `make pull-agents` or `make build-agents` in any
+  checkout changes the agent images of all of them. To try other images in one
+  stack only, give them their own tag (`AGENT_IMAGE_TAG=<tag> make build-agents`,
+  or `make pull-agents`) and set the same `AGENT_IMAGE_TAG` in that worktree's
+  `.env`.
 - **Never kill containers by image.** With `WEB_IMAGE` set the filter is less
   ambiguous, but `docker rm -f $(docker ps -q --filter ancestor=web)` still
   reaches the other stack. Kill by container name.

@@ -69,7 +69,7 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
 
   test "with network: host and the tunnel on, the port variables are the session's tunnel ports" do
     Settings.runners.relay.stubs(:ticket_key).returns("a-ticket-key-of-32-characters-xx")
-    Runners::TunnelTicket.stubs(:mode).returns("session")
+    Runners::Infrastructure::Relay::TunnelTicket.stubs(:mode).returns("session")
 
     @runtime.create_container(spec(env_vars: [ "TTYD_PORT=7681", "SESSION_ID=#{@session.id}" ]))
 
@@ -160,7 +160,7 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
       "resources" => { "cpus" => 2, "memory_bytes" => 8.gigabytes, "pids_limit" => 4096 },
       "privilege_escalation" => false,
       "proxy_port" => 20_000 + (@session.id % 10_000),
-      "tunnel" => { "ports" => Runners::Tunnel.ports(@session) }
+      "tunnel" => { "ports" => Runners::Infrastructure::Relay::Tunnel.ports(@session) }
     }, start[:payload])
     assert_not start[:payload].key?("session_id"), "the session is in the envelope, not the payload"
     assert_equal [ IMAGE ], @host_runner.machine.images, "container.start pulled the image"
@@ -192,7 +192,7 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
     assert_equal({ "path" => "/tmp/x", "content" => Base64.strict_encode64("y"), "mode" => 0o600, "uid" => 1000, "gid" => 1000 },
                  @host_runner.operations.third[:payload])
     assert_equal "y", @runtime.read_file(handle, "/tmp/x")
-    assert RunnerOperation.where(op: "exec").all? { |op| op.deadline_at <= (61 + Runners::ResultUploads.budget).seconds.from_now }
+    assert RunnerOperation.where(op: "exec").all? { |op| op.deadline_at <= (61 + Runners::Infrastructure::Gateway::ResultUploads.budget).seconds.from_now }
     assert RunnerOperation.where.not(state: %w[pending delivered]).all? { |op| op.encrypted_payload.nil? }
   end
 
@@ -252,7 +252,6 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
     assert_equal [ @session.id, nil ], @host_runner.operations.last(2).pluck(:session_id)
     assert_equal({ "image" => IMAGE }, @host_runner.operations.last[:payload].slice("image"))
     assert_nil @environment.reload.current_session_id
-    assert_equal 0, @environment.consecutive_failures
     assert @runtime.session_absent?(handle)
   end
 
@@ -267,7 +266,7 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
     assert_equal "registered", @environment.state
   end
 
-  test "a failed session is followed by a reset even under reuse, and counts toward the machine's streak" do
+  test "a failed session is followed by a reset even under reuse, and the machine stays in rotation" do
     handle = start_session
 
     @runtime.cleanup_session(handle, failed: true)
@@ -276,7 +275,6 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
     @environment.reload
     assert_nil @environment.current_session_id
     assert_equal "registered", @environment.state
-    assert_equal 1, @environment.consecutive_failures
   end
 
   test "a failed scrub is followed by a reset, and the machine is freed when it succeeds" do
@@ -304,26 +302,20 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
     assert_match(/failed to reset after session #{@session.id}: reset_failed: volume in use/, @environment.state_reason)
   end
 
-  test "the session that is the third failed one in a row takes the machine out of rotation after its reset" do
-    @environment.update!(consecutive_failures: 2)
+  test "any number of failed sessions in a row leave the machine in rotation once its reset succeeds" do
     handle = start_session
-
     @runtime.cleanup_session(handle, failed: true)
 
+    3.times do
+      session = another_session
+      Runners::Core::Allocation.acquire!(session)
+      identity = ContainerRuntime::FakeHostRunner.identify!(session).runtime_id
+      @runtime.cleanup_session(identity, failed: true)
+    end
+
     @environment.reload
-    assert_equal "failed", @environment.state
-    assert_nil @environment.current_session_id
-    assert_equal 3, @environment.consecutive_failures
-    assert_match(/failed 3 sessions in a row/, @environment.state_reason)
-  end
-
-  test "a session that ends well sets the streak back to 0" do
-    @environment.update!(consecutive_failures: 2)
-    handle = start_session
-
-    @runtime.cleanup_session(handle)
-
-    assert_equal 0, @environment.reload.consecutive_failures
+    assert_equal [ "registered", nil, nil ], [ @environment.state, @environment.current_session_id, @environment.state_reason ]
+    assert_equal @environment, Runners::Core::Allocation.acquire!(another_session)
   end
 
   test "the cleanup identity finds the session as its container's name does" do
@@ -350,7 +342,7 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
     assert_equal "#{@environment.display_name} failed to reset after session #{@session.id}: reset_failed: volume aixle-ws-x is in use",
                  @environment.state_reason
     assert @runtime.session_absent?(handle)
-    assert_raises(Runners::Machines::NoMachine) { Runners::Machines.acquire!(another_session) }
+    assert_raises(Runners::Errors::NoEnvironment) { Runners::Core::Allocation.acquire!(another_session) }
   end
 
   test "a failed container.stop is logged and the scrub still runs" do
@@ -410,12 +402,12 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
   # The holder was read before the pause; the machine changed hands during it.
   test "a session op and an env.reset of a session that released its machine after the read are not created" do
     handle = start_session
-    observed = Runners::Machines.held_by(@session)
-    Runners::Machines.release!(observed, @session)
+    observed = RunnerEnvironment.held_by(@session)
+    Runners::Infrastructure::Store::Environments.free!(observed, @session)
     next_session = another_session
-    Runners::Machines.acquire!(next_session)
-    Runners::Machines.stubs(:held_by).with(@session).returns(observed)
-    Runners::Machines.stubs(:held_by).with(next_session).returns(@environment.reload)
+    Runners::Core::Allocation.acquire!(next_session)
+    RunnerEnvironment.stubs(:held_by).with(@session).returns(observed)
+    RunnerEnvironment.stubs(:held_by).with(next_session).returns(@environment.reload)
     @host_runner.operations.clear
 
     assert_raises(ContainerRuntime::ContainerUnreachableError) { @runtime.exec!(handle, [ "true" ]) }
@@ -431,33 +423,33 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
     handle = start_session
     assert @runtime.cleanup_ready?(handle)
     @host_runner.answer_with("logs", :none)
-    operation = Runners::Operations.enqueue!(@environment, op: "logs", payload: {}, deadline_at: 1.minute.from_now,
+    operation = Runners::Infrastructure::Operations::Queue.enqueue!(@environment, op: "logs", payload: {}, deadline_at: 1.minute.from_now,
                                                            session: @session)
 
     assert_not @runtime.cleanup_ready?(handle)
-    Runners::Operations.record_result!(operation, status: "ok", data: { "tail" => "" })
+    Runners::Infrastructure::Operations::Queue.record_result!(operation, status: "ok", data: { "tail" => "" })
     assert @runtime.cleanup_ready?(handle)
     assert @runtime.cleanup_ready?("not-an-admission"), "a session without a machine has nothing queued"
   end
 
   # The session holds the machine, so every op on it is the session's, an
-  # env.reset, which names no session, included.
+  # env.reset, which names no session on the wire, included.
   test "a cleanup retry behind an unfinished env.reset queues nothing until that reset finishes or expires" do
     handle = start_session
     @host_runner.answer_with("env.reset", :none)
-    pending_reset = Runners::Operations.enqueue!(@environment, op: "env.reset", payload: {}, deadline_at: 1.minute.from_now,
+    pending_reset = Runners::Infrastructure::Operations::Queue.enqueue!(@environment, op: "env.reset", payload: {}, deadline_at: 1.minute.from_now,
                                                                session: @session)
-    assert_nil pending_reset.terminal_session_id
+    assert_equal @session.id, pending_reset.terminal_session_id
     @host_runner.operations.clear
 
     assert_not @runtime.cleanup_ready?(handle), "the retry would queue container.stop and env.reset behind the reset"
-    Runners::Operations.expire!(pending_reset)
+    Runners::Infrastructure::Operations::Queue.expire!(pending_reset)
     assert @runtime.cleanup_ready?(handle), "an expired reset holds the cleanup up no longer"
 
-    finished_reset = Runners::Operations.enqueue!(@environment, op: "env.reset", payload: {}, deadline_at: 1.minute.from_now,
+    finished_reset = Runners::Infrastructure::Operations::Queue.enqueue!(@environment, op: "env.reset", payload: {}, deadline_at: 1.minute.from_now,
                                                                 session: @session)
     assert_not @runtime.cleanup_ready?(handle)
-    Runners::Operations.record_result!(finished_reset, status: "ok", data: { "removed_containers" => [] })
+    Runners::Infrastructure::Operations::Queue.record_result!(finished_reset, status: "ok", data: { "removed_containers" => [] })
     assert @runtime.cleanup_ready?(handle), "a finished reset holds the cleanup up no longer"
     assert_equal %w[env.reset], @host_runner.ops, "nothing but the test's own reset was queued"
   end
@@ -583,7 +575,7 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
   test "an op that carries slots gets a budget that fits an upload of the largest size, and one without them does not" do
     handle = start_session
     @host_runner.operations.clear
-    budget = Runners::ResultUploads.budget
+    budget = Runners::Infrastructure::Gateway::ResultUploads.budget
     assert_equal 62, budget, "32 MiB at 1 MiB/s, and 30 s for the last request and the result"
 
     @runtime.exec(handle, [ "true" ], timeout: 30)
@@ -668,8 +660,8 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
   test "a stream under the cap stays inline, and nothing is fetched or removed" do
     handle = start_session
     @host_runner.machine.on_exec { [ "out\n", "", 0 ] }
-    Runners::ResultUploads.expects(:claim).never
-    Runners::ResultUploads.expects(:discard).never
+    Runners::Infrastructure::Gateway::ResultUploads.expects(:claim).never
+    Runners::Infrastructure::Gateway::ResultUploads.expects(:discard).never
 
     assert_equal [ [ "out\n" ], [], 0 ], @runtime.exec(handle, [ "true" ])
   end
@@ -696,7 +688,7 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
   test "an upload that is missing, over the limit or of another size is no output, and the exec says so in stderr" do
     handle = start_session
     { "missing" => nil, "mismatch" => "x" * 10, "over the limit" => "x" * 40 }.each do |name, bytes|
-      Runners::ResultUploads.stubs(:limit).returns(20)
+      Runners::Infrastructure::Gateway::ResultUploads.stubs(:limit).returns(20)
       claimed_size = name == "mismatch" ? 11 : (bytes&.bytesize || 5)
       @host_runner.answer_with("exec") do |payload, _session|
         slot = payload.dig("uploads", "stdout")
@@ -732,7 +724,7 @@ class ContainerRuntime::RunnerRuntimeTest < ActiveSupport::TestCase
     handle = start_session
     big = "x".b * (ContainerRuntime::FakeHostRunner::OUTPUT_CAP + 1)
     @host_runner.machine.container.files["/tmp/big"] = big
-    Runners::ResultUploads.stubs(:claim).raises(Errno::ECONNRESET)
+    Runners::Infrastructure::Gateway::ResultUploads.stubs(:claim).raises(Errno::ECONNRESET)
 
     assert_nil @runtime.read_file(handle, "/tmp/big")
   end

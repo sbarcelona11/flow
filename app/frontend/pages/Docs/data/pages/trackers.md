@@ -209,8 +209,8 @@ under **Only when Aixle is mentioned**.
 
 The shortcut is one case of a tracker trigger. For anything else, open the
 workflow, go to **Triggers**, select **Add trigger**, and choose the trigger
-type **Task tracker event**. It is offered once the project has a tracker that
-is not detached. The general model — who a trigger runs as, and subjects — is
+type **Task tracker event**. Until the project has a tracker that is not
+detached, that type is greyed out and points to the Trackers page. The general model — who a trigger runs as, and subjects — is
 in [Triggers and gates](/docs/triggers-and-gates).
 
 ### Events
@@ -373,8 +373,8 @@ on the trigger form (`status_reporting: none` through the API) to stop it.
 
 The `tracker_*` tools are listed in the tool picker under **Task trackers**
 once the project has a usable tracker. Attach them to a workflow or a step like
-any other tool ([Tools](/docs/tools)). A run a tracker event started has all of
-them without attaching anything.
+any other tool ([Tools](/docs/tools)). A tracker trigger does not grant them:
+attach the tools a step needs.
 
 | Tool | Does |
 | --- | --- |

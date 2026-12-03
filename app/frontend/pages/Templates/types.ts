@@ -99,7 +99,7 @@ const INCLUDE_LABELS: Record<string, [string, string]> = {
   columns: ['column', 'columns'],
   agents: ['agent', 'agents'],
   workflows: ['workflow', 'workflows'],
-  steps: ['step', 'steps'],
+  steps: ['session', 'sessions'],
   skills: ['skill', 'skills'],
   tools: ['tool', 'tools'],
   mcpServers: ['MCP server', 'MCP servers'],

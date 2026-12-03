@@ -68,3 +68,13 @@ automations_canvas:
   client: true
   introduced: 2026-11-20
   remove_by: 2027-06-30
+
+product_tour:
+  description: Getting started page after onboarding and the click-through product tour (docs/design/product-tour.md).
+  owner: "@AixleHQ/platform"
+  kind: release
+  scope: company
+  default: false
+  client: true
+  introduced: 2026-11-25
+  remove_by: 2027-03-31

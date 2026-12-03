@@ -69,6 +69,25 @@ class Templates::ExporterTest < ActiveSupport::TestCase
     assert_equal config.merge({ "allow_edit" => false, "max_revisions" => 0 }), gate.kind_config
   end
 
+  test "an email trigger travels without its address or list, and the install gets an address of its own" do
+    workflow = @source.workflows.sole
+    workflow.steps.update_all(allow_non_interactive: true)
+    inbox = create(:email_inbox, project: @source, sender_policy: "list", allowed_senders: [ "ada@example.com" ])
+    create(:trigger_binding, project: @source, workflow: workflow, created_by: @user, name: "Intake",
+                             event_type: "email.received", email_inbox: inbox)
+
+    result = export
+    exported = result.package.definition["triggers"].find { |t| t["kind"] == "email" }
+    copy = install(result.package).project
+
+    assert_equal "members", exported["sender_policy"]
+    assert_not_includes result.template_yaml, inbox.local_part
+    assert_not_includes result.template_yaml, "ada@example.com"
+    copied = copy.email_inboxes.sole
+    assert_equal [ "members", false ], [ copied.sender_policy, TriggerBinding.find_by!(email_inbox: copied).enabled ]
+    assert_not_equal inbox.local_part, copied.local_part
+  end
+
   test "references travel as package keys and come back as the copy's ids" do
     workflow = @source.workflows.sole
     first, second = workflow.steps.order(:position).to_a.first(2)
@@ -417,5 +436,18 @@ class Templates::ExporterTest < ActiveSupport::TestCase
     exported = export.package.definition["workflows"].sole["steps"]
 
     assert exported.none? { |s| s.key?("composite") }
+  end
+
+  test "an integration attached to a workflow or a step is a required provider, though no tool needs it" do
+    coder = create(:integration, :coder, :active, company: @company, project: @source)
+    teams = create(:integration, provider: :teams, status: :active, company: @company, project: nil)
+    workflow = @source.workflows.first
+    workflow.update!(config: workflow.config.merge("base_integration_ids" => [ coder.id ]))
+    workflow.steps.order(:position).first.update!(integration_ids: [ teams.id ])
+
+    result = export
+
+    assert_equal %w[coder teams], result.package.definition.dig("requires", "integrations").sort
+    refute_includes result.package.definition.to_json, coder.name
   end
 end

@@ -41,7 +41,7 @@ class WorkflowAggregateSave
       items = Workflows::ForEach.output_step_refs(config.slice("for_each")) if step["kind"] == "run_workflow" && config.is_a?(Hash)
       raise Invalid, "#{step['name']} repeats over a list from a step that is not in the workflow" if items.to_a.map(&:to_s).difference(keys).any?
     end
-    if @payload.key?("runner_id") && (error = Runners::Selection.workflow_error(@workflow, @payload["runner_id"]))
+    if @payload.key?("runner_id") && (error = Runners::Interface.workflow_selection_error(@workflow, @payload["runner_id"]))
       raise Invalid, error
     end
     self
@@ -53,6 +53,6 @@ class WorkflowAggregateSave
     @workflow.budget_cents = @payload["budget_cents"] if @payload.key?("budget_cents")
     @workflow.merge_config(@payload["config"]) if @payload.key?("config")
     @workflow.save!
-    WorkflowStepSync.new(@workflow, @steps).sync!
+    WorkflowStepSync.new(@workflow, @steps, refuse_unknown: %w[integration_ids]).sync!
   end
 end
