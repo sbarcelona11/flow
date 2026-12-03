@@ -18,7 +18,7 @@ const ids = (value: unknown): string[] =>
 
 function load(key: string): NodePicks {
   const kept = unsaved.get(key);
-  if (kept) return kept;
+  if (kept) return { recents: [...kept.recents], favourites: [...kept.favourites] };
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
     const { recents, favourites } = (stored ?? {}) as Record<string, unknown>;

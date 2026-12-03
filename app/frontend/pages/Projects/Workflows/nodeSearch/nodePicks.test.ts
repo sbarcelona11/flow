@@ -1,12 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { readPicks, recordPick, toggleFavourite } from './nodePicks';
+type Picks = typeof import('./nodePicks');
 
 const KEY = 'aixle.nodes.3.7';
 const known = (...ids: string[]) => new Set(ids);
 const ALL = known(...Array.from({ length: 12 }, (_, n) => `step:${n}`), 'step:agent', 'step:wait');
 
-beforeEach(() => localStorage.clear());
+let readPicks: Picks['readPicks'];
+let recordPick: Picks['recordPick'];
+let toggleFavourite: Picks['toggleFavourite'];
+
+beforeEach(async () => {
+  localStorage.clear();
+  vi.resetModules();
+  ({ readPicks, recordPick, toggleFavourite } = await import('./nodePicks'));
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe('node picks', () => {
