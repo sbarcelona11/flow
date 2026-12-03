@@ -1,6 +1,7 @@
 .panel {
   position: fixed;
-  z-index: 300;
+  /* Above the canvas and its panels, below a modal a pick may open (install, connect inputs). */
+  z-index: calc(var(--mantine-z-index-modal) - 1);
   display: flex;
   gap: 8px;
   width: min(560px, calc(100vw - 16px));

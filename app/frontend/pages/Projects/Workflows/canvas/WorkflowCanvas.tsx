@@ -50,7 +50,6 @@ import {
   newForEachStep,
   draftStep,
   pinAll,
-  type StepKind,
   withApprovalBefore,
   withBranchDependency,
   withDependency,
@@ -59,6 +58,8 @@ import {
 } from '../builderDraft';
 import { frameNodeId, groupNodeId, instanceOfNode, instancesOf, membersOf } from '../composites';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
+import { type LibraryEntry, libraryEntries } from '../nodeSearch/nodeLibrary';
+import { NodeSearch } from '../nodeSearch/NodeSearch';
 import { isLegacyInstance, withoutStoredBinding, withStoredBinding } from '../portBindings';
 import type { Selection } from '../SessionTreeNav';
 import { type Blocks, isActionBlock, isCompositeBlock, projectBlocks } from '../useBlocks';
@@ -197,6 +198,10 @@ interface Props {
   startError?: boolean;
   onRetryStart?: () => void;
   reviewerOptions?: ReviewerOptions;
+  /** The contract came back empty, so the node search says some nodes could not be loaded. */
+  contractFailed?: boolean;
+  /** Whose recent and favourite nodes the node search keeps. */
+  userId?: number | null;
 }
 
 const noop = () => {};
@@ -272,6 +277,8 @@ function Canvas({
   startError = false,
   onRetryStart = noop,
   reviewerOptions,
+  contractFailed = false,
+  userId = null,
 }: Props) {
   const reducedMotion = useReducedMotion();
   const colorScheme = useComputedColorScheme('light');
@@ -837,9 +844,8 @@ function Canvas({
   );
 
   const installBlockHere = useCallback(
-    (entry: CompanyBlock) => {
+    (entry: CompanyBlock, target: InsertTarget = pickTarget()) => {
       if (!onInstallBlock) return;
-      const target = pickTarget();
       onInstallBlock(entry, (block) => {
         if (!isCompositeBlock(block)) {
           addFromPalette((current, at) => draftBlockStep(current, block, at), target);
@@ -849,11 +855,116 @@ function Canvas({
           say(`${block.label} was not added: the step it was to follow is no longer there`);
           return;
         }
-        onInsertComposite?.(block, placeNew(null, target.anchor), target.afterId);
+        onInsertComposite?.(block, target.at ?? placeNew(null, target.anchor), target.afterId);
       });
     },
     [onInstallBlock, pickTarget, placeNew, onInsertComposite, addFromPalette, say],
   );
+
+  const addBlock = useCallback(
+    (block: ModuleBlock, target: InsertTarget) => {
+      if (!block.available) {
+        say(`${block.label} was not added: ${block.unavailableReason ?? 'it is not available'}`);
+        return;
+      }
+      if (isCompositeBlock(block)) {
+        onInsertComposite?.(block, target.at ?? placeNew(null, target.anchor), target.afterId);
+      } else if (isActionBlock(block)) {
+        addFromPalette((current, at) => draftBlockStep(current, block, at), target);
+      }
+    },
+    [say, onInsertComposite, placeNew, addFromPalette],
+  );
+
+  const knownBlock = useCallback(
+    (key: string) =>
+      withAixle(library?.blocks ?? latest.current.blocks, library?.aixle ?? []).find((block) => block.key === key),
+    [library],
+  );
+
+  const entries = useMemo(
+    () =>
+      libraryEntries({
+        nodes: dataNodes,
+        blocks: library?.blocks ?? blocks,
+        company: library?.company ?? [],
+        actionsEnabled,
+        logicEnabled,
+        canInsertComposites: onInsertComposite !== undefined,
+      }),
+    [dataNodes, library, blocks, actionsEnabled, logicEnabled, onInsertComposite],
+  );
+
+  const addEntry = useCallback(
+    (entry: LibraryEntry, target: InsertTarget = pickTarget()) => {
+      const { pick } = entry;
+      if (pick.kind === 'step') addFromPalette((current, at) => draftStep(current, '', pick.step, at), target);
+      else if (pick.kind === 'data') addFromPalette((current, at) => draftDataStep(current, pick.target, at), target);
+      else if (pick.kind === 'for_each') addFromPalette((current, at) => newForEachStep(current, at), target);
+      else if (pick.kind === 'install') installBlockHere(pick.entry, target);
+      else {
+        const block = knownBlock(pick.key);
+        if (block) addBlock(block, target);
+        else say(`${entry.name} was not added: the block is still loading`);
+      }
+    },
+    [pickTarget, addFromPalette, installBlockHere, knownBlock, addBlock, say],
+  );
+
+  const [search, setSearch] = useState<{ anchor: Point; at: Point } | 'centred' | null>(null);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const { wantSource } = library ?? {};
+  const openSearch = useCallback(
+    (anchor: Point | null) => {
+      wantSource?.('company');
+      wantSource?.('aixle');
+      setSearch(anchor ? { anchor, at: screenToFlowPosition(anchor) } : 'centred');
+    },
+    [wantSource, screenToFlowPosition],
+  );
+  const closeSearch = useCallback(() => setSearch(null), []);
+
+  const pickFromSearch = (entry: LibraryEntry) => {
+    if (search === null || search === 'centred') {
+      addEntry(entry);
+      return;
+    }
+    const at = freeSpot(
+      search.at,
+      nodesRef.current.map((n) => n.position),
+    );
+    addEntry(entry, { afterId: null, anchor: null, at });
+  };
+
+  useEffect(() => {
+    if (search === null) return;
+    const away = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && searchRef.current?.contains(event.target))) setSearch(null);
+    };
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  }, [search]);
+
+  // Space selects a focused node or presses a focused button, so it opens the search only from the canvas itself.
+  const handleSearchKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (!editable || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key !== '/' && event.key !== ' ') return;
+    const target = event.target as HTMLElement;
+    if (!event.currentTarget.contains(target) || searchRef.current?.contains(target)) return;
+    if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const onCanvas =
+      target === event.currentTarget ||
+      target.classList.contains('react-flow') ||
+      target.classList.contains('react-flow__pane');
+    if (event.key === ' ' && !onCanvas) return;
+    event.preventDefault();
+    openSearch(null);
+  };
+
+  const handlePaneDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!editable || !(event.target instanceof Element) || !event.target.classList.contains('react-flow__pane')) return;
+    openSearch({ x: event.clientX, y: event.clientY });
+  };
 
   const [dropActive, setDropActive] = useState(false);
   const droppable = editable && actionsEnabled;
@@ -879,20 +990,9 @@ function Canvas({
     if (!acceptsDrag(event)) return;
     event.preventDefault();
     setDropActive(false);
-    const key = event.dataTransfer.getData(BLOCK_DRAG_TYPE);
-    const known = withAixle(library?.blocks ?? latest.current.blocks, library?.aixle ?? []);
-    const block = known.find((candidate) => candidate.key === key);
+    const block = knownBlock(event.dataTransfer.getData(BLOCK_DRAG_TYPE));
     if (!block) return;
-    if (!block.available) {
-      say(`${block.label} was not added: ${block.unavailableReason ?? 'it is not available'}`);
-      return;
-    }
-    const at = screenToFlowPosition({ x: event.clientX, y: event.clientY });
-    if (isCompositeBlock(block)) {
-      onInsertComposite?.(block, at, null);
-    } else if (isActionBlock(block)) {
-      addFromPalette((current, point) => draftBlockStep(current, block, point), { afterId: null, anchor: null, at });
-    }
+    addBlock(block, { afterId: null, anchor: null, at: screenToFlowPosition({ x: event.clientX, y: event.clientY }) });
   };
 
   const addApprovalBefore = useCallback(
@@ -1242,6 +1342,7 @@ function Canvas({
       onDragOver={handleBlockDragOver}
       onDragLeave={handleBlockDragLeave}
       onDrop={handleBlockDrop}
+      onKeyDown={handleSearchKey}
       onFocus={() => setFocusWithin(true)}
       onBlur={handleBlur}
       onMouseDownCapture={(event) => {
@@ -1260,7 +1361,7 @@ function Canvas({
     >
       <p id={helpId} className="app-visually-hidden">
         {editable
-          ? 'Tab moves between steps. Enter selects the focused step and opens it in the editor. With a step selected, arrow keys move it, Delete removes it after you confirm, and the Run after button next to its name connects it to another step. Select a dependency or a port binding and press Delete to remove it.'
+          ? 'Tab moves between steps. Enter selects the focused step and opens it in the editor. With a step selected, arrow keys move it, Delete removes it after you confirm, and the Run after button next to its name connects it to another step. Select a dependency or a port binding and press Delete to remove it. Press / to search for a node to add, or Space when the canvas itself has focus; double-click an empty spot to add one there.'
           : 'Tab moves between steps. Enter opens the focused step in the editor.'}
       </p>
       <CanvasActionsContext.Provider value={actions}>
@@ -1274,6 +1375,9 @@ function Canvas({
           nodesConnectable={editable}
           elementsSelectable
           deleteKeyCode={null}
+          panActivationKeyCode={null}
+          zoomOnDoubleClick={false}
+          onDoubleClick={handlePaneDoubleClick}
           nodeExtent={NODE_EXTENT}
           ariaLabelConfig={ariaLabelConfig}
           fitView
@@ -1312,22 +1416,13 @@ function Canvas({
                 actionsEnabled={actionsEnabled}
                 blocks={library ?? projectBlocks(blocksStatus, blocks)}
                 projectId={projectId}
-                onInstallBlock={installBlockHere}
+                onInstallBlock={(entry) => installBlockHere(entry)}
                 onWantBlocks={onWantBlocks}
-                onAdd={(kind: StepKind) => addFromPalette((current, at) => draftStep(current, '', kind, at))}
+                entries={entries}
+                onPick={(entry) => addEntry(entry)}
+                onSearch={() => openSearch(null)}
                 onAddBlock={(block) => addFromPalette((current, at) => draftBlockStep(current, block, at))}
-                dataNodes={dataNodes}
-                logicEnabled={logicEnabled}
-                onAddData={(target) => addFromPalette((current, at) => draftDataStep(current, target, at))}
-                onAddForEach={() => addFromPalette((current, at) => newForEachStep(current, at))}
-                onAddComposite={
-                  onInsertComposite
-                    ? (block) => {
-                        const { afterId, anchor } = pickTarget();
-                        onInsertComposite(block, placeNew(null, anchor), afterId);
-                      }
-                    : undefined
-                }
+                onAddComposite={onInsertComposite ? (block) => addBlock(block, pickTarget()) : undefined}
                 readOnly={!editable}
               />
             </Panel>
@@ -1375,6 +1470,19 @@ function Canvas({
           )}
         </ReactFlow>
       </CanvasActionsContext.Provider>
+      <div ref={searchRef}>
+        <NodeSearch
+          opened={search !== null}
+          anchor={search === null || search === 'centred' ? null : search.anchor}
+          entries={entries}
+          contractFailed={contractFailed}
+          userId={userId}
+          projectId={projectId}
+          onPick={pickFromSearch}
+          onClose={closeSearch}
+          restoreFocus={false}
+        />
+      </div>
       <Menu
         opened={loopMenu !== null}
         onChange={(open) => {

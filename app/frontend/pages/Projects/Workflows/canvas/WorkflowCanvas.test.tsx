@@ -3,7 +3,7 @@ import { notifications } from '@mantine/notifications';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CompanyBlock, ModuleBlock, Step } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock, Node, Step } from '@/types/generated';
 import { buildCompanyBlock } from 'test/factories/companyBlock';
 import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
@@ -13,7 +13,7 @@ import { act, fireEvent, renderPage, screen, userEvent, waitFor, within } from '
 import { BLOCK_DRAG_TYPE } from '../BlockLibrary';
 import { draftBlockStep, draftStep, withDependency } from '../builderDraft';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
-import type { Blocks } from '../useBlocks';
+import { type Blocks, projectBlocks } from '../useBlocks';
 
 import { autoLayout } from './layout';
 import type { StartOutput } from './useStartOutputs';
@@ -304,6 +304,7 @@ interface HostProps {
   startError?: boolean;
   onRetryStart?: () => void;
   onSelect?: (id: number | null) => void;
+  dataNodes?: Node[];
 }
 
 /** The builder's side of the contract: the draft and the selection live here, the canvas edits them. */
@@ -338,6 +339,7 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
           library={spies.library}
           onInstallBlock={spies.onInstallBlock}
           projectId={spies.projectId}
+          dataNodes={spies.dataNodes}
           startOutputs={spies.startOutputs}
           startError={spies.startError}
           onRetryStart={spies.onRetryStart}
@@ -933,6 +935,172 @@ describe('Projects/Workflows/canvas/WorkflowCanvas palette', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Run Write file after…' }));
 
     expect(screen.queryByRole('menuitem', { name: 'Add approval before' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Projects/Workflows/canvas/WorkflowCanvas node search', () => {
+  let restoreResizeObserver: () => void;
+  beforeEach(() => {
+    restoreResizeObserver = reportResizes();
+  });
+  afterEach(() => restoreResizeObserver());
+
+  const canvas = () => screen.getByRole('region', { name: 'Workflow canvas' });
+  const pane = () => canvas().querySelector('.react-flow__pane') as HTMLElement;
+  const viewport = () => canvas().querySelector('.react-flow__viewport') as HTMLElement;
+  const search = () => screen.queryByRole('combobox', { name: 'Search nodes' });
+  const settled = () => waitFor(() => expect(viewport().style.transform).not.toBe('translate(0px, 0px) scale(1)'));
+
+  it('opens the search on a double-click on the pane and places the pick there', async () => {
+    renderPage(<Host initial={[steps[0]]} />);
+    await settled();
+    const toScreen = (flow: { x: number; y: number }) => {
+      const [tx, ty, zoom] = (viewport().style.transform.match(/-?[\d.]+/g) ?? []).map(Number);
+      return { clientX: tx + flow.x * zoom, clientY: ty + flow.y * zoom };
+    };
+    const [x, y] = [600, 200];
+
+    fireEvent.doubleClick(pane(), toScreen({ x, y }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Approval' }));
+
+    const added = screen.getByRole('group', { name: nodeName('Approval', 'Approval 2') });
+    expect(draftPosition('Approval 2')).toBe(`${x},${y}`);
+    await waitFor(() => expect(added).toHaveFocus());
+
+    fireEvent.doubleClick(pane(), toScreen({ x: x + 20, y: y + 20 }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Wait' }));
+
+    expect(draftPosition('Wait 3')).toMatch(new RegExp(`^${x + 20},`));
+    expect(draftPosition('Wait 3')).not.toBe(`${x + 20},${y + 20}`);
+  });
+
+  it('does not zoom on double-click', async () => {
+    renderPage(<Host initial={[steps[0]]} />);
+    await settled();
+    const before = viewport().style.transform;
+
+    fireEvent.doubleClick(pane(), { clientX: 100, clientY: 80 });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(viewport().style.transform).toBe(before);
+  });
+
+  it('opens the search with / and with Space on the canvas region', async () => {
+    renderPage(<Host initial={editable} selected={1} />);
+
+    act(() => canvas().focus());
+    await userEvent.keyboard(' ');
+    expect(search()).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(search()).not.toBeInTheDocument();
+
+    screen.getByRole('group', { name: nodeName('Wait', 'Cool off', 'Approve spec') }).focus();
+    await userEvent.keyboard('/');
+    expect(search()).toHaveValue('');
+    await userEvent.click(screen.getByRole('option', { name: 'Approval' }));
+
+    const added = await screen.findByRole('group', { name: nodeName('Approval', 'Approval 5', 'Draft spec') });
+    await waitFor(() => expect(added).toHaveFocus());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Search nodes' }));
+    expect(search()).toBeInTheDocument();
+  });
+
+  it('keeps Space for selecting a focused node', async () => {
+    renderPage(<Host initial={editable} />);
+
+    screen.getByRole('group', { name: nodeName('Session', 'Extra') }).focus();
+    await userEvent.keyboard(' ');
+
+    expect(screen.getByText('Selected: Extra')).toBeInTheDocument();
+    expect(search()).not.toBeInTheDocument();
+  });
+
+  it('does not open the search while typing in a field', async () => {
+    renderPage(<Host initial={editable} actionsEnabled blocksStatus="ready" />);
+
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search blocks' }), 'a/b c');
+
+    expect(search()).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Search blocks' })).toHaveValue('a/b c');
+  });
+
+  it('closes the search on a click outside it', async () => {
+    renderPage(<Host initial={editable} />);
+
+    act(() => canvas().focus());
+    await userEvent.keyboard('/');
+    await userEvent.click(screen.getByRole('button', { name: 'Elsewhere' }));
+
+    expect(search()).not.toBeInTheDocument();
+  });
+
+  it('adds a picked company block through install', async () => {
+    const onInstallBlock = vi.fn();
+    const entry = buildCompanyBlock({ label: 'Lookup' });
+    const library: Blocks = {
+      ...projectBlocks('ready', []),
+      companyStatus: 'ready',
+      company: [entry],
+      wantSource: vi.fn(),
+    };
+    renderPage(
+      <Host
+        initial={steps}
+        selected={2}
+        actionsEnabled
+        blocksStatus="ready"
+        library={library}
+        onInstallBlock={onInstallBlock}
+      />,
+    );
+
+    act(() => canvas().focus());
+    await userEvent.keyboard('/');
+    await userEvent.click(screen.getByRole('option', { name: 'Lookup' }));
+
+    expect(library.wantSource).toHaveBeenCalledWith('company');
+    const [picked, insert] = onInstallBlock.mock.calls[0] as [CompanyBlock, (block: ModuleBlock) => void];
+    expect(picked).toBe(entry);
+    act(() => insert(buildBlock({ key: 'acme/lookup@1', label: 'Lookup' })));
+    expect(
+      await screen.findByRole('group', { name: nodeName('Action', 'Lookup', 'Approve spec') }),
+    ).toBeInTheDocument();
+  });
+
+  it('adds a picked project block as its palette entry does', async () => {
+    const fetch = buildBlock({ key: 'fetch@1', label: 'Fetch' });
+    const contract: Node = {
+      id: 'block:fetch@1',
+      name: 'Fetch',
+      category: 'Apps',
+      origin: 'project',
+      inPorts: {},
+      outPorts: {},
+      settings: {},
+      effect: 'read',
+      connection: null,
+    };
+    renderPage(
+      <Host initial={steps} selected={1} blocks={[fetch]} dataNodes={[contract]} actionsEnabled blocksStatus="ready" />,
+    );
+
+    act(() => canvas().focus());
+    await userEvent.keyboard('/');
+    await userEvent.click(screen.getByRole('option', { name: 'Fetch' }));
+
+    expect(await screen.findByRole('group', { name: nodeName('Action', 'Fetch', 'Draft spec') })).toBeInTheDocument();
+  });
+
+  it('does not open the search on a read-only canvas', async () => {
+    renderPage(<Host initial={editable} readOnly />);
+
+    act(() => canvas().focus());
+    await userEvent.keyboard('/ ');
+    fireEvent.doubleClick(pane(), { clientX: 100, clientY: 80 });
+
+    expect(search()).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Search nodes' })).not.toBeInTheDocument();
   });
 });
 

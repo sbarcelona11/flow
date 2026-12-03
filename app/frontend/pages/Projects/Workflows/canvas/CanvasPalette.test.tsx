@@ -5,6 +5,7 @@ import type { ModuleBlock, Node } from '@/types/generated';
 import { buildCompositeBlock } from 'test/factories/moduleBlock';
 import { cleanup, renderPage, screen, userEvent, within } from 'test/renderPage';
 
+import { groupByCategory, type LibraryEntry, libraryEntries } from '../nodeSearch/nodeLibrary';
 import { projectBlocks } from '../useBlocks';
 
 import { CanvasPalette } from './CanvasPalette';
@@ -56,16 +57,28 @@ const node = (id: string, name: string, category: Node['category']): Node => ({
   connection: null,
 });
 
-function show(overrides: Partial<Parameters<typeof CanvasPalette>[0]> = {}) {
+interface ShowOptions extends Partial<Parameters<typeof CanvasPalette>[0]> {
+  dataNodes?: Node[];
+  logicEnabled?: boolean;
+}
+
+function show({ dataNodes = [], logicEnabled = false, ...overrides }: ShowOptions = {}) {
+  const actionsEnabled = overrides.actionsEnabled ?? true;
   const props = {
-    actionsEnabled: true,
+    actionsEnabled,
     blocks: ready([]),
     onWantBlocks: vi.fn(),
-    onAdd: vi.fn(),
+    entries: libraryEntries({
+      nodes: dataNodes,
+      blocks: [],
+      company: [],
+      actionsEnabled,
+      logicEnabled,
+      canInsertComposites: false,
+    }),
+    onPick: vi.fn(),
+    onSearch: vi.fn(),
     onAddBlock: vi.fn(),
-    dataNodes: [] as Node[],
-    onAddData: vi.fn(),
-    onAddForEach: vi.fn(),
     onInstallBlock: vi.fn(),
     projectId: 7,
     readOnly: false,
@@ -75,23 +88,25 @@ function show(overrides: Partial<Parameters<typeof CanvasPalette>[0]> = {}) {
   return props;
 }
 
+const picked = (props: { onPick: (entry: LibraryEntry) => void }) =>
+  vi.mocked(props.onPick).mock.calls.map(([entry]) => entry.pick);
+
 describe('Projects/Workflows/canvas/CanvasPalette', () => {
   it('lists Condition under Logic only with the flag', async () => {
     const dataNodes = [
       node('action:condition', 'Condition', 'Logic'),
       node('action:transform', 'Transform data', 'Data'),
     ];
-    const off = show({ dataNodes });
+    show({ dataNodes });
     expect(screen.queryByRole('list', { name: 'Logic' })).not.toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Data' })).not.toHaveTextContent('Condition');
-    expect(off.onAddData).not.toHaveBeenCalled();
     cleanup();
 
     const on = show({ dataNodes, logicEnabled: true });
     await userEvent.click(
       within(screen.getByRole('list', { name: 'Logic' })).getByRole('button', { name: 'Condition' }),
     );
-    expect(on.onAddData).toHaveBeenCalledWith('condition');
+    expect(picked(on)).toEqual([{ kind: 'data', target: 'condition' }]);
     expect(screen.getByRole('list', { name: 'Data' })).not.toHaveTextContent('Condition');
   });
 
@@ -109,8 +124,7 @@ describe('Projects/Workflows/canvas/CanvasPalette', () => {
     await userEvent.click(
       within(screen.getByRole('list', { name: 'Logic' })).getByRole('button', { name: 'Run a workflow' }),
     );
-    expect(on.onAdd).toHaveBeenCalledWith('run_workflow');
-    expect(on.onAddData).not.toHaveBeenCalled();
+    expect(picked(on)).toEqual([{ kind: 'step', step: 'run_workflow' }]);
   });
 
   it('lists For each item under Logic and adds a For each node', async () => {
@@ -126,9 +140,7 @@ describe('Projects/Workflows/canvas/CanvasPalette', () => {
     await userEvent.click(
       within(screen.getByRole('list', { name: 'Logic' })).getByRole('button', { name: 'For each item' }),
     );
-    expect(on.onAddForEach).toHaveBeenCalledTimes(1);
-    expect(on.onAdd).not.toHaveBeenCalled();
-    expect(on.onAddData).not.toHaveBeenCalled();
+    expect(picked(on)).toEqual([{ kind: 'for_each' }]);
   });
 
   it('lists the step kinds as buttons, with Action only when action steps are enabled', () => {
@@ -211,8 +223,40 @@ describe('Projects/Workflows/canvas/CanvasPalette', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Approval' }));
     await userEvent.click(screen.getByRole('button', { name: 'File a bug Write' }));
 
-    expect(props.onAdd).toHaveBeenCalledWith('approval');
+    expect(picked(props)).toEqual([{ kind: 'step', step: 'approval' }]);
     expect(props.onAddBlock).toHaveBeenCalledWith(file);
+  });
+
+  it('lists the same entries the search offers, by category', () => {
+    const dataNodes = [
+      node('step:approval', 'Approval', 'Review'),
+      node('action:transform', 'Transform data', 'Data'),
+      node('action:http_request', 'Read a URL', 'Data'),
+      node('action:condition', 'Condition', 'Logic'),
+      node('step:run_workflow', 'Run a workflow', 'Logic'),
+      node('step:for_each', 'For each item', 'Logic'),
+    ];
+    const props = show({ dataNodes, logicEnabled: true });
+    const names = (list: string) =>
+      within(screen.getByRole('list', { name: list }))
+        .getAllByRole('button')
+        .map((b) => b.textContent);
+    const offered = (category: string) =>
+      groupByCategory(props.entries)
+        .find((group) => group.category === category)
+        ?.entries.map((entry) => entry.name);
+
+    expect(names('Data')).toEqual(offered('Data'));
+    expect(names('Logic')).toEqual(offered('Logic'));
+    expect(names('Steps')).toEqual(['Session', 'Approval', 'Wait', 'Action']);
+  });
+
+  it('opens the search from the Search nodes button', async () => {
+    const props = show();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Search nodes' }));
+
+    expect(props.onSearch).toHaveBeenCalledTimes(1);
   });
 
   it('collapses and expands', async () => {
@@ -301,7 +345,10 @@ describe('Projects/Workflows/canvas/CanvasPalette dragging', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Transform data' }));
     await userEvent.click(screen.getByRole('button', { name: 'Read a URL' }));
 
-    expect(vi.mocked(props.onAddData).mock.calls).toEqual([['transform'], ['http_request']]);
+    expect(picked(props)).toEqual([
+      { kind: 'data', target: 'transform' },
+      { kind: 'data', target: 'http_request' },
+    ]);
   });
 
   it('has no Data section without the flag, or with only non-Data nodes', () => {

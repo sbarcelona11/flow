@@ -1,33 +1,25 @@
-import { ActionIcon } from '@mantine/core';
-import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
-import { useEffect, useId, useState } from 'react';
+import { ActionIcon, Button } from '@mantine/core';
+import { IconChevronLeft, IconChevronRight, IconSearch } from '@tabler/icons-react';
+import { Fragment, useEffect, useId, useState } from 'react';
 
-import type { CompanyBlock, ModuleBlock, Node } from '@/types/generated';
+import type { CompanyBlock, ModuleBlock } from '@/types/generated';
 
 import { BlockLibrary } from '../BlockLibrary';
-import { type DataTarget, KIND_LABELS, type StepKind } from '../builderDraft';
+import { KIND_LABELS } from '../builderDraft';
+import type { LibraryEntry } from '../nodeSearch/nodeLibrary';
 import { type Blocks, isCompositeBlock } from '../useBlocks';
 
 import classes from './WorkflowCanvas.module.css';
-
-const RUN_WORKFLOW_NODE = 'step:run_workflow';
-const FOR_EACH_NODE = 'step:for_each';
-
-const isDataTarget = (target: string): target is DataTarget =>
-  target === 'transform' || target === 'http_request' || target === 'condition';
 
 interface Props {
   actionsEnabled: boolean;
   blocks: Blocks;
   onWantBlocks: () => void;
-  onAdd: (kind: StepKind) => void;
+  /** The library the node search offers; blocks are listed by the BlockLibrary section instead. */
+  entries: LibraryEntry[];
+  onPick: (entry: LibraryEntry) => void;
+  onSearch: () => void;
   onAddBlock: (block: ModuleBlock) => void;
-  /** The nodes of the contract; the Data ones get their own section. */
-  dataNodes: Node[];
-  /** Logic nodes belong to the `workflow_control_nodes` flag, which the contract does not apply. */
-  logicEnabled?: boolean;
-  onAddData: (target: DataTarget) => void;
-  onAddForEach: () => void;
   onInstallBlock: (entry: CompanyBlock) => void;
   projectId: number | null;
   /** Inserts a composite block as a group of steps. */
@@ -35,16 +27,17 @@ interface Props {
   readOnly: boolean;
 }
 
+const label = (entry: LibraryEntry) =>
+  entry.pick.kind === 'step' && entry.category !== 'Logic' ? KIND_LABELS[entry.pick.step] : entry.name;
+
 export function CanvasPalette({
   actionsEnabled,
   blocks,
   onWantBlocks,
-  onAdd,
+  entries,
+  onPick,
+  onSearch,
   onAddBlock,
-  dataNodes,
-  logicEnabled = false,
-  onAddData,
-  onAddForEach,
   onInstallBlock,
   projectId,
   onAddComposite,
@@ -62,22 +55,15 @@ export function CanvasPalette({
 
   if (readOnly) return null;
 
-  const data = actionsEnabled
-    ? dataNodes.filter((node) => node.category === 'Data' && isDataTarget(node.id.replace(/^action:/, '')))
-    : [];
-
-  const logic =
-    actionsEnabled && logicEnabled
-      ? dataNodes.filter(
-          (node) =>
-            node.category === 'Logic' &&
-            (node.id === RUN_WORKFLOW_NODE ||
-              node.id === FOR_EACH_NODE ||
-              isDataTarget(node.id.replace(/^action:/, ''))),
-        )
-      : [];
-
-  const kinds: StepKind[] = actionsEnabled ? ['agent', 'approval', 'wait', 'action'] : ['agent', 'approval', 'wait'];
+  const sections = [
+    {
+      id: stepsId,
+      heading: 'Steps',
+      entries: entries.filter((entry) => entry.pick.kind === 'step' && entry.category !== 'Logic'),
+    },
+    { id: dataId, heading: 'Data', entries: entries.filter((entry) => entry.category === 'Data') },
+    { id: logicId, heading: 'Logic', entries: entries.filter((entry) => entry.category === 'Logic') },
+  ];
 
   return (
     <div className={`${classes.palette} nopan nodrag nowheel`} data-block-palette>
@@ -90,63 +76,36 @@ export function CanvasPalette({
       >
         {open ? <IconChevronLeft size={14} aria-hidden /> : <IconChevronRight size={14} aria-hidden />}
       </ActionIcon>
+      <Button
+        size="compact-xs"
+        variant="default"
+        fullWidth
+        mt={4}
+        leftSection={<IconSearch size={12} aria-hidden />}
+        onClick={onSearch}
+      >
+        Search nodes
+      </Button>
       {open && (
         <>
-          <h3 id={stepsId} className={classes.paletteHeading}>
-            Steps
-          </h3>
-          <ul aria-labelledby={stepsId} className={classes.paletteList}>
-            {kinds.map((kind) => (
-              <li key={kind}>
-                <button type="button" className={classes.paletteEntry} onClick={() => onAdd(kind)}>
-                  {KIND_LABELS[kind]}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {data.length > 0 && (
-            <>
-              <h3 id={dataId} className={classes.paletteHeading}>
-                Data
-              </h3>
-              <ul aria-labelledby={dataId} className={classes.paletteList}>
-                {data.map((node) => (
-                  <li key={node.id}>
-                    <button
-                      type="button"
-                      className={classes.paletteEntry}
-                      onClick={() => onAddData(node.id.replace(/^action:/, '') as DataTarget)}
-                    >
-                      {node.name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {logic.length > 0 && (
-            <>
-              <h3 id={logicId} className={classes.paletteHeading}>
-                Logic
-              </h3>
-              <ul aria-labelledby={logicId} className={classes.paletteList}>
-                {logic.map((node) => (
-                  <li key={node.id}>
-                    <button
-                      type="button"
-                      className={classes.paletteEntry}
-                      onClick={() => {
-                        if (node.id === RUN_WORKFLOW_NODE) onAdd('run_workflow');
-                        else if (node.id === FOR_EACH_NODE) onAddForEach();
-                        else onAddData(node.id.replace(/^action:/, '') as DataTarget);
-                      }}
-                    >
-                      {node.name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
+          {sections.map(
+            (section) =>
+              section.entries.length > 0 && (
+                <Fragment key={section.heading}>
+                  <h3 id={section.id} className={classes.paletteHeading}>
+                    {section.heading}
+                  </h3>
+                  <ul aria-labelledby={section.id} className={classes.paletteList}>
+                    {section.entries.map((entry) => (
+                      <li key={entry.id}>
+                        <button type="button" className={classes.paletteEntry} onClick={() => onPick(entry)}>
+                          {label(entry)}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </Fragment>
+              ),
           )}
           {actionsEnabled && (
             <>

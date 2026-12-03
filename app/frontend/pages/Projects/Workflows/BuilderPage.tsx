@@ -34,6 +34,7 @@ import { useUnsavedChanges } from 'shared/lib/unsaved-changes/useUnsavedChanges'
 import type { TrackerOption } from 'shared/resources/triggers/trackerTrigger';
 import type { ChatProviderOption, TriggerRepository } from 'shared/resources/triggers/types';
 import { companyProjectAutomationsPath, companyProjectsPath, companyProjectWorkflowsPath } from 'shared/routes';
+import type { SharedProps } from 'shared/ui';
 import { UnsavedChangesNotice } from 'shared/ui/UnsavedChangesNotice';
 
 import { persistentProjectLayout, setPageLayout } from '../ProjectLayout';
@@ -168,6 +169,7 @@ const BuilderPage = () => {
     draftOf = null,
     activeTriggerCount = 0,
   } = usePage<{ props: Props }>().props as unknown as Props;
+  const { currentUser } = usePage<SharedProps>().props;
   const { canExecute } = useProjectPermissions();
 
   const agents = rawAgents ?? [];
@@ -873,6 +875,8 @@ const BuilderPage = () => {
                         blocksStatus={blocks.status}
                         library={blocks}
                         dataNodes={nodes}
+                        contractFailed={actionsEnabled && blocksWanted && nodes.length === 0}
+                        userId={currentUser?.id ?? null}
                         onInstallBlock={installBlockAt}
                         actionsEnabled={actionsEnabled}
                         logicEnabled={logicEnabled}
