@@ -2,6 +2,20 @@ import type { RunOverlayStep, WorkflowRunAsset } from '@/types/generated';
 
 export type StepRunState = RunOverlayStep['state'];
 
+export const STATE_WORDS: Record<StepRunState, string> = {
+  pending: 'Pending',
+  running: 'Running',
+  waiting_input: 'Waiting',
+  suspended: 'Paused',
+  completed: 'Completed',
+  failed: 'Failed',
+  skipped: 'Skipped',
+  cancelled: 'Cancelled',
+};
+
+/** The id of a node's hidden run-state text, which its React Flow wrapper names in `aria-describedby`. */
+export const runStateDescriptionId = (rfId: string, nodeId: string) => `run-state-${rfId}-${nodeId}`;
+
 export interface OverlayStepRun {
   id: number;
   stepId: number | null;

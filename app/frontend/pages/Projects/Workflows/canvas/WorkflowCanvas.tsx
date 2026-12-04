@@ -20,13 +20,16 @@ import {
   Panel,
   ReactFlow,
   ReactFlowProvider,
+  type ReactFlowState,
   useReactFlow,
+  useStore,
 } from '@xyflow/react';
 import {
   type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -116,6 +119,8 @@ import {
 import { isLoopFrameId, layoutBody, loopFrameId } from './loopBody';
 import { LoopFrameNodeComponent } from './LoopBodyFrame';
 import { MakeLoopDialog } from './MakeLoopDialog';
+import { type OverlayStore, runStateDescriptionId } from './runOverlay';
+import { RunOverlayContext } from './RunOverlayContext';
 import { SaveAsBlockDialog } from './SaveAsBlockDialog';
 import { StartNodeComponent } from './StartNode';
 import { StepNodeComponent } from './StepNode';
@@ -123,6 +128,7 @@ import { type Made, useConnectionQueue } from './useConnectionQueue';
 import { releasedOnPane, useDropSearch } from './useDropSearch';
 import { useLoopBodies } from './useLoopBodies';
 import { usePortCheck } from './usePortCheck';
+import { useRunAnnouncements } from './useRunAnnouncements';
 import type { StartOutput } from './useStartOutputs';
 import { useTypedSearch } from './useTypedSearch';
 import classes from './WorkflowCanvas.module.css';
@@ -215,9 +221,14 @@ interface Props {
   contractFailed?: boolean;
   /** Whose recent and favourite nodes the node search keeps. */
   userId?: number | null;
+  /** The run whose state each node shows; without it the nodes show none. */
+  overlayStore?: OverlayStore;
+  /** Drawn above the canvas, for what the run's state cannot show on a node. */
+  staleBanner?: ReactNode;
 }
 
 const noop = () => {};
+const selectRfId = (state: ReactFlowState) => state.rfId;
 
 const isGroupEdge = (edge: Pick<Edge, 'id'>) => edge.id.startsWith('grp:');
 const isBindEdge = (edge: Pick<Edge, 'id'>) => edge.id.startsWith('bind:');
@@ -302,6 +313,8 @@ function Canvas({
   reviewerOptions,
   contractFailed = false,
   userId = null,
+  overlayStore,
+  staleBanner,
 }: Props) {
   const reducedMotion = useReducedMotion();
   const colorScheme = useComputedColorScheme('light');
@@ -311,6 +324,8 @@ function Canvas({
   const editable = !readOnly && onStepsChange != null;
   const wiring = editable && actionsEnabled;
   const say = useCallback((message: string) => announce?.(message), [announce]);
+  const rfId = useStore(selectRfId);
+  useRunAnnouncements(overlayStore, steps, say);
 
   const structure = layoutKey(steps);
   // Layout depends on structure alone, so renaming a step or editing instructions does not re-run it.
@@ -400,11 +415,23 @@ function Canvas({
       on
         ? { ...node, className: classes.picked, ariaLabel: `${node.ariaLabel ?? ''}, picked for Save as block` }
         : node;
-    const stepNodes = graph.nodes.map((n) => mark(n, picked.has(Number(n.id))));
+    const describeRun = <N extends CanvasNode>(node: N): N =>
+      overlayStore
+        ? {
+            ...node,
+            domAttributes: {
+              ...node.domAttributes,
+              // React Flow's own description of a node (the keys it takes) has this id; it does not export the key.
+              'aria-describedby': `${runStateDescriptionId(rfId, node.id)} react-flow__node-desc-${rfId}`,
+            },
+          }
+        : node;
+    const stepNodes = graph.nodes.map((n) => describeRun(mark(n, picked.has(Number(n.id)))));
     const groupNodes = graph.groups.map((n) => {
       const instance = instanceOfNode(n.id) as string;
       const members = groups.get(instance) ?? [];
-      return mark(n, !n.data.expanded && members.length > 0 && members.every((s) => picked.has(s.id)));
+      const marked = mark(n, !n.data.expanded && members.length > 0 && members.every((s) => picked.has(s.id)));
+      return n.data.expanded ? marked : describeRun(marked);
     });
     const loopFrames = graph.nodes
       .filter((n) => n.data.loopToggle?.open)
@@ -438,7 +465,7 @@ function Canvas({
       ...stepNodes,
       ...groupNodes.filter((n) => !n.data.expanded),
     ];
-  }, [graph, picked, steps, loopBodies]);
+  }, [graph, picked, steps, loopBodies, overlayStore, rfId]);
 
   // Nodes are local React Flow state so a drag never touches the draft; it is written once, when the drag ends.
   const [nodes, setNodes] = useState<CanvasNode[]>(graphNodes);
@@ -1521,110 +1548,117 @@ function Canvas({
       </p>
       <CanvasActionsContext.Provider value={actions}>
         <PortStartContext.Provider value={canStartFromPort}>
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
-            colorMode={colorScheme}
-            nodesDraggable={editable}
-            nodesConnectable={editable}
-            elementsSelectable
-            deleteKeyCode={null}
-            panActivationKeyCode={null}
-            zoomOnDoubleClick={false}
-            onDoubleClick={handlePaneDoubleClick}
-            nodeExtent={NODE_EXTENT}
-            ariaLabelConfig={ariaLabelConfig}
-            fitView
-            fitViewOptions={{ duration: 0 }}
-            minZoom={0.1}
-            onlyRenderVisibleElements={graph.nodes.length > VISIBLE_ONLY_FROM && !focusWithin}
-            onMoveStart={(event) => {
-              if (event) viewMovedByPerson.current = true;
-            }}
-            onKeyDown={handleKeyDown}
-            onKeyUp={handleKeyUp}
-            onNodesChange={handleNodesChange}
-            onEdgesChange={handleEdgesChange}
-            onNodeClick={handleNodeClick}
-            onNodeContextMenu={handleNodeContextMenu}
-            onNodeDragStart={() => {
-              dragging.current = true;
-            }}
-            onNodeDragStop={handleDragStop}
-            onConnect={handleConnect}
-            onConnectStart={handleConnectStart}
-            onConnectEnd={handleConnectEnd}
-            isValidConnection={isValidConnection}
-            proOptions={{ hideAttribution: true }}
-          >
-            <Background />
-            <Controls
-              showInteractive={false}
-              aria-label="Canvas controls"
-              fitViewOptions={{ duration: reducedMotion ? 0 : 200 }}
-            />
-            {graph.nodes.length > MINIMAP_FROM && <MiniMap pannable zoomable ariaLabel="Workflow overview" />}
-            {editable && (
-              <Panel position="top-left" className={classes.paletteDock}>
-                <CanvasPalette
-                  actionsEnabled={actionsEnabled}
-                  blocks={library ?? projectBlocks(blocksStatus, blocks)}
-                  projectId={projectId}
-                  onInstallBlock={(entry) => installBlockHere(entry)}
-                  onWantBlocks={onWantBlocks}
-                  entries={entries}
-                  onPick={(entry) => addEntry(entry)}
-                  onSearch={() => openSearch(null)}
-                  onAddBlock={(block) => addFromPalette((current, at) => draftBlockStep(current, block, at))}
-                  onAddComposite={onInsertComposite ? (block) => addBlock(block, pickTarget()) : undefined}
-                  readOnly={!editable}
-                />
-              </Panel>
-            )}
-            {editable && (
-              <Panel position="top-right" className={classes.tidy}>
-                {canSaveAsBlock && (
-                  <>
-                    {usablePicks.length > 0 && (
-                      <span
-                        className={classes.pickedNote}
-                      >{`${usablePicks.length} ${usablePicks.length === 1 ? 'step' : 'steps'} picked`}</span>
-                    )}
+          <RunOverlayContext.Provider value={overlayStore ?? null}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
+              colorMode={colorScheme}
+              nodesDraggable={editable}
+              nodesConnectable={editable}
+              elementsSelectable
+              deleteKeyCode={null}
+              panActivationKeyCode={null}
+              zoomOnDoubleClick={false}
+              onDoubleClick={handlePaneDoubleClick}
+              nodeExtent={NODE_EXTENT}
+              ariaLabelConfig={ariaLabelConfig}
+              fitView
+              fitViewOptions={{ duration: 0 }}
+              minZoom={0.1}
+              onlyRenderVisibleElements={graph.nodes.length > VISIBLE_ONLY_FROM && !focusWithin}
+              onMoveStart={(event) => {
+                if (event) viewMovedByPerson.current = true;
+              }}
+              onKeyDown={handleKeyDown}
+              onKeyUp={handleKeyUp}
+              onNodesChange={handleNodesChange}
+              onEdgesChange={handleEdgesChange}
+              onNodeClick={handleNodeClick}
+              onNodeContextMenu={handleNodeContextMenu}
+              onNodeDragStart={() => {
+                dragging.current = true;
+              }}
+              onNodeDragStop={handleDragStop}
+              onConnect={handleConnect}
+              onConnectStart={handleConnectStart}
+              onConnectEnd={handleConnectEnd}
+              isValidConnection={isValidConnection}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Background />
+              <Controls
+                showInteractive={false}
+                aria-label="Canvas controls"
+                fitViewOptions={{ duration: reducedMotion ? 0 : 200 }}
+              />
+              {graph.nodes.length > MINIMAP_FROM && <MiniMap pannable zoomable ariaLabel="Workflow overview" />}
+              {editable && (
+                <Panel position="top-left" className={classes.paletteDock}>
+                  <CanvasPalette
+                    actionsEnabled={actionsEnabled}
+                    blocks={library ?? projectBlocks(blocksStatus, blocks)}
+                    projectId={projectId}
+                    onInstallBlock={(entry) => installBlockHere(entry)}
+                    onWantBlocks={onWantBlocks}
+                    entries={entries}
+                    onPick={(entry) => addEntry(entry)}
+                    onSearch={() => openSearch(null)}
+                    onAddBlock={(block) => addFromPalette((current, at) => draftBlockStep(current, block, at))}
+                    onAddComposite={onInsertComposite ? (block) => addBlock(block, pickTarget()) : undefined}
+                    readOnly={!editable}
+                  />
+                </Panel>
+              )}
+              {editable && (
+                <Panel position="top-right" className={classes.tidy}>
+                  {canSaveAsBlock && (
+                    <>
+                      {usablePicks.length > 0 && (
+                        <span
+                          className={classes.pickedNote}
+                        >{`${usablePicks.length} ${usablePicks.length === 1 ? 'step' : 'steps'} picked`}</span>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="default"
+                        mr="xs"
+                        leftSection={<IconPackageExport size={14} aria-hidden />}
+                        onClick={() => setSaveOpen(true)}
+                      >
+                        Save as block
+                      </Button>
+                    </>
+                  )}
+                  {canMakeLoop && (
                     <Button
                       size="xs"
                       variant="default"
                       mr="xs"
-                      leftSection={<IconPackageExport size={14} aria-hidden />}
-                      onClick={() => setSaveOpen(true)}
+                      leftSection={<IconRepeat size={14} aria-hidden />}
+                      onClick={() => setLoopOpen(true)}
                     >
-                      Save as block
+                      Make loop
                     </Button>
-                  </>
-                )}
-                {canMakeLoop && (
+                  )}
                   <Button
                     size="xs"
                     variant="default"
-                    mr="xs"
-                    leftSection={<IconRepeat size={14} aria-hidden />}
-                    onClick={() => setLoopOpen(true)}
+                    leftSection={<IconLayoutDistributeHorizontal size={14} aria-hidden />}
+                    onClick={tidyUp}
                   >
-                    Make loop
+                    Tidy up
                   </Button>
-                )}
-                <Button
-                  size="xs"
-                  variant="default"
-                  leftSection={<IconLayoutDistributeHorizontal size={14} aria-hidden />}
-                  onClick={tidyUp}
-                >
-                  Tidy up
-                </Button>
-              </Panel>
-            )}
-          </ReactFlow>
+                </Panel>
+              )}
+              {staleBanner && (
+                <Panel position="top-center" className={classes.staleBanner}>
+                  {staleBanner}
+                </Panel>
+              )}
+            </ReactFlow>
+          </RunOverlayContext.Provider>
         </PortStartContext.Provider>
       </CanvasActionsContext.Provider>
       <div ref={searchRef}>

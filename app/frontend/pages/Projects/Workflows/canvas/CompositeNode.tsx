@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Menu, Popover, TextInput, Tooltip } from '@mantine/core';
 import { IconAlertCircle, IconAlertTriangle, IconPlugConnected } from '@tabler/icons-react';
-import { Handle, type NodeProps, Position } from '@xyflow/react';
+import { Handle, type NodeProps, Position, type ReactFlowState, useStore } from '@xyflow/react';
 import {
   type CSSProperties,
   type FormEvent,
@@ -25,6 +25,8 @@ import { NODE_WIDTH } from './layout';
 import { LiteralField } from './LiteralField';
 import { portChipText, portHandleLook } from './portFamily';
 import { NEW_NODE_FROM_PORT, PortMenu } from './PortMenu';
+import { runStateDescriptionId } from './runOverlay';
+import { GroupRunStrip } from './RunStateStrip';
 import { useInlineFields } from './useDetail';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
@@ -491,9 +493,12 @@ function FrameHandles({ data }: { data: CompositeNodeData }) {
   );
 }
 
+const selectRfId = (state: ReactFlowState) => state.rfId;
+
 function CompositeNodeView({ id, data, selected }: NodeProps<CompositeNodeType>) {
   const { summary, expanded } = data;
   const { shown, handlers } = useInlineFields(selected);
+  const rfId = useStore(selectRfId);
   useRemeasureHandles(
     id,
     `${expanded}:${[...summary.ports.in, ...summary.ports.out].map((port) => port.name).join('|')}`,
@@ -527,6 +532,11 @@ function CompositeNodeView({ id, data, selected }: NodeProps<CompositeNodeType>)
       <div className={classes.nodeHead}>
         <Chips data={data} />
       </div>
+      <GroupRunStrip
+        stepIds={summary.steps.map((step) => step.id)}
+        label={summary.label}
+        descriptionId={runStateDescriptionId(rfId, id)}
+      />
       <div className={classes.nodeName}>{summary.label}</div>
       <div className={classes.ports}>
         <PortRows nodeId={id} data={data} withHandles menus={selected} fields={shown} />

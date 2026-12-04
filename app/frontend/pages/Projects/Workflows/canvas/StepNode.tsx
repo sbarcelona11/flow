@@ -8,7 +8,7 @@ import {
   IconPlugConnected,
   IconSparkles,
 } from '@tabler/icons-react';
-import { Handle, type NodeProps, Position } from '@xyflow/react';
+import { Handle, type NodeProps, Position, type ReactFlowState, useStore } from '@xyflow/react';
 import { type KeyboardEvent, type MouseEvent, memo, type ReactNode, useRef } from 'react';
 
 import type { Step } from '@/types/generated';
@@ -33,6 +33,8 @@ import { LiteralField, LiteralHint, PANEL_HINT } from './LiteralField';
 import { NodeProblems } from './NodeProblems';
 import { portChipText, portHandleLook } from './portFamily';
 import { NEW_NODE_FROM_PORT, PortMenu } from './PortMenu';
+import { runStateDescriptionId } from './runOverlay';
+import { RunStateStrip } from './RunStateStrip';
 import { useInlineFields } from './useDetail';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
@@ -304,6 +306,8 @@ function InlineSettings({ step, inline: { settings, extras } }: { step: Step; in
   );
 }
 
+const selectRfId = (state: ReactFlowState) => state.rfId;
+
 function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   const { editable, addApprovalBefore, reviewerOptions, toggleLoop } = useCanvasActions();
   const { step, kindLabel, problems, ports, binding, connection, bodyEffect, loopToggle } = data;
@@ -325,6 +329,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   };
   const literals = (ports?.in ?? []).some((port) => literalOf(port) !== null);
   const fieldsShown = shown && (hasInline(inline) || literals);
+  const rfId = useStore(selectRfId);
 
   return (
     <div
@@ -431,6 +436,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
         )}
         {problems.length > 0 && <NodeProblems stepId={step.id} name={step.name} problems={problems} />}
       </div>
+      <RunStateStrip stepId={step.id} stepName={step.name} descriptionId={runStateDescriptionId(rfId, id)} />
       <div className={classes.nodeName}>{step.name}</div>
       {detailed && !fieldsShown && <div className={classes.nodeSummary}>{summary(data, reviewerOptions)}</div>}
       {shown && hasInline(inline) && <InlineSettings step={step} inline={inline} />}

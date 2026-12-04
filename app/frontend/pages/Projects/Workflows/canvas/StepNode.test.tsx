@@ -9,6 +9,7 @@ import { renderPage, screen, userEvent } from 'test/renderPage';
 
 import { draftBlockStep, newForEachStep } from '../builderDraft';
 
+import { buildOverlay, createOverlayStore, type OverlayStepRun, type OverlayStore } from './runOverlay';
 import WorkflowCanvas from './WorkflowCanvas';
 
 const postNavigate = vi.hoisted(() => vi.fn());
@@ -208,6 +209,60 @@ describe('Projects/Workflows/canvas/StepNode', () => {
       const output = screen.getByTestId('handle:4:out:report');
       expect(output).toHaveAttribute('data-family', 'file');
       expect(output).toHaveAttribute('data-shape', 'tab');
+    });
+  });
+
+  describe('run state', () => {
+    const overlayStore = (state: OverlayStepRun['state']) => {
+      const store = createOverlayStore();
+      const stepRuns = [1, 2].map((id): OverlayStepRun => ({
+        id,
+        stepId: 1,
+        stepName: 'Read the CRM',
+        state: id === 2 ? state : 'failed',
+        errorMessage: null,
+        awaitedReviewers: [],
+        startedAt: null,
+        completedAt: null,
+      }));
+      store.set(
+        buildOverlay({ runId: 7, live: false, stepRuns, assets: [], drawnStepIds: new Set([1]), stale: false }),
+      );
+      return store;
+    };
+    const showRun = (store?: OverlayStore) =>
+      renderPage(
+        <div style={{ width: 1200, height: 600 }}>
+          <WorkflowCanvas
+            steps={[blockStep]}
+            issues={[]}
+            blocks={[block]}
+            selection={null}
+            readOnly
+            onSelect={vi.fn()}
+            overlayStore={store}
+          />
+        </div>,
+      );
+
+    it("puts the step's run state in words in the node's description", () => {
+      showRun(overlayStore('completed'));
+
+      expect(screen.getByRole('group', { name: 'Run state of Read the CRM' })).toHaveTextContent(
+        'Completed · attempt 2',
+      );
+      expect(screen.getByRole('group', { name: /Read the CRM, 0 problems$/ })).toHaveAccessibleDescription(
+        /^Completed, attempt 2\. Press Enter/,
+      );
+    });
+
+    it('draws no strip without an overlay', () => {
+      showRun();
+
+      expect(screen.queryByRole('group', { name: /^Run state of/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('group', { name: /Read the CRM, 0 problems$/ })).toHaveAccessibleDescription(
+        /^Press Enter/,
+      );
     });
   });
 

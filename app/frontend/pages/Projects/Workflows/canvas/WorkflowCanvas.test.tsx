@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { notifications } from '@mantine/notifications';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CompanyBlock, ModuleBlock, Node, Step } from '@/types/generated';
@@ -20,6 +20,7 @@ import { type Blocks, projectBlocks } from '../useBlocks';
 import type { InsertOptions } from '../useCompositeInsertion';
 
 import { autoLayout, LAYER_GAP, NODE_WIDTH } from './layout';
+import { buildOverlay, createOverlayStore, type OverlayStepRun, type OverlayStore } from './runOverlay';
 import type { StartOutput } from './useStartOutputs';
 import WorkflowCanvas from './WorkflowCanvas';
 
@@ -317,6 +318,8 @@ interface HostProps {
   onSelect?: (id: number | null) => void;
   dataNodes?: Node[];
   reviewerOptions?: ReviewerOptions;
+  overlayStore?: OverlayStore;
+  staleBanner?: ReactNode;
 }
 
 /** The builder's side of the contract: the draft and the selection live here, the canvas edits them. */
@@ -363,6 +366,8 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
           projectId={spies.projectId}
           dataNodes={spies.dataNodes}
           reviewerOptions={spies.reviewerOptions}
+          overlayStore={spies.overlayStore}
+          staleBanner={spies.staleBanner}
           startOutputs={spies.startOutputs}
           startError={spies.startError}
           onRetryStart={spies.onRetryStart}
@@ -1749,6 +1754,86 @@ describe('Projects/Workflows/canvas/WorkflowCanvas composite blocks', () => {
     await waitFor(() => expect(draftPosition('Summarise')).not.toBe('auto'));
     expect(before).toEqual(['auto', 'auto']);
     expect(shifted(draftPosition('Send invoice')) - shifted(draftPosition('Summarise'))).toBeGreaterThan(0);
+  });
+
+  it('rolls up a collapsed group as its worst state with a count', async () => {
+    const store = createOverlayStore();
+    const runOf = (states: Record<number, OverlayStepRun['state']>) =>
+      buildOverlay({
+        runId: 7,
+        live: true,
+        stepRuns: Object.entries(states).map(([id, state]) => stepRunOf(Number(id), state)),
+        assets: [],
+        drawnStepIds: new Set([1, 2, 3, 4]),
+        stale: false,
+      });
+    store.set(runOf({ 1: 'completed', 2: 'completed', 3: 'running' }));
+    renderPage(<Host initial={grouped()} blocks={blocks} overlayStore={store} />);
+
+    const node = screen.getByRole('group', { name: collapsed });
+    expect(within(node).getByRole('group', { name: 'Run state of Invoice flow' })).toHaveTextContent(
+      /^Running · 1 of 2 steps done$/,
+    );
+    expect(node).toHaveAccessibleDescription(/^Running, 1 of 2 steps done\./);
+
+    act(() => store.set(runOf({ 1: 'completed', 2: 'running', 3: 'failed' })));
+    expect(within(node).getByRole('group', { name: 'Run state of Invoice flow' })).toHaveTextContent(
+      /^Failed · 0 of 2 steps done$/,
+    );
+
+    act(() => store.set(runOf({ 1: 'completed', 2: 'skipped', 3: 'completed' })));
+    expect(within(node).getByRole('group', { name: 'Run state of Invoice flow' })).toHaveTextContent(
+      /^Skipped · 2 of 2 steps done$/,
+    );
+
+    await userEvent.click(within(node).getByRole('button', { name: 'Expand Invoice flow' }));
+    expect(screen.queryByRole('group', { name: 'Run state of Invoice flow' })).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Run state of Summarise' })).toHaveTextContent(/^Skipped$/);
+  });
+});
+
+const stepRunOf = (stepId: number, state: OverlayStepRun['state'], patch: Partial<OverlayStepRun> = {}) => ({
+  id: stepId,
+  stepId,
+  stepName: `Step ${stepId}`,
+  state,
+  errorMessage: null,
+  awaitedReviewers: [],
+  startedAt: null,
+  completedAt: null,
+  ...patch,
+});
+
+describe('Projects/Workflows/canvas/WorkflowCanvas run overlay', () => {
+  const runOf = (runId: number, stepRuns: OverlayStepRun[]) =>
+    buildOverlay({ runId, live: true, stepRuns, assets: [], drawnStepIds: new Set([1, 2, 3]), stale: false });
+
+  it('announces a state change once', async () => {
+    const announce = vi.fn();
+    const store = createOverlayStore();
+    store.set(runOf(7, [stepRunOf(1, 'pending')]));
+    renderPage(<Host initial={steps} overlayStore={store} announce={announce} />);
+
+    await act(async () => store.set(runOf(7, [stepRunOf(1, 'running')])));
+    await act(async () => store.set(runOf(7, [stepRunOf(1, 'running', { startedAt: '2026-12-04T09:00:00Z' })])));
+    await act(async () => store.set(runOf(7, [stepRunOf(1, 'completed'), stepRunOf(2, 'waiting_input')])));
+    await act(async () => store.set(runOf(8, [stepRunOf(1, 'failed')])));
+    await act(async () => store.set(runOf(8, [stepRunOf(1, 'failed', { completedAt: '2026-12-04T09:05:00Z' })])));
+
+    expect(announce.mock.calls).toEqual([['Draft spec: Running'], ['Draft spec: Completed. Approve spec: Waiting']]);
+    expect(screen.getByRole('group', { name: 'Run state of Draft spec' })).toHaveTextContent(/^Failed$/);
+  });
+
+  it('draws the stale banner the host gives above the canvas', () => {
+    renderPage(
+      <Host
+        initial={steps}
+        overlayStore={createOverlayStore()}
+        staleBanner={<p>This run used an earlier version</p>}
+      />,
+    );
+
+    expect(screen.getByText('This run used an earlier version')).toBeInTheDocument();
   });
 });
 
