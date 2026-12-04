@@ -3,8 +3,10 @@ import { acceptCompletion, currentCompletions, setSelectedCompletion, startCompl
 import { EditorView } from '@codemirror/view';
 import { router } from '@inertiajs/react';
 import { notifications } from '@mantine/notifications';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { RunOverlayStep } from '@/types/generated';
 import { buildAixleBlock } from 'test/factories/aixleBlock';
 import { buildAssetPicker } from 'test/factories/assetPicker';
 import { buildAwsOidcRolePicker } from 'test/factories/awsOidc';
@@ -14,7 +16,9 @@ import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
 import { buildNode } from 'test/factories/node';
 import { buildRunnableWorkflow } from 'test/factories/runnableWorkflow';
 import { buildRunnerSummary } from 'test/factories/runner';
+import { buildRecentRun, buildRunOverlay, buildRunOverlayStep } from 'test/factories/runOverlay';
 import { answerFetch, jsonResponse } from 'test/fetchStub';
+import { inertiaState } from 'test/inertiaMock';
 import { visitHeld } from 'test/inertiaVisit';
 import { act, fireEvent, renderAuthedPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
@@ -3310,6 +3314,149 @@ describe('Projects/Workflows/BuilderPage canvas view', () => {
 
     expect(screen.queryByRole('radiogroup', { name: 'Sessions view' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Workflow canvas' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Projects/Workflows/BuilderPage run overlay', () => {
+  const STALE = 'This run used an earlier version of the workflow. States are shown on the steps that still exist.';
+
+  const overlayOf = (id: number, draftSpec: RunOverlayStep['state'] = 'completed', more: RunOverlayStep[] = []) =>
+    buildRunOverlay({
+      run: { id },
+      stepRuns: [
+        buildRunOverlayStep({ id: id * 10 + 1, canvasStepId: 1, stepName: 'Draft spec', state: draftSpec }),
+        buildRunOverlayStep({
+          id: id * 10 + 2,
+          canvasStepId: 2,
+          stepName: 'Implement',
+          state: 'running',
+          completedAt: null,
+        }),
+        ...more,
+      ],
+    });
+  const recentRuns = [buildRecentRun({ id: 13, state: 'running', draftTest: true }), buildRecentRun({ id: 12 })];
+  const overlayProps = (overrides: Record<string, unknown> = {}) =>
+    projectProps({ features: { automationsCanvas: true }, recentRuns, runOverlay: overlayOf(12), ...overrides });
+
+  const render = (props = overlayProps()) => renderAuthedPage(<BuilderPage />, { props });
+  const answerReload = (rerender: (ui: ReactElement) => void, props: Record<string, unknown>) => {
+    inertiaState.pageProps = { ...inertiaState.pageProps, ...props };
+    rerender(<BuilderPage />);
+  };
+  const pick = async (label: string, option: string | RegExp) => {
+    await userEvent.click(screen.getByRole('button', { name: label }));
+    await userEvent.click(screen.getByRole('menuitem', { name: option }));
+  };
+  const stateOf = (step: string) => screen.queryByRole('group', { name: `Run state of ${step}` });
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/?view=canvas');
+  });
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('shows the latest run by default and its states on the canvas', async () => {
+    render();
+
+    expect(await screen.findByRole('button', { name: 'Showing run #12 ▾' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Run state of Draft spec' })).toHaveTextContent(/^Completed$/);
+    expect(stateOf('Implement')).toHaveTextContent(/^Running$/);
+    expect(screen.queryByText(STALE)).not.toBeInTheDocument();
+
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Sessions view' })).getByText('List'));
+    expect(screen.queryByRole('button', { name: 'Showing run #12 ▾' })).not.toBeInTheDocument();
+  });
+
+  it('reloads only the overlay when another run is picked', async () => {
+    const { rerender } = render();
+
+    await screen.findByRole('button', { name: 'Showing run #12 ▾' });
+    await pick('Showing run #12 ▾', /^#13 /);
+    expect(router.reload).toHaveBeenCalledWith({ only: ['runOverlay'], data: { overlay_run: 13 } });
+
+    answerReload(rerender, { runOverlay: overlayOf(13, 'failed') });
+    expect(screen.getByRole('button', { name: 'Showing run #13 ▾' })).toBeInTheDocument();
+    expect(stateOf('Draft spec')).toHaveTextContent(/^Failed$/);
+  });
+
+  it("shows no states after Don't show a run", async () => {
+    const { rerender } = render();
+    await screen.findByRole('group', { name: 'Run state of Draft spec' });
+
+    await pick('Showing run #12 ▾', "Don't show a run");
+    expect(router.reload).toHaveBeenCalledWith({ only: ['runOverlay'], data: { overlay_run: 'none' } });
+
+    answerReload(rerender, { runOverlay: null });
+    expect(screen.getByRole('button', { name: 'No run shown ▾' })).toBeInTheDocument();
+    expect(stateOf('Draft spec')).not.toBeInTheDocument();
+    expect(stateOf('Implement')).not.toBeInTheDocument();
+  });
+
+  it('marks the overlay stale when the draft has unsaved changes', async () => {
+    render();
+    await screen.findByRole('group', { name: 'Run state of Draft spec' });
+    expect(screen.queryByText(STALE)).not.toBeInTheDocument();
+
+    await userEvent.type(screen.getByRole('textbox', { name: 'Session name' }), '!');
+
+    expect(screen.getByText(STALE)).toBeInTheDocument();
+    expect(stateOf('Draft spec!')).toHaveTextContent(/^Completed$/);
+  });
+
+  it('marks the overlay stale when the run used an earlier version', async () => {
+    render(overlayProps({ workflow: makeWorkflow({ currentVersionNumber: 2 }) }));
+
+    expect(await screen.findByText(STALE)).toBeInTheDocument();
+    expect(screen.queryByText(/Not on the canvas any more/)).not.toBeInTheDocument();
+  });
+
+  it('lists steps removed since the run in the banner', async () => {
+    render(
+      overlayProps({
+        workflow: makeWorkflow({ currentVersionNumber: 2 }),
+        runOverlay: overlayOf(12, 'completed', [
+          buildRunOverlayStep({ id: 125, canvasStepId: null, stepName: 'Old review', state: 'completed' }),
+          buildRunOverlayStep({ id: 126, canvasStepId: 9, stepName: 'Notify', state: 'skipped' }),
+        ]),
+      }),
+    );
+
+    expect(await screen.findByText(STALE)).toBeInTheDocument();
+    expect(screen.getByText('Not on the canvas any more: Old review, Notify')).toBeInTheDocument();
+    expect(stateOf('Draft spec')).toHaveTextContent(/^Completed$/);
+    expect(stateOf('Old review')).not.toBeInTheDocument();
+  });
+
+  it('keeps unsaved draft edits when the overlay reloads', async () => {
+    const { rerender } = render();
+    await screen.findByRole('group', { name: 'Run state of Draft spec' });
+    await userEvent.type(screen.getByRole('textbox', { name: 'Session name' }), '!');
+
+    answerReload(rerender, { runOverlay: overlayOf(12, 'failed') });
+
+    expect(await screen.findByRole('group', { name: 'Run state of Draft spec!' })).toHaveTextContent(/^Failed$/);
+    expect(screen.getByRole('textbox', { name: 'Session name' })).toHaveValue('Draft spec!');
+    expect(screen.getByText(/Unsaved changes/)).toBeInTheDocument();
+  });
+
+  it('says Run not found when the chosen run is not available', async () => {
+    const { rerender } = render();
+
+    await screen.findByRole('button', { name: 'Showing run #12 ▾' });
+    await pick('Showing run #12 ▾', /^#13 /);
+    answerReload(rerender, { runOverlay: null });
+
+    expect(screen.getByRole('button', { name: 'Run not found ▾' })).toBeInTheDocument();
+    expect(stateOf('Draft spec')).not.toBeInTheDocument();
+  });
+
+  it('says Run not found for a run asked for in the address', async () => {
+    window.history.replaceState(null, '', '/?view=canvas&overlay_run=99');
+    render(overlayProps({ runOverlay: null }));
+
+    expect(await screen.findByRole('button', { name: 'Run not found ▾' })).toBeInTheDocument();
   });
 });
 

@@ -9,6 +9,7 @@ import { buildProject } from './project';
 import { buildProjectTeam, buildTeamMember } from './projectTeam';
 import { buildRepository } from './repository';
 import { buildRunner, buildRunnerTypeOption } from './runner';
+import { buildRecentRun, buildRunOverlay, buildRunOverlayStep } from './runOverlay';
 import { buildSessionArtifact } from './sessionArtifact';
 import { buildStep } from './step';
 import { buildStepRun } from './stepRun';
@@ -123,6 +124,12 @@ describe('typed factories', () => {
   it('buildWorkflowRunAsset applies overrides', () => {
     expect(buildWorkflowRunAsset().name).toBe('report.pdf');
     expect(buildWorkflowRunAsset({ fileSize: null }).fileSize).toBeNull();
+  });
+
+  it('buildRunOverlay applies overrides, the run field by field', () => {
+    expect(buildRecentRun({ draftTest: true }).draftTest).toBe(true);
+    expect(buildRunOverlayStep({ canvasStepId: null }).canvasStepId).toBeNull();
+    expect(buildRunOverlay({ run: { live: true } }).run).toMatchObject({ id: 12, live: true });
   });
 
   it('buildSessionArtifact applies overrides', () => {

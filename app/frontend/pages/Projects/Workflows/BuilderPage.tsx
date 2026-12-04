@@ -14,7 +14,9 @@ import type {
   ModuleBlock,
   Picker,
   Project,
+  RecentRun,
   RunnableWorkflow,
+  RunOverlay,
   RunnerSummary,
   SkillPicker,
   Step,
@@ -28,6 +30,7 @@ import { RunWorkflowDrawer } from 'shared/components/RunWorkflowDrawer';
 import { HistoryButton } from 'shared/components/versions/HistoryButton';
 import { ApiError, apiRequest, notifyApiFailure } from 'shared/lib/apiFetch';
 import { useFeatureFlag } from 'shared/lib/hooks/useFeatureFlag';
+import { useInertiaCableStream } from 'shared/lib/hooks/useInertiaCableStream';
 import { useProjectPermissions } from 'shared/lib/hooks/useProjectPermissions';
 import { renameOutputReferences } from 'shared/lib/references';
 import type { ToolGroup } from 'shared/lib/toolPicker';
@@ -61,6 +64,8 @@ import {
 } from './builderDraft';
 import { ungroup as ungroupSteps } from './builderDraft';
 import classes from './BuilderPage.module.css';
+import { buildOverlay, createOverlayStore } from './canvas/runOverlay';
+import { type RunChoice, RunPicker, StaleRunBanner } from './canvas/RunPicker';
 import { useCanvasAnnouncer } from './canvas/useCanvasAnnouncer';
 import { useStartOutputs } from './canvas/useStartOutputs';
 import { type IssueFix, isPlainSpecName, sessionLabel, type WorkflowIssue } from './dataFlow';
@@ -135,6 +140,10 @@ interface Props {
   draftOf?: DraftOf | null;
   /** Enabled triggers and bound board columns that start this workflow. */
   activeTriggerCount?: number;
+  /** Deferred, with `runOverlay`: the newest runs of this workflow and its draft or live workflow. */
+  recentRuns?: RecentRun[];
+  /** Deferred: the run the canvas shows (`overlay_run` param, else the newest); null for none or a run not found. */
+  runOverlay?: RunOverlay | null;
 }
 
 interface AggregateResponse {
@@ -177,6 +186,8 @@ const BuilderPage = () => {
     draft: openDraft = null,
     draftOf = null,
     activeTriggerCount = 0,
+    recentRuns,
+    runOverlay,
   } = usePage<{ props: Props }>().props as unknown as Props;
   const { currentUser } = usePage<SharedProps>().props;
   const { canExecute } = useProjectPermissions();
@@ -280,6 +291,40 @@ const BuilderPage = () => {
   const sortedSteps = useMemo(() => [...steps].sort((a, b) => a.position - b.position), [steps]);
   const dirty = !readOnly && snapshotOf(workflow, steps) !== savedSnapshot;
   const { issues, replaceIssues } = useWorkflowIssues({ projectId, workflow, sortedSteps, initialIssues });
+
+  const [overlayStore] = useState(createOverlayStore);
+  const [runChoice, setRunChoice] = useState<RunChoice | null>(() => {
+    const asked = new URLSearchParams(window.location.search).get('overlay_run');
+    return asked === null ? null : asked === 'none' ? 'none' : Number(asked);
+  });
+  const pickRun = useCallback((choice: RunChoice) => {
+    setRunChoice(choice);
+    router.reload({ only: ['runOverlay'], data: { overlay_run: choice } });
+  }, []);
+  useInertiaCableStream(runOverlay?.cableStream, {
+    only: ['runOverlay'],
+    enabled: canvasView && runOverlay?.run.live === true,
+  });
+  const stepIdsKey = steps.map((s) => s.id).join(',');
+  const overlay = useMemo(() => {
+    if (!runOverlay) return null;
+    const drawnStepIds = new Set(stepIdsKey === '' ? [] : stepIdsKey.split(',').map(Number));
+    return buildOverlay({
+      runId: runOverlay.run.id,
+      live: runOverlay.run.live,
+      stepRuns: runOverlay.stepRuns.map(({ canvasStepId, awaitedReviewers, ...stepRun }) => ({
+        ...stepRun,
+        stepId: canvasStepId,
+        awaitedReviewers: awaitedReviewers ?? [],
+      })),
+      assets: runOverlay.assets,
+      drawnStepIds,
+      stale: dirty || !runOverlay.run.workflowVersionNumbers.includes(workflow.currentVersionNumber),
+    });
+  }, [runOverlay, stepIdsKey, dirty, workflow.currentVersionNumber]);
+  useEffect(() => {
+    overlayStore.set(canvasView ? overlay : null);
+  }, [overlayStore, overlay, canvasView]);
 
   // Run button guard (AC10)
   const canRun = useMemo(() => steps.some((s) => (s.instructions ?? '').trim().length > 0), [steps]);
@@ -907,7 +952,7 @@ const BuilderPage = () => {
           {activeTab === 'sessions' && (
             <div className={classes.sessionsTab}>
               {canvasEnabled && (
-                <div className={classes.viewBar}>
+                <Group className={classes.viewBar} justify="space-between">
                   <SegmentedControl
                     size="xs"
                     aria-label="Sessions view"
@@ -918,7 +963,15 @@ const BuilderPage = () => {
                       { value: 'canvas', label: 'Canvas' },
                     ]}
                   />
-                </div>
+                  {canvasView && runOverlay !== undefined && (
+                    <RunPicker
+                      recentRuns={recentRuns ?? []}
+                      shownRunId={runOverlay?.run.id ?? null}
+                      notFound={runOverlay === null && typeof runChoice === 'number'}
+                      onPick={pickRun}
+                    />
+                  )}
+                </Group>
               )}
               <div className={classes.sessionsLayout}>
                 {canvasView ? (
@@ -958,6 +1011,12 @@ const BuilderPage = () => {
                         startError={start.failed}
                         onRetryStart={start.retry}
                         reviewerOptions={reviewerOptions}
+                        overlayStore={overlayStore}
+                        staleBanner={
+                          overlay && (overlay.stale || overlay.gone.length > 0) ? (
+                            <StaleRunBanner gone={overlay.gone} />
+                          ) : undefined
+                        }
                       />
                     </Suspense>
                     <div role="status" aria-live="polite" className="app-visually-hidden">
