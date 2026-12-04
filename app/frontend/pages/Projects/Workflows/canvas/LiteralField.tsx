@@ -42,7 +42,7 @@ function TypedField({
       return;
     }
     setDraft(shownText(next));
-    if (next !== value) onCommit(next);
+    if (shownText(next) !== shownText(value)) onCommit(next);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Enter') return;

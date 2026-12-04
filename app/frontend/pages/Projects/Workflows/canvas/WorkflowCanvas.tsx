@@ -59,7 +59,13 @@ import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import { type LibraryEntry, libraryEntries } from '../nodeSearch/nodeLibrary';
 import { NodeSearch } from '../nodeSearch/NodeSearch';
 import { blockRefusal, routePick } from '../nodeSearch/pickRoute';
-import { isLegacyInstance, type PortSource, withoutStoredBinding, withStoredBinding } from '../portBindings';
+import {
+  clipToBytes,
+  isLegacyInstance,
+  type PortSource,
+  withoutStoredBinding,
+  withStoredBinding,
+} from '../portBindings';
 import type { Selection } from '../SessionTreeNav';
 import { type Blocks, isCompositeBlock, projectBlocks } from '../useBlocks';
 import type { InsertOptions } from '../useCompositeInsertion';
@@ -1202,7 +1208,7 @@ function Canvas({
 
   const setStoredLiteral = useCallback(
     (instance: string, port: string, text: string) => {
-      const source = { literal: text };
+      const source = { literal: clipToBytes(text) };
       if (!withStoredBinding(latest.current.steps, latest.current.blocks, instance, port, source)) return;
       onStepsChange?.((prev) => withStoredBinding(prev, latest.current.blocks, instance, port, source) ?? prev);
       say(`${groupLabel(instance)} now reads ${port} as the value you typed`);

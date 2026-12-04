@@ -75,6 +75,14 @@ describe('Projects/Workflows/canvas/LiteralField', () => {
     expect(integer).toHaveBeenLastCalledWith(7);
   });
 
+  it('leaves a number stored as text alone when it is unchanged', () => {
+    const { onCommit } = show('aixle/number@1', '12');
+
+    fireEvent.blur(screen.getByRole('textbox', { name: LABEL }));
+
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
   it('commits a switch on change', async () => {
     const { onCommit } = show('aixle/boolean@1', undefined);
 

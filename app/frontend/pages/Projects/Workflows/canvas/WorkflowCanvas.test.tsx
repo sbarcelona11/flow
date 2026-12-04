@@ -2334,6 +2334,21 @@ describe('Projects/Workflows/canvas/WorkflowCanvas connecting block ports', () =
     expect(announce).toHaveBeenCalledWith('Invoice flow now reads invoice as the value you typed');
   });
 
+  it('keeps a typed value within the 4096 bytes the server stores', async () => {
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host initial={twoGroups()} blocks={blocks} projectId={1} actionsEnabled onStepsChange={onStepsChange} />,
+    );
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Bind invoice of Invoice flow to…' })[0]);
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Set a value…' }));
+    await userEvent.click(await screen.findByRole('textbox', { name: 'Value for invoice of Invoice flow' }));
+    await userEvent.paste('é'.repeat(2100));
+    await userEvent.click(screen.getByRole('button', { name: 'Use value' }));
+
+    expect(mapsOf(updated(onStepsChange, twoGroups()), A)[0]).toEqual({ invoice: { literal: 'é'.repeat(2048) } });
+  });
+
   const planMd = [{ name: 'plan.md', assetType: 'file' as const, required: true }];
   const withAgent = (outputs: Step['outputAssetSpecs']) => [
     ...twoGroups(),
