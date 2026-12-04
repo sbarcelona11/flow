@@ -63,6 +63,7 @@ import {
   clipToBytes,
   isLegacyInstance,
   type PortSource,
+  withFieldLiteral,
   withoutStoredBinding,
   withStoredBinding,
 } from '../portBindings';
@@ -1216,6 +1217,19 @@ function Canvas({
     [onStepsChange, say, groupLabel],
   );
 
+  const typeStoredLiteral = useCallback(
+    (instance: string, port: string, text: string | undefined) => {
+      if (!withFieldLiteral(latest.current.steps, latest.current.blocks, instance, port, text)) return;
+      onStepsChange?.((prev) => withFieldLiteral(prev, latest.current.blocks, instance, port, text) ?? prev);
+      say(
+        text === undefined
+          ? `${groupLabel(instance)} no longer reads ${port}`
+          : `${groupLabel(instance)} now reads ${port} as the value you typed`,
+      );
+    },
+    [onStepsChange, say, groupLabel],
+  );
+
   const unbindStoredPort = useCallback(
     (instance: string, port: string) => {
       onStepsChange?.((prev) => withoutStoredBinding(prev, latest.current.blocks, instance, port));
@@ -1272,6 +1286,7 @@ function Canvas({
       retryStart: onRetryStart,
       reviewerOptions,
       setStoredLiteral,
+      typeStoredLiteral,
       setArgumentLiteral,
       unbindStoredPort,
       newNodeFromPort,
@@ -1288,6 +1303,7 @@ function Canvas({
       bindStoredPort,
       bindStartOutput,
       setStoredLiteral,
+      typeStoredLiteral,
       setArgumentLiteral,
       unbindStoredPort,
       editable,

@@ -276,7 +276,7 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def fit_view = page.find(".react-flow__controls-fitview").click
 
-  # Wheels the canvas in around `element` until it reaches `level`, then rests the pointer on the empty canvas.
+  # The pointer ends on the empty canvas: left on a node, its hover would keep that node's fields showing.
   def zoom_in_at(element, level)
     x, y = element.native.node.pinpoint
     mouse = page.driver.browser.mouse

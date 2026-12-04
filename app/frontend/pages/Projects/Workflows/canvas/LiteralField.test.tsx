@@ -106,4 +106,46 @@ describe('Projects/Workflows/canvas/LiteralField', () => {
     expect(screen.getByText('Connect or set in panel')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
+
+  it('says the hint it is given for a port that takes no typed value', () => {
+    renderPage(
+      <LiteralField
+        type="aixle/record@1"
+        value={undefined}
+        label={LABEL}
+        readOnly={false}
+        hint="Connect or set from the input's menu"
+        onCommit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Connect or set from the input's menu")).toBeInTheDocument();
+  });
+
+  it('stores a changed draft when the field goes away without a blur', async () => {
+    const { onCommit, view } = show('aixle/string@1', 'Acme');
+    await userEvent.type(screen.getByRole('textbox', { name: LABEL }), ' Corp');
+
+    view.unmount();
+
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('Acme Corp');
+  });
+
+  it('stores nothing more when the field goes away after its value was stored', async () => {
+    const { onCommit, view } = show('aixle/string@1', 'Acme');
+    await userEvent.type(screen.getByRole('textbox', { name: LABEL }), ' Corp{Enter}');
+
+    view.unmount();
+
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('Acme Corp');
+  });
+
+  it('keeps typed text within 4 KB counted in bytes', async () => {
+    const { onCommit } = show('aixle/string@1', undefined);
+    await userEvent.click(screen.getByRole('textbox', { name: LABEL }));
+    await userEvent.paste('é'.repeat(2100));
+    await userEvent.keyboard('{Enter}');
+
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('é'.repeat(2048));
+  });
 });

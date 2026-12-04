@@ -135,6 +135,7 @@ function StoredBindMenu({
     startBindingOptions,
     bindStartOutput,
     setStoredLiteral,
+    typeStoredLiteral,
     unbindStoredPort,
   } = useCanvasActions();
   const canStartFromPort = useCanStartFromPort();
@@ -165,7 +166,7 @@ function StoredBindMenu({
   if (typing) {
     return (
       <form
-        className={`${classes.literalForm} nodrag nopan`}
+        className={`${classes.literalForm} nodrag nopan nowheel`}
         onSubmit={finish}
         onKeyDown={(event) => {
           event.stopPropagation();
@@ -196,17 +197,14 @@ function StoredBindMenu({
   return (
     <>
       {literal && (
-        <div className={`${classes.literal} nodrag nopan`} onKeyDown={keepKeys} onClick={keepClicks}>
+        <div className={`${classes.literal} nodrag nopan nowheel`} onKeyDown={keepKeys} onClick={keepClicks}>
           <LiteralField
             type={port.type}
             value={literal.value}
             label={`Value for ${port.name} of ${label}`}
             readOnly={false}
-            onCommit={(next) =>
-              next === undefined
-                ? unbindStoredPort(instance, port.name)
-                : setStoredLiteral(instance, port.name, String(next))
-            }
+            hint="Connect or set from the input's menu"
+            onCommit={(next) => typeStoredLiteral(instance, port.name, next === undefined ? undefined : String(next))}
           />
         </div>
       )}
@@ -305,9 +303,7 @@ function PortRow({
   port: GroupPort;
   instance: string;
   label: string;
-  /** What the instance stores for the port, if anything. */
   source: PortSource | undefined;
-  /** The node shows its inline fields. */
   fields: boolean;
   /** False on the expanded frame, whose handles sit on its edge, outside the scrolling row of chips. */
   withHandle: boolean;
@@ -520,7 +516,12 @@ function CompositeNodeView({ id, data, selected }: NodeProps<CompositeNodeType>)
   }
 
   return (
-    <div className={classes.composite} style={{ width: NODE_WIDTH, minHeight: COMPOSITE_HEIGHT }} {...handlers}>
+    <div
+      className={classes.composite}
+      style={{ width: NODE_WIDTH, minHeight: COMPOSITE_HEIGHT }}
+      data-fields={shown || undefined}
+      {...handlers}
+    >
       <Handle type="target" position={Position.Left} id="in" isConnectable={false} className={classes.handle} />
       <Handle type="source" position={Position.Right} id="out" isConnectable={false} className={classes.handle} />
       <div className={classes.nodeHead}>

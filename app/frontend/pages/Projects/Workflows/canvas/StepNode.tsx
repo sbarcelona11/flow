@@ -18,7 +18,7 @@ import { formatCapCents } from 'shared/lib/budgetCap';
 import { postNavigate } from 'shared/lib/postNavigate';
 
 import { reviewerLabel, type ReviewerOptions } from '../ApprovalReviewersField';
-import { isCondition, outputTokens } from '../builderDraft';
+import { isCondition, readsReference } from '../builderDraft';
 import { ApprovalTimeoutSetting } from '../settingWidgets/ApprovalTimeoutSetting';
 import { HttpTimeoutSetting } from '../settingWidgets/HttpTimeoutSetting';
 import { TransformFormatSetting } from '../settingWidgets/TransformFormatSetting';
@@ -28,7 +28,7 @@ import { useCanStartFromPort, useCanvasActions } from './CanvasActions';
 import type { NodeConnection, PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
 import { firstExpressionLine, inlineSettingsFor } from './inlineSettings';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
-import { LiteralField } from './LiteralField';
+import { LiteralField, LiteralHint, PANEL_HINT } from './LiteralField';
 import { NodeProblems } from './NodeProblems';
 import { portChipText, portHandleLook } from './portFamily';
 import { NEW_NODE_FROM_PORT, PortMenu } from './PortMenu';
@@ -194,8 +194,7 @@ interface PortRowProps {
   /** Whether a drag may start or end on the port's handle. */
   connectable: boolean;
   selected: boolean | undefined;
-  /** Shows the typed value of an unconnected input that takes one. */
-  literal: boolean;
+  literal: 'field' | 'hint' | null;
 }
 
 /** One port: a visible name and type, its handle (so edges meet it), and its menu: "Bind to…" for an in port. */
@@ -223,8 +222,9 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected, lit
         {bound ? ' (bound)' : ''}
         {port.invalid ? ' (mismatch)' : ''}
       </span>
-      {literal && (
-        <div className={`${classes.literal} nodrag nopan`} onKeyDown={keepKeys} onClick={keepClicks}>
+      {literal === 'hint' && <LiteralHint text={PANEL_HINT} />}
+      {literal === 'field' && (
+        <div className={`${classes.literal} nodrag nopan nowheel`} onKeyDown={keepKeys} onClick={keepClicks}>
           <LiteralField
             type={port.type}
             value={step.kindConfig.arguments?.[port.name]}
@@ -266,7 +266,7 @@ function InlineSettings({ step, inline: { settings, extras } }: { step: Step; in
   const expressionLine = extras.expressionLine && clip(extras.expressionLine);
 
   return (
-    <div className={`${classes.inlineSettings} nodrag nopan`} onKeyDown={keepKeys} onClick={keepClicks}>
+    <div className={`${classes.inlineSettings} nodrag nopan nowheel`} onKeyDown={keepKeys} onClick={keepClicks}>
       {settings.includes('wait') && <WaitSetting {...props} />}
       {settings.includes('approvalTimeout') && <ApprovalTimeoutSetting {...props} />}
       {settings.includes('transformFormat') && (
@@ -317,9 +317,11 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   const inline = inlineSettingsFor(step);
   // An inner step of a legacy instance had its inputs pasted in; a Wrapper or a storing instance is not bindable.
   const literalStep = (binding?.bindable ?? false) && !step.composite;
-  const unconnected = (port: PortChip) =>
-    !(binding?.bound ?? []).includes(port.name) && outputTokens(step.kindConfig.arguments?.[port.name]).length === 0;
-  const literals = literalStep && (ports?.in ?? []).some(unconnected);
+  const literalOf = (port: PortChip): 'field' | 'hint' | null => {
+    if (!literalStep || (binding?.bound ?? []).includes(port.name)) return null;
+    return readsReference(step.kindConfig.arguments?.[port.name]) ? 'hint' : 'field';
+  };
+  const literals = (ports?.in ?? []).some((port) => literalOf(port) !== null);
   const fieldsShown = shown && (hasInline(inline) || literals);
 
   return (
@@ -327,6 +329,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
       className={classes.node}
       data-kind={step.kind}
       style={{ width: NODE_WIDTH, minHeight: NODE_HEIGHT }}
+      data-fields={fieldsShown || undefined}
       {...handlers}
     >
       <Handle
@@ -442,7 +445,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
               bindable={binding?.bindable ?? false}
               connectable={editable && (binding?.bindable ?? false)}
               selected={selected}
-              literal={shown && literalStep && unconnected(port)}
+              literal={shown ? literalOf(port) : null}
             />
           ))}
           {ports.out.map((port) => (
@@ -455,7 +458,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
               bindable={false}
               connectable={editable && step.kind !== 'run_workflow'}
               selected={selected}
-              literal={false}
+              literal={null}
             />
           ))}
         </div>

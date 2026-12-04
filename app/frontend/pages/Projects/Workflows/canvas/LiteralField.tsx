@@ -1,8 +1,10 @@
 import { NumberInput, Switch, Textarea } from '@mantine/core';
 import { DateInput, DateTimePicker } from '@mantine/dates';
-import { type KeyboardEvent, useState } from 'react';
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 
 import { toLocalInput } from 'shared/lib/runInputs';
+
+import { clipToBytes } from '../portBindings';
 
 import { literalValue, type LiteralWidget, literalWidgetFor } from './inlineSettings';
 import classes from './WorkflowCanvas.module.css';
@@ -14,13 +16,23 @@ export interface LiteralFieldProps {
   readOnly: boolean;
   /** The value to store; `undefined` removes the literal. */
   onCommit: (value: unknown) => void;
+  /** Shown instead of a field for a type that takes no typed value. */
+  hint?: string;
 }
+
+export const PANEL_HINT = 'Connect or set in panel';
+
+export const LiteralHint = ({ text }: { text: string }) => <span className={classes.literalHint}>{text}</span>;
 
 const shownText = (value: unknown) => (value == null ? '' : String(value));
 
 const blank = (raw: string | number) => String(raw).trim() === '';
 
-/** Text and numbers are kept as typed and stored on blur or Enter, so a binding made meanwhile is not overwritten. */
+/**
+ * Text and numbers are kept as typed and stored on blur or Enter, so a binding made meanwhile is not overwritten.
+ * A field removed while it holds a changed draft (the canvas zoomed out, the node lost its hover) gets no blur, so
+ * the draft is stored when it unmounts; the canvas refuses it for an input bound meanwhile.
+ */
 function TypedField({
   widget,
   value,
@@ -35,14 +47,36 @@ function TypedField({
     setDraft(shownText(value));
   }
 
+  const settled = (raw: string | number, stored: unknown) => {
+    const next = literalValue(widget, raw);
+    if (next === undefined && !blank(raw)) return { next, keep: false };
+    return { next, keep: shownText(next) !== shownText(stored) };
+  };
+
+  const sent = useRef<string | null>(null);
+  const latest = useRef({ draft, value, onCommit, settled });
+  useEffect(() => {
+    latest.current = { draft, value, onCommit, settled };
+  });
+  useEffect(
+    () => () => {
+      const { draft: raw, value: stored, onCommit: store, settled: settle } = latest.current;
+      const { next, keep } = settle(raw, stored);
+      if (keep && shownText(next) !== sent.current) store(next);
+    },
+    [],
+  );
+
   const commit = () => {
-    const next = literalValue(widget, draft);
+    const { next, keep } = settled(draft, value);
     if (next === undefined && !blank(draft)) {
       setDraft(shownText(value));
       return;
     }
     setDraft(shownText(next));
-    if (shownText(next) !== shownText(value)) onCommit(next);
+    if (!keep) return;
+    sent.current = shownText(next);
+    onCommit(next);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Enter') return;
@@ -57,11 +91,10 @@ function TypedField({
         autosize
         minRows={1}
         maxRows={4}
-        maxLength={4096}
         aria-label={label}
         readOnly={readOnly}
         value={String(draft)}
-        onChange={(event) => setDraft(event.currentTarget.value)}
+        onChange={(event) => setDraft(clipToBytes(event.currentTarget.value))}
         onBlur={commit}
         onKeyDown={onKeyDown}
       />
@@ -127,8 +160,8 @@ function Field({ widget, ...props }: Omit<LiteralFieldProps, 'type'> & { widget:
 }
 
 /** The typed value of an unconnected input, in the widget its port type takes. */
-export function LiteralField({ type, ...props }: LiteralFieldProps) {
+export function LiteralField({ type, hint = PANEL_HINT, ...props }: LiteralFieldProps) {
   const widget = literalWidgetFor(type);
-  if (widget === null) return <span className={classes.literalHint}>Connect or set in panel</span>;
+  if (widget === null) return <LiteralHint text={hint} />;
   return <Field widget={widget} {...props} />;
 }

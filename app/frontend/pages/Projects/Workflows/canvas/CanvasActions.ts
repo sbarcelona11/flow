@@ -49,6 +49,8 @@ export interface CanvasActions {
   /** Reads the Start outputs again after they failed to load. */
   retryStart: () => void;
   setStoredLiteral: (instance: string, port: string, text: string) => void;
+  /** Stores the value typed into a port's field; `undefined` removes it. A port bound meanwhile is kept. */
+  typeStoredLiteral: (instance: string, port: string, text: string | undefined) => void;
   /** Types a value into an unbound argument of a block step; `undefined` removes it. A bound argument is kept. */
   setArgumentLiteral: (stepId: number, argument: string, value: unknown) => void;
   /** Removes the binding from every step of the instance, and the dependency it created. */
@@ -90,6 +92,7 @@ const none: CanvasActions = {
   bindStartOutput: () => {},
   retryStart: () => {},
   setStoredLiteral: () => {},
+  typeStoredLiteral: () => {},
   setArgumentLiteral: () => {},
   unbindStoredPort: () => {},
   newNodeFromPort: () => {},

@@ -4142,6 +4142,52 @@ describe('Projects/Workflows/canvas/WorkflowCanvas literal widgets', () => {
     expect(topicField()).not.toBeInTheDocument();
   });
 
+  it('shows no widget for an argument that reads a run input or the context', async () => {
+    renderPage(
+      <Host
+        initial={[
+          readStep,
+          writeStep({ topic: '{{context:input.topic}}', urgent: '{{context:webhook.payload.urgent}}' }),
+        ]}
+        blocks={blocks}
+        selected={2}
+      />,
+    );
+    const node = screen.getByRole('group', { name: nodeName('Action', 'Write') });
+
+    expect(await within(node).findAllByText('Connect or set in panel')).toHaveLength(3);
+    expect(topicField()).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Value for urgent of Write' })).not.toBeInTheDocument();
+  });
+
+  it('stores a typed value when the canvas zooms out before the field is left', async () => {
+    const onStepsChange = vi.fn();
+    const draft = [readStep, writeStep()];
+    renderPage(<Host initial={draft} blocks={blocks} selected={2} onStepsChange={onStepsChange} />);
+    const canvas = screen.getByRole('region', { name: 'Workflow canvas' });
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Value for topic of Write' }), 'Draft');
+
+    for (let i = 0; i < 20 && flowViewport(canvas).zoom >= 0.6; i++)
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom Out' }));
+
+    expect(topicField()).not.toBeInTheDocument();
+    expect(argumentsOf(onStepsChange, draft)).toEqual({ topic: 'Draft' });
+  });
+
+  it('keeps the wheel inside a field from zooming the canvas', async () => {
+    renderPage(<Host initial={[readStep, writeStep()]} blocks={blocks} selected={2} />);
+    const canvas = screen.getByRole('region', { name: 'Workflow canvas' });
+    const field = await screen.findByRole('textbox', { name: 'Value for topic of Write' });
+    await waitFor(() => expect(flowViewport(canvas)).not.toEqual({ x: 0, y: 0, zoom: 1 }));
+    const before = flowViewport(canvas);
+
+    fireEvent.wheel(field, { deltaY: 200 });
+    expect(flowViewport(canvas)).toEqual(before);
+
+    fireEvent.wheel(screen.getByText('Read', { selector: 'div' }), { deltaY: 200 });
+    await waitFor(() => expect(flowViewport(canvas)).not.toEqual(before));
+  });
+
   it('lets the fields go once the pointer leaves after the focused one was removed', async () => {
     renderPage(<Host initial={[readStep, writeStep()]} blocks={blocks} selected={2} />);
     const node = screen.getByRole('group', { name: nodeName('Action', 'Write') });
@@ -4174,6 +4220,34 @@ describe('Projects/Workflows/canvas/WorkflowCanvas literal widgets', () => {
     expect(onRequestDelete).not.toHaveBeenCalled();
     expect(onSelect).not.toHaveBeenCalled();
     expect(draftPosition('Write')).toBe('auto');
+  });
+
+  it("keeps a node's fields hidden while a wire is dragged over it", async () => {
+    renderPage(<Host initial={[readStep, writeStep()]} blocks={blocks} />);
+    const node = screen.getByRole('group', { name: nodeName('Action', 'Write') });
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => node });
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [node] });
+
+    fireEvent.mouseDown(await screen.findByTestId('handle:1:out:topic'), { button: 0, clientX: 1, clientY: 1 });
+    fireEvent.mouseMove(document, { clientX: 50, clientY: 50 });
+    fireEvent.pointerOver(within(node).getByText('Write'));
+    expect(topicField()).not.toBeInTheDocument();
+
+    fireEvent.mouseUp(document, { clientX: 50, clientY: 50 });
+    await userEvent.keyboard('{Escape}');
+    fireEvent.pointerOver(within(node).getByText('Write'));
+    expect(await screen.findByRole('textbox', { name: 'Value for topic of Write' })).toBeInTheDocument();
+  });
+
+  it("does not open a node's fields while the pointer rests on one of its handles", async () => {
+    renderPage(<Host initial={[readStep, writeStep()]} blocks={blocks} />);
+    const node = screen.getByRole('group', { name: nodeName('Action', 'Write') });
+
+    fireEvent.pointerOver(await screen.findByTestId('handle:2:in:topic'));
+    expect(topicField()).not.toBeInTheDocument();
+
+    fireEvent.pointerOver(within(node).getByText('Write'));
+    expect(topicField()).toBeInTheDocument();
   });
 
   it('hides the summary line while the inline fields show', async () => {
@@ -4255,6 +4329,39 @@ describe('Projects/Workflows/canvas/WorkflowCanvas literal widgets', () => {
     await userEvent.clear(groupField() as HTMLElement);
     await userEvent.keyboard('{Enter}');
     expect(applied(onStepsChange, draft).map((s) => s.portBindings)).toEqual([{}, {}]);
+  });
+
+  it('stores a typed group value when its field closes before it is left', async () => {
+    const onStepsChange = vi.fn();
+    const draft = groupOf({});
+    renderPage(<Host initial={draft} blocks={[flow]} projectId={1} actionsEnabled onStepsChange={onStepsChange} />);
+    const canvas = screen.getByRole('region', { name: 'Workflow canvas' });
+
+    await userEvent.hover(screen.getByText('Invoice flow', { selector: 'div' }));
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Value for invoice of Invoice flow' }), '12');
+    for (let i = 0; i < 20 && flowViewport(canvas).zoom >= 0.6; i++)
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom Out' }));
+
+    expect(groupField()).not.toBeInTheDocument();
+    expect(applied(onStepsChange, draft).map((s) => s.portBindings)).toEqual([
+      { invoice: { literal: '12' } },
+      { invoice: { literal: '12' } },
+    ]);
+  });
+
+  it("points a group's record input to the input's menu", async () => {
+    const record = buildCompositeBlock(
+      { ports: { in: { invoice: 'aixle/record@1' }, out: { sent: 'string' } } },
+      invoice && base.composite
+        ? { ports: { ...base.composite.ports, in: { invoice: { ...invoice, type: 'aixle/record@1' } } } }
+        : {},
+    );
+    renderPage(<Host initial={groupOf({})} blocks={[record]} projectId={1} actionsEnabled />);
+
+    await userEvent.hover(screen.getByText('Invoice flow', { selector: 'div' }));
+
+    expect(await screen.findByText("Connect or set from the input's menu")).toBeInTheDocument();
+    expect(screen.queryByText('Connect or set in panel')).not.toBeInTheDocument();
   });
 
   it('shows no widget for a legacy group or a Wrapper action', async () => {

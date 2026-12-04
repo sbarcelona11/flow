@@ -17,6 +17,11 @@
   font-size: 12px;
 }
 
+/* React Flow raises only selected nodes; fields grow a node over its neighbours, so it is raised while they show. */
+:global(.react-flow__node):has(> [data-fields]) {
+  z-index: 1001 !important;
+}
+
 .node[data-kind='approval'] {
   border-left-color: var(--app-brand-orange);
 }
