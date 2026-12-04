@@ -1,5 +1,6 @@
 import type { Step } from '@/types/generated';
 
+import { scanReferences } from 'shared/lib/references';
 import { toLocalInput, withBrowserOffset } from 'shared/lib/runInputs';
 
 import { portLook } from './portFamily';
@@ -97,12 +98,17 @@ function dateTimeOf(raw: LiteralInput): string | undefined {
   return withBrowserOffset(local.replace(' ', 'T'));
 }
 
-/** The JSON value a literal widget stores; `undefined` removes the literal. */
+const readsAsBinding = (text: string) => scanReferences(text).some((ref) => ref.kind === 'output');
+
+/**
+ * The JSON value a literal widget stores; `undefined` removes the literal, or refuses text holding an output token,
+ * which would read as a binding and lock the field. A switch stores false rather than removing its literal.
+ */
 export function literalValue(widget: Exclude<LiteralWidget, null>, raw: LiteralInput): unknown {
   switch (widget) {
     case 'text': {
       const text = typeof raw === 'string' ? raw.trim() : raw === null ? '' : String(raw);
-      return text === '' ? undefined : text;
+      return text === '' || readsAsBinding(text) ? undefined : text;
     }
     case 'number':
       return numberOf(raw);

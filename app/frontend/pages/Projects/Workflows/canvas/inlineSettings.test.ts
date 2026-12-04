@@ -98,9 +98,16 @@ describe('literalValue', () => {
     expect(literalValue('integer', '4')).toBe(4);
   });
 
-  it('stores a switch as a boolean', () => {
+  it('refuses text that would read as a binding', () => {
+    expect(literalValue('text', '{{output:new-1:rows.json}}')).toBeUndefined();
+    expect(literalValue('text', 'Total: {{output:12:sum.json}}')).toBeUndefined();
+    expect(literalValue('text', 'Literal {{output: not a token')).toBe('Literal {{output: not a token');
+  });
+
+  it('stores a switch as a boolean and never removes it', () => {
     expect(literalValue('switch', true)).toBe(true);
     expect(literalValue('switch', false)).toBe(false);
+    expect(literalValue('switch', null)).toBe(false);
   });
 
   it('stores a date as YYYY-MM-DD', () => {
