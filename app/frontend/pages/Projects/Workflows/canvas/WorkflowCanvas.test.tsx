@@ -4160,6 +4160,33 @@ describe('Projects/Workflows/canvas/WorkflowCanvas literal widgets', () => {
     expect(screen.queryByRole('switch', { name: 'Value for urgent of Write' })).not.toBeInTheDocument();
   });
 
+  it('leaves an argument longer than a typed value may be to the panel', async () => {
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host
+        initial={[readStep, writeStep({ topic: 'a'.repeat(5000) })]}
+        blocks={blocks}
+        selected={2}
+        onStepsChange={onStepsChange}
+      />,
+    );
+    const node = screen.getByRole('group', { name: nodeName('Action', 'Write') });
+
+    expect(await within(node).findAllByText('Connect or set in panel')).toHaveLength(2);
+    expect(topicField()).not.toBeInTheDocument();
+    expect(onStepsChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps typing into an argument at the cap within 4096 bytes', async () => {
+    const onStepsChange = vi.fn();
+    const draft = [readStep, writeStep({ topic: 'a'.repeat(4095) })];
+    renderPage(<Host initial={draft} blocks={blocks} selected={2} onStepsChange={onStepsChange} />);
+
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Value for topic of Write' }), 'bcd{Enter}');
+
+    expect(argumentsOf(onStepsChange, draft)).toEqual({ topic: `${'a'.repeat(4095)}b` });
+  });
+
   it('stores a typed value when the canvas zooms out before the field is left', async () => {
     const onStepsChange = vi.fn();
     const draft = [readStep, writeStep()];

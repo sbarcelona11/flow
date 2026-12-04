@@ -19,6 +19,7 @@ import { postNavigate } from 'shared/lib/postNavigate';
 
 import { reviewerLabel, type ReviewerOptions } from '../ApprovalReviewersField';
 import { isCondition, readsReference } from '../builderDraft';
+import { overLiteralCap } from '../portBindings';
 import { ApprovalTimeoutSetting } from '../settingWidgets/ApprovalTimeoutSetting';
 import { HttpTimeoutSetting } from '../settingWidgets/HttpTimeoutSetting';
 import { TransformFormatSetting } from '../settingWidgets/TransformFormatSetting';
@@ -319,7 +320,8 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   const literalStep = (binding?.bindable ?? false) && !step.composite;
   const literalOf = (port: PortChip): 'field' | 'hint' | null => {
     if (!literalStep || (binding?.bound ?? []).includes(port.name)) return null;
-    return readsReference(step.kindConfig.arguments?.[port.name]) ? 'hint' : 'field';
+    const argument = step.kindConfig.arguments?.[port.name];
+    return readsReference(argument) || overLiteralCap(argument) ? 'hint' : 'field';
   };
   const literals = (ports?.in ?? []).some((port) => literalOf(port) !== null);
   const fieldsShown = shown && (hasInline(inline) || literals);

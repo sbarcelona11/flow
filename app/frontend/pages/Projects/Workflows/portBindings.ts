@@ -16,8 +16,11 @@ export type PortSource = NonNullable<Step['portBindings']>[string];
 const LITERAL_MAX_BYTES = 4096;
 const encoder = new TextEncoder();
 
+export const overLiteralCap = (value: unknown): boolean =>
+  typeof value === 'string' && encoder.encode(value).length > LITERAL_MAX_BYTES;
+
 export function clipToBytes(value: string): string {
-  if (encoder.encode(value).length <= LITERAL_MAX_BYTES) return value;
+  if (!overLiteralCap(value)) return value;
   let clipped = '';
   let used = 0;
   for (const char of value) {
@@ -156,11 +159,6 @@ function namesProducer(consumer: Step, keys: string[]): boolean {
 }
 
 /**
- * The steps with `port` removed from every member of the instance. When the source created its dependency, each
- * consumer stops running after the anchor unless another binding of the instance still reads it or the consumer's text
- * names it; a binding that keeps one inherits the flag, so removing that one later cleans up too.
- */
-/**
  * The steps with the value typed into a port's field, or that value removed when `text` is `undefined`. Null while
  * the port reads an output or the Start: a field that closes after a binding was made must not replace it.
  */
@@ -177,6 +175,11 @@ export function withFieldLiteral(
   return current ? withoutStoredBinding(steps, blocks, instance, port) : null;
 }
 
+/**
+ * The steps with `port` removed from every member of the instance. When the source created its dependency, each
+ * consumer stops running after the anchor unless another binding of the instance still reads it or the consumer's text
+ * names it; a binding that keeps one inherits the flag, so removing that one later cleans up too.
+ */
 export function withoutStoredBinding(steps: Step[], blocks: ModuleBlock[], instance: string, port: string): Step[] {
   const members = membersOf(steps, instance);
   const map = bindingsOf(members);

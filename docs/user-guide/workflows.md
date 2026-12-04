@@ -1143,7 +1143,8 @@ An input that is not connected gets a field that fits its type: text (it grows a
 bytes), a number, a yes/no switch, a date, or a date and time (stored as that time with your UTC offset, for example
 `2026-12-04T09:30:00+01:00`); a period is typed as text. A record, a file or another type shows "Connect or set in
 panel". An input whose value, set in the side panel, reads another step's output, a run input or the run's context
-counts as connected: it shows that hint too, and no field. The same works on a block group's inputs, where the value
+counts as connected: it shows that hint too, and no field. So does text longer than 4 KB set in the side panel,
+which the field would cut. The same works on a block group's inputs, where the value
 is stored as text and clipped to 4 KB, and a record, a file or another type shows "Connect or set from the input's
 menu". A value is saved to your draft when you leave the field or press Enter, or when the field closes (you zoom out
 or the node loses its fields); a switch or a date as soon as you change it.
