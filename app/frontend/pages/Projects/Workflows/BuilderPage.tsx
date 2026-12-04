@@ -299,10 +299,10 @@ const BuilderPage = () => {
   });
   const pickRun = useCallback((choice: RunChoice) => {
     setRunChoice(choice);
-    router.reload({ only: ['runOverlay'], data: { overlay_run: choice } });
+    router.reload({ only: ['runOverlay', 'recentRuns'], data: { overlay_run: choice } });
   }, []);
   useInertiaCableStream(runOverlay?.cableStream, {
-    only: ['runOverlay'],
+    only: ['runOverlay', 'recentRuns'],
     enabled: canvasView && runOverlay?.run.live === true,
   });
   const stepIdsKey = steps.map((s) => s.id).join(',');

@@ -3369,12 +3369,12 @@ describe('Projects/Workflows/BuilderPage run overlay', () => {
     expect(screen.queryByRole('button', { name: 'Showing run #12 ▾' })).not.toBeInTheDocument();
   });
 
-  it('reloads only the overlay when another run is picked', async () => {
+  it('reloads the overlay and the run list when another run is picked', async () => {
     const { rerender } = render();
 
     await screen.findByRole('button', { name: 'Showing run #12 ▾' });
     await pick('Showing run #12 ▾', /^#13 /);
-    expect(router.reload).toHaveBeenCalledWith({ only: ['runOverlay'], data: { overlay_run: 13 } });
+    expect(router.reload).toHaveBeenCalledWith({ only: ['runOverlay', 'recentRuns'], data: { overlay_run: 13 } });
 
     answerReload(rerender, { runOverlay: overlayOf(13, 'failed') });
     expect(screen.getByRole('button', { name: 'Showing run #13 ▾' })).toBeInTheDocument();
@@ -3386,7 +3386,7 @@ describe('Projects/Workflows/BuilderPage run overlay', () => {
     await screen.findByRole('group', { name: 'Run state of Draft spec' });
 
     await pick('Showing run #12 ▾', "Don't show a run");
-    expect(router.reload).toHaveBeenCalledWith({ only: ['runOverlay'], data: { overlay_run: 'none' } });
+    expect(router.reload).toHaveBeenCalledWith({ only: ['runOverlay', 'recentRuns'], data: { overlay_run: 'none' } });
 
     answerReload(rerender, { runOverlay: null });
     expect(screen.getByRole('button', { name: 'No run shown ▾' })).toBeInTheDocument();

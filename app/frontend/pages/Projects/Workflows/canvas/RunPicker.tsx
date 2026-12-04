@@ -16,7 +16,7 @@ interface Props {
 
 /** Chooses which run's states the builder canvas shows. */
 export function RunPicker({ recentRuns, shownRunId, notFound, onPick }: Props) {
-  const latest = recentRuns.find((run) => !run.draftTest);
+  const latest = recentRuns.at(0);
   const latestTest = recentRuns.find((run) => run.draftTest);
   const label = notFound ? 'Run not found' : shownRunId != null ? `Showing run #${shownRunId}` : 'No run shown';
 

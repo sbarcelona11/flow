@@ -25,7 +25,7 @@ describe('Projects/Workflows/canvas/RunPicker', () => {
     expect(screen.getByRole('button', { name: 'Run not found ▾' })).toBeInTheDocument();
   });
 
-  it('offers the latest run, the latest test run, the recent runs and no run', async () => {
+  it('offers the latest run of any kind, the latest test run, the recent runs and no run', async () => {
     const onPick = vi.fn();
     renderPage(<RunPicker recentRuns={runs} shownRunId={13} notFound={false} onPick={onPick} />);
 
@@ -47,7 +47,7 @@ describe('Projects/Workflows/canvas/RunPicker', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Showing run #13 ▾' }));
     await userEvent.click(screen.getByRole('menuitem', { name: "Don't show a run" }));
 
-    expect(onPick.mock.calls).toEqual([[13], [14], [12], ['none']]);
+    expect(onPick.mock.calls).toEqual([[14], [14], [12], ['none']]);
   });
 
   it('leaves out the latest test run when there is none, and offers only no run without runs', async () => {
