@@ -82,9 +82,9 @@ export function TransformStepFields({ step, readOnly, onFieldChange }: Props) {
           stepId={step.id}
           value={config}
           readOnly={readOnly}
-          onChange={(next) => {
-            onFieldChange('kindConfig', next);
-            onFieldChange('outputAssetSpecs', actionOutputSpecs(next.outputName ?? TRANSFORM_DEFAULT_NAMES.json));
+          onChange={({ kindConfig, outputAssetSpecs }) => {
+            onFieldChange('kindConfig', kindConfig);
+            onFieldChange('outputAssetSpecs', outputAssetSpecs);
           }}
         />
         <TextInput

@@ -29,6 +29,7 @@ import {
   withApprovalBefore,
   withoutStep,
   withStepField,
+  withTransformFormat,
   withPositions,
   withProvenance,
 } from './builderDraft';
@@ -765,6 +766,32 @@ describe('withStepField', () => {
     const unconditioned = withStepField(steps, 2, 'kindConfig', { target: 'transform' });
     expect(unconditioned[1].kindConfig).toEqual({ target: 'transform' });
     expect(unconditioned[2].branchDependencies).toEqual({ '1': 'then' });
+  });
+});
+
+describe('withTransformFormat', () => {
+  const spec = (name: string) => [{ name, assetType: 'file', required: true, namePattern: null }];
+
+  it('renames a default or empty output name to the new format and derives its specs', () => {
+    expect(withTransformFormat({ outputFormat: 'json', outputName: 'result.json' }, 'text')).toEqual({
+      kindConfig: { outputFormat: 'text', outputName: 'result.txt' },
+      outputAssetSpecs: spec('result.txt'),
+    });
+    expect(withTransformFormat({ outputFormat: 'text' }, 'json')).toEqual({
+      kindConfig: { outputFormat: 'json', outputName: 'result.json' },
+      outputAssetSpecs: spec('result.json'),
+    });
+  });
+
+  it('keeps a custom name, and the same format keeps the name it has', () => {
+    expect(withTransformFormat({ outputFormat: 'json', outputName: 'totals.json' }, 'text')).toEqual({
+      kindConfig: { outputFormat: 'text', outputName: 'totals.json' },
+      outputAssetSpecs: spec('totals.json'),
+    });
+    expect(withTransformFormat({ outputFormat: 'json', outputName: 'result.json' }, 'json').kindConfig).toEqual({
+      outputFormat: 'json',
+      outputName: 'result.json',
+    });
   });
 });
 

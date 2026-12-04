@@ -109,21 +109,30 @@ describe('Projects/Workflows/settingWidgets', () => {
   it('sets the transform output format and its output name together', async () => {
     const onChange = vi.fn();
     const initial = draftDataStep([], 'transform').kindConfig;
-    const { unmount } = renderPage(<Harness widget={TransformFormatSetting} initial={initial} onChange={onChange} />);
+    const { unmount } = renderPage(
+      <TransformFormatSetting stepId={1} value={initial} readOnly={false} onChange={onChange} />,
+    );
 
     await userEvent.click(screen.getByRole('radio', { name: 'Text' }));
-    expect(last(onChange)).toEqual({ ...initial, outputFormat: 'text', outputName: 'result.txt' });
+    expect(last(onChange)).toEqual({
+      kindConfig: { ...initial, outputFormat: 'text', outputName: 'result.txt' },
+      outputAssetSpecs: [{ name: 'result.txt', assetType: 'file', required: true, namePattern: null }],
+    });
     unmount();
 
     renderPage(
-      <Harness
-        widget={TransformFormatSetting}
-        initial={{ ...initial, outputName: 'totals.json' }}
+      <TransformFormatSetting
+        stepId={1}
+        value={{ ...initial, outputName: 'totals.json' }}
+        readOnly={false}
         onChange={onChange}
       />,
     );
     await userEvent.click(screen.getByRole('radio', { name: 'Text' }));
-    expect(last(onChange)).toMatchObject({ outputFormat: 'text', outputName: 'totals.json' });
+    expect(last(onChange)).toMatchObject({
+      kindConfig: { outputFormat: 'text', outputName: 'totals.json' },
+      outputAssetSpecs: [{ name: 'totals.json' }],
+    });
   });
 
   it('shows a change made elsewhere', () => {

@@ -177,6 +177,22 @@ export const actionOutputSpecs = (name: string): Step['outputAssetSpecs'] => [
   { name, assetType: 'file', required: true, namePattern: null },
 ];
 
+export interface TransformFormatPatch {
+  kindConfig: Step['kindConfig'];
+  outputAssetSpecs: Step['outputAssetSpecs'];
+}
+
+/** A transform switched to `format`: a default or empty output name follows the format; a custom one stays. */
+export function withTransformFormat(config: Step['kindConfig'], format: 'json' | 'text'): TransformFormatPatch {
+  const other = TRANSFORM_DEFAULT_NAMES[format === 'json' ? 'text' : 'json'];
+  const current = config.outputName ?? '';
+  const outputName = current === other || current === '' ? TRANSFORM_DEFAULT_NAMES[format] : current;
+  return {
+    kindConfig: { ...config, outputFormat: format, outputName },
+    outputAssetSpecs: actionOutputSpecs(outputName),
+  };
+}
+
 function defaultOutputSpecs(kind: StepKind): Step['outputAssetSpecs'] {
   return kind === 'action' ? actionOutputSpecs(ACTION_OUTPUT_DEFAULT) : [];
 }
