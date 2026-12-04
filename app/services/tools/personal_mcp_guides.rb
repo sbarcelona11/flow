@@ -74,35 +74,15 @@ module Tools
       - Every id list on an update (`tool_ids`, `skill_ids`, `mcp_server_ids`,
         `depends_on_step_ids`, the workflow's `base_*` lists) REPLACES the
         current one. Read the current value first, then send the whole list.
-      - `depends_on_step_ids` says what a step runs after; `branch_dependencies`
-        (`{"<condition step id>": "then" | "else"}`) says which branch of a
-        Condition step it runs on. Each key must also be in
-        `depends_on_step_ids`: an edge without its dependency is refused, so
-        when an update drops a dependency, send `branch_dependencies` without it
-        in the same call. A step after both branches of a Condition runs when
-        either ran, and a send after both branches needs an approval of its own
-        after them (or goes on one branch, after its own approval).
-      - A `run_workflow` step runs another workflow of the same project once, as a
-        child run: `kind_config` takes `workflow_id`, `inputs` (the body's run
-        inputs, each a `literal`, `context` or `output` binding) and `collect` (the
-        body outputs to hand on, `{step_key, output_name}`, `step_key` being the
-        body step's id as text). A workflow can't run itself or one that runs it,
-        a chain is at most two levels deep, and it needs Logic nodes enabled.
-        Add `for_each` (`items`: `{output: {step, file}}` for a `.json` file of an
-        earlier step or `{context: key}`; optional `item_key`, `max_items` 1 to 100
-        (default 25), `max_parallel` 1 to 10 (default 3), `on_item_failure`
-        `continue` or `fail_fast`) to run the workflow once per item. The workflow
-        needs a run input named `item` that takes a record; a list longer than
-        `max_items` fails the step before anything starts.
+      - `branch_dependencies` puts a step on one branch of a Condition step; each
+        of its keys must also be in `depends_on_step_ids`. A `run_workflow` step
+        runs another workflow as a child run, once or, with `for_each`, once per
+        item. The build-workflow guide explains both.
       - Ask the user before anything destructive: every `delete_*`,
         `uninstall_skill`, `cancel_workflow_run`, `skip_step_run`, `stop_session`.
-      - A run that has gone quiet: `list_sessions` finds the session, then
-        `get_session_log` shows its terminal tail, how long it has been silent
-        (`idle_seconds`) and whether it hit a provider quota. Long silence is
-        not proof of a hang — an agent thinking, or waiting on a slow tool, also
-        looks silent. To put a board task's automation back to the start:
-        `stop_session` on what is stuck, then `trigger_task_workflow` (its
-        `force` does the cancel for you).
+      - A run that has gone quiet: `get_session_log` shows a session's terminal
+        tail and how long it has been silent. Silence is not proof of a hang;
+        the build-workflow guide says how to restart a stuck task.
       - Secrets never travel over this server. Config item values are
         write-only and come back masked, MCP header/env values are never
         returned, and integrations are connected by the user in the browser
@@ -448,14 +428,21 @@ module Tools
              `column` (a card entering a board column), `chat` (a message to the bot),
              `schedule` (cron), `webhook` (an inbound HTTP call, which also returns the
              endpoint URL and secret), `tracker` (a task tracker event),
-             `pull_request` (a review or comment on a pull request), or `event` (a
-             custom platform event).
+             `pull_request` (a review or comment on a pull request), `email` (an email
+             to the trigger's own address), or `event` (a custom platform event).
              `list_workflow_triggers` / `update_workflow_trigger` /
              `delete_workflow_trigger` manage them.
           9. `trigger_workflow` — start a run by hand (interactive or non_interactive).
              Track it with `list_workflow_runs` / `get_workflow_run`; read a single
              step run's error, retries and session diagnostics with `get_step_run`;
              read what it produced with `read_asset`; stop a run with `cancel_workflow_run`.
+             A run that has gone quiet: `list_sessions` finds the session, then
+             `get_session_log` shows its terminal tail, how long it has been silent
+             (`idle_seconds`) and whether it hit a provider quota. Long silence is
+             not proof of a hang — an agent thinking, or waiting on a slow tool, also
+             looks silent. To put a board task's automation back to the start:
+             `stop_session` on what is stuck, then `trigger_task_workflow` (its
+             `force` does the cancel for you).
           10. Change a workflow that is already in use through a draft, so its triggers
              and board columns keep running the live version meanwhile:
              `create_workflow_draft` returns a `draft_workflow_id`. Edit the draft with
@@ -464,6 +451,28 @@ module Tools
              applying it would change; `apply_workflow_draft` makes it live as one new
              version, and `discard_workflow_draft` drops it. A draft takes no triggers,
              and a card its test run moves does not start the column's workflow.
+
+          Branches and child runs:
+          - `depends_on_step_ids` says what a step runs after; `branch_dependencies`
+            (`{"<condition step id>": "then" | "else"}`) says which branch of a
+            Condition step it runs on. Each key must also be in
+            `depends_on_step_ids`: an edge without its dependency is refused, so
+            when an update drops a dependency, send `branch_dependencies` without it
+            in the same call. A step after both branches of a Condition runs when
+            either ran, and a send after both branches needs an approval of its own
+            after them (or goes on one branch, after its own approval).
+          - A `run_workflow` step runs another workflow of the same project once, as a
+            child run: `kind_config` takes `workflow_id`, `inputs` (the body's run
+            inputs, each a `literal`, `context` or `output` binding) and `collect` (the
+            body outputs to hand on, `{step_key, output_name}`, `step_key` being the
+            body step's id as text). A workflow can't run itself or one that runs it,
+            a chain is at most two levels deep, and it needs Logic nodes enabled.
+            Add `for_each` (`items`: `{output: {step, file}}` for a `.json` file of an
+            earlier step or `{context: key}`; optional `item_key`, `max_items` 1 to 100
+            (default 25), `max_parallel` 1 to 10 (default 3), `on_item_failure`
+            `continue` or `fail_fast`) to run the workflow once per item. The workflow
+            needs a run input named `item` that takes a record; a list longer than
+            `max_items` fails the step before anything starts.
 
           Rules:
           - Ask the user before destructive actions (`delete_workflow`,
@@ -482,11 +491,28 @@ module Tools
           - A `schedule` trigger needs a cron expression AND an explicit timezone —
             leave the timezone out and Temporal schedules in UTC, which drifts by an
             hour under daylight saving.
-          - A chat trigger listens in exactly one channel: `chat_channel_id`, from
-            `list_chat_channels`. A channel not listed is connected by a person in
-            it: `create_chat_connect_code` (with the trigger's `trigger_id`) returns
-            what they post there; create the trigger with `enabled: false` until
+          - A chat trigger (a message to the bot in Slack or Microsoft Teams; name
+            the messenger in `chat_provider`) listens in exactly one channel:
+            `chat_channel_id`, from `list_chat_channels`. A channel not listed is
+            connected by a person in it: `create_chat_connect_code` (with the
+            trigger's `trigger_id`) returns the `invite`, `mention` and `command`
+            they post there; create the trigger with `enabled: false` until
             `get_chat_connect_code` reports it redeemed.
+          - A trigger never grants tools: attach them to the step that answers —
+            `chat_post_message` for a chat reply, `email_reply` (and
+            `email_read_thread`) for an email, the tracker_* tools a step needs to
+            move a tracker issue on.
+          - An email trigger (an email to the address returned in
+            `email_inbox.address`) and a tracker trigger (an issue is created, moves
+            to a status, is assigned or gets a comment) usually want
+            `subject_policy: find_or_create_task`, so a thread's emails or one
+            issue's events land on the same board task.
+          - A pull request trigger that fixes review feedback wants
+            `filter_predicate: {"review.verdict": "changes_requested"}`, a step with
+            the repository attached, and `subject_policy: existing_task` to land on
+            the task whose run opened the pull request.
+          - Set a cooldown on chatty sources (a busy Slack thread starts a run per
+            message).
           - Everything is scoped to what your account can access — a tool that
             returns "not allowed" means your role can't do that in this project.
 

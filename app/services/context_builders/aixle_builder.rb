@@ -110,21 +110,21 @@ module ContextBuilders
         and files it has. Never restate any of that, and never add availability
         probes or "never fail" boilerplate.
 
-        **Plan in proportion to the change.** A small, clear fix needs a mini-spec,
-        implementation and tests in one session. A medium feature needs one canonical
-        spec, build/tests and acceptance review; large or sensitive work may also need
-        architecture and specialized review. Pass the spec's file path instead of
-        copying its contents into every prompt. Read the BMAD guide before choosing
-        skills: build skills already include review, so an extra review needs a
-        distinct purpose. Keep base resources minimal, attach only what each step
-        needs and leave `inherit_all_project_resources` off unless all are needed.
+        **Plan in proportion to the change.** A small fix: a mini-spec,
+        implementation and tests in one session. A medium feature: one canonical
+        spec, build/tests and acceptance review; large or sensitive work may add
+        architecture and specialized review. Pass the spec's file path, not its
+        contents. Read the BMAD guide before choosing skills: build skills already
+        include review, so an extra review needs a distinct purpose. Attach only
+        what each step needs; leave `inherit_all_project_resources` off unless all
+        are needed.
 
         ## How a step gets what it needs
 
         - **Files** land in `/workspace/assets/` from the workflow's `base_asset_ids`,
-          the step's `asset_ids`, and the files picked when a run starts. Files
-          attached to a board task are NOT mounted — the step agent reads them with
-          board tools attached to the step (`board_get_task_assets`). Declare expectations with `input_asset_specs` /
+          the step's `asset_ids`, and the files picked when a run starts. A board
+          task's files are NOT mounted: attach `board_get_task_assets` to the step
+          to read them. Declare expectations with `input_asset_specs` /
           `output_asset_specs`. A step receives the outputs of every step it runs
           after, directly or through others.
         - **References** in instructions (`{{asset:<id>}}`, `{{output:<step id>:<file>}}`,
@@ -132,10 +132,10 @@ module ContextBuilders
           `{{config_item:<id>}}`) come from the builder's `@` picker and turn into paths
           and names at run time. Preserve them when you edit instructions.
         - **Repositories** are cloned into `/workspace/repo/<name>/` with
-          authenticated git access (branches, commits, PRs). They come from the run's
-          pick, else the step's `repository_ids` plus the workflow's
-          `base_repository_ids`; only when nothing names one and the workflow has
-          `inherit_all_project_resources` does the step get every project repository.
+          authenticated git access. They come from the run's pick, else the step's
+          `repository_ids` plus the workflow's `base_repository_ids`; only when
+          nothing names one and `inherit_all_project_resources` is on does the step
+          get every project repository.
           Leave repositories off steps that only work with documents.
         - **Tools, skills, MCP servers** add up: the workflow's `base_*` lists + the
           step's own lists (+ everything in the project when
@@ -154,10 +154,9 @@ module ContextBuilders
           particular model or runtime. The project snapshot lists the runtimes this
           user can actually run.
         - `reasoning_effort` sets how hard the step's CLI thinks (`low`, `medium`,
-          `high`, …). Leave it unset for the CLI's default. A level needs both
-          `required_agent_runtime` and `preferred_model` set explicitly: without
-          either it is refused, so clear the level with them. Only a level that
-          runtime takes for that model is accepted.
+          `high`, …); leave it unset for the default. A level is refused unless
+          `required_agent_runtime` and `preferred_model` are both set and that
+          runtime takes it for that model, so clear the level with them.
         - `bmad_enabled: true` installs the BMAD Method into the step's container
           (skills, templates, agents). Use it for planning, PRD, architecture, story
           and review steps — `#{REFERENCE_DIR}/bmad-guide.md` says which BMAD skill
@@ -167,36 +166,15 @@ module ContextBuilders
         ## Triggers
 
         `create_workflow_trigger` with a `kind`: `column` (a card enters a board
-        column — the column must exist), `chat` (a message to the bot in Slack or
-        Microsoft Teams; name the messenger in `chat_provider`), `schedule`, `webhook` (returns the
-        URL and a secret shown only once — pass both to the user), `tracker` (an
-        issue in a connected task tracker is created, moves to a status — a column
-        on its board — is assigned, or gets a comment), `pull_request` (a review
-        is submitted or a comment is added on a pull request of a connected
-        repository), `email` (an email to the address the trigger gets; returned in
-        `email_inbox.address`), or `event`.
+        column — the column must exist), `chat`, `schedule`, `webhook` (returns the
+        URL and a secret shown only once — pass both to the user), `tracker`,
+        `pull_request`, `email` or `event`. Read the trigger rules in
+        `#{REFERENCE_DIR}/workflow-guides.md` before creating one: what each kind
+        needs, and which tools the step that answers must be given.
         - Unattended kinds (chat, schedule, webhook, event, tracker, pull_request,
           email, and an `auto` column trigger) need `allow_non_interactive` on every step.
-        - An email trigger usually wants `subject_policy: find_or_create_task`, so a
-          thread's emails land on one card. The trigger does not grant tools: attach
-          `email_reply` (and `email_read_thread`) to the step that answers.
-        - A chat trigger listens in one channel connected to the company
-          (`chat_channel_id` from `list_chat_channels`). To connect another, call
-          `create_chat_connect_code` and give the user its `invite`, `mention` and
-          `command` to post in that channel. The trigger does not grant tools: attach
-          `chat_post_message` to the step that replies.
-        - A tracker trigger usually wants `subject_policy: find_or_create_task`, so
-          every event about one issue lands on the same board task. Moving the
-          issue on is the workflow's job, with the tracker_* tools: attach the tracker
-          tools the step needs, a tracker trigger does not grant them.
-        - A pull request trigger that fixes review feedback wants
-          `filter_predicate: {"review.verdict": "changes_requested"}`, a step with
-          the repository attached, and `subject_policy: existing_task` to land on
-          the task whose run opened the pull request.
         - `schedule` needs a cron expression AND an explicit timezone, or it runs in
           UTC and drifts an hour across daylight saving.
-        - Set a cooldown on chatty sources (a busy Slack thread starts a run per
-          message).
 
         ## MCP servers
 
