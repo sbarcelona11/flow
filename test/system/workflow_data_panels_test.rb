@@ -13,6 +13,7 @@ class WorkflowDataPanelsTest < ApplicationSystemTestCase
     @s.add_variable(name: "PLAIN_VAR")
     @s.add_secret_elsewhere(name: "OTHER_PROJECT_TOKEN")
     @s.add_step(name: "Collect notes", at: { "x" => 0, "y" => 0 })
+    @s.insert_block(@s.stamp_lookup_block, at: { "x" => 840, "y" => 240 })
     sign_in_with_browser(@s.user)
   end
 
@@ -48,6 +49,7 @@ class WorkflowDataPanelsTest < ApplicationSystemTestCase
     uncheck "Email them when the approval opens", allow_label_click: true
 
     canvas.fit_view
+    canvas.zoom_in_at(canvas.step_node("Read a URL"), 0.6)
     assert_selector ".react-flow__node", text: "GET api.example.com/items"
     assert_selector ".react-flow__node", text: "Transform data\nregion"
     find(".react-flow__node", text: "Read a URL").click
@@ -58,17 +60,35 @@ class WorkflowDataPanelsTest < ApplicationSystemTestCase
     assert_field "Expression", with: "region"
     assert_field "Input value 1", with: "{{context:input.region}}"
 
+    within("[aria-label='Result format of Transform data']") { find("label", text: "JSON", exact_text: true).click }
+    within("[aria-label='Result format']") { assert_selector "input[value='json']:checked", visible: :all }
+    find(".react-flow__node", text: "Read a URL").click
+    fill_in "Timeout (seconds) of Read a URL", with: "20"
+    find(".react-flow__node", text: "Look up topic").click
+    topic = find_field("Value for topic of Look up topic")
+    topic.fill_in with: "renewals"
+    topic.send_keys(:enter)
+
     canvas.save!(live: false)
     steps = @s.workflow.reload.visible_steps
     transform = steps.find { |s| s.kind_config.to_h["target"] == "transform" }.kind_config
-    assert_equal [ "region", "text", { "region" => "{{context:input.region}}" } ],
+    assert_equal [ "region", "json", { "region" => "{{context:input.region}}" } ],
                  transform.values_at("expression", "output_format", "arguments")
+    lookup = steps.find { |s| s.kind_config.to_h["block"] == WorkflowCanvasScenario::LOOKUP_BLOCK }.kind_config
+    assert_equal({ "topic" => "renewals" }, lookup["arguments"])
     http = steps.find { |s| s.kind_config.to_h["target"] == "http_request" }.kind_config
+    assert_equal 20, http["timeout_seconds"]
     assert_equal "https://api.example.com/items", http.dig("arguments", "url")
     assert_equal({ "Accept" => "application/json" }, http.dig("arguments", "headers"))
     assert_equal [ @secret.id, "X-Api-Key", "Bearer " ], http.values_at("secret_id", "secret_header", "secret_prefix")
     approval = steps.find { |s| s.kind == "approval" }.kind_config
     assert_equal [ { "type" => "user", "id" => @s.reviewer.id } ], approval["reviewers"]
     assert_equal({ "notify" => false }, approval.slice("notify"))
+
+    find(".react-flow__node", text: "Look up topic").click
+    assert_field "Value for topic of Look up topic", with: "renewals"
+    canvas.zoom_out_below(0.6)
+    assert_no_field "Value for topic of Look up topic"
+    assert_no_selector ".react-flow__node input, .react-flow__node textarea"
   end
 end

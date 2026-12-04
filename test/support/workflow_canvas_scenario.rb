@@ -11,6 +11,7 @@ class WorkflowCanvasScenario
   include CompositeHelper
 
   COUNT_BLOCK = "local/count-report@1"
+  LOOKUP_BLOCK = "local/lookup-topic@1"
 
   attr_reader :company, :user, :reviewer, :project, :workflow
 
@@ -40,11 +41,11 @@ class WorkflowCanvasScenario
     # BlockInsertion#call refuses the reserved aixle/ namespace (it only takes a reviewed ModuleDefinition), so a built-in block goes through the expander it wraps.
     result = ref.start_with?("aixle/") ? insertion.send(:insert_composite) : insertion.call
     steps = result.steps
-    left = steps.map { |step| step.canvas_position["x"] }.min
-    top = steps.map { |step| step.canvas_position["y"] }.min
-    steps.each do |step|
-      step.update_columns(canvas_position: { "x" => step.canvas_position["x"] - left + at["x"],
-                                             "y" => step.canvas_position["y"] - top + at["y"] })
+    placed = steps.to_h { |step| [ step, step.canvas_position || { "x" => 0, "y" => 0 } ] }
+    left = placed.values.map { |position| position["x"] }.min
+    top = placed.values.map { |position| position["y"] }.min
+    placed.each do |step, position|
+      step.update_columns(canvas_position: { "x" => position["x"] - left + at["x"], "y" => position["y"] - top + at["y"] })
     end
     steps.first.composite.to_h["instance"]
   end
@@ -61,6 +62,20 @@ class WorkflowCanvasScenario
                                     "output_asset_specs" => [ { "name" => "report.md", "asset_type" => "file", "required" => true } ] } ] } }
     )
     COUNT_BLOCK
+  end
+
+  def stamp_lookup_block
+    schema = { "type" => "object", "properties" => { "topic" => { "type" => "string" } } }
+    create(:mcp_server, :with_tool_schemas, scope: @project, name: "Lookup", snapshot_tools: [
+      { "name" => "find_topic", "description" => "Find a topic", "input_schema" => schema, "annotations" => { "readOnlyHint" => true } }
+    ])
+    stamp_composite(
+      { "format_version" => 1, "kind" => "block", "namespace" => "local", "slug" => "lookup-topic", "version" => 1,
+        "executor" => "action", "label" => "Look up topic", "effect" => "read",
+        "ports" => { "in" => { "topic" => "aixle/string@1" }, "out" => { "result" => "aixle/record@1" } },
+        "config" => schema, "uses" => { "transport" => "mcp", "connection" => "Lookup", "operation" => "find_topic" } }
+    )
+    LOOKUP_BLOCK
   end
 
   def add_secret(name: "API_TOKEN")

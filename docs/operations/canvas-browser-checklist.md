@@ -18,7 +18,8 @@ Do not repeat these by hand.
   dependency, also after Save; binding by keyboard (**Bind to…**) and from Start is stored; an edge and a node are removed;
   the legacy group shows "Inputs fixed when inserted"; Start is inside the pane at the default window size.
 - **Data panels** (`workflow_data_panels_test.rb`): Transform data, Read a URL (secret, header, prefix) and Approval
-  reviewers are filled, Saved and read back; the node subtitles; the allowed host.
+  reviewers are filled, Saved and read back; the node subtitles; the result format, the timeout and a block's typed input
+  edited on the canvas, Saved and read back, and gone below zoom 0.6; the allowed host.
 - **Run form** (`workflow_run_form_test.rb`): a number typed key by key keeps its decimal; a date and time typed in
   Europe/Madrid reaches the server with `+01:00`; the run starts and its page loads.
 

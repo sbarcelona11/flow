@@ -276,6 +276,31 @@ class WorkflowCanvasPage < SitePrism::Page
 
   def fit_view = page.find(".react-flow__controls-fitview").click
 
+  # Wheels the canvas in around `element` until it reaches `level`, then rests the pointer on the empty canvas.
+  def zoom_in_at(element, level)
+    x, y = element.native.node.pinpoint
+    mouse = page.driver.browser.mouse
+    mouse.move(x: x, y: y)
+    30.times do
+      break if zoom >= level
+
+      mouse.wheel(delta_y: -50)
+    end
+    raise "the canvas stayed at zoom #{zoom}, below #{level}" unless zoom >= level
+
+    rest_x, rest_y = pane_point
+    mouse.move(x: rest_x, y: rest_y)
+  end
+
+  def zoom_out_below(level)
+    20.times do
+      break if zoom < level
+
+      page.find(".react-flow__controls-zoomout").click
+    end
+    raise "the canvas stayed at zoom #{zoom}, not below #{level}" unless zoom < level
+  end
+
   def pick(label, option, absent: [])
     page.find_field(label).click
     page.assert_selector "[role='option']", text: option, exact_text: true
