@@ -39,6 +39,8 @@ export const runsSession = (kind: StepKind) => !isControlKind(kind) && kind !== 
 
 export const ACTION_OUTPUT_DEFAULT = 'result.json';
 
+export const TRANSFORM_DEFAULT_NAMES = { json: 'result.json', text: 'result.txt' } as const;
+
 const EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
   'audio/mpeg': 'mp3',
@@ -580,6 +582,18 @@ export function withoutOrphanBranches(steps: Step[]): Step[] {
     if (kept.length === Object.keys(s.branchDependencies).length) return s;
     return { ...s, branchDependencies: kept.length > 0 ? Object.fromEntries(kept) : null };
   });
+}
+
+/** The steps with one field of one step set; branch edges a dependency or Condition change leaves behind are dropped. */
+export function withStepField(steps: Step[], stepId: number, field: string, value: unknown): Step[] {
+  const next = steps.map((s) => {
+    if (s.id !== stepId) return s;
+    const changed = { ...s, [field]: value };
+    return field === 'dependsOnStepIds'
+      ? { ...changed, branchDependencies: pruneBranches(s.branchDependencies, value as number[]) }
+      : changed;
+  });
+  return field === 'kindConfig' ? withoutOrphanBranches(next) : next;
 }
 
 /** The branch edges with the one from `conditionId` set to `branch`, or removed for null (run either way). */

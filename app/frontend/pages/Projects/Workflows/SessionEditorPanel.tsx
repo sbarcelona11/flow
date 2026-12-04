@@ -1,4 +1,4 @@
-import { Checkbox, MultiSelect, NumberInput, SegmentedControl, Select, Switch, TextInput } from '@mantine/core';
+import { Checkbox, MultiSelect, NumberInput, SegmentedControl, Select, Switch } from '@mantine/core';
 import {
   IconArrowsExchange2,
   IconArrowUpRight,
@@ -30,14 +30,7 @@ import { fileSources } from './actionArguments';
 import { ActionStepFields, type StepUpgradeContext } from './ActionStepFields';
 import { ApprovalReviewersField, type ReviewerOptions } from './ApprovalReviewersField';
 import { BudgetCapField } from './BudgetCapField';
-import {
-  CONTROL_STEP_MAX_SECONDS,
-  isCondition,
-  isControlKind,
-  runsSession,
-  type StepKind,
-  withBranchChoice,
-} from './builderDraft';
+import { isCondition, isControlKind, runsSession, type StepKind, withBranchChoice } from './builderDraft';
 import classes from './BuilderPage.module.css';
 import { branchOf } from './canvas/graph';
 import type { StartOutput } from './canvas/useStartOutputs';
@@ -47,6 +40,8 @@ import { HttpRequestStepFields } from './HttpRequestStepFields';
 import { IssueList } from './IssueList';
 import { type AvailableInput, REFERENCE_GROUPS } from './referenceCatalog';
 import { RunWorkflowStepFields } from './RunWorkflowStepFields';
+import { ApprovalTimeoutSetting } from './settingWidgets/ApprovalTimeoutSetting';
+import { WaitSetting } from './settingWidgets/WaitSetting';
 import { TransformStepFields } from './TransformStepFields';
 import type { ActionTargets } from './useActionTargets';
 import type { Blocks } from './useBlocks';
@@ -123,8 +118,6 @@ const STEP_KIND_OPTIONS: { value: StepKind; label: string }[] = [
 const ACTION_KIND_OPTION: { value: StepKind; label: string } = { value: 'action', label: 'Action' };
 const RUN_WORKFLOW_KIND_OPTION: { value: StepKind; label: string } = { value: 'run_workflow', label: 'Run a workflow' };
 
-const MAX_HOURS = CONTROL_STEP_MAX_SECONDS / 3600;
-
 const MAX_REVISIONS = 5;
 
 interface ControlSettingsProps {
@@ -148,51 +141,16 @@ function ApprovalSettings({
   reviewerOptions?: ReviewerOptions;
 }) {
   const config = step.kindConfig;
-  const [hours, setHours] = useState<string | number>((config.timeoutSeconds ?? 0) / 3600);
   const [revisions, setRevisions] = useState<string | number>(config.maxRevisions ?? 0);
 
   return (
     <>
-      <label className={classes.fieldLabel} htmlFor={`approval-hours-${step.id}`}>
-        Expires after (hours)
-      </label>
-      <NumberInput
-        id={`approval-hours-${step.id}`}
-        value={hours}
-        min={1}
-        max={MAX_HOURS}
-        allowDecimal={false}
-        allowNegative={false}
-        clampBehavior="blur"
-        disabled={readOnly}
-        onChange={(value) => {
-          setHours(value);
-          if (typeof value === 'number') {
-            onFieldChange('kindConfig', { ...config, timeoutSeconds: value * 3600 });
-          }
-        }}
-        styles={SELECT_STYLES}
+      <ApprovalTimeoutSetting
+        stepId={step.id}
+        value={config}
+        readOnly={readOnly}
+        onChange={(next) => onFieldChange('kindConfig', next)}
       />
-      <div style={{ marginTop: 10 }}>
-        <label className={classes.fieldLabel}>If no one decides</label>
-        <Select
-          data={[
-            { value: 'fail', label: 'Fail' },
-            { value: 'skip', label: 'Skip' },
-          ]}
-          value={config.onTimeout ?? 'fail'}
-          onChange={(v) => onFieldChange('kindConfig', { ...config, onTimeout: v ?? 'fail' })}
-          disabled={readOnly}
-          allowDeselect={false}
-          aria-label="If no one decides"
-          styles={SELECT_STYLES}
-        />
-        <div className={classes.consequence}>
-          {config.onTimeout === 'skip'
-            ? 'The workflow continues without this step when the time runs out.'
-            : 'The workflow run stops when the time runs out.'}
-        </div>
-      </div>
       {actionsEnabled && (
         <ApprovalReviewersField
           value={config.reviewers ?? []}
@@ -253,113 +211,6 @@ function ApprovalSettings({
           />
           <div className={classes.consequence}>
             The reviewer can send the previous step back with feedback, up to this many times. 0 turns it off.
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
-const WAIT_MODES = [
-  { value: 'for', label: 'For' },
-  { value: 'until', label: 'Until the time in shared context key' },
-];
-
-function WaitDuration({
-  seconds,
-  readOnly,
-  onFieldChange,
-}: {
-  seconds: number;
-  readOnly: boolean;
-  onFieldChange: ControlSettingsProps['onFieldChange'];
-}) {
-  const [hours, setHours] = useState<string | number>(Math.floor(seconds / 3600));
-  const [minutes, setMinutes] = useState<string | number>(Math.floor((seconds % 3600) / 60));
-  const atMax = typeof hours === 'number' && hours >= MAX_HOURS;
-  const shownMinutes = atMax ? 0 : minutes;
-
-  const commitIfValid = (nextHours: string | number, nextMinutes: string | number) => {
-    if (typeof nextHours !== 'number' || typeof nextMinutes !== 'number') return;
-    const total = nextHours * 3600 + nextMinutes * 60;
-    if (total >= 60 && total <= CONTROL_STEP_MAX_SECONDS) onFieldChange('kindConfig', { delaySeconds: total });
-  };
-
-  const commitOnBlur = () => {
-    const asNumber = (value: string | number) => (typeof value === 'number' ? value : 0);
-    const raw = asNumber(hours) * 3600 + asNumber(shownMinutes) * 60;
-    const total = Math.min(CONTROL_STEP_MAX_SECONDS, Math.max(60, raw));
-    setHours(Math.floor(total / 3600));
-    setMinutes(Math.floor((total % 3600) / 60));
-    onFieldChange('kindConfig', { delaySeconds: total });
-  };
-
-  return (
-    <div className={classes.field2Col} style={{ marginTop: 10 }}>
-      <NumberInput
-        label="Hours"
-        value={hours}
-        min={0}
-        max={MAX_HOURS}
-        allowDecimal={false}
-        allowNegative={false}
-        clampBehavior="blur"
-        disabled={readOnly}
-        onChange={(value) => {
-          setHours(value);
-          commitIfValid(value, typeof value === 'number' && value >= MAX_HOURS ? 0 : minutes);
-        }}
-        onBlur={commitOnBlur}
-        styles={SELECT_STYLES}
-      />
-      <NumberInput
-        label="Minutes"
-        value={shownMinutes}
-        min={0}
-        max={59}
-        allowDecimal={false}
-        allowNegative={false}
-        clampBehavior="blur"
-        disabled={readOnly || atMax}
-        onChange={(value) => {
-          setMinutes(value);
-          commitIfValid(hours, value);
-        }}
-        onBlur={commitOnBlur}
-        styles={SELECT_STYLES}
-      />
-    </div>
-  );
-}
-
-function WaitSettings({ step, readOnly, onFieldChange }: ControlSettingsProps) {
-  const config = step.kindConfig;
-  const mode = config.untilContextKey === undefined ? 'for' : 'until';
-
-  return (
-    <>
-      <SegmentedControl
-        data={WAIT_MODES}
-        value={mode}
-        disabled={readOnly}
-        onChange={(next) =>
-          onFieldChange('kindConfig', next === 'for' ? { delaySeconds: 3600 } : { untilContextKey: '' })
-        }
-      />
-      {mode === 'for' ? (
-        <WaitDuration seconds={config.delaySeconds ?? 3600} readOnly={readOnly} onFieldChange={onFieldChange} />
-      ) : (
-        <div style={{ marginTop: 10 }}>
-          <TextInput
-            label="Shared context key"
-            placeholder="e.g. release.go_live_at"
-            value={config.untilContextKey ?? ''}
-            disabled={readOnly}
-            onChange={(e) => onFieldChange('kindConfig', { untilContextKey: e.currentTarget.value })}
-            styles={SELECT_STYLES}
-          />
-          <div className={classes.consequence}>
-            The run resumes at the time stored under this key. A time already past resumes at once.
           </div>
         </div>
       )}
@@ -1048,7 +899,12 @@ export function SessionEditorPanel({
               reviewerOptions={reviewerOptions}
             />
           ) : (
-            <WaitSettings step={step} readOnly={readOnly} onFieldChange={onFieldChange} />
+            <WaitSetting
+              stepId={step.id}
+              value={step.kindConfig}
+              readOnly={readOnly}
+              onChange={(next) => onFieldChange('kindConfig', next)}
+            />
           )}
         </div>
       )}

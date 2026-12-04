@@ -28,6 +28,7 @@ import {
   withoutOrphanBranches,
   withApprovalBefore,
   withoutStep,
+  withStepField,
   withPositions,
   withProvenance,
 } from './builderDraft';
@@ -737,6 +738,33 @@ describe('withoutOrphanBranches', () => {
   it('turns a Condition into another kind without leaving edges behind', () => {
     const steps = [withKind(check, 'wait'), other, post];
     expect(withoutOrphanBranches(steps)[2].branchDependencies).toEqual({ '2': 'else' });
+  });
+});
+
+describe('withStepField', () => {
+  it('updates one step field and prunes branches as updateStepField did', () => {
+    const check = buildStep({ id: 1, kind: 'action', kindConfig: { target: 'condition' } });
+    const other = buildStep({ id: 2, position: 2, kind: 'action', kindConfig: { target: 'condition' } });
+    const post = buildStep({
+      id: 3,
+      position: 3,
+      dependsOnStepIds: [1, 2],
+      branchDependencies: { '1': 'then', '2': 'else' },
+    });
+    const steps = [check, other, post];
+
+    const renamed = withStepField(steps, 3, 'name', 'Publish');
+    expect(renamed[2]).toMatchObject({ name: 'Publish', branchDependencies: { '1': 'then', '2': 'else' } });
+    expect(renamed[0]).toBe(check);
+
+    expect(withStepField(steps, 3, 'dependsOnStepIds', [2])[2]).toMatchObject({
+      dependsOnStepIds: [2],
+      branchDependencies: { '2': 'else' },
+    });
+
+    const unconditioned = withStepField(steps, 2, 'kindConfig', { target: 'transform' });
+    expect(unconditioned[1].kindConfig).toEqual({ target: 'transform' });
+    expect(unconditioned[2].branchDependencies).toEqual({ '1': 'then' });
   });
 });
 

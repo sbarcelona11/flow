@@ -48,7 +48,6 @@ import {
   draftBlockStep,
   draftStep,
   draftSubStep,
-  pruneBranches,
   remapSelection,
   type StepKind,
   snapshotOf,
@@ -57,6 +56,7 @@ import {
   withKind,
   withoutOrphanBranches,
   withoutStep,
+  withStepField,
   stepKey,
 } from './builderDraft';
 import { ungroup as ungroupSteps } from './builderDraft';
@@ -436,16 +436,7 @@ const BuilderPage = () => {
   }, []);
 
   const updateStepField = useCallback((stepId: number, field: string, value: unknown) => {
-    setSteps((prev) => {
-      const next = prev.map((s) => {
-        if (s.id !== stepId) return s;
-        const changed = { ...s, [field]: value };
-        return field === 'dependsOnStepIds'
-          ? { ...changed, branchDependencies: pruneBranches(s.branchDependencies, value as number[]) }
-          : changed;
-      });
-      return field === 'kindConfig' ? withoutOrphanBranches(next) : next;
-    });
+    setSteps((prev) => withStepField(prev, stepId, field, value));
   }, []);
 
   // --- Sub-step management ---

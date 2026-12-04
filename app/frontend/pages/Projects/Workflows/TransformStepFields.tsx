@@ -1,17 +1,17 @@
-import { SegmentedControl, Text, Textarea, TextInput } from '@mantine/core';
+import { Text, Textarea, TextInput } from '@mantine/core';
 
 import type { Step } from '@/types/generated';
 
 import { EFFECT_LABELS, EFFECT_TEXTS } from 'shared/lib/actionEffects';
 
-import { actionOutputSpecs } from './builderDraft';
+import { actionOutputSpecs, TRANSFORM_DEFAULT_NAMES } from './builderDraft';
 import classes from './BuilderPage.module.css';
 import { INPUT_STYLES } from './inputStyles';
 import { KeyValueRows } from './KeyValueRows';
+import { TransformFormatSetting } from './settingWidgets/TransformFormatSetting';
 
 export const EXPRESSION_MAX = 4096;
 
-const DEFAULT_NAMES = { json: 'result.json', text: 'result.txt' } as const;
 const FUNCTIONS = 'sum, avg, min, max, round, diff, pct_change, format_date, to_string, join';
 
 interface Props {
@@ -30,15 +30,7 @@ export function TransformStepFields({ step, readOnly, onFieldChange }: Props) {
 
   const changeName = (name: string) => {
     update({ outputName: name });
-    onFieldChange('outputAssetSpecs', actionOutputSpecs(name.trim() || DEFAULT_NAMES[format]));
-  };
-
-  const changeFormat = (next: 'json' | 'text') => {
-    const other = DEFAULT_NAMES[next === 'json' ? 'text' : 'json'];
-    const current = config.outputName ?? '';
-    const outputName = current === other || current === '' ? DEFAULT_NAMES[next] : current;
-    update({ outputFormat: next, outputName });
-    onFieldChange('outputAssetSpecs', actionOutputSpecs(outputName));
+    onFieldChange('outputAssetSpecs', actionOutputSpecs(name.trim() || TRANSFORM_DEFAULT_NAMES[format]));
   };
 
   return (
@@ -86,24 +78,19 @@ export function TransformStepFields({ step, readOnly, onFieldChange }: Props) {
       </div>
 
       <div style={{ marginBottom: 12 }}>
-        <Text size="sm" fw={500} mb={4}>
-          Result
-        </Text>
-        <SegmentedControl
-          size="xs"
-          aria-label="Result format"
-          value={format}
-          disabled={readOnly}
-          data={[
-            { value: 'json', label: 'JSON' },
-            { value: 'text', label: 'Text' },
-          ]}
-          onChange={(value) => changeFormat(value as 'json' | 'text')}
+        <TransformFormatSetting
+          stepId={step.id}
+          value={config}
+          readOnly={readOnly}
+          onChange={(next) => {
+            onFieldChange('kindConfig', next);
+            onFieldChange('outputAssetSpecs', actionOutputSpecs(next.outputName ?? TRANSFORM_DEFAULT_NAMES.json));
+          }}
         />
         <TextInput
           mt={8}
           label="Output name"
-          value={config.outputName ?? DEFAULT_NAMES[format]}
+          value={config.outputName ?? TRANSFORM_DEFAULT_NAMES[format]}
           disabled={readOnly}
           styles={INPUT_STYLES}
           onChange={(e) => changeName(e.currentTarget.value)}

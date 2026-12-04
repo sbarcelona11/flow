@@ -11,6 +11,7 @@ import { actionOutputSpecs } from './builderDraft';
 import classes from './BuilderPage.module.css';
 import { INPUT_STYLES } from './inputStyles';
 import { KeyValueRows } from './KeyValueRows';
+import { HttpTimeoutSetting } from './settingWidgets/HttpTimeoutSetting';
 
 const MAX_ROWS = 20;
 const NONE = 'none';
@@ -59,9 +60,9 @@ export function HttpRequestStepFields({ step, readOnly, configItems, projectId =
     update({ secretId: Number(value), secretHeader: config.secretHeader ?? DEFAULT_SECRET_HEADER });
   };
 
-  const setNumber = (key: 'timeoutSeconds' | 'maxBytes', value: string | number, scale = 1) => {
-    if (typeof value === 'number') update({ [key]: Math.round(value * scale) });
-    else onFieldChange('kindConfig', withoutKeys(config, [key]));
+  const setMaxBytes = (value: string | number) => {
+    if (typeof value === 'number') update({ maxBytes: Math.round(value * 1024) });
+    else onFieldChange('kindConfig', withoutKeys(config, ['maxBytes']));
   };
 
   const changeOutput = (name: string) => {
@@ -164,15 +165,11 @@ export function HttpRequestStepFields({ step, readOnly, configItems, projectId =
       </div>
 
       <div style={{ marginBottom: 12, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-        <NumberInput
-          label="Timeout (seconds)"
-          min={1}
-          max={60}
-          allowDecimal={false}
-          value={config.timeoutSeconds ?? ''}
-          disabled={readOnly}
-          styles={INPUT_STYLES}
-          onChange={(value) => setNumber('timeoutSeconds', value)}
+        <HttpTimeoutSetting
+          stepId={step.id}
+          value={config}
+          readOnly={readOnly}
+          onChange={(next) => onFieldChange('kindConfig', next)}
         />
         <NumberInput
           label="Largest answer (KB)"
@@ -181,7 +178,7 @@ export function HttpRequestStepFields({ step, readOnly, configItems, projectId =
           value={config.maxBytes != null ? Math.round(config.maxBytes / 1024) : ''}
           disabled={readOnly}
           styles={INPUT_STYLES}
-          onChange={(value) => setNumber('maxBytes', value, 1024)}
+          onChange={setMaxBytes}
         />
       </div>
 
