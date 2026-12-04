@@ -50,10 +50,10 @@ module Approvals
       lists.any? { |ids| ids.is_a?(Array) && ids.include?(user.id) }
     end
 
-    def awaited_names(step_run)
+    def awaited_names(step_run, users: nil)
       return unless named?(step_run)
 
-      users = User.where(id: step_run.reviewer_user_ids).index_by(&:id)
+      users ||= User.where(id: step_run.reviewer_user_ids).index_by(&:id)
       step_run.reviewer_user_ids.filter_map { |id| users[id]&.then { |user| user.name.presence || user.email } }
     end
 

@@ -155,8 +155,20 @@ class Web::Company::Projects::WorkflowsController < Web::Company::Projects::Appl
       runners: InertiaRails.defer(group: "resources") { runner_options(including: workflow.owned_runner) },
       runnable_workflows: InertiaRails.defer(group: "resources") {
         Workflows::RunnableOptions.for(current_project, workflow).map { |option| RunnableWorkflowResource.new(option).to_h }
-      }
+      },
+      recent_runs: InertiaRails.defer(group: "runs") { Workflows::RunOverlay.recent(current_project, workflow) },
+      run_overlay: InertiaRails.defer(group: "runs") { run_overlay_props(workflow) }
     }
+  end
+
+  # `overlay_run`: a run id, "none" for no overlay, or absent for the newest run.
+  def run_overlay_props(workflow)
+    choice = params[:overlay_run].to_s
+    return if choice == "none"
+
+    runs = Workflows::RunOverlay.runs(current_project, workflow)
+    run = choice.present? ? runs.find_by(id: choice) : runs.first
+    run && Workflows::RunOverlay.call(run: run, shown: workflow)
   end
 
   def open_draft_props(workflow)
