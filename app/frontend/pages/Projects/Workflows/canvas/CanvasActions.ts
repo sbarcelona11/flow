@@ -53,6 +53,8 @@ export interface CanvasActions {
   unbindStoredPort: (instance: string, port: string) => void;
   /** Opens the node search with only the nodes that fit this port, beside the node, as a wire dropped on the canvas would. */
   newNodeFromPort: (nodeId: string, handleId: string) => void;
+  /** Whether newNodeFromPort can open for the port: it has a type the search can match. */
+  canStartFromPort: (nodeId: string, handleId: string) => boolean;
 }
 
 const none: CanvasActions = {
@@ -83,6 +85,7 @@ const none: CanvasActions = {
   setStoredLiteral: () => {},
   unbindStoredPort: () => {},
   newNodeFromPort: () => {},
+  canStartFromPort: () => false,
 };
 
 export const CanvasActionsContext = createContext<CanvasActions>(none);

@@ -145,8 +145,9 @@ function ConnectionLine({ connection }: { connection: NodeConnection }) {
 const typeText = (port: PortChip) => port.type || 'any';
 
 function BindMenu({ step, port, bound }: { step: Step; port: PortChip; bound: boolean }) {
-  const { bindingOptions, bind, unbind, newNodeFromPort } = useCanvasActions();
+  const { bindingOptions, bind, unbind, newNodeFromPort, canStartFromPort } = useCanvasActions();
   const options = bindingOptions(step.id);
+  const startable = canStartFromPort(String(step.id), `in:${port.name}`);
   return (
     <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
       <Menu position="bottom-start" withinPortal>
@@ -163,10 +164,12 @@ function BindMenu({ step, port, bound }: { step: Step; port: PortChip; bound: bo
               {`${option.stepName}: ${option.port} (${option.type ?? 'any'})`}
             </Menu.Item>
           ))}
-          <Menu.Divider />
-          <Menu.Item onClick={() => newNodeFromPort(String(step.id), `in:${port.name}`)}>
-            {NEW_NODE_FROM_PORT}
-          </Menu.Item>
+          {(startable || bound) && <Menu.Divider />}
+          {startable && (
+            <Menu.Item onClick={() => newNodeFromPort(String(step.id), `in:${port.name}`)}>
+              {NEW_NODE_FROM_PORT}
+            </Menu.Item>
+          )}
           {bound && <Menu.Item onClick={() => unbind(step.id, port.name)}>Remove binding</Menu.Item>}
         </Menu.Dropdown>
       </Menu>

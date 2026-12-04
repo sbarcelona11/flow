@@ -124,6 +124,7 @@ function StoredBindMenu({
 }) {
   const {
     newNodeFromPort,
+    canStartFromPort,
     storedBindingOptions,
     bindStoredPort,
     startBindingOptions,
@@ -221,7 +222,9 @@ function StoredBindMenu({
           >
             Set a value…
           </Menu.Item>
-          <Menu.Item onClick={() => newNodeFromPort(nodeId, `in:${port.name}`)}>{NEW_NODE_FROM_PORT}</Menu.Item>
+          {canStartFromPort(nodeId, `in:${port.name}`) && (
+            <Menu.Item onClick={() => newNodeFromPort(nodeId, `in:${port.name}`)}>{NEW_NODE_FROM_PORT}</Menu.Item>
+          )}
           {port.connected && (
             <Menu.Item onClick={() => unbindStoredPort(instance, port.name)}>Remove binding</Menu.Item>
           )}

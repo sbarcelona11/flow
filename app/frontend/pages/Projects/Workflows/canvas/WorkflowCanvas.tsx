@@ -1233,6 +1233,15 @@ function Canvas({
       setStoredLiteral,
       unbindStoredPort,
       newNodeFromPort,
+      canStartFromPort: (nodeId, handleId) =>
+        typedOrigin(
+          latest.current.steps,
+          latest.current.blocks,
+          nodeId,
+          handleId,
+          handleId.startsWith('in:') ? 'target' : 'source',
+          latest.current.start,
+        ) !== null,
     }),
     [
       newNodeFromPort,

@@ -2621,6 +2621,20 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     );
   });
 
+  it('offers New node from this port… only on a port a node can be started from', async () => {
+    const withoutProducer = group().filter((s) => s.id === 2);
+    const { unmount } = renderPage(
+      <Host initial={withoutProducer} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />,
+    );
+
+    await screen.findByRole('group', { name: /^Group Invoice flow/ });
+    expect(screen.queryByRole('button', { name: 'Port menu of sent on Invoice flow' })).not.toBeInTheDocument();
+    unmount();
+
+    renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+    expect(await screen.findByRole('button', { name: 'Port menu of sent on Invoice flow' })).toBeInTheDocument();
+  });
+
   it("re-reads a group's handle positions when its ports arrive after the first measure", async () => {
     const { rerender } = renderPage(<Host initial={group()} blocks={[]} projectId={1} actionsEnabled />);
     await screen.findByRole('group', { name: /^Group / });

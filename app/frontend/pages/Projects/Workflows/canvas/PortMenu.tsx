@@ -11,7 +11,8 @@ const keepClicks = (event: MouseEvent<HTMLElement>) => event.stopPropagation();
 
 /** The menu of an out port: what a drag from its handle onto the empty canvas does, by keyboard. */
 export function PortMenu({ nodeId, handleId, label }: { nodeId: string; handleId: string; label: string }) {
-  const { newNodeFromPort } = useCanvasActions();
+  const { newNodeFromPort, canStartFromPort } = useCanvasActions();
+  if (!canStartFromPort(nodeId, handleId)) return null;
   return (
     <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
       <Menu position="bottom-start" withinPortal>
