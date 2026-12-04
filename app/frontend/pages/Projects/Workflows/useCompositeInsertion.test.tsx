@@ -1,10 +1,10 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Step } from '@/types/generated';
+import type { ModuleBlock, Step } from '@/types/generated';
 import { buildBlock, buildCompositeBlock } from 'test/factories/moduleBlock';
 import { buildStep } from 'test/factories/step';
-import { answerFetch } from 'test/fetchStub';
+import { answerFetch, jsonResponse } from 'test/fetchStub';
 import { act, renderHook, renderPage, screen, userEvent, waitFor } from 'test/renderPage';
 
 import type { StartOutput } from './canvas/useStartOutputs';
@@ -129,6 +129,31 @@ describe('Projects/Workflows/useCompositeInsertion', () => {
     });
   });
 
+  it('calls then with the inserted steps', async () => {
+    answerFetch({ [EXPAND]: serverExpansion });
+    const { hook, current } = setup();
+    const then = vi.fn();
+
+    act(() => hook.result.current.start(composite, { x: 0, y: 0 }, null, { then }));
+
+    await waitFor(() => expect(then).toHaveBeenCalledTimes(1));
+    expect(then).toHaveBeenCalledWith(current());
+    expect(current().map((s) => s.composite?.instance)).toEqual([INSTANCE, INSTANCE]);
+  });
+
+  it('tells the caller when the expansion fails', async () => {
+    answerFetch({ [EXPAND]: jsonResponse({ error: 'Unknown block' }, 422) });
+    const { hook, current } = setup();
+    const then = vi.fn();
+    const onCancel = vi.fn();
+
+    act(() => hook.result.current.start(composite, null, null, { then, onCancel }));
+
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+    expect(then).not.toHaveBeenCalled();
+    expect(current()).toEqual([]);
+  });
+
   describe('the connect dialog', () => {
     const flow = buildCompositeBlock();
     const startOutputs: StartOutput[] = [
@@ -144,25 +169,27 @@ describe('Projects/Workflows/useCompositeInsertion', () => {
     const fetchBlock = buildBlock({ key: 'local/fetch@1', ports: { in: {}, out: { rows: 'string' } } });
     const draftProducer = { ...fetchRows, id: -2, name: 'Draft rows' };
 
-    function Host({ steps }: { steps: Step[] }) {
+    type StartOptions = Parameters<ReturnType<typeof useCompositeInsertion>['start']>[3];
+
+    function Host({ steps, block = flow, options }: { steps: Step[]; block?: ModuleBlock; options?: StartOptions }) {
       const { start, dialog } = useCompositeInsertion({
         projectId: 7,
         workflowId: 3,
         steps,
-        blocks: [flow, fetchBlock],
+        blocks: [block, fetchBlock],
         startOutputs,
         setSteps: vi.fn(),
         announce: vi.fn(),
       });
       return (
         <>
-          <button onClick={() => start(flow, null)}>Insert flow</button>
+          <button onClick={() => start(block, null, null, options)}>Insert flow</button>
           {dialog}
         </>
       );
     }
 
-    const insertWith = async (steps: Step[]) => {
+    const insertWith = async (steps: Step[], block?: ModuleBlock, options?: StartOptions) => {
       const requests: { bindings: unknown }[] = [];
       answerFetch({
         [EXPAND]: (init?: RequestInit) => {
@@ -170,10 +197,55 @@ describe('Projects/Workflows/useCompositeInsertion', () => {
           return { instance: INSTANCE, warnings: [], unbound: [], steps: [] };
         },
       });
-      renderPage(<Host steps={steps} />);
+      renderPage(<Host steps={steps} block={block} options={options} />);
       await userEvent.click(screen.getByRole('button', { name: 'Insert flow' }));
       return requests;
     };
+
+    const twoInputs = buildCompositeBlock(
+      { ports: { in: { invoice: 'string', customer: 'string' }, out: { sent: 'string' } } },
+      {
+        ports: {
+          in: {
+            invoice: { type: 'string', description: null, targets: [], consumers: [], wholeArgument: true },
+            customer: { type: 'string', description: null, targets: [], consumers: [], wholeArgument: true },
+          },
+          out: {},
+        },
+      },
+    );
+
+    it('expands at once when the preset covers every input', async () => {
+      const requests = await insertWith([], flow, { preset: { invoice: { context: 'webhook.body' } } });
+
+      await waitFor(() => expect(requests).toHaveLength(1));
+      expect(requests[0].bindings).toEqual({ invoice: { context: 'webhook.body' } });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('opens the dialog with the preset chosen when some inputs are left', async () => {
+      const requests = await insertWith([], twoInputs, { preset: { invoice: { context: 'webhook.body' } } });
+
+      expect(await screen.findByRole('combobox', { name: 'invoice' })).toHaveValue('Start: Webhook body (string)');
+      expect(requests).toHaveLength(0);
+      await userEvent.type(screen.getByRole('textbox', { name: 'customer value' }), 'ACME');
+      await userEvent.click(screen.getByRole('button', { name: 'Insert' }));
+      await waitFor(() => expect(requests).toHaveLength(1));
+      expect(requests[0].bindings).toEqual({ invoice: { context: 'webhook.body' }, customer: { literal: 'ACME' } });
+    });
+
+    it('tells the caller when the dialog is closed without inserting', async () => {
+      const then = vi.fn();
+      const onCancel = vi.fn();
+      const requests = await insertWith([], flow, { then, onCancel });
+
+      await screen.findByRole('dialog');
+      await userEvent.keyboard('{Escape}');
+
+      await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+      expect(then).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(0);
+    });
 
     it('writes an output source for a saved step and one for a draft step by its key', async () => {
       const saved = await insertWith([fetchRows]);

@@ -7,10 +7,11 @@ import { plainLine } from 'shared/resources/connectors/reviewText';
 
 import { agentFileOptions, type BindingOption } from './canvas/connections';
 import type { StartOutput } from './canvas/useStartOutputs';
-import { clipToBytes, type PortSource, producerRef, sourceGroups } from './portBindings';
+import { clipToBytes, namesStep, type PortSource, producerRef, sourceGroups } from './portBindings';
 
 const outputValue = (option: BindingOption) => `out:${option.stepId}:${option.port}`;
 const contextValue = (output: StartOutput) => `ctx:${output.key}`;
+const NO_INITIAL: Record<string, PortSource> = {};
 
 interface DialogProps {
   block: ModuleBlock;
@@ -18,6 +19,8 @@ interface DialogProps {
   /** The workflow's steps: the files plain agent steps declare are offered next to the block outputs. */
   steps: Step[];
   startOutputs: StartOutput[];
+  /** A source already picked for some ports, shown as their choice; the person can change it. */
+  initial?: Record<string, PortSource>;
   busy: boolean;
   problem: string | null;
   onConnect: (bindings: Record<string, PortSource>) => void;
@@ -33,6 +36,7 @@ export function ConnectInputsDialog({
   options,
   steps,
   startOutputs,
+  initial = NO_INITIAL,
   busy,
   problem,
   onConnect,
@@ -40,8 +44,25 @@ export function ConnectInputsDialog({
 }: DialogProps) {
   const ports = Object.entries(block.composite?.ports.in ?? {});
   const sources = [...options, ...agentFileOptions(steps)];
-  const [chosen, setChosen] = useState<Record<string, string | null>>({});
-  const [typed, setTyped] = useState<Record<string, string>>({});
+  const choiceOf = (source: PortSource): string | null => {
+    const { output, context } = source;
+    if (output) {
+      const option = sources.find(
+        (o) => namesStep(o.stepId, output.step) && (o.file ?? `${o.port}.json`) === output.file,
+      );
+      return option ? outputValue(option) : null;
+    }
+    const start = context === undefined ? undefined : startOutputs.find((o) => o.key === context);
+    return start ? contextValue(start) : null;
+  };
+  const [chosen, setChosen] = useState<Record<string, string | null>>(() =>
+    Object.fromEntries(Object.entries(initial).map(([name, source]) => [name, choiceOf(source)])),
+  );
+  const [typed, setTyped] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      Object.entries(initial).flatMap(([name, { literal }]) => (literal === undefined ? [] : [[name, literal]])),
+    ),
+  );
 
   const sourceOf = (name: string): PortSource | null => {
     const value = chosen[name];

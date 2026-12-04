@@ -7,16 +7,22 @@ import { renderPage, screen, userEvent } from 'test/renderPage';
 
 import type { BindingOption } from './canvas/connections';
 import { ConnectInputsDialog } from './ConnectInputsDialog';
+import type { PortSource } from './portBindings';
 
 const block = buildCompositeBlock();
 
-function show(options: BindingOption[] = [], steps = [buildStep({ id: 9, position: 9 })]) {
+function show(
+  options: BindingOption[] = [],
+  steps = [buildStep({ id: 9, position: 9 })],
+  initial?: Record<string, PortSource>,
+) {
   const onConnect = vi.fn();
   renderPage(
     <ConnectInputsDialog
       block={block}
       options={options}
       steps={steps}
+      initial={initial}
       startOutputs={[]}
       busy={false}
       problem={null}
@@ -59,6 +65,27 @@ describe('ConnectInputsDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Insert' }));
 
     expect(onConnect).toHaveBeenCalledWith({ invoice: { output: { step: 1, file: 'plan.md' } } });
+  });
+
+  describe('opens the dialog with the preset chosen when some inputs are left', () => {
+    it('shows an output source as the chosen option and sends it unchanged', async () => {
+      const plan = { stepId: -1, stepName: 'Plan', port: 'plan', type: 'aixle/string@1', file: 'plan.md' };
+      const onConnect = show([plan], undefined, { invoice: { output: { step: 'new-1', file: 'plan.md' } } });
+
+      expect(screen.getByRole('combobox', { name: 'invoice' })).toHaveValue('Plan: plan (aixle/string@1)');
+      await userEvent.click(screen.getByRole('button', { name: 'Insert' }));
+
+      expect(onConnect).toHaveBeenCalledWith({ invoice: { output: { step: 'new-1', file: 'plan.md' } } });
+    });
+
+    it('shows a literal as the typed value', async () => {
+      const onConnect = show([], undefined, { invoice: { literal: 'INV-1' } });
+
+      expect(screen.getByRole('textbox', { name: 'invoice value' })).toHaveValue('INV-1');
+      await userEvent.click(screen.getByRole('button', { name: 'Insert' }));
+
+      expect(onConnect).toHaveBeenCalledWith({ invoice: { literal: 'INV-1' } });
+    });
   });
 
   it('offers the output file a plain agent step declares, as the Bind to menu does', async () => {

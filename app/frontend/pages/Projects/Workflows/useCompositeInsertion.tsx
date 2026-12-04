@@ -28,12 +28,29 @@ interface Options {
   onInserted?: (firstStepId: number) => void;
 }
 
+export interface InsertOptions {
+  /** Sources for some or all of the block's inputs; the dialog is skipped when they cover every one. */
+  preset?: Record<string, PortSource>;
+  /** Called once the block's steps are in the draft. */
+  then?: (added: Step[]) => void;
+  /** Called when the insertion ends without steps: the dialog was closed, or the expansion failed. */
+  onCancel?: () => void;
+}
+
 interface Pending {
   block: ModuleBlock;
   at: Point | null;
   /** The step the block should run after: the first steps of the block wait for it. */
   after: number | null;
+  options: InsertOptions;
 }
+
+export type StartInsertion = (
+  block: ModuleBlock,
+  at: Point | null,
+  after?: number | null,
+  options?: InsertOptions,
+) => void;
 
 const NO_START: StartOutput[] = [];
 
@@ -54,7 +71,7 @@ export function useCompositeInsertion({
   setSteps,
   announce,
   onInserted,
-}: Options): { start: (block: ModuleBlock, at: Point | null, after?: number | null) => void; dialog: ReactNode } {
+}: Options): { start: StartInsertion; dialog: ReactNode } {
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -62,8 +79,11 @@ export function useCompositeInsertion({
   latest.current = { steps, blocks };
 
   const run = useCallback(
-    async ({ block, at, after }: Pending, bindings: Record<string, PortSource>, quiet: boolean) => {
-      if (projectId == null) return;
+    async ({ block, at, after, options }: Pending, bindings: Record<string, PortSource>, quiet: boolean) => {
+      if (projectId == null) {
+        options.onCancel?.();
+        return;
+      }
       setBusy(true);
       setProblem(null);
       try {
@@ -90,6 +110,7 @@ export function useCompositeInsertion({
           return roots.reduce((acc, root) => withDependency(acc, root.id, after) ?? acc, next);
         });
         setPending(null);
+        options.then?.(added);
         const label = plainLine(block.label, 80);
         announce(`${label} inserted as ${added.length} ${added.length === 1 ? 'step' : 'steps'}`);
         if (expansion.warnings.length > 0)
@@ -98,8 +119,12 @@ export function useCompositeInsertion({
       } catch (error) {
         const message =
           error instanceof ApiError || error instanceof Error ? error.message : 'The block was not inserted.';
-        if (!quiet) notifications.show({ color: 'red', message });
         setProblem(message);
+        // In the dialog the problem is shown and the person can try again; closing the dialog cancels.
+        if (!quiet) {
+          notifications.show({ color: 'red', message });
+          options.onCancel?.();
+        }
       } finally {
         setBusy(false);
       }
@@ -108,10 +133,11 @@ export function useCompositeInsertion({
   );
 
   const start = useCallback(
-    (block: ModuleBlock, at: Point | null, after: number | null = null) => {
-      const next = { block, at, after };
+    (block: ModuleBlock, at: Point | null, after: number | null = null, options: InsertOptions = {}) => {
+      const next = { block, at, after, options };
+      const preset = options.preset ?? {};
       setProblem(null);
-      if (Object.keys(block.composite?.ports.in ?? {}).length === 0) void run(next, {}, false);
+      if (Object.keys(block.composite?.ports.in ?? {}).every((port) => port in preset)) void run(next, preset, false);
       else setPending(next);
     },
     [run],
@@ -123,11 +149,15 @@ export function useCompositeInsertion({
       block={pending.block}
       options={bindingOptions(steps, blocks, null)}
       steps={steps}
+      initial={pending.options.preset}
       startOutputs={startOutputs}
       busy={busy}
       problem={problem}
       onConnect={(bindings) => void run(pending, bindings, true)}
-      onClose={() => setPending(null)}
+      onClose={() => {
+        setPending(null);
+        pending.options.onCancel?.();
+      }}
     />
   );
 

@@ -61,6 +61,7 @@ import { blockRefusal, routePick } from '../nodeSearch/pickRoute';
 import { isLegacyInstance, withoutStoredBinding, withStoredBinding } from '../portBindings';
 import type { Selection } from '../SessionTreeNav';
 import { type Blocks, isCompositeBlock, projectBlocks } from '../useBlocks';
+import type { InsertOptions } from '../useCompositeInsertion';
 
 import { type CanvasActions, CanvasActionsContext } from './CanvasActions';
 import { CanvasPalette } from './CanvasPalette';
@@ -108,6 +109,7 @@ import { MakeLoopDialog } from './MakeLoopDialog';
 import { SaveAsBlockDialog } from './SaveAsBlockDialog';
 import { StartNodeComponent } from './StartNode';
 import { StepNodeComponent } from './StepNode';
+import type { Made } from './useConnectionQueue';
 import { useLoopBodies } from './useLoopBodies';
 import { usePortCheck } from './usePortCheck';
 import type { StartOutput } from './useStartOutputs';
@@ -187,7 +189,7 @@ interface Props {
   /** The draft differs from what is saved. */
   dirty?: boolean;
   /** Inserts a composite block at a canvas position; the builder asks for its inputs first. */
-  onInsertComposite?: (block: ModuleBlock, at: Point, after?: number | null) => void;
+  onInsertComposite?: (block: ModuleBlock, at: Point, after?: number | null, options?: InsertOptions) => void;
   /** A block was made, so the builder's list of blocks is out of date. */
   onBlocksChanged?: () => void;
   /** What the workflow's triggers provide. Given (even empty), the canvas draws the virtual Start node. */
@@ -231,6 +233,13 @@ const newInstance = (): string =>
   'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
 
 const round = (p: Point): Point => ({ x: Math.round(p.x), y: Math.round(p.y) });
+
+/** Whether an answer awaited from now on is still the latest; a queued connection is never overtaken. */
+const takeTicket = (counter: { current: number }, queued: boolean): (() => boolean) => {
+  if (queued) return () => true;
+  const ticket = ++counter.current;
+  return () => ticket === counter.current;
+};
 
 /** The local nodes for a new graph: React Flow's measurements and an in-flight drag survive it. */
 function mergeNodes(next: CanvasNode[], previous: CanvasNode[]): CanvasNode[] {
@@ -575,15 +584,16 @@ function Canvas({
     [say],
   );
 
-  // Only the latest drop or menu choice is applied: an older answer arriving late must not overwrite it.
+  // Only the latest drop or menu choice is applied: an older answer arriving late must not overwrite it. A queued
+  // connection takes no ticket: it feeds a node just made, so it neither replaces a person's choice nor is replaced.
   const connectTicket = useRef(0);
 
   /** Writes a stored binding, after the server has said the types fit. The drag and the "Bind to…" menu both end here. */
   const connectGroup = useCallback(
-    async (plan: GroupPlan | ContextPlan) => {
-      const ticket = ++connectTicket.current;
+    async (plan: GroupPlan | ContextPlan, queued = false) => {
+      const stillLatest = takeTicket(connectTicket, queued);
       const verdict = await portCheck.ensure(plan.pair);
-      if (ticket !== connectTicket.current) return;
+      if (!stillLatest()) return;
       if (!verdict.ok) {
         refuse(verdict.reason ?? 'These ports cannot be connected');
         return;
@@ -613,16 +623,16 @@ function Canvas({
   );
 
   const handleConnect = useCallback(
-    async (connection: Connection) => {
+    async (connection: Connection, queued = false) => {
       const plan = planConnection(latest.current.steps, latest.current.blocks, connection, latest.current.start);
       if (plan.kind === 'dependency') runAfter(plan.stepId, plan.dependencyId);
       else if (plan.kind === 'branch') runOnBranch(plan.stepId, plan.conditionId, plan.branch);
       else if (plan.kind === 'refused') refuse(plan.message);
-      else if (plan.kind === 'group' || plan.kind === 'context') await connectGroup(plan);
+      else if (plan.kind === 'group' || plan.kind === 'context') await connectGroup(plan, queued);
       else {
-        const ticket = ++connectTicket.current;
+        const stillLatest = takeTicket(connectTicket, queued);
         const verdict = await portCheck.ensure(plan.pair);
-        if (ticket !== connectTicket.current) return;
+        if (!stillLatest()) return;
         if (!verdict.ok) {
           refuse(verdict.reason ?? 'These ports cannot be connected');
           return;
@@ -824,7 +834,7 @@ function Canvas({
 
   /** Adds the step the palette entry makes at `target` (the selection when omitted), and selects and focuses it. */
   const addFromPalette = useCallback(
-    (make: (current: Step[], at: Point) => Step, target?: InsertTarget) => {
+    (make: (current: Step[], at: Point) => Step, target?: InsertTarget, onMade?: (made: Made) => void) => {
       if (!onStepsChange) return;
       const { steps: current, positions: resolved } = latest.current;
       const picked = target ?? pickTarget();
@@ -837,37 +847,51 @@ function Canvas({
       pendingFocus.current = String(step.id);
       onSelect(step.id);
       say(`${step.name} added${afterId !== null ? `, runs after ${nameOf(afterId)}` : ''}`);
+      onMade?.({ kind: 'step', stepId: step.id });
     },
     [onStepsChange, pickTarget, placeNew, onSelect, say, nameOf],
   );
 
+  /** Inserts a composite block; `onMade` hears of its group once the expansion is in the draft. */
+  const insertComposite = useCallback(
+    (block: ModuleBlock, target: InsertTarget, onMade?: (made: Made) => void) => {
+      const then = (added: Step[]) => {
+        const instance = added[0]?.composite?.instance;
+        if (instance) onMade?.({ kind: 'group', instance });
+      };
+      const at = target.at ?? placeNew(null, target.anchor);
+      if (onMade) onInsertComposite?.(block, at, target.afterId, { then });
+      else onInsertComposite?.(block, at, target.afterId);
+    },
+    [onInsertComposite, placeNew],
+  );
+
   const installBlockHere = useCallback(
-    (entry: CompanyBlock, target: InsertTarget = pickTarget()) => {
+    (entry: CompanyBlock, target: InsertTarget = pickTarget(), onMade?: (made: Made) => void) => {
       if (!onInstallBlock) return;
       onInstallBlock(entry, (block) => {
         if (!isCompositeBlock(block)) {
-          addFromPalette((current, at) => draftBlockStep(current, block, at), target);
+          addFromPalette((current, at) => draftBlockStep(current, block, at), target, onMade);
           return;
         }
         if (target.afterId !== null && !latest.current.steps.some((step) => step.id === target.afterId)) {
           say(`${block.label} was not added: the step it was to follow is no longer there`);
           return;
         }
-        onInsertComposite?.(block, target.at ?? placeNew(null, target.anchor), target.afterId);
+        insertComposite(block, target, onMade);
       });
     },
-    [onInstallBlock, pickTarget, placeNew, onInsertComposite, addFromPalette, say],
+    [onInstallBlock, pickTarget, insertComposite, addFromPalette, say],
   );
 
   const addBlock = useCallback(
-    (block: ModuleBlock, target: InsertTarget) => {
+    (block: ModuleBlock, target: InsertTarget, onMade?: (made: Made) => void) => {
       const refusal = blockRefusal(block);
       if (refusal) say(refusal);
-      else if (isCompositeBlock(block))
-        onInsertComposite?.(block, target.at ?? placeNew(null, target.anchor), target.afterId);
-      else addFromPalette((current, at) => draftBlockStep(current, block, at), target);
+      else if (isCompositeBlock(block)) insertComposite(block, target, onMade);
+      else addFromPalette((current, at) => draftBlockStep(current, block, at), target, onMade);
     },
-    [say, onInsertComposite, placeNew, addFromPalette],
+    [say, insertComposite, addFromPalette],
   );
 
   const knownBlock = useCallback(
@@ -890,15 +914,15 @@ function Canvas({
   );
 
   const addEntry = useCallback(
-    (entry: LibraryEntry, target: InsertTarget = pickTarget()) => {
+    (entry: LibraryEntry, target: InsertTarget = pickTarget(), onMade?: (made: Made) => void) => {
       const picked = routePick(entry, {
         find: knownBlock,
         status: library?.status ?? blocksStatus,
         aixleStatus: library?.aixleStatus ?? 'idle',
       });
-      if (picked.route === 'draft') addFromPalette(picked.make, target);
-      else if (picked.route === 'install') installBlockHere(picked.entry, target);
-      else if (picked.route === 'block') addBlock(picked.block, target);
+      if (picked.route === 'draft') addFromPalette(picked.make, target, onMade);
+      else if (picked.route === 'install') installBlockHere(picked.entry, target, onMade);
+      else if (picked.route === 'block') addBlock(picked.block, target, onMade);
       else say(picked.message);
     },
     [pickTarget, addFromPalette, installBlockHere, knownBlock, addBlock, say, library, blocksStatus],
