@@ -206,8 +206,6 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     { budget_spend: Budgets::Ledger.spend_by_step(run), budget_run_spent: Budgets::Ledger.run_spent_cents(run.id) }
   end
 
-  # The approvals each For each of this run waits on, keyed by the For each's step run, for the loops that have an item
-  # waiting. The items come from the step run's own children, never from the request.
   def canvas_props(workflow)
     steps = workflow.visible_steps
     ActiveRecord::Associations::Preloader.new(records: steps, associations: %i[sub_steps resource_links]).call
@@ -215,6 +213,8 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       workflow_id: workflow.id }
   end
 
+  # The approvals each For each of this run waits on, keyed by the For each's step run, for the loops that have an item
+  # waiting. The items come from the step run's own children, never from the request.
   def approval_reviews_props(run)
     asset_url = lambda do |child, asset|
       download_api_v1_project_workflow_run_workflow_run_asset_path(project_id: child.project_id, workflow_run_id: child.id, id: asset.id)
