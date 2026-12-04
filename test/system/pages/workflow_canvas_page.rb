@@ -137,6 +137,22 @@ class WorkflowCanvasPage < SitePrism::Page
     page.evaluate_script("parseFloat(getComputedStyle(document.querySelector(#{"#{edge_selector(id)} path.react-flow__edge-path".to_json})).strokeWidth)")
   end
 
+  EDGE_COLOUR_SCRIPT = <<~JS
+    (function (selector, token) {
+      const probe = document.createElement('span');
+      probe.style.color = `var(${token})`;
+      document.body.appendChild(probe);
+      const resolved = getComputedStyle(probe).color;
+      probe.remove();
+      return [getComputedStyle(document.querySelector(selector + ' path.react-flow__edge-path')).stroke, resolved];
+    })
+  JS
+
+  # The colour an edge's path is stroked in, and the colour the token resolves to.
+  def edge_colour(id, token)
+    page.evaluate_script("#{EDGE_COLOUR_SCRIPT}(#{edge_selector(id).to_json}, #{token.to_json})")
+  end
+
   def pane_rect
     page.evaluate_script("document.querySelector('.react-flow__pane').getBoundingClientRect().toJSON()")
   end

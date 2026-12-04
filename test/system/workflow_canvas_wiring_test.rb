@@ -123,6 +123,17 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     drawn, token = @canvas.port_colour(handle, "--app-port-text")
     assert_equal token, drawn
 
+    mismatch = "bind:#{@count}.count"
+    reporter.update_columns(port_bindings: reporter.port_bindings.merge("count" => { "output" => { "step" => summarizer.id, "file" => "summary.md" } }))
+    visit current_url
+    @canvas.wait_until_ready
+    assert_selector "#{@canvas.edge_selector(mismatch)}[aria-label$='output type does not match']"
+    @canvas.select_edge(mismatch)
+    page.execute_script("arguments[0].focus()", find(@canvas.edge_selector(mismatch)))
+    assert_selector "#{@canvas.edge_selector(mismatch)}:focus"
+    drawn, token = @canvas.edge_colour(mismatch, "--app-danger-fg")
+    assert_equal token, drawn
+
     @canvas.emulate!(color_scheme: "dark")
     assert_selector "html[data-mantine-color-scheme='dark']"
     @canvas.screenshot_canvas(Rails.root.join("tmp/screenshots/p15-2-ports-dark.png")) if ENV["CANVAS_SCREENSHOT"]

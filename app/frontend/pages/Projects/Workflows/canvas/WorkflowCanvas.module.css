@@ -260,7 +260,12 @@
   pointer-events: none;
 }
 
-/* Above React Flow's selected and focus stroke, so a selected mismatch still reads as one. */
+/* React Flow's focus stroke (0,4,0) outranks the rule below and reads the selected variable, so it is red here too. */
+.edgeInvalid {
+  --xy-edge-stroke: var(--app-danger-fg);
+  --xy-edge-stroke-selected: var(--app-danger-fg);
+}
+
 .region .edgeInvalid:global(.react-flow__edge) path {
   stroke: var(--app-danger-fg);
   stroke-dasharray: 6 4;
