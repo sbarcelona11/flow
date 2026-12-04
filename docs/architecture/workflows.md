@@ -2260,6 +2260,32 @@ canvas palette's Steps, Data and Logic sections and the `NodeSearch` combobox ar
 - **Known limit.** `NodeSearch` reads the picks once on open, against the entries it has: on a first open while the
   contract is still loading, recents and favourites of nodes not loaded yet are not shown until the next open.
 
+Built 2026-12-04 (P15 slice 2): create by drag and port colours.
+
+- **Typed search.** A wire dropped on empty canvas from a port (`useDropSearch`), or **New node from this port…** in a
+  `PortMenu`, opens `NodeSearch` in typed mode with a `TypedOrigin` (`nodeSearch/typedSearch.ts`): the node and handle,
+  its side and type, the file and producer of an out port, and whether it is a Start output. `candidatePairs` turns each
+  port of each block entry the wire could reach once inserted into a `PortPair`; only blocks are candidates (other
+  nodes have no port the canvas can wire after insertion), and from a Start output only composites. `useTypedSearch`
+  sends the pairs to the server's port check (`usePortCheck`) and keeps one `TypedOffer` per fitting port, with the
+  server's note. The status counts nodes ("Checking which nodes fit…", "<n> nodes fit"); when the check can't be reached
+  every candidate is offered with `checked: false` ("not checked"). **Show all nodes** leaves typed mode. The menu item
+  is offered only where `canStartFromPort` (`CanvasActions`) says a node can be started from that port. A drop from a plain `out`/`in` handle opens
+  the normal search with a dependency after or before the step.
+- **Connection queue.** `canvas/useConnectionQueue.ts`: an insertion reports what it made (`Made`, a step or a group
+  instance), and the connection waits until that node is in the draft's `steps`, then goes through the canvas's own
+  connect path, so the types are checked and a refusal is shown as for a drag; the inserted node stays. A new group fed
+  from an out port gets the binding preset at insertion only when the server already allowed the pair; otherwise it is
+  connected through the queue. A node added from a port menu is placed one layer gap from the source node so it does not
+  cover the port.
+- **Port families.** `canvas/portFamily.ts` maps a type to a family (text, number, boolean, time, record, file, any), a
+  shape (circle, diamond, triangle, hexagon, square, tab, hollow), a list flag (a second ring) and a colour token
+  `--app-port-<family>` (defined for light and dark in `shared/theme/mantineTheme.ts`). Handles carry `data-family`,
+  `data-shape`, `data-list` and `--port-colour`; `DataEdge` strokes in its source port's family, dependency edges stay
+  neutral and a mismatch stays red and dashed. The chip text is `portChipText` (`<name> · <short type>`), the full type
+  in its label. Colours never decide what can connect: the server's type check does. Ports used to render grey because
+  React Flow's handle style overrode ours.
+
 ### Browser tests of the builder
 
 Four Cuprite system tests (headless Chromium, built assets) drive the canvas and the builder's panels. One page object,

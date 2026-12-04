@@ -1070,7 +1070,7 @@ builder from **List** to **Canvas**. It is the same workflow: the same Save, His
 and Run, so a change made in one view shows in the other.
 
 - Each step is a node and each dependency a line from the step that runs first. Block steps
-  show their input and output ports with their types.
+  show their input and output ports with their types, by colour and shape (see "Port colours and shapes" below).
 - Add a step or block from the palette or the node search (see "Adding a node" below): from the palette it appears
   to the right of the selected step and runs after it. Use the step's **Run after** menu to connect it to other steps, and
   **Tidy up** to lay the whole graph out again.
@@ -1120,6 +1120,44 @@ Type to filter, move with the arrow keys and press Enter to add; Escape closes t
 A double-click on the canvas no longer zooms in and Space no longer pans; drag the canvas or use the zoom controls.
 On the first open, while the node list is still loading, recents and favourites of nodes not loaded yet are not shown;
 they show the next time you open the search.
+
+### Adding a node from a port
+
+Drag a wire from a port and drop it on an empty spot of the canvas: the node search opens and lists only the blocks
+that have a port the wire fits (from a Start value, only blocks of several steps). Each fitting port is its own option,
+with Aixle's note on the connection when there is one. The search says "Checking which nodes fit…" while it asks,
+then how many nodes fit ("3 nodes fit"). If the check can't be reached it says so and shows every node with a port,
+marked "not checked". **Show all nodes** goes back to the full list.
+
+The node you pick is placed where you dropped the wire and connected with the same checks as a drag between two ports.
+If the connection is refused, the node stays on the canvas and you are told why; connect it yourself or remove it.
+
+Dropping a wire from a step's plain out handle (not a port) opens the normal search, and the new node runs after that
+step. From a plain in handle, the step runs after the new node.
+
+From the keyboard, open a port's menu ("Port menu of *port* on *node*" on an output or a Start value, **Bind to…**
+on an input) and choose **New node from this port…**. It opens the same search next to the node. The item is offered only
+where a node can be started from that port.
+
+### Port colours and shapes
+
+Each port shows its type by colour and by shape, so you can tell types apart without relying on colour alone. Its chip
+reads the port's name and a short type, such as `topic · text`; the full type is in its label and tooltip.
+
+| Family | Shape | Examples |
+|---|---|---|
+| Text | circle | text |
+| Number | diamond | number, whole number |
+| Yes/no | triangle | yes/no value |
+| Time | hexagon | date, date and time, period |
+| Record | square | record |
+| File | tab | file |
+| Anything else | hollow circle | a port with no declared type |
+
+A list adds a second ring around its item type's shape (a list of text is a circle with a ring). A line that carries
+data takes the colour of the port it starts from; a line that only orders steps keeps its plain colour, and a type mismatch stays
+red and dashed. Colours only help you read the canvas: whether two ports can connect is always decided by Aixle's type
+check.
 
 ## Connecting blocks on the canvas
 
