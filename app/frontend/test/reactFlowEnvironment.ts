@@ -87,7 +87,8 @@ export function flowPane(region: HTMLElement): HTMLElement {
 /** The viewport React Flow has applied, read from its transform: there is no other public view of it. */
 export function flowViewport(region: HTMLElement): { x: number; y: number; zoom: number } {
   const transform = region.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? '';
-  const [x = 0, y = 0, zoom = 1] = (transform.match(/-?[\d.]+/g) ?? []).map(Number);
+  const [x = 0, y = 0] = (transform.match(/translate\(([^)]*)\)/)?.[1].match(/-?[\d.]+/g) ?? []).map(Number);
+  const zoom = Number(transform.match(/scale\(([\d.]+)\)/)?.[1] ?? 1);
   return { x, y, zoom };
 }
 

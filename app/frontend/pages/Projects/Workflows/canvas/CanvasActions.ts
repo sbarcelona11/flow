@@ -64,6 +64,8 @@ export interface CanvasActions {
   updateStepField: (stepId: number, field: string, value: unknown) => void;
   /** Selects the step, which opens it in the side panel. */
   openStep: (stepId: number) => void;
+  /** Opens the asset viewer on the outputs of the step's latest attempt in the shown run. */
+  openOutputs: (stepId: number) => void;
 }
 
 const none: CanvasActions = {
@@ -98,6 +100,7 @@ const none: CanvasActions = {
   newNodeFromPort: () => {},
   updateStepField: () => {},
   openStep: () => {},
+  openOutputs: () => {},
 };
 
 export const CanvasActionsContext = createContext<CanvasActions>(none);

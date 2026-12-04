@@ -40,6 +40,9 @@ import {
 
 import type { CompanyBlock, ModuleBlock, Node, RunnableWorkflow, Step } from '@/types/generated';
 
+import { AssetPreviewModal } from 'shared/resources/assets/AssetPreviewModal';
+import { type PreviewItem, workflowRunAssetToPreviewItem } from 'shared/resources/assets/previewItem';
+
 import { withArgumentLiteral, withoutPortBinding, withPortBinding } from '../actionArguments';
 import type { ReviewerOptions } from '../ApprovalReviewersField';
 import { BLOCK_DRAG_TYPE } from '../BlockLibrary';
@@ -1277,6 +1280,15 @@ function Canvas({
     [onStepsChange],
   );
 
+  const [outputsShown, setOutputsShown] = useState<{ items: PreviewItem[]; index: number } | null>(null);
+  const openOutputs = useCallback(
+    (stepId: number) => {
+      const outputs = overlayStore?.get(stepId)?.outputs ?? [];
+      if (outputs.length > 0) setOutputsShown({ items: outputs.map(workflowRunAssetToPreviewItem), index: 0 });
+    },
+    [overlayStore],
+  );
+
   const actions = useMemo<CanvasActions>(
     () => ({
       editable,
@@ -1319,8 +1331,10 @@ function Canvas({
       newNodeFromPort,
       updateStepField,
       openStep: onSelect,
+      openOutputs,
     }),
     [
+      openOutputs,
       newNodeFromPort,
       updateStepField,
       onSelect,
@@ -1721,6 +1735,14 @@ function Canvas({
             say('Loop made. The workflow is reloading.');
             onLoopMade?.(stepId);
           }}
+        />
+      )}
+      {outputsShown && (
+        <AssetPreviewModal
+          items={outputsShown.items}
+          index={outputsShown.index}
+          onIndexChange={(index) => setOutputsShown({ ...outputsShown, index })}
+          onClose={() => setOutputsShown(null)}
         />
       )}
       {saveOpen && canSaveAsBlock && (

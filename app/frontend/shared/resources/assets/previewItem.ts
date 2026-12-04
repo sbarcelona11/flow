@@ -1,4 +1,4 @@
-import type { Asset, TaskAsset } from '@/types/generated';
+import type { Asset, TaskAsset, WorkflowRunAsset } from '@/types/generated';
 
 export interface PreviewItem {
   key: string;
@@ -29,6 +29,18 @@ export function taskAssetToPreviewItem(asset: TaskAsset, authorName: string | nu
     fileSize: asset.fileSize,
     downloadUrl: asset.fileUrl ?? '',
     authorName,
+    date: asset.createdAt,
+  };
+}
+
+export function workflowRunAssetToPreviewItem(asset: WorkflowRunAsset): PreviewItem {
+  return {
+    key: `run-asset-${asset.id}`,
+    name: asset.name,
+    fileUrl: asset.downloadUrl ?? null,
+    contentType: asset.contentType,
+    fileSize: asset.fileSize,
+    downloadUrl: asset.downloadUrl ?? '',
     date: asset.createdAt,
   };
 }

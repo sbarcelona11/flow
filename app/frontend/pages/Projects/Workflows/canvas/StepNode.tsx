@@ -31,6 +31,7 @@ import { firstExpressionLine, inlineSettingsFor } from './inlineSettings';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
 import { LiteralField, LiteralHint, PANEL_HINT } from './LiteralField';
 import { NodeProblems } from './NodeProblems';
+import { OutputPreview } from './OutputPreview';
 import { portChipText, portHandleLook } from './portFamily';
 import { NEW_NODE_FROM_PORT, PortMenu } from './PortMenu';
 import { runStateDescriptionId } from './runOverlay';
@@ -437,6 +438,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
         {problems.length > 0 && <NodeProblems stepId={step.id} name={step.name} problems={problems} />}
       </div>
       <RunStateStrip stepId={step.id} stepName={step.name} descriptionId={runStateDescriptionId(rfId, id)} />
+      <OutputPreview stepId={step.id} stepName={step.name} />
       <div className={classes.nodeName}>{step.name}</div>
       {detailed && !fieldsShown && <div className={classes.nodeSummary}>{summary(data, reviewerOptions)}</div>}
       {shown && hasInline(inline) && <InlineSettings step={step} inline={inline} />}

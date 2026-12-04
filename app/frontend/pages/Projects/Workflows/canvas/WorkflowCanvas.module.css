@@ -691,6 +691,80 @@
   overflow-wrap: anywhere;
 }
 
+.outputs {
+  margin-top: 4px;
+}
+
+.outputButton {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--app-border-default);
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.outputButton:hover {
+  border-color: var(--app-primary);
+}
+
+.outputImage {
+  display: block;
+  height: auto;
+  max-height: 96px;
+  object-fit: contain;
+}
+
+.outputText {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--app-text-secondary);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 10px;
+  line-height: 1.4;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.outputFile {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.outputIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--app-text-tertiary);
+}
+
+.outputName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outputSize,
+.outputMore,
+.outputCount {
+  flex-shrink: 0;
+  color: var(--app-text-tertiary);
+  font-size: 10px;
+}
+
+.outputCount {
+  margin-top: 4px;
+}
+
 .staleBanner {
   max-width: 60%;
   pointer-events: all;
