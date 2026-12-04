@@ -1294,8 +1294,8 @@ describe('Projects/Workflows/canvas/WorkflowCanvas typed ports', () => {
     renderPage(<Host initial={pair} blocks={[fetcher, sender]} />);
 
     const node = screen.getByRole('group', { name: /^Action Send rows/ });
-    expect(within(node).getByRole('group', { name: 'Input row, type row' })).toHaveTextContent('in row: row');
-    expect(within(node).getByRole('group', { name: 'Input loose, type any' })).toHaveTextContent('in loose: any');
+    expect(within(node).getByRole('group', { name: 'Input row, type row' })).toHaveTextContent(/^row · row$/);
+    expect(within(node).getByRole('group', { name: 'Input loose, type any' })).toHaveTextContent(/^loose · any$/);
     expect(
       within(screen.getByRole('group', { name: /^Action Fetch rows/ })).getByRole('group', {
         name: 'Output rows, type list<row>',
@@ -1339,7 +1339,9 @@ describe('Projects/Workflows/canvas/WorkflowCanvas typed ports', () => {
     const onStepsChange = vi.fn();
     renderPage(<Host initial={bound} blocks={[fetcher, sender]} selected={2} onStepsChange={onStepsChange} />);
 
-    expect(screen.getByRole('group', { name: 'Input row, type row, bound' })).toHaveTextContent('in row: row (bound)');
+    expect(screen.getByRole('group', { name: 'Input row, type row, bound' })).toHaveTextContent(
+      /^row · row \(bound\)$/,
+    );
     await userEvent.click(screen.getByRole('button', { name: 'Bind row of Send rows to…' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove binding' }));
 
@@ -1401,6 +1403,29 @@ describe('Projects/Workflows/canvas/WorkflowCanvas typed ports', () => {
     renderPage(<Host initial={pair} blocks={[fetcher, sender]} selected={2} readOnly />);
 
     expect(screen.queryByRole('button', { name: /^Bind / })).not.toBeInTheDocument();
+  });
+
+  it('keeps the mismatch label over the colour', async () => {
+    const typedFetcher = mcp('fetch', { in: {}, out: { rows: 'aixle/record@1' } });
+    const bound = [
+      pair[0],
+      {
+        ...pair[1],
+        dependsOnStepIds: [1],
+        kindConfig: { ...pair[1].kindConfig, arguments: { row: '{{output:1:rows.json}}' } },
+      },
+    ];
+    const issue: WorkflowIssue = {
+      severity: 'error',
+      code: 'type_mismatch',
+      stepKey: '2',
+      field: 'arguments.row',
+      message: 'row expects row but rows is a record.',
+    };
+    renderPage(<Host initial={bound} blocks={[typedFetcher, sender]} issues={[issue]} />);
+
+    expect(await screen.findByText('Type mismatch')).toBeInTheDocument();
+    expect(screen.getByTestId('handle:1:out:rows')).toHaveAttribute('data-family', 'record');
   });
 
   it('labels a mismatched edge with text and marks the chip invalid, from the server issue', async () => {
@@ -1513,7 +1538,9 @@ describe('Projects/Workflows/canvas/WorkflowCanvas composite blocks', () => {
     expect(within(node).getByRole('group', { name: 'Input invoice, type string, not connected' })).toHaveTextContent(
       'not connected',
     );
-    expect(within(node).getByRole('group', { name: 'Output sent, type string' })).toBeInTheDocument();
+    expect(within(node).getByRole('group', { name: 'Output sent, type string' })).toHaveTextContent(/^sent · string$/);
+    expect(screen.getByTestId(`handle:${INSTANCE}:out:sent`)).toHaveAttribute('data-family', 'any');
+    expect(screen.getByTestId(`handle:${INSTANCE}:out:sent`)).toHaveAttribute('data-shape', 'hollow');
     expect(screen.queryByRole('group', { name: /Summarise/ })).not.toBeInTheDocument();
     expect(await screen.findByLabelText('Invoice flow runs after Fetch rows')).toBeInTheDocument();
   });
@@ -2561,8 +2588,11 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
       name: 'Start, outputs: Start of last week (Monday) (aixle/date@1), from schedule; The request body (untrusted) (aixle/record@1), from webhook',
     });
     expect(node).toHaveTextContent('Schedule');
-    expect(node).toHaveTextContent('Start of last week (Monday)');
-    expect(node).toHaveTextContent('aixle/date@1');
+    const chip = within(node).getByRole('group', { name: 'Output Start of last week (Monday), type aixle/date@1' });
+    expect(chip).toHaveTextContent(/^Start of last week \(Monday\) · date$/);
+    expect(chip).toHaveAttribute('title', 'aixle/date@1');
+    expect(screen.getByTestId('handle:start:out:ctx:period.last_week_start')).toHaveAttribute('data-family', 'time');
+    expect(screen.getByTestId('handle:start:out:ctx:period.last_week_start')).toHaveAttribute('data-shape', 'hexagon');
     expect(node).toHaveTextContent('Webhook');
   });
 

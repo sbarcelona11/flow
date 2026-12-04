@@ -5,6 +5,7 @@ import { memo } from 'react';
 import { useCanvasActions } from './CanvasActions';
 import type { StartNode as StartNodeType, StartNodeOutput } from './graph';
 import { NODE_WIDTH } from './layout';
+import { portChipText, portHandleLook } from './portFamily';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
@@ -50,8 +51,18 @@ function StartNodeView({ id, data }: NodeProps<StartNodeType>) {
           <div className={classes.nodeSummary}>{heading}</div>
           {outputs.map((output) => (
             <div key={output.key} className={classes.portRow} data-side="out">
-              <span className={classes.nodeSummary}>{output.title}</span>
-              {!output.missing && <span className={classes.chip}>{output.type ?? 'any'}</span>}
+              {output.missing ? (
+                <span className={classes.nodeSummary}>{output.title}</span>
+              ) : (
+                <span
+                  role="group"
+                  aria-label={`Output ${output.title}, type ${output.type || 'any'}`}
+                  className={classes.chip}
+                  title={output.type || 'any'}
+                >
+                  {portChipText(output.title, output.type)}
+                </span>
+              )}
               <Handle
                 type="source"
                 position={Position.Right}
@@ -61,6 +72,7 @@ function StartNodeView({ id, data }: NodeProps<StartNodeType>) {
                 title={output.label}
                 data-testid={`handle:start:${output.handle}`}
                 aria-hidden
+                {...portHandleLook(output.type)}
               />
             </div>
           ))}

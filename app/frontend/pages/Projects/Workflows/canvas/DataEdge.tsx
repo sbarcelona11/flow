@@ -2,6 +2,7 @@ import { IconX } from '@tabler/icons-react';
 import { BaseEdge, EdgeLabelRenderer, type EdgeProps, getBezierPath } from '@xyflow/react';
 
 import { useCanvasActions } from './CanvasActions';
+import type { PortFamily } from './portFamily';
 import classes from './WorkflowCanvas.module.css';
 
 /** A bound block port. A type mismatch is written on the edge, not only drawn red and dashed. */
@@ -19,12 +20,17 @@ export function DataEdge({
 }: EdgeProps) {
   const { editable, removeEdge } = useCanvasActions();
   const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
-  const { label, invalid } = (data ?? {}) as { label?: string; invalid?: boolean };
+  const { label, invalid, family } = (data ?? {}) as { label?: string; invalid?: boolean; family?: PortFamily };
   const removable = editable && selected;
 
   return (
     <>
-      <BaseEdge id={id} path={path} markerEnd={markerEnd} />
+      <BaseEdge
+        id={id}
+        path={path}
+        markerEnd={markerEnd}
+        style={family && !invalid ? { stroke: `var(--app-port-${family})` } : undefined}
+      />
       {(invalid || removable) && (
         <EdgeLabelRenderer>
           <div

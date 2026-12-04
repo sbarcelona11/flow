@@ -21,6 +21,7 @@ import { useCanvasActions } from './CanvasActions';
 import type { CompositeNode as CompositeNodeType, CompositeNodeData } from './graph';
 import { COMPOSITE_HEIGHT } from './graph';
 import { NODE_WIDTH } from './layout';
+import { portChipText, portHandleLook } from './portFamily';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
@@ -220,13 +221,13 @@ function StoredBindMenu({ instance, port, label }: { instance: string; port: Gro
 /** The handle of a group's port. Edges and drags meet it, so it is not hidden from pointers, only from assistive tech. */
 function PortHandle({
   side,
-  name,
+  port: { name, type },
   instance,
   connectable,
   style,
 }: {
   side: 'in' | 'out';
-  name: string;
+  port: GroupPort;
   instance: string;
   connectable: boolean;
   style?: CSSProperties;
@@ -238,10 +239,10 @@ function PortHandle({
       id={`${side}:${name}`}
       isConnectable={connectable}
       className={classes.portHandle}
-      style={style}
       title={`${side === 'in' ? 'Input' : 'Output'} ${name}`}
       data-testid={`handle:${instance}:${side}:${name}`}
       aria-hidden
+      {...portHandleLook(type, style)}
     />
   );
 }
@@ -266,13 +267,14 @@ function PortRow({
   const unconnected = side === 'in' && port.connected === false;
   return (
     <div className={classes.portRow} data-side={side}>
-      {withHandle && <PortHandle side={side} name={port.name} instance={instance} connectable={connectable} />}
+      {withHandle && <PortHandle side={side} port={port} instance={instance} connectable={connectable} />}
       <span
         role="group"
         aria-label={`${side === 'in' ? 'Input' : 'Output'} ${port.name}, type ${typeText(port)}${unconnected ? ', not connected' : ''}`}
         className={classes.chip}
+        title={typeText(port)}
       >
-        {side} {port.name}: {typeText(port)}
+        {portChipText(port.name, port.type)}
         {unconnected && <span className={classes.notConnected}> not connected</span>}
       </span>
       {side === 'in' && port.rebindable && wiring && <StoredBindMenu instance={instance} port={port} label={label} />}
@@ -389,7 +391,7 @@ function FrameHandles({ data }: { data: CompositeNodeData }) {
         <PortHandle
           key={`in:${port.name}`}
           side="in"
-          name={port.name}
+          port={port}
           instance={instance}
           connectable={wiring && port.rebindable}
           style={{ top: FRAME_HANDLE_TOP + index * FRAME_HANDLE_STEP }}
@@ -399,7 +401,7 @@ function FrameHandles({ data }: { data: CompositeNodeData }) {
         <PortHandle
           key={`out:${port.name}`}
           side="out"
-          name={port.name}
+          port={port}
           instance={instance}
           connectable={wiring && !summary.legacy}
           style={{ top: FRAME_HANDLE_TOP + index * FRAME_HANDLE_STEP }}

@@ -24,6 +24,7 @@ import { useCanvasActions } from './CanvasActions';
 import type { NodeConnection, PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
 import { NodeProblems } from './NodeProblems';
+import { portChipText, portHandleLook } from './portFamily';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
@@ -196,14 +197,16 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
         isConnectable={connectable}
         className={classes.portHandle}
         data-testid={`handle:${step.id}:${side}:${port.name}`}
+        {...portHandleLook(port.type)}
       />
       <span
         role="group"
         aria-label={`${side === 'in' ? 'Input' : 'Output'} ${port.name}, type ${typeText(port)}${bound ? ', bound' : ''}${port.invalid ? ', type mismatch' : ''}`}
         className={classes.chip}
+        title={typeText(port)}
         data-invalid={port.invalid || undefined}
       >
-        {side} {port.name}: {typeText(port)}
+        {portChipText(port.name, port.type)}
         {bound ? ' (bound)' : ''}
         {port.invalid ? ' (mismatch)' : ''}
       </span>

@@ -1,3 +1,7 @@
+import type { CSSProperties } from 'react';
+
+import { typeName } from '../nodeSearch/nodeLibrary';
+
 export type PortFamily = 'text' | 'number' | 'boolean' | 'time' | 'record' | 'file' | 'any';
 export type PortShape = 'circle' | 'diamond' | 'triangle' | 'hexagon' | 'square' | 'tab' | 'hollow';
 
@@ -39,3 +43,17 @@ export function portLook(type: string | null | undefined): PortLook {
   const family = FAMILY_OF_TYPE[inner ?? raw] ?? 'any';
   return { family, shape: SHAPE_OF_FAMILY[family], list, colour: `var(--app-port-${family})` };
 }
+
+/** What a port handle carries so the stylesheet can draw its shape in its family's colour. */
+export function portHandleLook(type: string | null | undefined, style?: CSSProperties) {
+  const { family, shape, list, colour } = portLook(type);
+  return {
+    'data-family': family,
+    'data-shape': shape,
+    'data-list': String(list),
+    style: { ...style, '--port-colour': colour } as CSSProperties,
+  };
+}
+
+/** The text of a port chip: its name and the short name of its type. */
+export const portChipText = (name: string, type: string | null | undefined) => `${name} · ${typeName(type || 'any')}`;

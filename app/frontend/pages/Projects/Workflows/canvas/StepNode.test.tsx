@@ -166,6 +166,51 @@ describe('Projects/Workflows/canvas/StepNode', () => {
     expect(screen.getByText('Up to 5 items, agent steps not estimated')).toBeInTheDocument();
   });
 
+  describe('typed ports', () => {
+    const writer = buildBlock({
+      key: 'acme/write@1',
+      label: 'Write',
+      ports: { in: { topic: 'aixle/string@1' }, out: { report: 'aixle/file@1' } },
+    });
+    const writeStep: Step = { ...draftBlockStep([], writer), id: 4, position: 1, name: 'Write the report' };
+    const showWriter = () =>
+      renderPage(
+        <div style={{ width: 1200, height: 600 }}>
+          <WorkflowCanvas
+            steps={[writeStep]}
+            issues={[]}
+            blocks={[writer]}
+            selection={null}
+            readOnly
+            onSelect={vi.fn()}
+          />
+        </div>,
+      );
+
+    it('shows a port as name · short type, with the full type in its label', () => {
+      showWriter();
+
+      const chip = screen.getByRole('group', { name: 'Input topic, type aixle/string@1' });
+      expect(chip).toHaveTextContent(/^topic · text$/);
+      expect(chip).toHaveAttribute('title', 'aixle/string@1');
+      expect(screen.getByRole('group', { name: 'Output report, type aixle/file@1' })).toHaveTextContent(
+        /^report · file$/,
+      );
+    });
+
+    it('marks each handle with its family and shape', () => {
+      showWriter();
+
+      const input = screen.getByTestId('handle:4:in:topic');
+      expect(input).toHaveAttribute('data-family', 'text');
+      expect(input).toHaveAttribute('data-shape', 'circle');
+      expect(input).toHaveAttribute('data-list', 'false');
+      const output = screen.getByTestId('handle:4:out:report');
+      expect(output).toHaveAttribute('data-family', 'file');
+      expect(output).toHaveAttribute('data-shape', 'tab');
+    });
+  });
+
   it('shows the effect of the workflow it runs now, not the one saved with the step', () => {
     const run: Step = {
       ...buildStep({ id: 3, name: 'Build the report', position: 1, kind: 'run_workflow' }),

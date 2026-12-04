@@ -185,7 +185,7 @@ describe('toCanvasGraph', () => {
           target: '2',
           sourceHandle: 'out:rows',
           targetHandle: 'in:row',
-          data: { invalid: false },
+          data: { invalid: false, family: 'any' },
         },
       ]);
     });
@@ -206,9 +206,23 @@ describe('toCanvasGraph', () => {
       expect(toCanvasGraph(input([producer, wrapper])).nodes[1].data.binding?.bindable).toBe(false);
     });
 
+    it('colours a data edge by its source port and leaves dependency edges neutral', () => {
+      const lookup = withId(draftBlockStep([], block('lookup', { in: {}, out: { customer: 'aixle/record@1' } })), 1);
+      const reader = withId(draftBlockStep([], sendBlock), 2, {
+        dependsOnStepIds: [1],
+        kindConfig: { ...consumer.kindConfig, arguments: { row: '{{output:1:customer.json}}' } },
+      });
+      const blocks = [block('lookup', { in: {}, out: { customer: 'aixle/record@1' } }), sendBlock];
+      const { edges } = toCanvasGraph(input([lookup, reader, agent(3, [2])], { blocks }));
+
+      const byId = new Map(edges.map((e) => [e.id, e]));
+      expect(byId.get('data:1.customer->2.row')?.data).toEqual({ invalid: false, family: 'record' });
+      expect(byId.get('dep:2->3')?.data?.family).toBeUndefined();
+    });
+
     it('marks the edge and the chip of a type mismatch', () => {
       const { nodes, edges } = toCanvasGraph(input([producer, consumer], { issues: [issue({})] }));
-      expect(edges[0].data).toEqual({ invalid: true });
+      expect(edges[0].data).toEqual({ invalid: true, family: 'any' });
       expect(nodes[1].data.ports?.in).toEqual([
         { name: 'row', type: 'row', invalid: true },
         { name: 'note', type: 'string', invalid: false },
@@ -341,7 +355,7 @@ describe('toCanvasGraph with bound block ports', () => {
       ports: {
         in: {},
         out: {
-          summary: { type: 'string', step: 'work', output: 'summary.md' },
+          summary: { type: 'aixle/string@1', step: 'work', output: 'summary.md' },
           goal: { type: 'string', step: 'work', output: 'goal.md' },
         },
       },
@@ -388,7 +402,7 @@ describe('toCanvasGraph with bound block ports', () => {
         target: `group:${B}`,
         sourceHandle: 'out:summary',
         targetHandle: 'in:notes',
-        data: { invalid: false },
+        data: { invalid: false, family: 'text' },
       },
       {
         id: `bind:${B}.goal`,
@@ -396,7 +410,7 @@ describe('toCanvasGraph with bound block ports', () => {
         target: `group:${B}`,
         sourceHandle: 'out:goal',
         targetHandle: 'in:goal',
-        data: { invalid: false },
+        data: { invalid: false, family: 'any' },
       },
     ]);
   });
@@ -446,7 +460,7 @@ describe('toCanvasGraph with bound block ports', () => {
         target: `group:${B}`,
         sourceHandle: 'out:ctx:period.week_start',
         targetHandle: 'in:goal',
-        data: { invalid: false },
+        data: { invalid: false, family: 'any' },
       },
     ]);
   });
@@ -555,7 +569,8 @@ describe('toCanvasGraph start node', () => {
     expect(edges(outputs).map((e) => [e.id, e.source, e.sourceHandle])).toEqual([
       [`bind:${A}.invoice`, 'start', 'out:ctx:fired_at'],
     ]);
-    expect(edges([]).map((e) => e.data)).toEqual([{ invalid: true, missing: true }]);
+    expect(edges(outputs)[0].data).toEqual({ invalid: false, family: 'time' });
+    expect(edges([]).map((e) => e.data)).toEqual([{ invalid: true, missing: true, family: 'any' }]);
   });
 
   const bound = (context: string) => [
@@ -576,6 +591,7 @@ describe('toCanvasGraph start node', () => {
     expect(edges.map((e) => [e.source, e.sourceHandle, (e.data as { invalid: boolean }).invalid])).toEqual([
       ['start', 'out:ctx:webhook.payload', false],
     ]);
+    expect(edges[0].data).toMatchObject({ family: 'record' });
   });
 
   it('shows a stored key that no output provides as an invalid row and edge on the start node', () => {

@@ -12,6 +12,7 @@ import { bindingsOf, namesStep, producerHandle } from '../portBindings';
 
 import { LAYER_GAP, NODE_HEIGHT, NODE_WIDTH, resolvePositions, type LayoutStep } from './layout';
 import type { LoopBody } from './loopBody';
+import { portLook } from './portFamily';
 import type { LoopBodyState } from './useLoopBodies';
 import type { StartOutput } from './useStartOutputs';
 import classes from './WorkflowCanvas.module.css';
@@ -281,7 +282,10 @@ export function toCanvasGraph({
         target: String(target.id),
         sourceHandle: `out:${port}`,
         targetHandle: `in:${arg}`,
-        data: { invalid: invalidArgs.get(stepKey(target.id))?.has(arg) ?? false },
+        data: {
+          invalid: invalidArgs.get(stepKey(target.id))?.has(arg) ?? false,
+          family: portLook(sourceBlock.ports.out?.[port]).family,
+        },
       });
     }
   }
@@ -342,7 +346,7 @@ export function toCanvasGraph({
     blocks,
     expanded,
     invalidBindings,
-    startKeys: startOutputs ? startOutputs.map((o) => o.key) : null,
+    startOutputs: startOutputs ?? null,
   });
   const ids = new Set(steps.map((s) => s.id));
   const conditions = new Set(steps.filter(isCondition).map((s) => s.id));
@@ -384,8 +388,8 @@ interface BindingEdgesInput {
   blocks: ModuleBlock[];
   expanded: ReadonlySet<string>;
   invalidBindings: Map<string, Set<string>>;
-  /** The context keys the Start node has a handle for; null while it is not drawn from outputs. */
-  startKeys: string[] | null;
+  /** The outputs the Start node has a handle for; null while it is not drawn from outputs. */
+  startOutputs: StartOutput[] | null;
 }
 
 /** The handle a stored context key leaves from: its own output, else the record output it is a field of. */
@@ -399,7 +403,21 @@ function contextHandleKey(key: string, provided: string[]): string | null {
  * One edge per stored binding, from what it reads to the group's in port. A literal draws none. `justified` holds the
  * producer -> consumer pairs of a binding that created its dependency, so the dependency edge is not drawn twice.
  */
-function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, startKeys }: BindingEdgesInput) {
+/** The type of the out port a stored `output` source reads: the block's port, or the group's port it is exposed as. */
+function producedType(steps: Step[], blocks: ModuleBlock[], source: { step: number | string; file: string }) {
+  const producer = steps.find((s) => namesStep(s.id, source.step));
+  if (!producer) return null;
+  const blockOf = (key: string | undefined) => blocks.find((b) => b.key === key);
+  const exposed = Object.values(blockOf(producer.composite?.ref)?.composite?.ports.out ?? {}).find(
+    ({ step, output }) => step === producer.composite?.node && output === source.file,
+  );
+  if (exposed) return exposed.type;
+  const block = producer.kind === 'action' ? blockOf(producer.kindConfig.block) : undefined;
+  return block?.ports.out?.[source.file.replace(/\.json$/, '')] ?? null;
+}
+
+function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, startOutputs }: BindingEdgesInput) {
+  const startKeys = startOutputs ? startOutputs.map((o) => o.key) : null;
   const edges: Edge[] = [];
   const missing = new Set<string>();
   const justified = new Set<string>();
@@ -414,9 +432,11 @@ function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, startKeys }:
     );
     for (const [port, source] of Object.entries(bindings)) {
       let from: { node: string; handle: string } | null = null;
+      let type: string | null = null;
       let notProvided = false;
       if (source.output) {
         from = producerHandle(steps, blocks, expanded, source.output);
+        type = producedType(steps, blocks, source.output);
         const producerId = steps.find((s) => namesStep(s.id, source.output?.step as number | string))?.id;
         if (producerId !== undefined && source.creates_dependency === true) {
           const consumers = blockConsumers.get(port) ?? [];
@@ -428,6 +448,7 @@ function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, startKeys }:
         const key = contextHandleKey(source.context, startKeys);
         if (key === null) missing.add(source.context);
         from = { node: START_NODE_ID, handle: `out:ctx:${key ?? source.context}` };
+        type = startOutputs?.find((o) => o.key === key)?.type ?? null;
         notProvided = key === null;
       }
       if (!from) continue;
@@ -440,6 +461,7 @@ function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, startKeys }:
         data: {
           invalid: notProvided || members.some((m) => invalidBindings.get(stepKey(m.id))?.has(port)),
           ...(notProvided ? { missing: true } : {}),
+          family: portLook(type).family,
         },
       });
     }
