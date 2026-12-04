@@ -215,6 +215,16 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
     '--app-chart-warm-1': '#8a8078',
     '--app-chart-warm-2': '#d2a878',
     '--app-chart-warm-3': '#6f5a4e',
+    /* Workflow port types, Okabe–Ito hues darkened to clear 3:1 on
+       --app-bg-paper. Every port also carries a shape, so colour is never the
+       only cue. */
+    '--app-port-text': '#0072b2',
+    '--app-port-number': '#c75300',
+    '--app-port-boolean': '#b4407f',
+    '--app-port-time': '#008560',
+    '--app-port-record': '#a86400',
+    '--app-port-file': '#7a7000',
+    '--app-port-any': '#7a726b',
     /* Contribution-heatmap intensity ramp — was GitHub's exact greens. */
     /* Label color on a --app-primary fill. Pinned rather than left to
        autoContrast, which measured as still emitting white on the dark-scheme
@@ -305,6 +315,13 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
     '--app-chart-warm-1': '#8a8078',
     '--app-chart-warm-2': '#d2a878',
     '--app-chart-warm-3': '#6f5a4e',
+    '--app-port-text': '#56b4e9',
+    '--app-port-number': '#e8783a',
+    '--app-port-boolean': '#d98bb8',
+    '--app-port-time': '#2bbf8f',
+    '--app-port-record': '#e69f00',
+    '--app-port-file': '#f0e442',
+    '--app-port-any': '#9a938d',
     /* Near-black on #cf6b4a = 5.55:1; white would be 3.59:1. */
     '--mantine-color-brand-contrast': '#0a0908',
     '--app-on-primary': '#0a0908',
