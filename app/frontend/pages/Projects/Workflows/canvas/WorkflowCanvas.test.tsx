@@ -1824,6 +1824,29 @@ describe('Projects/Workflows/canvas/WorkflowCanvas run overlay', () => {
     expect(screen.getByRole('group', { name: 'Run state of Draft spec' })).toHaveTextContent(/^Failed$/);
   });
 
+  it('announces the first state change of a run whose steps start as the last run left them', async () => {
+    const announce = vi.fn();
+    const store = createOverlayStore();
+    store.set(runOf(7, [stepRunOf(1, 'pending')]));
+    renderPage(<Host initial={steps} overlayStore={store} announce={announce} />);
+
+    await act(async () => store.set(runOf(8, [stepRunOf(1, 'pending')])));
+    await act(async () => store.set(runOf(8, [stepRunOf(1, 'running')])));
+
+    expect(announce.mock.calls).toEqual([['Draft spec: Running']]);
+  });
+
+  it('announces the first state change of a run shown after none', async () => {
+    const announce = vi.fn();
+    const store = createOverlayStore();
+    renderPage(<Host initial={steps} overlayStore={store} announce={announce} />);
+
+    await act(async () => store.set(runOf(8, [])));
+    await act(async () => store.set(runOf(8, [stepRunOf(1, 'running')])));
+
+    expect(announce.mock.calls).toEqual([['Draft spec: Running']]);
+  });
+
   it('draws the stale banner the host gives above the canvas', () => {
     renderPage(
       <Host

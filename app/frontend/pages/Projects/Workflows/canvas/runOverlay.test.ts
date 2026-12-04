@@ -62,6 +62,20 @@ describe('Projects/Workflows/canvas/runOverlay', () => {
     expect(overlay.byStep.get(10)?.outputs).toEqual([latest]);
   });
 
+  it('tells set subscribers of every set, before the steps that changed', () => {
+    const store = createOverlayStore();
+    const heard: string[] = [];
+    store.subscribe(10, () => heard.push(`step ${store.get(10)?.state}`));
+    const stop = store.subscribeSet(() => heard.push(`set ${store.overlay()?.runId ?? 'none'}`));
+
+    store.set(overlayOf([]));
+    store.set(overlayOf([stepRun()]));
+    stop();
+    store.set(null);
+
+    expect(heard).toEqual(['set 7', 'set 7', 'step completed', 'step undefined']);
+  });
+
   it('notifies only the steps whose state changed', () => {
     const store = createOverlayStore();
     const runs = [stepRun({ id: 1, state: 'running', completedAt: null }), stepRun({ id: 2, stepId: 20 })];

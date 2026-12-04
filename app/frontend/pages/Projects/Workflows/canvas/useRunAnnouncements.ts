@@ -39,9 +39,9 @@ export function useRunAnnouncements(store: OverlayStore | undefined, steps: Step
       queued = [];
       if (active) say(message);
     };
+    const stopSet = store.subscribeSet(newRun);
     const stops = stepIds.map((stepId) =>
       store.subscribe(stepId, () => {
-        if (newRun()) return;
         const run = store.get(stepId);
         const key = keyOf(stepId);
         if (!run || !key || heard.current.keys.has(key)) return;
@@ -52,6 +52,7 @@ export function useRunAnnouncements(store: OverlayStore | undefined, steps: Step
     );
     return () => {
       active = false;
+      stopSet();
       stops.forEach((stop) => stop());
     };
   }, [store, ids, say]);

@@ -105,6 +105,7 @@ export type OverlayStore = ReturnType<typeof createOverlayStore>;
 export function createOverlayStore() {
   let current: Overlay | null = null;
   const listeners = new Map<number, Set<() => void>>();
+  const setListeners = new Set<() => void>();
 
   return {
     set(overlay: Overlay | null) {
@@ -122,6 +123,7 @@ export function createOverlayStore() {
       for (const stepId of before.keys()) if (!byStep.has(stepId)) changed.push(stepId);
 
       current = overlay && { ...overlay, byStep };
+      setListeners.forEach((listener) => listener());
       for (const stepId of changed) listeners.get(stepId)?.forEach((listener) => listener());
     },
     get: (stepId: number): StepOverlay | undefined => current?.byStep.get(stepId),
@@ -132,6 +134,13 @@ export function createOverlayStore() {
       return () => {
         set.delete(listener);
         if (set.size === 0) listeners.delete(stepId);
+      };
+    },
+    /** Called on every `set`, before the steps that changed; a new run can change no step. */
+    subscribeSet(listener: () => void) {
+      setListeners.add(listener);
+      return () => {
+        setListeners.delete(listener);
       };
     },
     overlay: (): Overlay | null => current,
