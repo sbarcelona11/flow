@@ -16,13 +16,16 @@ import { formatCapCents } from 'shared/lib/budgetCap';
 
 import type { GroupPort } from '../composites';
 import { IssueList } from '../IssueList';
+import { bindingsOf, type PortSource } from '../portBindings';
 
 import { useCanStartFromPort, useCanvasActions } from './CanvasActions';
 import type { CompositeNode as CompositeNodeType, CompositeNodeData } from './graph';
 import { COMPOSITE_HEIGHT } from './graph';
 import { NODE_WIDTH } from './layout';
+import { LiteralField } from './LiteralField';
 import { portChipText, portHandleLook } from './portFamily';
 import { NEW_NODE_FROM_PORT, PortMenu } from './PortMenu';
+import { useInlineFields } from './useDetail';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
@@ -116,11 +119,14 @@ function StoredBindMenu({
   instance,
   port,
   label,
+  literal,
 }: {
   nodeId: string;
   instance: string;
   port: GroupPort;
   label: string;
+  /** The typed value the port reads, shown in a field; absent when the port shows none. */
+  literal?: { value: string | undefined };
 }) {
   const {
     newNodeFromPort,
@@ -188,51 +194,68 @@ function StoredBindMenu({
   const options = storedBindingOptions(instance, port.name);
   const startOptions = startBindingOptions();
   return (
-    <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
-      <Menu position="bottom-start" withinPortal>
-        <Menu.Target>
-          <ActionIcon ref={trigger} size="xs" variant="subtle" aria-label={`Bind ${port.name} of ${label} to…`}>
-            <IconPlugConnected size={12} aria-hidden />
-          </ActionIcon>
-        </Menu.Target>
-        <Menu.Dropdown>
-          <Menu.Label>{`Bind ${port.name} to…`}</Menu.Label>
-          {options.length === 0 && startOptions.length === 0 && (
-            <Menu.Label>No other step has an output port</Menu.Label>
-          )}
-          {options.map((option) => (
+    <>
+      {literal && (
+        <div className={`${classes.literal} nodrag nopan`} onKeyDown={keepKeys} onClick={keepClicks}>
+          <LiteralField
+            type={port.type}
+            value={literal.value}
+            label={`Value for ${port.name} of ${label}`}
+            readOnly={false}
+            onCommit={(next) =>
+              next === undefined
+                ? unbindStoredPort(instance, port.name)
+                : setStoredLiteral(instance, port.name, String(next))
+            }
+          />
+        </div>
+      )}
+      <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
+        <Menu position="bottom-start" withinPortal>
+          <Menu.Target>
+            <ActionIcon ref={trigger} size="xs" variant="subtle" aria-label={`Bind ${port.name} of ${label} to…`}>
+              <IconPlugConnected size={12} aria-hidden />
+            </ActionIcon>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Label>{`Bind ${port.name} to…`}</Menu.Label>
+            {options.length === 0 && startOptions.length === 0 && (
+              <Menu.Label>No other step has an output port</Menu.Label>
+            )}
+            {options.map((option) => (
+              <Menu.Item
+                key={`${option.stepId}:${option.port}`}
+                onClick={() => bindStoredPort(instance, port.name, option)}
+              >
+                {`${option.stepName}: ${option.port} (${option.type ?? 'any'})`}
+              </Menu.Item>
+            ))}
+            {startOptions.map((output) => (
+              <Menu.Item key={`start:${output.key}`} onClick={() => bindStartOutput(instance, port.name, output)}>
+                {`Start: ${output.label} (${output.type ?? 'any'})`}
+              </Menu.Item>
+            ))}
+            <Menu.Divider />
             <Menu.Item
-              key={`${option.stepId}:${option.port}`}
-              onClick={() => bindStoredPort(instance, port.name, option)}
+              onClick={() => {
+                setValue('');
+                setTyping(true);
+              }}
             >
-              {`${option.stepName}: ${option.port} (${option.type ?? 'any'})`}
+              Set a value…
             </Menu.Item>
-          ))}
-          {startOptions.map((output) => (
-            <Menu.Item key={`start:${output.key}`} onClick={() => bindStartOutput(instance, port.name, output)}>
-              {`Start: ${output.label} (${output.type ?? 'any'})`}
-            </Menu.Item>
-          ))}
-          <Menu.Divider />
-          <Menu.Item
-            onClick={() => {
-              setValue('');
-              setTyping(true);
-            }}
-          >
-            Set a value…
-          </Menu.Item>
-          {canStartFromPort(nodeId, `in:${port.name}`) && (
-            <Menu.Item onClick={() => newNodeFromPort(nodeId, `in:${port.name}`, trigger.current)}>
-              {NEW_NODE_FROM_PORT}
-            </Menu.Item>
-          )}
-          {port.connected && (
-            <Menu.Item onClick={() => unbindStoredPort(instance, port.name)}>Remove binding</Menu.Item>
-          )}
-        </Menu.Dropdown>
-      </Menu>
-    </div>
+            {canStartFromPort(nodeId, `in:${port.name}`) && (
+              <Menu.Item onClick={() => newNodeFromPort(nodeId, `in:${port.name}`, trigger.current)}>
+                {NEW_NODE_FROM_PORT}
+              </Menu.Item>
+            )}
+            {port.connected && (
+              <Menu.Item onClick={() => unbindStoredPort(instance, port.name)}>Remove binding</Menu.Item>
+            )}
+          </Menu.Dropdown>
+        </Menu>
+      </div>
+    </>
   );
 }
 
@@ -274,12 +297,18 @@ function PortRow({
   withHandle,
   connectable,
   menus,
+  source,
+  fields,
 }: {
   nodeId: string;
   side: 'in' | 'out';
   port: GroupPort;
   instance: string;
   label: string;
+  /** What the instance stores for the port, if anything. */
+  source: PortSource | undefined;
+  /** The node shows its inline fields. */
+  fields: boolean;
   /** False on the expanded frame, whose handles sit on its edge, outside the scrolling row of chips. */
   withHandle: boolean;
   connectable: boolean;
@@ -301,7 +330,13 @@ function PortRow({
         {unconnected && <span className={classes.notConnected}> not connected</span>}
       </span>
       {side === 'in' && port.rebindable && wiring && (
-        <StoredBindMenu nodeId={nodeId} instance={instance} port={port} label={label} />
+        <StoredBindMenu
+          nodeId={nodeId}
+          instance={instance}
+          port={port}
+          label={label}
+          literal={fields && (!source || source.literal !== undefined) ? { value: source?.literal } : undefined}
+        />
       )}
       {side === 'out' && connectable && menus && (
         <PortMenu nodeId={nodeId} handleId={`out:${port.name}`} label={`Port menu of ${port.name} on ${label}`} />
@@ -380,14 +415,17 @@ function PortRows({
   data,
   withHandles,
   menus,
+  fields,
 }: {
   nodeId: string;
   data: CompositeNodeData;
   withHandles: boolean;
   menus: boolean;
+  fields: boolean;
 }) {
   const { wiring } = useCanvasActions();
   const { summary, instance } = data;
+  const bindings = bindingsOf(summary.steps);
   return (
     <>
       {summary.ports.in.map((port) => (
@@ -401,6 +439,8 @@ function PortRows({
           withHandle={withHandles}
           connectable={wiring && port.rebindable}
           menus={menus}
+          source={bindings?.[port.name]}
+          fields={fields}
         />
       ))}
       {summary.ports.out.map((port) => (
@@ -414,6 +454,8 @@ function PortRows({
           withHandle={withHandles}
           connectable={wiring && !summary.legacy}
           menus={menus}
+          source={undefined}
+          fields={false}
         />
       ))}
     </>
@@ -455,6 +497,7 @@ function FrameHandles({ data }: { data: CompositeNodeData }) {
 
 function CompositeNodeView({ id, data, selected }: NodeProps<CompositeNodeType>) {
   const { summary, expanded } = data;
+  const { shown, handlers } = useInlineFields(selected);
   useRemeasureHandles(
     id,
     `${expanded}:${[...summary.ports.in, ...summary.ports.out].map((port) => port.name).join('|')}`,
@@ -462,14 +505,14 @@ function CompositeNodeView({ id, data, selected }: NodeProps<CompositeNodeType>)
 
   if (expanded) {
     return (
-      <div className={classes.frame}>
+      <div className={classes.frame} {...handlers}>
         <FrameHandles data={data} />
         <div className={classes.frameHead}>
           <span className={classes.nodeName}>{summary.label}</span>
           <Chips data={data} />
           <Actions data={data} />
           <div className={classes.framePorts}>
-            <PortRows nodeId={id} data={data} withHandles={false} menus />
+            <PortRows nodeId={id} data={data} withHandles={false} menus fields={shown} />
           </div>
         </div>
       </div>
@@ -477,7 +520,7 @@ function CompositeNodeView({ id, data, selected }: NodeProps<CompositeNodeType>)
   }
 
   return (
-    <div className={classes.composite} style={{ width: NODE_WIDTH, minHeight: COMPOSITE_HEIGHT }}>
+    <div className={classes.composite} style={{ width: NODE_WIDTH, minHeight: COMPOSITE_HEIGHT }} {...handlers}>
       <Handle type="target" position={Position.Left} id="in" isConnectable={false} className={classes.handle} />
       <Handle type="source" position={Position.Right} id="out" isConnectable={false} className={classes.handle} />
       <div className={classes.nodeHead}>
@@ -485,7 +528,7 @@ function CompositeNodeView({ id, data, selected }: NodeProps<CompositeNodeType>)
       </div>
       <div className={classes.nodeName}>{summary.label}</div>
       <div className={classes.ports}>
-        <PortRows nodeId={id} data={data} withHandles menus={selected} />
+        <PortRows nodeId={id} data={data} withHandles menus={selected} fields={shown} />
       </div>
       <Actions data={data} />
     </div>

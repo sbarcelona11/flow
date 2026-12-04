@@ -9,7 +9,7 @@ import {
   IconSparkles,
 } from '@tabler/icons-react';
 import { Handle, type NodeProps, Position } from '@xyflow/react';
-import { type FocusEvent, type KeyboardEvent, type MouseEvent, memo, type ReactNode, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, memo, type ReactNode, useRef } from 'react';
 
 import type { Step } from '@/types/generated';
 
@@ -18,7 +18,7 @@ import { formatCapCents } from 'shared/lib/budgetCap';
 import { postNavigate } from 'shared/lib/postNavigate';
 
 import { reviewerLabel, type ReviewerOptions } from '../ApprovalReviewersField';
-import { isCondition } from '../builderDraft';
+import { isCondition, outputTokens } from '../builderDraft';
 import { ApprovalTimeoutSetting } from '../settingWidgets/ApprovalTimeoutSetting';
 import { HttpTimeoutSetting } from '../settingWidgets/HttpTimeoutSetting';
 import { TransformFormatSetting } from '../settingWidgets/TransformFormatSetting';
@@ -28,10 +28,11 @@ import { useCanStartFromPort, useCanvasActions } from './CanvasActions';
 import type { NodeConnection, PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
 import { firstExpressionLine, inlineSettingsFor } from './inlineSettings';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
+import { LiteralField } from './LiteralField';
 import { NodeProblems } from './NodeProblems';
 import { portChipText, portHandleLook } from './portFamily';
 import { NEW_NODE_FROM_PORT, PortMenu } from './PortMenu';
-import { useDetail } from './useDetail';
+import { useInlineFields } from './useDetail';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
@@ -193,11 +194,13 @@ interface PortRowProps {
   /** Whether a drag may start or end on the port's handle. */
   connectable: boolean;
   selected: boolean | undefined;
+  /** Shows the typed value of an unconnected input that takes one. */
+  literal: boolean;
 }
 
 /** One port: a visible name and type, its handle (so edges meet it), and its menu: "Bind to…" for an in port. */
-function PortRow({ side, port, bound, step, bindable, connectable, selected }: PortRowProps) {
-  const { editable } = useCanvasActions();
+function PortRow({ side, port, bound, step, bindable, connectable, selected, literal }: PortRowProps) {
+  const { editable, setArgumentLiteral } = useCanvasActions();
   return (
     <div className={classes.portRow} data-side={side}>
       <Handle
@@ -220,6 +223,17 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
         {bound ? ' (bound)' : ''}
         {port.invalid ? ' (mismatch)' : ''}
       </span>
+      {literal && (
+        <div className={`${classes.literal} nodrag nopan`} onKeyDown={keepKeys} onClick={keepClicks}>
+          <LiteralField
+            type={port.type}
+            value={step.kindConfig.arguments?.[port.name]}
+            label={`Value for ${port.name} of ${step.name}`}
+            readOnly={false}
+            onCommit={(value) => setArgumentLiteral(step.id, port.name, value)}
+          />
+        </div>
+      )}
       {side === 'in' && bindable && editable && selected && <BindMenu step={step} port={port} bound={bound} />}
       {side === 'out' && connectable && selected && (
         <PortMenu
@@ -232,11 +246,14 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
   );
 }
 
+type Inline = ReturnType<typeof inlineSettingsFor>;
+
+const hasInline = ({ settings, extras }: Inline) =>
+  settings.length > 0 || Boolean(extras.expressionLine || extras.reviewersSummary);
+
 /** The node's short settings, edited with the side panel's own widgets, and the lines that open the panel. */
-function InlineSettings({ step }: { step: Step }) {
+function InlineSettings({ step, inline: { settings, extras } }: { step: Step; inline: Inline }) {
   const { updateStepField, openStep, reviewerOptions } = useCanvasActions();
-  const { settings, extras } = inlineSettingsFor(step);
-  if (settings.length === 0 && !extras.expressionLine && !extras.reviewersSummary) return null;
   const props = {
     stepId: step.id,
     value: step.kindConfig,
@@ -296,22 +313,21 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   const capped = step.kind === 'agent' || step.kind === 'action';
   const capCents = capped ? step.budgetCents : null;
   const subSteps = step.kind === 'agent' ? step.subSteps.length : 0;
-  const { detailed } = useDetail();
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const inline = editable && detailed && (selected || hovered || focused);
+  const { detailed, shown, handlers } = useInlineFields(selected);
+  const inline = inlineSettingsFor(step);
+  // An inner step of a legacy instance had its inputs pasted in; a Wrapper or a storing instance is not bindable.
+  const literalStep = (binding?.bindable ?? false) && !step.composite;
+  const unconnected = (port: PortChip) =>
+    !(binding?.bound ?? []).includes(port.name) && outputTokens(step.kindConfig.arguments?.[port.name]).length === 0;
+  const literals = literalStep && (ports?.in ?? []).some(unconnected);
+  const fieldsShown = shown && (hasInline(inline) || literals);
 
   return (
     <div
       className={classes.node}
       data-kind={step.kind}
       style={{ width: NODE_WIDTH, minHeight: NODE_HEIGHT }}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
-      onBlur={(event: FocusEvent<HTMLElement>) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
-      }}
+      {...handlers}
     >
       <Handle
         type="target"
@@ -411,8 +427,8 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
         {problems.length > 0 && <NodeProblems stepId={step.id} name={step.name} problems={problems} />}
       </div>
       <div className={classes.nodeName}>{step.name}</div>
-      {detailed && <div className={classes.nodeSummary}>{summary(data, reviewerOptions)}</div>}
-      {inline && <InlineSettings step={step} />}
+      {detailed && !fieldsShown && <div className={classes.nodeSummary}>{summary(data, reviewerOptions)}</div>}
+      {shown && hasInline(inline) && <InlineSettings step={step} inline={inline} />}
       {connection && <ConnectionLine connection={connection} />}
       {ports && (
         <div className={classes.ports}>
@@ -426,6 +442,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
               bindable={binding?.bindable ?? false}
               connectable={editable && (binding?.bindable ?? false)}
               selected={selected}
+              literal={shown && literalStep && unconnected(port)}
             />
           ))}
           {ports.out.map((port) => (
@@ -438,6 +455,7 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
               bindable={false}
               connectable={editable && step.kind !== 'run_workflow'}
               selected={selected}
+              literal={false}
             />
           ))}
         </div>

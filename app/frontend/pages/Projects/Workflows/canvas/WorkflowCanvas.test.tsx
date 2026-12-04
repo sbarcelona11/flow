@@ -4004,3 +4004,296 @@ describe('Projects/Workflows/canvas/WorkflowCanvas inline settings', () => {
     expect(draftPosition('Approve spec')).toBe('auto');
   });
 });
+
+describe('Projects/Workflows/canvas/WorkflowCanvas literal widgets', () => {
+  let restoreResizeObserver: () => void;
+  beforeEach(() => {
+    restoreResizeObserver = reportResizes();
+  });
+  afterEach(() => restoreResizeObserver());
+
+  const applied = (spy: ReturnType<typeof vi.fn>, initial: Step[]) =>
+    (spy.mock.calls as [(steps: Step[]) => Step[]][]).reduce((acc, [updater]) => updater(acc), initial);
+  const reader = buildBlock({
+    key: 'acme/read@1',
+    label: 'Reader',
+    ports: { in: {}, out: { topic: 'aixle/string@1' } },
+  });
+  const writer = buildBlock({
+    key: 'acme/write@1',
+    label: 'Writer',
+    ports: { in: { topic: 'aixle/string@1', urgent: 'aixle/boolean@1', payload: 'aixle/record@1' }, out: {} },
+  });
+  const wrapped = block('wrapped', { in: { topic: 'aixle/string@1' }, out: {} });
+  const blocks = [reader, writer, wrapped];
+  const readStep: Step = {
+    ...draftBlockStep([], reader),
+    id: 1,
+    position: 1,
+    name: 'Read',
+    outputAssetSpecs: [{ name: 'topic.json', assetType: 'file', required: true }],
+  };
+  const writeStep = (args: Record<string, unknown> = {}): Step => {
+    const base = draftBlockStep([], writer);
+    return { ...base, id: 2, position: 2, name: 'Write', kindConfig: { ...base.kindConfig, arguments: args } };
+  };
+  const argumentsOf = (spy: ReturnType<typeof vi.fn>, initial: Step[]) =>
+    applied(spy, initial).find((s) => s.id === 2)?.kindConfig.arguments;
+  const topicField = () => screen.queryByRole('textbox', { name: 'Value for topic of Write' });
+
+  it('stores a typed text value on an unconnected block input', async () => {
+    const onStepsChange = vi.fn();
+    const draft = [readStep, writeStep()];
+    renderPage(<Host initial={draft} blocks={blocks} selected={2} onStepsChange={onStepsChange} />);
+
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Value for topic of Write' }), '  Acme {Enter}');
+
+    expect(argumentsOf(onStepsChange, draft)).toEqual({ topic: 'Acme' });
+    expect(onStepsChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a switch for a yes/no input and stores true', async () => {
+    const onStepsChange = vi.fn();
+    const draft = [readStep, writeStep({ topic: 'Acme' })];
+    renderPage(<Host initial={draft} blocks={blocks} selected={2} onStepsChange={onStepsChange} />);
+
+    await userEvent.click(await screen.findByRole('switch', { name: 'Value for urgent of Write' }));
+
+    expect(argumentsOf(onStepsChange, draft)).toEqual({ topic: 'Acme', urgent: true });
+    expect(screen.getByRole('switch', { name: 'Value for urgent of Write' })).toBeChecked();
+  });
+
+  it('says Connect or set in panel for a record input', async () => {
+    renderPage(<Host initial={[readStep, writeStep()]} blocks={blocks} selected={2} />);
+    const node = screen.getByRole('group', { name: nodeName('Action', 'Write') });
+
+    expect(await within(node).findByText('Connect or set in panel')).toBeInTheDocument();
+    expect(within(node).queryByRole('textbox', { name: 'Value for payload of Write' })).not.toBeInTheDocument();
+  });
+
+  it('shows the widgets only on a selected or hovered node, and never on a read-only canvas', async () => {
+    const view = renderPage(<Host initial={[readStep, writeStep()]} blocks={blocks} />);
+    const node = screen.getByRole('group', { name: nodeName('Action', 'Write') });
+
+    expect(topicField()).not.toBeInTheDocument();
+    expect(within(node).getByText('Writer')).toBeInTheDocument();
+    await userEvent.hover(within(node).getByText('Write'));
+    expect(topicField()).toBeInTheDocument();
+    expect(within(node).queryByText('Writer')).not.toBeInTheDocument();
+    await userEvent.unhover(within(node).getByText('Write'));
+    expect(topicField()).not.toBeInTheDocument();
+    view.unmount();
+
+    renderPage(<Host initial={[readStep, writeStep()]} blocks={blocks} selected={2} readOnly />);
+    expect(screen.getByRole('group', { name: 'Input topic, type aixle/string@1' })).toBeInTheDocument();
+    expect(topicField()).not.toBeInTheDocument();
+  });
+
+  it('hides the widget once the input is connected', async () => {
+    const onStepsChange = vi.fn();
+    const draft = [readStep, writeStep()];
+    renderPage(<Host initial={draft} blocks={blocks} selected={2} onStepsChange={onStepsChange} />);
+    expect(await screen.findByRole('textbox', { name: 'Value for topic of Write' })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Bind topic of Write to…' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Read: topic (aixle/string@1)' }));
+
+    expect(argumentsOf(onStepsChange, draft)).toEqual({ topic: '{{output:1:topic.json}}' });
+    expect(topicField()).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Input topic, type aixle/string@1, bound' })).toBeInTheDocument();
+  });
+
+  it('does not overwrite a binding made while the field was open', async () => {
+    const onStepsChange = vi.fn();
+    const draft = [readStep, writeStep()];
+    renderPage(<Host initial={draft} blocks={blocks} selected={2} onStepsChange={onStepsChange} />);
+    const field = await screen.findByRole('textbox', { name: 'Value for topic of Write' });
+    await userEvent.type(field, 'Draft');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bind topic of Write to…' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Read: topic (aixle/string@1)' }));
+    fireEvent.blur(field);
+
+    expect(argumentsOf(onStepsChange, draft)).toEqual({ topic: '{{output:1:topic.json}}' });
+    expect(topicField()).not.toBeInTheDocument();
+  });
+
+  it('shows no widget for an argument that reads any output', async () => {
+    renderPage(
+      <Host initial={[readStep, writeStep({ topic: 'From {{output:1:notes.md}}' })]} blocks={blocks} selected={2} />,
+    );
+
+    expect(await screen.findByRole('switch', { name: 'Value for urgent of Write' })).toBeInTheDocument();
+    expect(topicField()).not.toBeInTheDocument();
+  });
+
+  it('lets the fields go once the pointer leaves after the focused one was removed', async () => {
+    renderPage(<Host initial={[readStep, writeStep()]} blocks={blocks} selected={2} />);
+    const node = screen.getByRole('group', { name: nodeName('Action', 'Write') });
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Value for topic of Write' }), 'Draft');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bind topic of Write to…' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Read: topic (aixle/string@1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Select Draft spec' }));
+    await userEvent.hover(within(node).getByText('Write'));
+    await userEvent.unhover(within(node).getByText('Write'));
+
+    expect(screen.queryByRole('switch', { name: 'Value for urgent of Write' })).not.toBeInTheDocument();
+  });
+
+  it('does not open the search, delete the node or select it while typing a value', async () => {
+    const onRequestDelete = vi.fn();
+    const onSelect = vi.fn();
+    renderPage(
+      <Host initial={[readStep, writeStep()]} blocks={blocks} onRequestDelete={onRequestDelete} onSelect={onSelect} />,
+    );
+    const node = screen.getByRole('group', { name: nodeName('Action', 'Write') });
+    await userEvent.hover(within(node).getByText('Write'));
+
+    await userEvent.click(screen.getByRole('textbox', { name: 'Value for topic of Write' }));
+    await userEvent.keyboard('/ {Backspace}{ArrowRight}');
+    act(() => screen.getByRole('switch', { name: 'Value for urgent of Write' }).focus());
+    await userEvent.keyboard('/{Backspace}{Delete}{ArrowRight}');
+
+    expect(screen.queryByRole('combobox', { name: 'Search nodes' })).not.toBeInTheDocument();
+    expect(onRequestDelete).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(draftPosition('Write')).toBe('auto');
+  });
+
+  it('hides the summary line while the inline fields show', async () => {
+    renderPage(<Host initial={editable} />);
+    const node = screen.getByRole('group', { name: nodeName('Approval', 'Approve spec', 'Draft spec') });
+    expect(within(node).getByText('Times out after 2 h, then skips')).toBeInTheDocument();
+
+    await userEvent.hover(within(node).getByText('Approve spec'));
+
+    expect(within(node).getByRole('textbox', { name: 'Expires after (hours) of Approve spec' })).toBeInTheDocument();
+    expect(within(node).queryByText('Times out after 2 h, then skips')).not.toBeInTheDocument();
+  });
+
+  it('does not keep the fields after a focused one went with the zoom', async () => {
+    renderPage(<Host initial={editable} />);
+    const canvas = screen.getByRole('region', { name: 'Workflow canvas' });
+    const node = screen.getByRole('group', { name: nodeName('Approval', 'Approve spec', 'Draft spec') });
+    await userEvent.hover(within(node).getByText('Approve spec'));
+    act(() => screen.getByRole('textbox', { name: 'Expires after (hours) of Approve spec' }).focus());
+    await userEvent.unhover(within(node).getByText('Approve spec'));
+
+    for (let i = 0; i < 20 && flowViewport(canvas).zoom >= 0.6; i++)
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom Out' }));
+    for (let i = 0; i < 20 && flowViewport(canvas).zoom < 0.6; i++)
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom In' }));
+
+    expect(flowViewport(canvas).zoom).toBeGreaterThanOrEqual(0.6);
+    expect(screen.queryByRole('textbox', { name: 'Expires after (hours) of Approve spec' })).not.toBeInTheDocument();
+  });
+
+  const A = '11111111-1111-4111-8111-111111111111';
+  const base = buildCompositeBlock();
+  const invoice = base.composite?.ports.in.invoice;
+  const flow = buildCompositeBlock(
+    { ports: { in: { invoice: 'aixle/number@1' }, out: { sent: 'string' } } },
+    invoice && base.composite
+      ? { ports: { ...base.composite.ports, in: { invoice: { ...invoice, type: 'aixle/number@1' } } } }
+      : {},
+  );
+  const groupOf = (portBindings: Step['portBindings']) => [
+    step(2, 'Summarise', { composite: { ref: flow.key, instance: A, node: 'summarise' }, portBindings }),
+    step(3, 'Send', {
+      composite: { ref: flow.key, instance: A, node: 'send_invoice' },
+      portBindings,
+      dependsOnStepIds: [2],
+    }),
+  ];
+  const groupField = () => screen.queryByRole('textbox', { name: 'Value for invoice of Invoice flow' });
+
+  it('stores a group input literal as text through the stored binding path', async () => {
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    const draft = groupOf({});
+    renderPage(
+      <Host
+        initial={draft}
+        blocks={[flow]}
+        projectId={1}
+        actionsEnabled
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    expect(groupField()).not.toBeInTheDocument();
+    await userEvent.hover(screen.getByText('Invoice flow', { selector: 'div' }));
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'Value for invoice of Invoice flow' }),
+      '12{Enter}',
+    );
+
+    expect(applied(onStepsChange, draft).map((s) => s.portBindings)).toEqual([
+      { invoice: { literal: '12' } },
+      { invoice: { literal: '12' } },
+    ]);
+    expect(announce).toHaveBeenCalledWith('Invoice flow now reads invoice as the value you typed');
+    expect(groupField()).toHaveValue('12');
+
+    await userEvent.clear(groupField() as HTMLElement);
+    await userEvent.keyboard('{Enter}');
+    expect(applied(onStepsChange, draft).map((s) => s.portBindings)).toEqual([{}, {}]);
+  });
+
+  it('shows no widget for a legacy group or a Wrapper action', async () => {
+    const wrapStep: Step = { ...draftBlockStep([], wrapped), id: 9, position: 9, name: 'Wrap' };
+    renderPage(
+      <Host
+        initial={[...groupOf(null), wrapStep]}
+        blocks={[flow, wrapped]}
+        projectId={1}
+        actionsEnabled
+        selected={9}
+      />,
+    );
+
+    await userEvent.hover(screen.getByText('Invoice flow', { selector: 'div' }));
+
+    expect(screen.getByRole('group', { name: 'Input topic, type aixle/string@1' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Value for topic of Wrap' })).not.toBeInTheDocument();
+    expect(groupField()).not.toBeInTheDocument();
+    expect(screen.queryByText('Connect or set in panel')).not.toBeInTheDocument();
+  });
+
+  it('shows no widget on a block step inside a legacy group', async () => {
+    const legacyWriter = {
+      ...writeStep(),
+      id: 3,
+      composite: { ref: flow.key, instance: A, node: 'send_invoice' },
+      portBindings: null,
+    };
+    renderPage(
+      <Host
+        initial={[{ ...groupOf(null)[0], portBindings: null }, legacyWriter]}
+        blocks={[flow, writer]}
+        projectId={1}
+        actionsEnabled
+        selected={3}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Collapse Invoice flow' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Input topic, type aixle/string@1' })).toBeInTheDocument();
+    expect(topicField()).not.toBeInTheDocument();
+  });
+
+  it('shows no widget for a group input bound to an output', async () => {
+    renderPage(
+      <Host
+        initial={[readStep, ...groupOf({ invoice: { output: { step: 1, file: 'topic.json' } } })]}
+        blocks={[reader, flow]}
+        projectId={1}
+        actionsEnabled
+      />,
+    );
+    await userEvent.hover(screen.getByText('Invoice flow', { selector: 'div' }));
+    expect(groupField()).not.toBeInTheDocument();
+  });
+});

@@ -37,7 +37,7 @@ import {
 
 import type { CompanyBlock, ModuleBlock, Node, RunnableWorkflow, Step } from '@/types/generated';
 
-import { withoutPortBinding, withPortBinding } from '../actionArguments';
+import { withArgumentLiteral, withoutPortBinding, withPortBinding } from '../actionArguments';
 import type { ReviewerOptions } from '../ApprovalReviewersField';
 import { BLOCK_DRAG_TYPE } from '../BlockLibrary';
 import { withAixle } from '../blockSections';
@@ -1224,6 +1224,12 @@ function Canvas({
     [onStepsChange],
   );
 
+  const setArgumentLiteral = useCallback(
+    (stepId: number, argument: string, value: unknown) =>
+      onStepsChange?.((prev) => withArgumentLiteral(prev, stepId, argument, value)),
+    [onStepsChange],
+  );
+
   const actions = useMemo<CanvasActions>(
     () => ({
       editable,
@@ -1260,6 +1266,7 @@ function Canvas({
       retryStart: onRetryStart,
       reviewerOptions,
       setStoredLiteral,
+      setArgumentLiteral,
       unbindStoredPort,
       newNodeFromPort,
       updateStepField,
@@ -1275,6 +1282,7 @@ function Canvas({
       bindStoredPort,
       bindStartOutput,
       setStoredLiteral,
+      setArgumentLiteral,
       unbindStoredPort,
       editable,
       runAfter,

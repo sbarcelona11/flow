@@ -601,3 +601,13 @@
 .loopToggle {
   padding: 0 6px;
 }
+
+.literal {
+  flex: 1;
+  min-width: 0;
+}
+
+.literalHint {
+  color: var(--text-2);
+  font-size: 9px;
+}
