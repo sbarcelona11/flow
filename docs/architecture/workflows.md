@@ -2285,6 +2285,36 @@ Built 2026-12-04 (P15 slice 2): create by drag and port colours.
   neutral and a mismatch stays red and dashed. The chip text is `portChipText` (`<name> · <short type>`), the full type
   in its label. Colours never decide what can connect: the server's type check does.
 
+### Settings and typed inputs on the node
+
+Built 2026-12-04 (P15 slice 3): parameters inside the node. Departures from the design are recorded in the P15 design
+doc (`docs/superpowers/specs/2026-11-28-automations-p15-canvas-experience-design.md`).
+
+- **Shared setting widgets.** `pages/Projects/Workflows/settingWidgets/` holds one component per short setting
+  (`WaitSetting`, `ApprovalTimeoutSetting`, `TransformFormatSetting`, `HttpTimeoutSetting`), each taking
+  `SettingProps` (`settingProps.ts`: value, `onChange`, `readOnly`, a `labelSuffix` for the accessible name and a
+  `compact` mode that drops the helper text). The side panel (`SessionEditorPanel`, `TransformStepFields`,
+  `HttpRequestStepFields`) and the canvas node (`StepNode`) render the same widget, so both always show the same
+  value; the canvas writes through `withStepField` (`builderDraft.ts`). The transform format widget emits `kindConfig`
+  and `outputAssetSpecs` together through `withTransformFormat`, so the output's file type follows the format.
+- **Which node edits what.** `inlineSettingsFor` (`canvas/inlineSettings.ts`): Wait edits its delay or context key,
+  Approval its expiry and "If no one decides" with a reviewers summary that opens the panel, Transform data its result
+  format with the expression's first line as a button that opens the panel, Read a URL its timeout. Agent, Action,
+  blocks, Run a workflow, For each and Condition have none; the panel stays the full editor.
+- **Typed inputs.** An unconnected input gets a `LiteralField` (`canvas/LiteralField.tsx`) chosen by
+  `literalWidgetFor(type)`: text (an autosize textarea, at most 4096 characters), number, whole number, switch, date,
+  date and time (stored with the browser's UTC offset) and period as text; a list, record, file or other type gets
+  "Connect or set in panel". `literalValue` turns the field's raw value into what is stored: `undefined` removes the
+  literal (an empty field) and refuses text holding an output reference (`scanReferences`), which would read as a
+  binding; a switch always stores `true` or `false`. Text and numbers commit on blur or Enter, a switch and a date on
+  change. On a step the value goes through `withArgumentLiteral` (`actionArguments.ts`), which leaves a bound argument
+  alone; on a block group's port it is stored as text through the group's stored binding, clipped to 4096 bytes
+  (`clipToBytes`, `portBindings.ts`). Connecting the input replaces the literal and hides the field.
+- **Level of detail.** `canvas/useDetail.ts`: `useDetail` is true at zoom 0.6 or more; `useInlineFields` shows the
+  fields only on an editable canvas at that zoom, while the node is selected, hovered or holds focus (a hovered node
+  keeps its fields while one has focus). Below 0.6 a node hides its fields and its summary line; the port chips stay,
+  since they are the ports' accessible names. The summary line also hides while the fields show.
+
 ### Browser tests of the builder
 
 Four Cuprite system tests (headless Chromium, built assets) drive the canvas and the builder's panels. One page object,

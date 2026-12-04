@@ -1115,6 +1115,32 @@ check.
 
 A line from a block group keeps the plain colour, because one line can stand for ports of several types.
 
+### Editing on the node
+
+Select a node, or point at it, and its short settings and unconnected inputs show as fields on the node itself. This
+works only on a canvas you can edit, and only when you are zoomed in far enough; zoom out and the fields and the
+node's summary line are hidden, while the port names stay.
+
+Settings you can edit on the node:
+
+- **Wait**: the delay in hours and minutes, or the context key it waits for, whichever the step uses.
+- **Approval**: when it expires and what happens if no one decides. The reviewers line opens the side panel.
+- **Transform data**: the result format. The first line of the expression opens the side panel to edit it.
+- **Read a URL**: the timeout in seconds.
+
+Agent, Action, block, Run a workflow, For each item and Condition nodes have nothing to edit on the node. The side panel
+still edits everything, and the node and the panel always show the same value.
+
+An input that is not connected gets a field that fits its type: text (it grows as you type), a number, a yes/no
+switch, a date, or a date and time (sent with your time zone); a period is typed as text. A record, a file or another
+type shows "Connect or set in panel". The same works on a block's inputs. A value is saved to your draft when you leave
+the field or press Enter; a switch or a date as soon as you change it.
+
+- **Connecting replaces the value.** Connect the input and its typed value is replaced and the field is hidden.
+- **Clearing removes it.** Empty a field to remove its value. A switch always holds yes or no; to remove it, use the
+  side panel.
+- **No references.** Text that reads as a reference to another step's output is refused; connect the input instead.
+
 ### Adding a node
 
 The node search finds every node you can add, by name, category or port type. Open it:
@@ -1176,7 +1202,7 @@ group is a port; each input can be filled in one of three ways:
 - **Bind to…** menu on an input: the keyboard route to the same thing. It lists the outputs you can connect, and
   for a step that saves several files it lists each file; it also lists the Start node's values.
 - **Type a value** into the input. It is kept as written (up to 4 KB, counted in bytes, so fewer accented or non-Latin
-  characters) and can be changed later. A literal can't contain `{{`.
+  characters) and can be changed later, on the node itself (see "Editing on the node"). A literal can't contain `{{`.
 
 When you add a block, a dialog lets you do this for each input right away; you can leave any of them for later.
 
