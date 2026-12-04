@@ -509,6 +509,14 @@ describe('toCanvasGraph with bound block ports', () => {
     expect(edgesSignature([{ ...edge, sourceHandle: 'out:summary' }])).toBe(before);
   });
 
+  it('changes the edge signature when the family of the port it leaves changes', () => {
+    const edge = { id: `bind:${B}.notes`, source: `group:${A}`, target: `group:${B}`, sourceHandle: 'out:summary' };
+    const before = edgesSignature([{ ...edge, data: { family: 'text' } }]);
+
+    expect(edgesSignature([{ ...edge, data: { family: 'record' } }])).not.toBe(before);
+    expect(edgesSignature([{ ...edge, data: { family: 'text' } }])).toBe(before);
+  });
+
   it('draws no per-port edge for a legacy instance and keeps the merged one', () => {
     const { edges } = graph([upstream(), downstream(null)]);
 

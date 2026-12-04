@@ -600,11 +600,13 @@ function compositeNodes({ steps, blocks, positions, problemsByKey, expanded, rea
 /** What decides how a rendered edge looks and where it is drawn; the canvas re-renders its edges only when this changes. */
 export const edgesSignature = (
   edges: (Pick<Edge, 'id' | 'source' | 'target'> &
-    Partial<Pick<Edge, 'sourceHandle' | 'targetHandle' | 'ariaLabel' | 'selected' | 'className' | 'deletable'>>)[],
+    Partial<
+      Pick<Edge, 'sourceHandle' | 'targetHandle' | 'ariaLabel' | 'selected' | 'className' | 'deletable' | 'data'>
+    >)[],
 ) =>
   edges
     .map(
       (e) =>
-        `${e.id}|${e.source}|${e.target}|${e.sourceHandle ?? ''}|${e.targetHandle ?? ''}|${e.ariaLabel ?? ''}|${e.selected ?? ''}|${e.className ?? ''}|${e.deletable ?? ''}`,
+        `${e.id}|${e.source}|${e.target}|${e.sourceHandle ?? ''}|${e.targetHandle ?? ''}|${e.ariaLabel ?? ''}|${e.selected ?? ''}|${e.className ?? ''}|${e.deletable ?? ''}|${(e.data as { family?: string } | undefined)?.family ?? ''}`,
     )
     .join('\n');

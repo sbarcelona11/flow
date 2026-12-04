@@ -183,8 +183,7 @@
   border-radius: 0;
 }
 
-.portHandle::after,
-.portHandle[data-list='true']::before {
+.portHandle::after {
   content: '';
   position: absolute;
   inset: 2px;
@@ -192,38 +191,37 @@
   pointer-events: none;
 }
 
+/* A list is drawn with a second ring, a gap away from the shape, so a list<text> reads apart from a text. */
 .portHandle[data-list='true']::before {
-  transform: translate(2px, -2px);
-  opacity: 0.45;
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 1.5px solid var(--port-colour);
+  border-radius: 50%;
+  pointer-events: none;
 }
 
-.portHandle[data-shape='circle']::after,
-.portHandle[data-shape='circle']::before {
+.portHandle[data-shape='circle']::after {
   border-radius: 50%;
 }
 
-.portHandle[data-shape='diamond']::after,
-.portHandle[data-shape='diamond']::before {
+.portHandle[data-shape='diamond']::after {
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 
-.portHandle[data-shape='triangle']::after,
-.portHandle[data-shape='triangle']::before {
+.portHandle[data-shape='triangle']::after {
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 
-.portHandle[data-shape='hexagon']::after,
-.portHandle[data-shape='hexagon']::before {
+.portHandle[data-shape='hexagon']::after {
   clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
 }
 
-.portHandle[data-shape='tab']::after,
-.portHandle[data-shape='tab']::before {
+.portHandle[data-shape='tab']::after {
   clip-path: polygon(0 0, 60% 0, 100% 40%, 100% 100%, 0 100%);
 }
 
-.portHandle[data-shape='hollow']::after,
-.portHandle[data-shape='hollow']::before {
+.portHandle[data-shape='hollow']::after {
   background: transparent;
   border: 2px solid var(--port-colour);
   border-radius: 50%;
