@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Paper, SegmentedControl, Text, TextInput } from '@mantine/core';
+import { ActionIcon, Badge, Button, Paper, SegmentedControl, Text, TextInput } from '@mantine/core';
 import { IconSearch, IconStar, IconStarFilled } from '@tabler/icons-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 
@@ -16,6 +16,7 @@ import {
 } from './nodeLibrary';
 import { readPicks, recordPick, toggleFavourite } from './nodePicks';
 import classes from './NodeSearch.module.css';
+import type { TypedOffer } from './typedSearch';
 
 interface NodeSearchProps {
   opened: boolean;
@@ -26,10 +27,21 @@ interface NodeSearchProps {
   contractFailed: boolean;
   userId: number | null;
   projectId: number | null;
-  onPick: (entry: LibraryEntry) => void;
+  /** A wire dropped on the canvas: only the offers are listed, until Show all nodes. */
+  typed?: TypedSearch | null;
+  /** `port` is the offer's port in typed mode. */
+  onPick: (entry: LibraryEntry, port?: string) => void;
   onClose: () => void;
   /** False leaves focus to the host after a pick; Escape still returns it to the opener. */
   restoreFocus?: boolean;
+}
+
+export interface TypedSearch {
+  title: string;
+  status: 'checking' | 'ready' | 'failed';
+  offers: TypedOffer[];
+  /** Leaves typed mode and keeps the anchor. */
+  onShowAll: () => void;
 }
 
 const ORIGIN_LABELS: Record<OriginFilter, string> = {
@@ -59,7 +71,18 @@ interface Section {
 interface Row {
   section: string;
   entry: LibraryEntry;
+  /** Typed mode: the offer the row stands for. */
+  offer?: TypedOffer;
 }
+
+const TYPED_SECTION = 'typed';
+const rowId = (row: Row) => (row.offer ? `${row.entry.id}>${row.offer.port}` : row.entry.id);
+
+const typedStatus = (status: TypedSearch['status'], count: number) => {
+  if (status === 'checking') return 'Checking which nodes fit…';
+  if (status === 'failed') return 'The type check could not be reached. Every node with a port is shown.';
+  return count === 1 ? '1 node fits' : `${count} nodes fit`;
+};
 
 export function NodeSearch(props: NodeSearchProps) {
   return props.opened ? <SearchPanel {...props} /> : null;
@@ -71,6 +94,7 @@ function SearchPanel({
   contractFailed,
   userId,
   projectId,
+  typed = null,
   onPick,
   onClose,
   restoreFocus = true,
@@ -83,6 +107,7 @@ function SearchPanel({
   const { message, announce } = useCanvasAnnouncer();
   const baseId = useId();
   const listId = `${baseId}-list`;
+  const titleId = `${baseId}-title`;
   const canFavourite = userId != null && projectId != null;
   const returnFocus = useRef(true);
 
@@ -94,7 +119,11 @@ function SearchPanel({
     };
   }, []);
 
-  const filtered = useMemo(() => filterEntries(entries, query, origin), [entries, query, origin]);
+  const offered = useMemo(
+    () => (typed ? [...new Map(typed.offers.map(({ entry }) => [entry.id, entry])).values()] : entries),
+    [typed, entries],
+  );
+  const filtered = useMemo(() => filterEntries(offered, query, origin), [offered, query, origin]);
 
   const sections = useMemo((): Section[] => {
     const categories = groupByCategory(filtered).map(({ category, entries: inside }) => ({
@@ -111,32 +140,46 @@ function SearchPanel({
     ].filter((section) => section.entries.length > 0);
   }, [filtered, query, picks]);
 
-  const rows: Row[] = sections.flatMap((section) =>
-    section.entries.map((entry) => ({ section: section.label, entry })),
-  );
+  const typedRows = useMemo((): Row[] | null => {
+    if (!typed) return null;
+    const shown = new Set(filtered.map((entry) => entry.id));
+    return typed.offers
+      .filter((offer) => shown.has(offer.entry.id))
+      .map((offer) => ({ section: TYPED_SECTION, entry: offer.entry, offer }));
+  }, [typed, filtered]);
+  const rows: Row[] =
+    typedRows ?? sections.flatMap((section) => section.entries.map((entry) => ({ section: section.label, entry })));
   const active = rows.length === 0 ? null : Math.max(0, activeRowIndex(rows, activeKey));
   const activeEntry = active === null ? null : rows[active].entry;
   const optionId = (index: number) => `${baseId}-option-${index}`;
   const activeId = active === null ? null : optionId(active);
 
-  const count = filtered.length;
+  const count = typedRows ? typedRows.length : filtered.length;
+  const status = typed?.status ?? null;
   useEffect(() => {
-    announce(`${count} ${count === 1 ? 'node' : 'nodes'}`);
-  }, [announce, count, query, origin]);
+    announce(status ? typedStatus(status, count) : `${count} ${count === 1 ? 'node' : 'nodes'}`);
+  }, [announce, count, query, origin, status]);
 
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
   }, [activeId]);
 
-  const pick = (entry: LibraryEntry) => {
+  const pick = ({ entry, offer }: Row) => {
     if (entry.unavailableReason) return;
     returnFocus.current = restoreFocus;
     recordPick(userId, projectId, entry.id);
-    onPick(entry);
+    if (offer) onPick(entry, offer.port);
+    else onPick(entry);
     onClose();
   };
 
-  const activate = (row: Row) => setActiveKey({ section: row.section, id: row.entry.id });
+  const showAll = () => {
+    typed?.onShowAll();
+    setActiveKey(null);
+    inputRef.current?.focus();
+  };
+
+  const activate = (row: Row) => setActiveKey({ section: row.section, id: rowId(row) });
   const move = (index: number) => activate(rows[Math.max(0, Math.min(index, rows.length - 1))]);
   const favourite = (entry: LibraryEntry) => {
     if (active !== null) activate(rows[active]);
@@ -149,7 +192,7 @@ function SearchPanel({
       ArrowUp: () => move((active ?? 0) - 1),
       Home: () => move(0),
       End: () => move(rows.length - 1),
-      Enter: () => activeEntry && pick(activeEntry),
+      Enter: () => active !== null && pick(rows[active]),
     };
     const handle = keys[event.key];
     if (!handle || rows.length === 0) return;
@@ -164,8 +207,71 @@ function SearchPanel({
     onClose();
   };
 
-  const origins = originsPresent(entries);
+  const origins = originsPresent(offered);
+  const offersOf = (entry: LibraryEntry) => typed?.offers.filter((offer) => offer.entry.id === entry.id).length ?? 0;
   let index = -1;
+
+  const option = (row: Row) => {
+    index += 1;
+    const rowIndex = index;
+    const id = optionId(rowIndex);
+    const { entry, offer } = row;
+    const note = offer && (offer.checked ? offer.note : 'not checked');
+    const described = [
+      note && `${id}-note`,
+      `${id}-category`,
+      entry.effect && `${id}-effect`,
+      entry.portSummary && `${id}-ports`,
+      entry.unavailableReason && `${id}-reason`,
+    ].filter(Boolean);
+    return (
+      <div key={rowId(row)} role="presentation" className={classes.row}>
+        <div
+          id={id}
+          role="option"
+          aria-selected={rowIndex === active}
+          aria-disabled={entry.unavailableReason ? true : undefined}
+          aria-labelledby={`${id}-name`}
+          aria-describedby={described.join(' ')}
+          className={classes.option}
+          onMouseDown={(event) => event.preventDefault()}
+          onMouseEnter={() => activate(row)}
+          onClick={() => pick(row)}
+        >
+          <span id={`${id}-name`} className={classes.name}>
+            {offer && offersOf(entry) > 1 ? `${entry.name} → ${offer.port}` : entry.name}
+          </span>
+          {note && (
+            <Text id={`${id}-note`} size="xs" c="dimmed">
+              {note}
+            </Text>
+          )}
+          <span className={classes.meta}>
+            <span id={`${id}-category`}>{entry.category}</span>
+            {entry.effect && (
+              <Badge id={`${id}-effect`} size="xs" variant="light" color="gray">
+                {EFFECT_LABELS[entry.effect]}
+              </Badge>
+            )}
+            {entry.portSummary && <span id={`${id}-ports`}>{entry.portSummary}</span>}
+          </span>
+          {entry.unavailableReason && (
+            <Text id={`${id}-reason`} size="xs" c="dimmed">
+              {entry.unavailableReason}
+            </Text>
+          )}
+        </div>
+        {canFavourite && !typed && (
+          <FavouriteStar
+            entry={entry}
+            on={picks.favourites.includes(entry.id)}
+            onToggle={() => favourite(entry)}
+            mouseOnly
+          />
+        )}
+      </div>
+    );
+  };
 
   return (
     <Paper
@@ -176,6 +282,11 @@ function SearchPanel({
       onKeyDown={onPanelKeyDown}
     >
       <div className={classes.search}>
+        {typed && (
+          <Text id={titleId} size="sm" fw={600}>
+            {typed.title}
+          </Text>
+        )}
         <SegmentedControl
           size="xs"
           aria-label="Origin"
@@ -207,10 +318,15 @@ function SearchPanel({
           }}
           onKeyDown={onInputKeyDown}
         />
-        <div role="status" aria-live="polite" className="app-visually-hidden">
+        <div role="status" aria-live="polite" className={typed ? classes.typedStatus : 'app-visually-hidden'}>
           {message}
         </div>
-        {rows.length > 0 && (
+        {rows.length > 0 && typedRows && (
+          <div id={listId} role="listbox" aria-labelledby={titleId} className={classes.listbox}>
+            {typedRows.map(option)}
+          </div>
+        )}
+        {rows.length > 0 && !typedRows && (
           <div id={listId} role="listbox" aria-label="Nodes" className={classes.listbox}>
             {sections.map((section) => {
               const labelId = `${baseId}-${section.label}`;
@@ -219,69 +335,21 @@ function SearchPanel({
                   <div id={labelId} role="presentation" className={classes.groupLabel}>
                     {section.label}
                   </div>
-                  {section.entries.map((entry) => {
-                    index += 1;
-                    const rowIndex = index;
-                    const id = optionId(rowIndex);
-                    const row = { section: section.label, entry };
-                    const described = [
-                      `${id}-category`,
-                      entry.effect && `${id}-effect`,
-                      entry.portSummary && `${id}-ports`,
-                      entry.unavailableReason && `${id}-reason`,
-                    ].filter(Boolean);
-                    return (
-                      <div key={entry.id} role="presentation" className={classes.row}>
-                        <div
-                          id={id}
-                          role="option"
-                          aria-selected={rowIndex === active}
-                          aria-disabled={entry.unavailableReason ? true : undefined}
-                          aria-labelledby={`${id}-name`}
-                          aria-describedby={described.join(' ')}
-                          className={classes.option}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onMouseEnter={() => activate(row)}
-                          onClick={() => pick(entry)}
-                        >
-                          <span id={`${id}-name`} className={classes.name}>
-                            {entry.name}
-                          </span>
-                          <span className={classes.meta}>
-                            <span id={`${id}-category`}>{entry.category}</span>
-                            {entry.effect && (
-                              <Badge id={`${id}-effect`} size="xs" variant="light" color="gray">
-                                {EFFECT_LABELS[entry.effect]}
-                              </Badge>
-                            )}
-                            {entry.portSummary && <span id={`${id}-ports`}>{entry.portSummary}</span>}
-                          </span>
-                          {entry.unavailableReason && (
-                            <Text id={`${id}-reason`} size="xs" c="dimmed">
-                              {entry.unavailableReason}
-                            </Text>
-                          )}
-                        </div>
-                        {canFavourite && (
-                          <FavouriteStar
-                            entry={entry}
-                            on={picks.favourites.includes(entry.id)}
-                            onToggle={() => favourite(entry)}
-                            mouseOnly
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
+                  {section.entries.map((entry) => option({ section: section.label, entry }))}
                 </div>
               );
             })}
           </div>
         )}
-        {rows.length === 0 && (
+        {rows.length === 0 && !typed && (
           <Text size="xs" c="dimmed">
             No nodes match.
           </Text>
+        )}
+        {typed && (
+          <Button size="xs" variant="subtle" className={classes.showAll} onClick={showAll}>
+            Show all nodes
+          </Button>
         )}
       </div>
       {activeEntry && (
@@ -305,8 +373,8 @@ function SearchPanel({
 /** The active row by section and id; the same entry in another section when its row has gone; -1 for none. */
 function activeRowIndex(rows: Row[], key: { section: string; id: string } | null) {
   if (key === null) return -1;
-  const exact = rows.findIndex((row) => row.section === key.section && row.entry.id === key.id);
-  return exact !== -1 ? exact : rows.findIndex((row) => row.entry.id === key.id);
+  const exact = rows.findIndex((row) => row.section === key.section && rowId(row) === key.id);
+  return exact !== -1 ? exact : rows.findIndex((row) => rowId(row) === key.id);
 }
 
 /** Row stars are for the mouse only: a listbox may hold only options, and the node card's star is the keyboard path. */

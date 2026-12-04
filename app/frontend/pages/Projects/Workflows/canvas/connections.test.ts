@@ -18,6 +18,7 @@ import {
   pairsFrom,
   planConnection,
   refusalMessage,
+  typedOrigin,
   withGroupPortBinding,
   withoutGroupPortBinding,
 } from './connections';
@@ -390,5 +391,42 @@ describe('a branch connection', () => {
     expect(branchRefusal(steps, 2, 1, 'then')).toBeNull();
     expect(branchRefusal(steps, 1, 1, 'then')).toBe('self');
     expect(branchRefusal([...steps.slice(0, 1), { ...steps[1], dependsOnStepIds: [1] }], 1, 2, 'then')).toBe('cycle');
+  });
+});
+
+describe('typedOrigin', () => {
+  const TEXT = 'aixle/string@1';
+  const fetcher = { key: 'fetch', ports: { in: { query: TEXT }, out: { rows: TEXT } } } as unknown as ModuleBlock;
+  const action = (id: number, target: 'mcp_tool' | 'wrapper' = 'mcp_tool') =>
+    buildStep({ id, name: `S${id}`, position: id, kind: 'action', kindConfig: { block: 'fetch', target } });
+  const start = [{ key: 'webhook.body', type: TEXT, label: 'Webhook body', triggers: ['webhook'] }];
+
+  it("reads an out port's type, file and producer", () => {
+    expect(typedOrigin([action(1)], [fetcher], '1', 'out:rows', 'source')).toEqual({
+      nodeId: '1',
+      handleId: 'out:rows',
+      side: 'out',
+      type: TEXT,
+      file: 'rows.json',
+      producer: 1,
+      fromStart: false,
+    });
+  });
+
+  it('reads a Start output with no file or producer', () => {
+    expect(typedOrigin([], [], 'start', 'out:ctx:webhook.body', 'source', start)).toEqual({
+      nodeId: 'start',
+      handleId: 'out:ctx:webhook.body',
+      side: 'out',
+      type: TEXT,
+      fromStart: true,
+    });
+  });
+
+  it('has none for a plain handle, a Wrapper action input, or a handle on the wrong side', () => {
+    expect(typedOrigin([action(1)], [fetcher], '1', 'in', 'target')).toBeNull();
+    expect(typedOrigin([action(1, 'wrapper')], [fetcher], '1', 'in:query', 'target')).toBeNull();
+    expect(typedOrigin([action(1)], [fetcher], '1', 'in:query', 'source')).toBeNull();
+    expect(typedOrigin([action(1)], [fetcher], '1', 'in:query', 'target')).toMatchObject({ side: 'in', type: TEXT });
   });
 });

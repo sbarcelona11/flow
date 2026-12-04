@@ -16,6 +16,8 @@ export interface TypedOrigin {
   type: string | null;
   /** Out side: the file the port is read from. */
   file?: string;
+  /** Out side: the step that writes `file`; none for a Start output. */
+  producer?: number;
   /** In side: a group input that is an argument's whole value. */
   wholeArgument?: boolean;
   fromStart: boolean;

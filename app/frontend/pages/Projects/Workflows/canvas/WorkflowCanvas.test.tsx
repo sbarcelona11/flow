@@ -16,6 +16,7 @@ import { BLOCK_DRAG_TYPE } from '../BlockLibrary';
 import { draftBlockStep, draftStep, withDependency } from '../builderDraft';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import { type Blocks, projectBlocks } from '../useBlocks';
+import type { InsertOptions } from '../useCompositeInsertion';
 
 import { autoLayout } from './layout';
 import type { StartOutput } from './useStartOutputs';
@@ -298,7 +299,12 @@ interface HostProps {
   blocksStatus?: 'idle' | 'loading' | 'ready' | 'error';
   onWantBlocks?: () => void;
   fixLabel?: (fix: IssueFix) => string | null;
-  onInsertComposite?: (block: ModuleBlock, at: { x: number; y: number }, after?: number | null) => void;
+  onInsertComposite?: (
+    block: ModuleBlock,
+    at: { x: number; y: number },
+    after?: number | null,
+    options?: InsertOptions,
+  ) => void;
   library?: Blocks;
   onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
   projectId?: number | null;
@@ -3332,5 +3338,306 @@ describe('Projects/Workflows/canvas/WorkflowCanvas loops', () => {
     show();
 
     expect(screen.queryByRole('button', { name: /^Show the body of/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Projects/Workflows/canvas/WorkflowCanvas creating by drag', () => {
+  let restoreResizeObserver: () => void;
+  beforeEach(() => {
+    restoreResizeObserver = reportResizes();
+    notifications.clean();
+  });
+  afterEach(() => {
+    restoreResizeObserver();
+    vi.restoreAllMocks();
+  });
+
+  const TEXT = 'aixle/string@1';
+  const ROUTE = 'POST /api/v1/projects/1/blocks/port_check';
+  const NOTE = 'Reads the text as it is.';
+  const fetchB = buildBlock({ key: 'acme/fetch@1', label: 'Fetch rows', ports: { in: {}, out: { rows: TEXT } } });
+  const sendB = buildBlock({ key: 'acme/send@1', label: 'Send row', ports: { in: { row: TEXT }, out: {} } });
+  const countB = buildBlock({
+    key: 'acme/count@1',
+    label: 'Count',
+    ports: { in: { n: 'aixle/number@1' }, out: { total: 'aixle/number@1' } },
+  });
+  const flow = buildCompositeBlock({ ports: { in: { invoice: TEXT }, out: { sent: TEXT } } });
+  const blocks = [fetchB, sendB, countB, flow];
+  const dataNodes = blocks.map((b) =>
+    buildNode({
+      id: `block:${b.key}`,
+      name: b.label,
+      category: 'Apps',
+      origin: 'project',
+      inPorts: b.ports.in as Record<string, string>,
+      outPorts: b.ports.out as Record<string, string>,
+    }),
+  );
+  const fetchRows = step(1, 'Fetch rows', {
+    kind: 'action',
+    kindConfig: { target: 'mcp_tool', block: fetchB.key, arguments: {}, effect: 'read' },
+    outputAssetSpecs: [{ name: 'rows.json', assetType: 'file' as const, required: true }],
+  });
+  const sendRow = step(5, 'Send row', {
+    kind: 'action',
+    kindConfig: { target: 'mcp_tool', block: sendB.key, arguments: {}, effect: 'send' },
+  });
+
+  type Pair = { from: string | null; to: string | null };
+  const sameTypeFits = () =>
+    answerFetch({
+      [ROUTE]: (init?: RequestInit) => ({
+        verdicts: (JSON.parse(String(init?.body)).pairs as Pair[]).map((pair) =>
+          pair.from === pair.to
+            ? { ok: true, reason: null, note: NOTE }
+            : { ok: false, reason: 'This input takes a number.', note: null },
+        ),
+      }),
+    });
+
+  const canvas = () => screen.getByRole('region', { name: 'Workflow canvas' });
+  const settled = () => waitFor(() => expect(flowViewport(canvas())).not.toEqual({ x: 0, y: 0, zoom: 1 }));
+  const near = (x: number, y: number) => ({ x: expect.closeTo(x, 0), y: expect.closeTo(y, 0) });
+
+  // jsdom has no hit testing: the pane is what the test says is under the pointer, so React Flow finds no node there.
+  // The flow gets its browser box too: in a 0x0 box every point is past the edge, and React Flow pans towards it.
+  // Returns the flow position under the drop point.
+  async function dropOnPane(from: string, client: { x: number; y: number }) {
+    await settled();
+    const flowBox = canvas().querySelector('.react-flow') as HTMLElement;
+    vi.spyOn(flowBox, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 600));
+    const pane = flowPane(canvas());
+    const point = { clientX: client.x, clientY: client.y };
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => pane });
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [pane] });
+    fireEvent.mouseDown(await screen.findByTestId(from), { button: 0, clientX: 1, clientY: 1 });
+    fireEvent.mouseMove(document, point);
+    fireEvent.mouseUp(document, point);
+    const { x, y, zoom } = flowViewport(canvas());
+    return { x: (client.x - x) / zoom, y: (client.y - y) / zoom };
+  }
+  const positionOf = (name: string) => {
+    const [x, y] = (draftPosition(name) ?? '').split(',').map(Number);
+    return { x, y };
+  };
+
+  const draftOf = (spy: ReturnType<typeof vi.fn>, initial: Step[]) =>
+    (spy.mock.calls as [(steps: Step[]) => Step[]][]).reduce((acc, [update]) => update(acc), initial);
+  const added = (draft: Step[], name: string) => draft.filter((s) => s.name === name && s.id < 0);
+
+  it('opens the typed search when a port wire is dropped on the pane', async () => {
+    sameTypeFits();
+    renderPage(
+      <Host
+        initial={[fetchRows]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        onInsertComposite={vi.fn()}
+      />,
+    );
+
+    await dropOnPane('handle:1:out:rows', { x: 950, y: 480 });
+
+    expect(await screen.findByText('Connect from Fetch rows: rows (text)')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('2 nodes fit'));
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    expect(screen.getByRole('option', { name: 'Send row' })).toHaveAccessibleDescription(new RegExp(NOTE));
+    expect(screen.getByRole('option', { name: 'Invoice flow' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Count' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Approval' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Search nodes' })).toHaveFocus();
+  });
+
+  it('places the picked block at the drop point and binds its input', async () => {
+    sameTypeFits();
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(
+      <Host
+        initial={[fetchRows]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    const at = await dropOnPane('handle:1:out:rows', { x: 950, y: 480 });
+    await userEvent.click(await screen.findByRole('option', { name: 'Send row' }));
+
+    expect(positionOf('Send row')).toEqual(near(at.x, at.y));
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Send row now reads row from Fetch rows: rows'));
+    const [send] = added(draftOf(onStepsChange, [fetchRows]), 'Send row');
+    expect(send.kindConfig.arguments).toEqual({ row: '{{output:1:rows.json}}' });
+    expect(send.dependsOnStepIds).toEqual([1]);
+  });
+
+  it('connects a queued port to the new step once it is in the draft', async () => {
+    answerFetch({
+      [ROUTE]: (init?: RequestInit) => ({
+        verdicts: (JSON.parse(String(init?.body)).pairs as unknown[]).map(() => ({
+          ok: true,
+          reason: null,
+          note: null,
+        })),
+      }),
+    });
+    const onStepsChange = vi.fn();
+    renderPage(
+      <Host
+        initial={[sendRow]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    await dropOnPane('handle:5:in:row', { x: 100, y: 480 });
+    expect(await screen.findByText('Connect to Send row: row (text)')).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('option', { name: 'Fetch rows' }));
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(2));
+    const draft = draftOf(onStepsChange, [sendRow]);
+    const [fetched] = added(draft, 'Fetch rows');
+    const send = draft.find((s) => s.id === 5) as Step;
+    expect(send.kindConfig.arguments).toEqual({ row: expect.stringMatching(/:rows\.json\}\}$/) });
+    expect(send.dependsOnStepIds).toEqual([fetched.id]);
+  });
+
+  it('keeps the new node and shows the refusal when the connection is refused', async () => {
+    answerFetch({ [ROUTE]: jsonResponse({ error: 'Down' }, 500) });
+    const onStepsChange = vi.fn();
+    const announce = vi.fn();
+    renderPage(
+      <Host
+        initial={[fetchRows]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        onStepsChange={onStepsChange}
+        announce={announce}
+      />,
+    );
+
+    await dropOnPane('handle:1:out:rows', { x: 950, y: 480 });
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'The type check could not be reached. Every node with a port is shown.',
+      ),
+    );
+    expect(screen.getByRole('option', { name: 'Count' })).toHaveAccessibleDescription(/not checked/);
+    await userEvent.click(screen.getByRole('option', { name: 'Send row' }));
+
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('The type check could not be reached. Try again.'));
+    expect(await screen.findByRole('group', { name: nodeName('Action', 'Send row') })).toBeInTheDocument();
+    const [send] = added(draftOf(onStepsChange, [fetchRows]), 'Send row');
+    expect(send.kindConfig.arguments).toEqual({});
+    expect(onStepsChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies each of two quick drops to its own node', async () => {
+    sameTypeFits();
+    const onStepsChange = vi.fn();
+    const onInstallBlock = vi.fn();
+    const library: Blocks = {
+      ...projectBlocks('ready', [fetchB]),
+      companyStatus: 'ready',
+      company: [buildCompanyBlock({ key: sendB.key, label: 'Send row', ports: { in: { row: TEXT }, out: {} } })],
+      wantSource: vi.fn(),
+    };
+    renderPage(
+      <Host
+        initial={[fetchRows]}
+        blocks={blocks}
+        library={library}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        onStepsChange={onStepsChange}
+        onInstallBlock={onInstallBlock}
+      />,
+    );
+
+    const first = await dropOnPane('handle:1:out:rows', { x: 950, y: 100 });
+    await userEvent.click(await screen.findByRole('option', { name: 'Send row' }));
+    const second = await dropOnPane('handle:1:out:rows', { x: 950, y: 500 });
+    await userEvent.click(await screen.findByRole('option', { name: 'Send row' }));
+    const inserts = (onInstallBlock.mock.calls as [CompanyBlock, (block: ModuleBlock) => void][]).map(
+      ([, insert]) => insert,
+    );
+    expect(inserts).toHaveLength(2);
+    act(() => inserts[0](sendB));
+    act(() => inserts[1](sendB));
+
+    await waitFor(() => expect(onStepsChange).toHaveBeenCalledTimes(4));
+    const sends = added(draftOf(onStepsChange, [fetchRows]), 'Send row');
+    expect(sends.map((s) => s.kindConfig.arguments)).toEqual([
+      { row: '{{output:1:rows.json}}' },
+      { row: '{{output:1:rows.json}}' },
+    ]);
+    expect(sends.map((s) => s.canvasPosition)).toEqual([near(first.x, first.y), near(second.x, second.y)]);
+  });
+
+  it('feeds a new group from a Start output through its preset', async () => {
+    sameTypeFits();
+    const onInsertComposite = vi.fn();
+    const outputs: StartOutput[] = [{ key: 'webhook.body', type: TEXT, label: 'Webhook body', triggers: ['webhook'] }];
+    renderPage(
+      <Host
+        initial={[fetchRows]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        startOutputs={outputs}
+        onInsertComposite={onInsertComposite}
+      />,
+    );
+
+    const at = await dropOnPane('handle:start:out:ctx:webhook.body', { x: 950, y: 480 });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1 node fits'));
+    await userEvent.click(screen.getByRole('option', { name: 'Invoice flow' }));
+
+    expect(onInsertComposite).toHaveBeenCalledWith(
+      flow,
+      near(at.x, at.y),
+      null,
+      expect.objectContaining({ preset: { invoice: { context: 'webhook.body' } } }),
+    );
+  });
+
+  it('runs a node picked from a plain out handle after that step', async () => {
+    renderPage(<Host initial={editable} />);
+
+    const at = await dropOnPane('handle:4:out', { x: 950, y: 520 });
+    expect(screen.queryByRole('button', { name: 'Show all nodes' })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('option', { name: 'Approval' }));
+
+    expect(await screen.findByRole('group', { name: nodeName('Approval', 'Approval 5', 'Extra') })).toBeInTheDocument();
+    expect(positionOf('Approval 5')).toEqual(near(at.x, at.y));
+  });
+
+  it('runs the step a plain in handle was dragged from after the node picked for it', async () => {
+    const announce = vi.fn();
+    renderPage(<Host initial={editable} announce={announce} />);
+
+    await dropOnPane('handle:4:in', { x: 100, y: 520 });
+    await userEvent.click(await screen.findByRole('option', { name: 'Approval' }));
+
+    expect(await screen.findByRole('group', { name: nodeName('Session', 'Extra', 'Approval 5') })).toBeInTheDocument();
+    expect(announce).toHaveBeenCalledWith('Extra now runs after Approval 5');
   });
 });

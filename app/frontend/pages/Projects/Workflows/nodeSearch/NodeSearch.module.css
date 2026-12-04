@@ -98,3 +98,13 @@
   padding: 0;
   list-style: none;
 }
+
+.typedStatus {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.showAll {
+  align-self: flex-start;
+  margin-top: auto;
+}

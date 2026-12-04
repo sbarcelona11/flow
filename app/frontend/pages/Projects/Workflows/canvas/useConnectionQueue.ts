@@ -10,7 +10,7 @@ export type Made = { kind: 'step'; stepId: number } | { kind: 'group'; instance:
 
 interface Queued {
   made: Made;
-  connect: (made: Made) => Connection;
+  connect: (made: Made) => Connection | Connection[];
 }
 
 const isInDraft = (steps: Step[], made: Made) =>
@@ -32,10 +32,10 @@ export function useConnectionQueue(steps: Step[], apply: (connection: Connection
     const ready = queue.current.filter((item) => isInDraft(steps, item.made));
     if (ready.length === 0) return;
     queue.current = queue.current.filter((item) => !ready.includes(item));
-    for (const { made, connect } of ready) applyRef.current(connect(made));
+    for (const { made, connect } of ready) [connect(made)].flat().forEach((link) => applyRef.current(link));
   }, [steps, queued]);
 
-  const queueConnection = useCallback((made: Made, connect: (made: Made) => Connection) => {
+  const queueConnection = useCallback((made: Made, connect: (made: Made) => Connection | Connection[]) => {
     queue.current = [...queue.current, { made, connect }];
     setQueued((n) => n + 1);
   }, []);

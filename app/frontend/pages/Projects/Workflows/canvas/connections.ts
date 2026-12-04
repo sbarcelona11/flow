@@ -3,6 +3,7 @@ import type { ModuleBlock, Step } from '@/types/generated';
 import { MAX_OUTPUT_TOKENS, type PortBinding, withoutPortBinding, withPortBinding } from '../actionArguments';
 import { isCondition, withDependency } from '../builderDraft';
 import { blockLabel, instanceOfNode, membersOf } from '../composites';
+import type { TypedOrigin } from '../nodeSearch/typedSearch';
 import { isLegacyInstance } from '../portBindings';
 
 import { type Branch, branchOf, START_NODE_ID } from './graph';
@@ -227,6 +228,31 @@ function portEnd(
     step,
     instance: null,
     open,
+  };
+}
+
+/** What a drag from this handle offers the typed search; null for a handle that is no port or cannot be connected. */
+export function typedOrigin(
+  steps: Step[],
+  blocks: ModuleBlock[],
+  nodeId: string,
+  handleId: string | null | undefined,
+  handleType: HandleType,
+  startOutputs: StartOutput[] = [],
+): TypedOrigin | null {
+  const side = handleType === 'source' ? 'out' : 'in';
+  if (!handleId || handleId.startsWith('in:') !== (side === 'in')) return null;
+  const end = portEnd(steps, blocks, nodeId, handleId, startOutputs);
+  if (!end || (side === 'in' && !end.open)) return null;
+  return {
+    nodeId,
+    handleId,
+    side,
+    type: end.type,
+    ...(side === 'out' && end.file ? { file: end.file } : {}),
+    ...(side === 'out' && end.step ? { producer: end.step.id } : {}),
+    ...(side === 'in' && end.wholeArgument ? { wholeArgument: true } : {}),
+    fromStart: nodeId === START_NODE_ID,
   };
 }
 

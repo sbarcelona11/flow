@@ -58,7 +58,7 @@ import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import { type LibraryEntry, libraryEntries } from '../nodeSearch/nodeLibrary';
 import { NodeSearch } from '../nodeSearch/NodeSearch';
 import { blockRefusal, routePick } from '../nodeSearch/pickRoute';
-import { isLegacyInstance, withoutStoredBinding, withStoredBinding } from '../portBindings';
+import { isLegacyInstance, type PortSource, withoutStoredBinding, withStoredBinding } from '../portBindings';
 import type { Selection } from '../SessionTreeNav';
 import { type Blocks, isCompositeBlock, projectBlocks } from '../useBlocks';
 import type { InsertOptions } from '../useCompositeInsertion';
@@ -87,11 +87,13 @@ import {
   planStoredBinding,
   refusalMessage,
   storedBindingOptions,
+  typedOrigin,
   withGroupPortBinding,
   withoutGroupPortBinding,
 } from './connections';
 import { DataEdge } from './DataEdge';
 import { DependencyEdge } from './DependencyEdge';
+import { runAfterLinks, typedLink, typedPreset } from './dropLinks';
 import { type CanvasNode, edgesSignature, START_NODE_ID, toCanvasGraph } from './graph';
 import {
   autoLayout,
@@ -109,13 +111,16 @@ import { MakeLoopDialog } from './MakeLoopDialog';
 import { SaveAsBlockDialog } from './SaveAsBlockDialog';
 import { StartNodeComponent } from './StartNode';
 import { StepNodeComponent } from './StepNode';
-import type { Made } from './useConnectionQueue';
+import { type Made, useConnectionQueue } from './useConnectionQueue';
+import { useDropSearch } from './useDropSearch';
 import { useLoopBodies } from './useLoopBodies';
 import { usePortCheck } from './usePortCheck';
 import type { StartOutput } from './useStartOutputs';
+import { useTypedSearch } from './useTypedSearch';
 import classes from './WorkflowCanvas.module.css';
 
 const NO_NODES: Node[] = [];
+type Preset = Record<string, PortSource>;
 const NO_RUNNABLE: RunnableWorkflow[] = [];
 
 const nodeTypes: NodeTypes = {
@@ -648,6 +653,35 @@ function Canvas({
     [runAfter, runOnBranch, refuse, connectGroup, portCheck, bind],
   );
 
+  // Declared after the effect that refreshes `latest`, so a queued connection is planned against the new draft.
+  const { queueConnection } = useConnectionQueue(steps, (connection) => void handleConnect(connection, true));
+
+  const groupLabel = useCallback(
+    (instance: string) =>
+      latest.current.groups.find((g) => instanceOfNode(g.id) === instance)?.data.summary.label ?? 'The group',
+    [],
+  );
+
+  const { wantSource } = library ?? {};
+  const { search, openSearch, closeSearch, showAll, openFromDrop } = useDropSearch({
+    editable,
+    screenToFlowPosition,
+    wantSource,
+    originOf: useCallback(
+      (nodeId: string, handleId: string | null, type: HandleType) =>
+        typedOrigin(latest.current.steps, latest.current.blocks, nodeId, handleId, type, latest.current.start),
+      [],
+    ),
+    nodeName: useCallback(
+      (nodeId: string) => {
+        if (nodeId === START_NODE_ID) return 'Start';
+        const instance = instanceOfNode(nodeId);
+        return instance === null ? nameOf(Number(nodeId)) : groupLabel(instance);
+      },
+      [nameOf, groupLabel],
+    ),
+  });
+
   const handleConnectStart = useCallback(
     (
       _event: unknown,
@@ -673,7 +707,7 @@ function Canvas({
   // A drop React Flow judged invalid never reaches onConnect. Only the reason is shown here; nothing is edited.
   const handleConnectEnd = useCallback(
     (
-      _event: unknown,
+      event: Parameters<typeof openFromDrop>[0],
       state: {
         isValid: boolean | null;
         fromNode: { id: string } | null;
@@ -682,6 +716,10 @@ function Canvas({
         toHandle: { type: HandleType; id?: string | null } | null;
       },
     ) => {
+      if (!state.toNode && state.fromNode && state.fromHandle) {
+        openFromDrop(event, state.fromNode.id, state.fromHandle);
+        return;
+      }
       if (state.isValid === true || !state.fromNode || !state.toNode || !state.fromHandle || !state.toHandle) return;
       const { fromHandle, toHandle } = state;
       if (isPortHandle(fromHandle.id) || isPortHandle(toHandle.id)) {
@@ -712,7 +750,7 @@ function Canvas({
       });
       if (message) refuse(message);
     },
-    [refuse, portCheck],
+    [refuse, portCheck, openFromDrop],
   );
 
   const isValidConnection = useCallback(
@@ -726,12 +764,6 @@ function Canvas({
       return portCheck.verdict(plan.pair)?.ok !== false;
     },
     [portCheck],
-  );
-
-  const groupLabel = useCallback(
-    (instance: string) =>
-      latest.current.groups.find((g) => instanceOfNode(g.id) === instance)?.data.summary.label ?? 'The group',
-    [],
   );
 
   const refocus = useRef(false);
@@ -854,20 +886,21 @@ function Canvas({
 
   /** Inserts a composite block; `onMade` hears of its group once the expansion is in the draft. */
   const insertComposite = useCallback(
-    (block: ModuleBlock, target: InsertTarget, onMade?: (made: Made) => void) => {
+    (block: ModuleBlock, target: InsertTarget, onMade?: (made: Made) => void, preset?: Preset) => {
       const then = (added: Step[]) => {
         const instance = added[0]?.composite?.instance;
         if (instance) onMade?.({ kind: 'group', instance });
       };
       const at = target.at ?? placeNew(null, target.anchor);
-      if (onMade) onInsertComposite?.(block, at, target.afterId, { then });
+      if (onMade || preset)
+        onInsertComposite?.(block, at, target.afterId, { ...(onMade ? { then } : {}), ...(preset ? { preset } : {}) });
       else onInsertComposite?.(block, at, target.afterId);
     },
     [onInsertComposite, placeNew],
   );
 
   const installBlockHere = useCallback(
-    (entry: CompanyBlock, target: InsertTarget = pickTarget(), onMade?: (made: Made) => void) => {
+    (entry: CompanyBlock, target: InsertTarget = pickTarget(), onMade?: (made: Made) => void, preset?: Preset) => {
       if (!onInstallBlock) return;
       onInstallBlock(entry, (block) => {
         if (!isCompositeBlock(block)) {
@@ -878,17 +911,17 @@ function Canvas({
           say(`${block.label} was not added: the step it was to follow is no longer there`);
           return;
         }
-        insertComposite(block, target, onMade);
+        insertComposite(block, target, onMade, preset);
       });
     },
     [onInstallBlock, pickTarget, insertComposite, addFromPalette, say],
   );
 
   const addBlock = useCallback(
-    (block: ModuleBlock, target: InsertTarget, onMade?: (made: Made) => void) => {
+    (block: ModuleBlock, target: InsertTarget, onMade?: (made: Made) => void, preset?: Preset) => {
       const refusal = blockRefusal(block);
       if (refusal) say(refusal);
-      else if (isCompositeBlock(block)) insertComposite(block, target, onMade);
+      else if (isCompositeBlock(block)) insertComposite(block, target, onMade, preset);
       else addFromPalette((current, at) => draftBlockStep(current, block, at), target, onMade);
     },
     [say, insertComposite, addFromPalette],
@@ -914,35 +947,27 @@ function Canvas({
   );
 
   const addEntry = useCallback(
-    (entry: LibraryEntry, target: InsertTarget = pickTarget(), onMade?: (made: Made) => void) => {
+    (entry: LibraryEntry, target: InsertTarget = pickTarget(), onMade?: (made: Made) => void, preset?: Preset) => {
       const picked = routePick(entry, {
         find: knownBlock,
         status: library?.status ?? blocksStatus,
         aixleStatus: library?.aixleStatus ?? 'idle',
       });
       if (picked.route === 'draft') addFromPalette(picked.make, target, onMade);
-      else if (picked.route === 'install') installBlockHere(picked.entry, target, onMade);
-      else if (picked.route === 'block') addBlock(picked.block, target, onMade);
+      else if (picked.route === 'install') installBlockHere(picked.entry, target, onMade, preset);
+      else if (picked.route === 'block') addBlock(picked.block, target, onMade, preset);
       else say(picked.message);
     },
     [pickTarget, addFromPalette, installBlockHere, knownBlock, addBlock, say, library, blocksStatus],
   );
 
-  const [search, setSearch] = useState<{ anchor: Point; at: Point } | 'centred' | null>(null);
-  if (!editable && search !== null) setSearch(null);
   const searchRef = useRef<HTMLDivElement>(null);
-  const { wantSource } = library ?? {};
-  const openSearch = useCallback(
-    (anchor: Point | null) => {
-      wantSource?.('company');
-      wantSource?.('aixle');
-      setSearch(anchor ? { anchor, at: screenToFlowPosition(anchor) } : 'centred');
-    },
-    [wantSource, screenToFlowPosition],
-  );
-  const closeSearch = useCallback(() => setSearch(null), []);
+  const allBlocks = useMemo(() => withAixle(library?.blocks ?? blocks, library?.aixle ?? []), [library, blocks]);
+  const dropFrom = search !== null && search !== 'centred' ? search.from : undefined;
+  const typed = useTypedSearch(dropFrom?.kind === 'typed' ? dropFrom.origin : null, entries, allBlocks, portCheck);
 
-  const pickFromSearch = (entry: LibraryEntry) => {
+  /** Inserts at the search's place; a search opened by a dropped wire also connects the new node to where it started. */
+  const pickFromSearch = (entry: LibraryEntry, port?: string) => {
     if (search === null || search === 'centred') {
       addEntry(entry);
       return;
@@ -951,17 +976,38 @@ function Canvas({
       search.at,
       nodesRef.current.map((n) => n.position),
     );
-    addEntry(entry, { afterId: null, anchor: null, at });
+    const target = { afterId: null, anchor: null, at };
+    const { from } = search;
+    if (from?.kind === 'plain' && from.side === 'out') addEntry(entry, { ...target, afterId: from.stepId });
+    else if (from?.kind === 'plain')
+      addEntry(entry, target, (made) =>
+        queueConnection(made, (ready) => runAfterLinks(latest.current.steps, ready, from.stepId)),
+      );
+    else if (from?.kind === 'typed' && port !== undefined) {
+      const { origin } = from;
+      const pair = typed?.pairOf(entry.id, port);
+      // A preset skips the type check the queued connection makes, so only a pair the server already allowed takes it.
+      const preset = pair && portCheck.verdict(pair)?.ok ? typedPreset(origin, port) : undefined;
+      addEntry(
+        entry,
+        target,
+        (made) => {
+          if (made.kind === 'group' && preset) return;
+          queueConnection(made, (ready) => typedLink(origin, port, ready));
+        },
+        preset,
+      );
+    } else addEntry(entry, target);
   };
 
   useEffect(() => {
     if (search === null) return;
     const away = (event: PointerEvent) => {
-      if (!(event.target instanceof Element && searchRef.current?.contains(event.target))) setSearch(null);
+      if (!(event.target instanceof Element && searchRef.current?.contains(event.target))) closeSearch();
     };
     document.addEventListener('pointerdown', away, true);
     return () => document.removeEventListener('pointerdown', away, true);
-  }, [search]);
+  }, [search, closeSearch]);
 
   // Space selects a focused node or presses a focused button, so it opens the search only from the canvas itself.
   const handleSearchKey = (event: KeyboardEvent<HTMLElement>) => {
@@ -1493,6 +1539,11 @@ function Canvas({
           opened={editable && search !== null}
           anchor={search === null || search === 'centred' ? null : search.anchor}
           entries={entries}
+          typed={
+            dropFrom?.kind === 'typed' && typed
+              ? { title: dropFrom.title, status: typed.status, offers: typed.offers, onShowAll: showAll }
+              : null
+          }
           contractFailed={contractFailed}
           userId={userId}
           projectId={projectId}

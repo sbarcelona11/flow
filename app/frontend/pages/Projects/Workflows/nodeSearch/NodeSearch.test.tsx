@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { useState } from 'react';
+import { type ComponentProps, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Node } from '@/types/generated';
@@ -11,6 +11,7 @@ import { renderPage, screen, userEvent, within } from 'test/renderPage';
 import { type LibraryEntry, libraryEntries } from './nodeLibrary';
 import { readPicks, recordPick, toggleFavourite } from './nodePicks';
 import { NodeSearch } from './NodeSearch';
+import type { TypedOffer } from './typedSearch';
 
 const contract: { nodes: Node[] } = {
   nodes: [
@@ -444,5 +445,122 @@ describe('NodeSearch', () => {
 
     expect(screen.queryByText('Some nodes could not be loaded.')).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Search nodes' })).toHaveAccessibleDescription('');
+  });
+
+  describe('typed mode', () => {
+    const merge = buildNode({
+      id: 'block:aixle/merge-text@1',
+      name: 'Merge text',
+      category: 'AI',
+      origin: 'builtin',
+      inPorts: { left: 'aixle/string@1', right: 'aixle/string@1' },
+    });
+    const entries = build([...contract.nodes, merge]);
+    const offer = (name: string, port: string, extra: Partial<TypedOffer> = {}): TypedOffer => ({
+      entry: entryNamed(entries, name),
+      port,
+      type: 'aixle/string@1',
+      note: null,
+      checked: true,
+      ...extra,
+    });
+    const TITLE = 'Connect from Brief: topic (text)';
+
+    function TypedHost({ typed, onPick }: { typed: Typed; onPick: (entry: LibraryEntry, port?: string) => void }) {
+      const [all, setAll] = useState(false);
+      return (
+        <NodeSearch
+          opened
+          anchor={{ x: 10, y: 10 }}
+          entries={entries}
+          contractFailed={false}
+          userId={1}
+          projectId={2}
+          typed={all ? null : { ...typed, onShowAll: () => setAll(true) }}
+          onPick={onPick}
+          onClose={vi.fn()}
+        />
+      );
+    }
+    type Typed = Omit<NonNullable<ComponentProps<typeof NodeSearch>['typed']>, 'onShowAll'>;
+
+    const openTyped = (typed: Typed) => {
+      const onPick = vi.fn();
+      const view = renderPage(<TypedHost typed={typed} onPick={onPick} />);
+      return { onPick, view, user: userEvent.setup(), input: screen.getByRole('combobox', { name: 'Search nodes' }) };
+    };
+
+    it('lists only the offers in typed mode, with the server note', async () => {
+      const { user, onPick } = openTyped({
+        title: TITLE,
+        status: 'ready',
+        offers: [offer('Transform data', 'rows', { note: 'Each line becomes one record.' }), offer('Notify', 'items')],
+      });
+
+      expect(screen.getByText(TITLE)).toBeInTheDocument();
+      expect(screen.getAllByRole('option')).toHaveLength(2);
+      expect(screen.getByRole('option', { name: 'Transform data' })).toHaveAccessibleDescription(
+        /Each line becomes one record\./,
+      );
+      expect(screen.getByRole('option', { name: 'Notify' })).toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: 'Approval' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Recent' })).not.toBeInTheDocument();
+
+      await user.keyboard('{Enter}');
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(entryNamed(entries, 'Transform data'), 'rows');
+    });
+
+    it('lists one option per fitting port when a node has several', async () => {
+      const { user, onPick, input } = openTyped({
+        title: TITLE,
+        status: 'ready',
+        offers: [offer('Merge text', 'left'), offer('Merge text', 'right'), offer('Notify', 'items')],
+      });
+
+      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+        expect.stringContaining('Merge text → left'),
+        expect.stringContaining('Merge text → right'),
+        expect.stringContaining('Notify'),
+      ]);
+      expect(screen.getByRole('option', { name: 'Notify' })).toBeInTheDocument();
+
+      await user.keyboard('{ArrowDown}');
+      expect(activeOption(input)).toBe(screen.getByRole('option', { name: 'Merge text → right' }));
+      await user.click(screen.getByRole('option', { name: 'Merge text → right' }));
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(entryNamed(entries, 'Merge text'), 'right');
+    });
+
+    it('announces checking, the count, and a failed check', () => {
+      const { view, onPick } = openTyped({ title: TITLE, status: 'checking', offers: [] });
+      const rerender = (typed: Typed) => view.rerender(<TypedHost typed={typed} onPick={onPick} />);
+
+      expect(screen.getByRole('status')).toHaveTextContent('Checking which nodes fit…');
+      expect(screen.queryByRole('option')).not.toBeInTheDocument();
+
+      rerender({ title: TITLE, status: 'ready', offers: [offer('Notify', 'items'), offer('Merge text', 'left')] });
+      expect(screen.getByRole('status')).toHaveTextContent('2 nodes fit');
+      expect(screen.getByRole('option', { name: 'Notify' })).not.toHaveAccessibleDescription(/not checked/);
+
+      rerender({ title: TITLE, status: 'failed', offers: [offer('Notify', 'items', { checked: false })] });
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'The type check could not be reached. Every node with a port is shown.',
+      );
+      expect(screen.getByRole('option', { name: 'Notify' })).toHaveAccessibleDescription(/not checked/);
+    });
+
+    it('shows every node again from Show all nodes', async () => {
+      const { user, onPick, input } = openTyped({ title: TITLE, status: 'ready', offers: [offer('Notify', 'items')] });
+      expect(screen.getAllByRole('option')).toHaveLength(1);
+
+      await user.click(screen.getByRole('button', { name: 'Show all nodes' }));
+
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Show all nodes' })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('option').length).toBeGreaterThan(1);
+      expect(screen.getByRole('status')).toHaveTextContent('10 nodes');
+      expect(input).toHaveFocus();
+      await user.click(screen.getByRole('option', { name: 'Approval' }));
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(entryNamed(entries, 'Approval'));
+    });
   });
 });
