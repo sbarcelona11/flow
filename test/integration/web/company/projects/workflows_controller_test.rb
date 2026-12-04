@@ -394,7 +394,86 @@ class Web::Company::Projects::WorkflowsControllerTest < ActionDispatch::Integrat
     assert_equal "Could not duplicate Billing: Kind Action steps are not enabled for this company.", flash[:alert]
   end
 
+  test "the overlay of another project's run is nil" do
+    workflow = create(:workflow, scope: @project)
+    create(:workflow_run, workflow: workflow, project: @project)
+    elsewhere = create(:project, company: @company, owner: @user)
+    foreign = create(:workflow_run, workflow: create(:workflow, scope: elsewhere), project: elsewhere)
+    same_workflow_elsewhere = create(:workflow_run, workflow: workflow, project: elsewhere)
+
+    [ foreign, same_workflow_elsewhere ].each do |run|
+      assert_nil runs_props(builder_company_project_workflow_path(@project, workflow, overlay_run: run.id))["runOverlay"]
+    end
+  end
+
+  test "the overlay of another workflow's run is nil" do
+    workflow = create(:workflow, scope: @project)
+    other = create(:workflow_run, workflow: create(:workflow, scope: @project), project: @project)
+    closed_draft = create(:workflow, scope: @project, draft_of: workflow, deleted_at: Time.current)
+    closed_draft_run = create(:workflow_run, workflow: closed_draft, project: @project)
+
+    [ other, closed_draft_run ].each do |run|
+      assert_nil runs_props(builder_company_project_workflow_path(@project, workflow, overlay_run: run.id))["runOverlay"]
+    end
+  end
+
+  test "a draft shows the runs of its live workflow" do
+    live = create(:workflow, scope: @project)
+    create(:workflow, scope: @project, name: live.name, draft_of: live)
+    live_run = create(:workflow_run, workflow: live, project: @project)
+
+    overlay = runs_props(draft_company_project_workflow_path(@project, live, overlay_run: live_run.id))["runOverlay"]
+
+    assert_equal live_run.id, overlay.dig("run", "id")
+  end
+
+  test "none clears the overlay and no param shows the newest run" do
+    workflow = create(:workflow, scope: @project)
+    step = create(:step, workflow: workflow, name: "Fetch")
+    older = create(:workflow_run, workflow: workflow, project: @project, created_at: 2.hours.ago)
+    newest = create(:workflow_run, :running, workflow: workflow, project: @project, created_at: 1.hour.ago)
+    create(:step_run, :running, workflow_run: newest, step: step)
+
+    assert_nil runs_props(builder_company_project_workflow_path(@project, workflow, overlay_run: "none"))["runOverlay"]
+
+    overlay = runs_props(builder_company_project_workflow_path(@project, workflow))["runOverlay"]
+    assert_equal newest.id, overlay.dig("run", "id")
+    assert_equal [ step.id ], overlay["stepRuns"].pluck("canvasStepId")
+    assert_equal inertia_cable_stream_for(newest), overlay["cableStream"]
+
+    chosen = runs_props(builder_company_project_workflow_path(@project, workflow, overlay_run: older.id))["runOverlay"]
+    assert_equal older.id, chosen.dig("run", "id")
+  end
+
+  test "recent runs lists the ten newest of the workflow and its draft" do
+    workflow = create(:workflow, scope: @project)
+    draft = create(:workflow, scope: @project, name: workflow.name, draft_of: workflow)
+    create(:workflow_run, workflow: workflow, project: @project, created_at: 3.days.ago)
+    live_runs = Array.new(9) { |i| create(:workflow_run, :completed, workflow: workflow, project: @project, created_at: (i + 2).hours.ago) }
+    draft_run = create(:workflow_run, :running, workflow: draft, project: @project, created_at: 1.hour.ago)
+    create(:workflow_run, workflow: create(:workflow, scope: @project), project: @project)
+
+    recent = runs_props(builder_company_project_workflow_path(@project, workflow))["recentRuns"]
+
+    assert_equal [ draft_run.id, *live_runs.map(&:id) ], recent.pluck("id")
+    assert_equal({ "id" => draft_run.id, "state" => "running", "draftTest" => true }, recent.first.except("createdAt"))
+    assert_equal [ false ], recent.drop(1).pluck("draftTest").uniq
+    assert_equal draft_run.created_at.as_json, recent.first["createdAt"]
+  end
+
   private
+
+  def runs_props(path)
+    get path
+    assert_response :success
+    inertia_load_deferred_props("runs")
+    assert_response :success
+    JSON.parse(response.body)["props"]
+  end
+
+  def inertia_cable_stream_for(run)
+    InertiaCable::Streams::StreamName.signed_stream_name(run)
+  end
 
   # Resource pickers are deferred props: the first render omits them and the client
   # asks again for that group alone. Fetching one means replaying that second
