@@ -668,6 +668,19 @@ export function outputTokens(value: unknown): ReturnType<typeof scanReferences> 
   return [];
 }
 
+const ANY_TOKEN = /\{\{[a-z_]+:[^{}\n]+\}\}/;
+
+/**
+ * Whether a value, or a string nested in it, holds any `{{kind:…}}` token: an output, the run's context (run inputs
+ * included), an asset. `scanReferences` knows only the instruction grammar, which has no `context`.
+ */
+export function readsReference(value: unknown): boolean {
+  if (typeof value === 'string') return ANY_TOKEN.test(value);
+  if (Array.isArray(value)) return value.some(readsReference);
+  if (typeof value === 'object' && value !== null) return Object.values(value).some(readsReference);
+  return false;
+}
+
 /** The server refuses a stored position outside this bound. */
 export const CANVAS_LIMIT = 100_000;
 

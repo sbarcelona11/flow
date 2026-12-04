@@ -1,6 +1,6 @@
 import type { Step } from '@/types/generated';
 
-import { outputTokens, revisingApprovalOf, stepKey, withDependency } from './builderDraft';
+import { outputTokens, readsReference, revisingApprovalOf, stepKey, withDependency } from './builderDraft';
 
 export { ACTION_EFFECTS, type ActionEffect, allowedEffects } from 'shared/lib/actionEffects';
 
@@ -197,13 +197,13 @@ export function withPortBinding(steps: Step[], { from, port, to, argument, file 
 
 /**
  * The steps with a typed value in `argument` of `stepId`, or the key removed when `value` is `undefined`.
- * Unchanged for a Wrapper target or an argument an output already feeds.
+ * Unchanged for a Wrapper target or an argument that reads any reference (an output, the run's context or a run input).
  */
 export function withArgumentLiteral(steps: Step[], stepId: number, argument: string, value: unknown): Step[] {
   const target = steps.find((s) => s.id === stepId);
   if (!target || target.kindConfig.target === 'wrapper') return steps;
   const args = target.kindConfig.arguments ?? {};
-  if (outputTokens(args[argument]).length > 0) return steps;
+  if (readsReference(args[argument])) return steps;
   const next =
     value === undefined
       ? Object.fromEntries(Object.entries(args).filter(([name]) => name !== argument))

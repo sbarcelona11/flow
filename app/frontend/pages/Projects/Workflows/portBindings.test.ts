@@ -12,6 +12,7 @@ import {
   producerHandle,
   sourceGroups,
   withoutBindingsTo,
+  withFieldLiteral,
   withoutStoredBinding,
   withStoredBinding,
 } from './portBindings';
@@ -311,6 +312,37 @@ describe('portBindings', () => {
         c: { literal: 'z' },
       });
     });
+  });
+});
+
+describe('withFieldLiteral', () => {
+  const flow = buildCompositeBlock();
+  const group = (portBindings: Step['portBindings']) => [
+    member(2, 'summarise', { portBindings }),
+    member(3, 'send_invoice', { portBindings }),
+  ];
+  const maps = (steps: Step[] | null) => steps?.map((s) => s.portBindings);
+
+  it('sets, replaces and removes a typed value, clipped to the cap', () => {
+    expect(maps(withFieldLiteral(group({}), [flow], INSTANCE, 'invoice', 'INV-7'))).toEqual([
+      { invoice: { literal: 'INV-7' } },
+      { invoice: { literal: 'INV-7' } },
+    ]);
+    const typed = group({ invoice: { literal: 'INV-7' } });
+    expect(maps(withFieldLiteral(typed, [flow], INSTANCE, 'invoice', 'é'.repeat(3000)))?.[0]).toEqual({
+      invoice: { literal: 'é'.repeat(2048) },
+    });
+    expect(maps(withFieldLiteral(typed, [flow], INSTANCE, 'invoice', undefined))).toEqual([{}, {}]);
+  });
+
+  it('refuses a port that reads an output or the Start, and a removal with nothing typed', () => {
+    const output = group({ invoice: { output: { step: 1, file: 'rows.json' } } });
+    const context = group({ invoice: { context: 'period.day' } });
+
+    expect(withFieldLiteral(output, [flow], INSTANCE, 'invoice', 'INV-7')).toBeNull();
+    expect(withFieldLiteral(context, [flow], INSTANCE, 'invoice', 'INV-7')).toBeNull();
+    expect(withFieldLiteral(output, [flow], INSTANCE, 'invoice', undefined)).toBeNull();
+    expect(withFieldLiteral(group({}), [flow], INSTANCE, 'invoice', undefined)).toBeNull();
   });
 });
 

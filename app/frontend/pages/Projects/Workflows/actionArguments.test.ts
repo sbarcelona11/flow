@@ -245,6 +245,12 @@ describe('withArgumentLiteral', () => {
     expect(withArgumentLiteral(steps, 2, 'input', undefined)).toBe(steps);
   });
 
+  it('does not overwrite an argument that reads a run input or the context', () => {
+    const steps = [action(2, { arguments: { input: '{{context:input.topic}}', key: 'At {{context:period.day}}' } })];
+    expect(withArgumentLiteral(steps, 2, 'input', 'typed')).toBe(steps);
+    expect(withArgumentLiteral(steps, 2, 'key', undefined)).toBe(steps);
+  });
+
   it('does not write into a Wrapper action', () => {
     const steps = [action(2, { target: 'wrapper' })];
     expect(withArgumentLiteral(steps, 2, 'input', 'typed')).toBe(steps);

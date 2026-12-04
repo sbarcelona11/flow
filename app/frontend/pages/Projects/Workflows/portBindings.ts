@@ -160,6 +160,23 @@ function namesProducer(consumer: Step, keys: string[]): boolean {
  * consumer stops running after the anchor unless another binding of the instance still reads it or the consumer's text
  * names it; a binding that keeps one inherits the flag, so removing that one later cleans up too.
  */
+/**
+ * The steps with the value typed into a port's field, or that value removed when `text` is `undefined`. Null while
+ * the port reads an output or the Start: a field that closes after a binding was made must not replace it.
+ */
+export function withFieldLiteral(
+  steps: Step[],
+  blocks: ModuleBlock[],
+  instance: string,
+  port: string,
+  text: string | undefined,
+): Step[] | null {
+  const current = bindingsOf(membersOf(steps, instance))?.[port];
+  if (current && current.literal === undefined) return null;
+  if (text !== undefined) return withStoredBinding(steps, blocks, instance, port, { literal: clipToBytes(text) });
+  return current ? withoutStoredBinding(steps, blocks, instance, port) : null;
+}
+
 export function withoutStoredBinding(steps: Step[], blocks: ModuleBlock[], instance: string, port: string): Step[] {
   const members = membersOf(steps, instance);
   const map = bindingsOf(members);
