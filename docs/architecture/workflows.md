@@ -2298,21 +2298,34 @@ doc (`docs/superpowers/specs/2026-11-28-automations-p15-canvas-experience-design
   value; the canvas writes through `withStepField` (`builderDraft.ts`). The transform format widget emits `kindConfig`
   and `outputAssetSpecs` together through `withTransformFormat`, so the output's file type follows the format.
 - **Which node edits what.** `inlineSettingsFor` (`canvas/inlineSettings.ts`): Wait edits its delay or context key,
-  Approval its expiry and "If no one decides" with a reviewers summary that opens the panel, Transform data its result
+  Approval its expiry and "If no one decides" with a reviewers button that opens the panel, Transform data its result
   format with the expression's first line as a button that opens the panel, Read a URL its timeout. Agent, Action,
   blocks, Run a workflow, For each and Condition have none; the panel stays the full editor.
 - **Typed inputs.** An unconnected input gets a `LiteralField` (`canvas/LiteralField.tsx`) chosen by
-  `literalWidgetFor(type)`: text (an autosize textarea, at most 4096 characters), number, whole number, switch, date,
-  date and time (stored with the browser's UTC offset) and period as text; a list, record, file or other type gets
-  "Connect or set in panel". `literalValue` turns the field's raw value into what is stored: `undefined` removes the
-  literal (an empty field) and refuses text holding an output reference (`scanReferences`), which would read as a
-  binding; a switch always stores `true` or `false`. Text and numbers commit on blur or Enter, a switch and a date on
-  change. On a step the value goes through `withArgumentLiteral` (`actionArguments.ts`), which leaves a bound argument
-  alone; on a block group's port it is stored as text through the group's stored binding, clipped to 4096 bytes
-  (`clipToBytes`, `portBindings.ts`). Connecting the input replaces the literal and hides the field.
+  `literalWidgetFor(type)`: text (an autosize textarea, clipped as typed to 4096 bytes by `clipToBytes`,
+  `portBindings.ts`), number, whole number, switch, date, date and time (the local time with the browser's UTC offset,
+  `2026-12-04T09:30:00+01:00`, `withBrowserOffset`) and period as text; a list, record, file or other type gets a hint,
+  "Connect or set in panel" on a step and "Connect or set from the input's menu" on a block group, which has no panel
+  editor (its value is set or removed from the input's menu). `literalValue` turns the field's raw value into what is
+  stored: `undefined` removes the literal (an empty field) and refuses text holding an output reference
+  (`scanReferences`), which would read as a binding; a switch always stores `true` or `false`. Text and numbers commit
+  on blur or Enter, and on unmount when the draft changed (a field closed by zooming out or by the node losing its
+  fields gets no blur); a switch and a date commit on change. On a step the value goes through `withArgumentLiteral`
+  (`actionArguments.ts`), which leaves an argument holding any `{{kind:…}}` token alone (`readsReference`,
+  `builderDraft.ts`: an output, the run's context or a run input); the node shows such an argument as connected, with
+  the hint. The server caps a step's arguments at 64 KB of JSON together (`Step::ACTION_ARGUMENTS_MAX_BYTES`), so the
+  4096-byte field cap is the canvas's own. On a block group's port the value goes through `withFieldLiteral`
+  (`portBindings.ts`): stored as text, clipped to 4096 bytes (the server's per-literal cap,
+  `Modules::PortBindings::MAX_VALUE_BYTES`), and refused while the port reads an output or the Start, so a field that
+  closes after a binding was made does not replace it. **Set a value…** in the input's menu (`setStoredLiteral`) still
+  replaces a binding on purpose. Connecting the input replaces the literal and hides the field.
 - **Level of detail.** `canvas/useDetail.ts`: `useDetail` is true at zoom 0.6 or more; `useInlineFields` shows the
   fields only on an editable canvas at that zoom, while the node is selected, hovered or holds focus (a hovered node
-  keeps its fields while one has focus). Below 0.6 a node hides its fields and its summary line; the port chips stay,
+  keeps its fields while one has focus). Fields push the port rows down, so a hover that starts on a handle, or comes
+  while a wire is being dragged (`connection.inProgress`), opens none: the handle would move from under the pointer
+  before the press or the drop. A node showing fields carries `data-fields` and is raised above its neighbours (React
+  Flow raises only selected nodes); the field wrappers are `nodrag nopan nowheel`, so a wheel inside a field scrolls
+  it instead of zooming the canvas. Below 0.6 a node hides its fields and its summary line; the port chips stay,
   since they are the ports' accessible names. The summary line also hides while the fields show.
 
 ### Browser tests of the builder
