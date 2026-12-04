@@ -86,6 +86,7 @@ export function useCompositeInsertion({
       }
       setBusy(true);
       setProblem(null);
+      let added: Step[];
       try {
         const expansion = await apiRequest<Expansion>(expandApiV1ProjectBlocksPath(projectId), {
           method: 'POST',
@@ -99,7 +100,7 @@ export function useCompositeInsertion({
           }),
         });
         // The layout is asked for from the origin: `draftCompositeSteps` moves it to `at`, so `at` is applied once.
-        const added = draftCompositeSteps(latest.current.steps, expansion, at);
+        added = draftCompositeSteps(latest.current.steps, expansion, at);
         // Reserved now, so an insertion that finishes before the next render does not take the same draft ids.
         latest.current = { ...latest.current, steps: [...latest.current.steps, ...added] };
         const inserted = new Set(added.map((s) => s.id));
@@ -110,7 +111,6 @@ export function useCompositeInsertion({
           return roots.reduce((acc, root) => withDependency(acc, root.id, after) ?? acc, next);
         });
         setPending(null);
-        options.then?.(added);
         const label = plainLine(block.label, 80);
         announce(`${label} inserted as ${added.length} ${added.length === 1 ? 'step' : 'steps'}`);
         if (expansion.warnings.length > 0)
@@ -125,9 +125,11 @@ export function useCompositeInsertion({
           notifications.show({ color: 'red', message });
           options.onCancel?.();
         }
+        return;
       } finally {
         setBusy(false);
       }
+      options.then?.(added);
     },
     [projectId, workflowId, setSteps, announce, onInserted],
   );
@@ -136,9 +138,12 @@ export function useCompositeInsertion({
     (block: ModuleBlock, at: Point | null, after: number | null = null, options: InsertOptions = {}) => {
       const next = { block, at, after, options };
       const preset = options.preset ?? {};
+      const inPorts = Object.keys(block.composite?.ports.in ?? {});
       setProblem(null);
-      if (Object.keys(block.composite?.ports.in ?? {}).every((port) => port in preset)) void run(next, preset, false);
-      else setPending(next);
+      if (inPorts.every((port) => port in preset)) {
+        const covered = Object.fromEntries(Object.entries(preset).filter(([port]) => inPorts.includes(port)));
+        void run(next, covered, false);
+      } else setPending(next);
     },
     [run],
   );

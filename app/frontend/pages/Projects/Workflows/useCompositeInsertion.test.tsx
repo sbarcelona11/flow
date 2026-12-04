@@ -55,6 +55,7 @@ function setup(initial: Step[] = []) {
   const setSteps = vi.fn((updater: (prev: Step[]) => Step[]) => {
     steps = updater(steps);
   });
+  const announce = vi.fn();
   const view = renderHook(() =>
     useCompositeInsertion({
       projectId: 7,
@@ -62,10 +63,36 @@ function setup(initial: Step[] = []) {
       steps,
       blocks: [composite],
       setSteps,
-      announce: vi.fn(),
+      announce,
     }),
   );
-  return { hook: view, current: () => steps };
+  return { hook: view, current: () => steps, announce };
+}
+
+type RejectionListener = (reason: unknown) => void;
+const nodeProcess = (
+  globalThis as unknown as {
+    process: {
+      listeners(event: 'unhandledRejection'): RejectionListener[];
+      on(event: 'unhandledRejection', listener: RejectionListener): void;
+      removeAllListeners(event: 'unhandledRejection'): void;
+    };
+  }
+).process;
+
+/** Runs `body` with unhandled rejections collected instead of failing the run, and returns them. */
+async function collectRejections(body: (rejections: unknown[]) => Promise<void>) {
+  const rejections: unknown[] = [];
+  const runner = nodeProcess.listeners('unhandledRejection');
+  nodeProcess.removeAllListeners('unhandledRejection');
+  nodeProcess.on('unhandledRejection', (reason) => rejections.push(reason));
+  try {
+    await body(rejections);
+  } finally {
+    nodeProcess.removeAllListeners('unhandledRejection');
+    runner.forEach((listener) => nodeProcess.on('unhandledRejection', listener));
+  }
+  return rejections;
 }
 
 describe('Projects/Workflows/useCompositeInsertion', () => {
@@ -139,6 +166,25 @@ describe('Projects/Workflows/useCompositeInsertion', () => {
     await waitFor(() => expect(then).toHaveBeenCalledTimes(1));
     expect(then).toHaveBeenCalledWith(current());
     expect(current().map((s) => s.composite?.instance)).toEqual([INSTANCE, INSTANCE]);
+  });
+
+  it('reports the insertion as made when then throws', async () => {
+    answerFetch({ [EXPAND]: serverExpansion });
+    const { hook, current, announce } = setup();
+    const onCancel = vi.fn();
+    const then = () => {
+      throw new Error('caller failed');
+    };
+
+    const rejections = await collectRejections(async (seen) => {
+      act(() => hook.result.current.start(composite, { x: 0, y: 0 }, null, { then, onCancel }));
+      await waitFor(() => expect(seen).toHaveLength(1));
+    });
+
+    expect(rejections).toEqual([new Error('caller failed')]);
+    expect(current()).toHaveLength(2);
+    expect(announce).toHaveBeenCalledWith('Flow inserted as 2 steps');
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it('tells the caller when the expansion fails', async () => {
@@ -221,6 +267,15 @@ describe('Projects/Workflows/useCompositeInsertion', () => {
       await waitFor(() => expect(requests).toHaveLength(1));
       expect(requests[0].bindings).toEqual({ invoice: { context: 'webhook.body' } });
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('sends only the preset sources the block has inputs for', async () => {
+      const requests = await insertWith([], flow, {
+        preset: { invoice: { context: 'webhook.body' }, topic: { context: 'webhook.body' } },
+      });
+
+      await waitFor(() => expect(requests).toHaveLength(1));
+      expect(requests[0].bindings).toEqual({ invoice: { context: 'webhook.body' } });
     });
 
     it('opens the dialog with the preset chosen when some inputs are left', async () => {
