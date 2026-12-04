@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildRunnerBadge } from 'test/factories/runner';
 import { buildSharedPermissions } from 'test/factories/sharedProps';
+import { buildStep } from 'test/factories/step';
 import { buildStepRun } from 'test/factories/stepRun';
 import { buildSubStepRun } from 'test/factories/subStepRun';
 import { buildWorkflowRun } from 'test/factories/workflowRun';
 import { buildWorkflowRunAsset } from 'test/factories/workflowRunAsset';
 import { FakeWebSocket, installFakeWebSocket } from 'test/fakeWebSocket';
 import { answerFetch } from 'test/fetchStub';
+import { inertiaState } from 'test/inertiaMock';
 import { renderAuthedPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 import type WorkflowRun from 'types/generated/WorkflowRun';
 
@@ -1726,5 +1728,89 @@ describe('Projects/WorkflowRuns/ShowPage budget caps', () => {
 
     expect(screen.queryByText(/Spent \$/)).not.toBeInTheDocument();
     expect(screen.queryByText(/budget cap/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('Projects/WorkflowRuns/ShowPage canvas', () => {
+  const STALE = 'This run used an earlier version of the workflow. States are shown on the steps that still exist.';
+  const canvas = (currentVersionNumber = 3) => ({
+    steps: [
+      buildStep({ id: 1, name: 'Compile Specs', position: 1 }),
+      buildStep({ id: 2, name: 'Render Output', position: 2, dependsOnStepIds: [1] }),
+      buildStep({ id: 3, name: 'Publish', position: 3, dependsOnStepIds: [2] }),
+    ],
+    currentVersionNumber,
+    workflowId: 5,
+  });
+  const runWith = (renderState: WorkflowRun['stepRuns'][number]['state']) =>
+    makeRun({
+      state: 'running',
+      workflowVersionNumbers: [3],
+      stepRuns: [
+        buildStepRun({ id: 101, stepId: 1, stepName: 'Compile Specs', stepPosition: 1, state: 'completed' }),
+        buildStepRun({
+          id: 102,
+          stepId: 2,
+          stepName: 'Render Output',
+          stepPosition: 2,
+          stepKind: 'action',
+          state: renderState,
+          errorMessage: renderState === 'failed' ? 'The renderer answered 500' : null,
+        }),
+      ],
+    });
+  const canvasProps = (props: Record<string, unknown> = {}) => ({
+    ...seed({ run: runWith('failed'), canvas: canvas() }),
+    features: { automationsCanvas: true },
+    ...props,
+  });
+  const openCanvas = async () => {
+    await userEvent.click(screen.getByRole('tab', { name: /^Canvas/ }));
+    return screen.findByRole('region', { name: 'Workflow canvas' });
+  };
+  const stateOf = (step: string) => screen.queryByRole('group', { name: `Run state of ${step}` });
+
+  beforeEach(() => {
+    installFakeWebSocket();
+  });
+
+  it("opens a read-only canvas of the run with each step's state", async () => {
+    renderAuthedPage(<ShowPage />, { props: canvasProps() });
+
+    await openCanvas();
+
+    expect(await screen.findByRole('group', { name: 'Run state of Compile Specs' })).toHaveTextContent(/^Completed$/);
+    expect(stateOf('Render Output')).toHaveTextContent(/^Failed$/);
+    expect(stateOf('Publish')).not.toBeInTheDocument();
+    expect(screen.queryByText(STALE)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show the error of Render Output' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('The renderer answered 500');
+  });
+
+  it('offers no canvas without the canvas feature', () => {
+    renderAuthedPage(<ShowPage />, { props: canvasProps({ features: {} }) });
+
+    expect(screen.queryByRole('tab', { name: /^Canvas/ })).not.toBeInTheDocument();
+  });
+
+  it('updates the canvas when the run reloads', async () => {
+    const { rerender } = renderAuthedPage(<ShowPage />, { props: canvasProps({ run: runWith('running') }) });
+    await openCanvas();
+    expect(await screen.findByRole('group', { name: 'Run state of Render Output' })).toHaveTextContent(/^Running$/);
+
+    inertiaState.pageProps = { ...inertiaState.pageProps, run: runWith('completed') };
+    rerender(<ShowPage />);
+
+    expect(await screen.findByRole('group', { name: 'Run state of Render Output' })).toHaveTextContent(/^Completed$/);
+  });
+
+  it('shows the stale banner for a run of an earlier version', async () => {
+    renderAuthedPage(<ShowPage />, { props: canvasProps({ canvas: canvas(4) }) });
+
+    await openCanvas();
+
+    expect(await screen.findByText(STALE)).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Run state of Compile Specs' })).toHaveTextContent(/^Completed$/);
   });
 });

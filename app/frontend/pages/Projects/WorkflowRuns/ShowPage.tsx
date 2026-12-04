@@ -21,6 +21,7 @@ import { apiMutate } from 'shared/lib/apiFetch';
 import { formatCapCents } from 'shared/lib/budgetCap';
 import { useCanWrite } from 'shared/lib/hooks/useCanWrite';
 import { useElapsedTimer } from 'shared/lib/hooks/useElapsedTimer';
+import { useFeatureFlag } from 'shared/lib/hooks/useFeatureFlag';
 import { useInertiaCableStream } from 'shared/lib/hooks/useInertiaCableStream';
 import { runOwnerLabel } from 'shared/lib/runOwner';
 import { costColor, formatCost, formatDuration, formatFileSize, formatTokens } from 'shared/lib/sessionFormat';
@@ -58,6 +59,7 @@ import { ActionStepPanel } from './ActionStepPanel';
 import type { ApprovalReview } from './ApprovalReviewSection';
 import { ChildRunBreadcrumb } from './ChildRunBreadcrumb';
 import { ApprovalPanel, type EditableAsset } from './ControlStepPanels';
+import { RunCanvas, type RunCanvasProps } from './RunCanvas';
 import { RunWorkflowPanel } from './RunWorkflowPanel';
 import classes from './ShowPage.module.css';
 import { SkippedSessions } from './SkippedSessions';
@@ -73,6 +75,8 @@ interface Props {
   /** By For each step run id; sent only on a full load or when a reload asks for it. */
   approvalReviews?: Record<number, ApprovalReview[]>;
   cableStream: string;
+  /** Deferred: the run's workflow as it is now, for the Canvas tab. */
+  canvas?: RunCanvasProps;
 }
 
 const ACTIVE_STATES = new Set(['pending', 'queued', 'running', 'paused', 'waiting_input']);
@@ -209,6 +213,7 @@ const WorkflowRunShowPage = () => {
     editableAssets = [],
     approvalReviews = {},
     cableStream,
+    canvas,
   } = usePage<{ props: Props }>().props as unknown as Props;
 
   const isActive = ACTIVE_STATES.has(run.state);
@@ -223,7 +228,8 @@ const WorkflowRunShowPage = () => {
   const canWrite = useCanWrite();
   const runsOnMeta = useRunsOnMeta(run.runner, run.runnerId, project.id);
 
-  const [tab, setTab] = useState<'sessions' | 'assets'>('sessions');
+  const canvasEnabled = useFeatureFlag('automationsCanvas');
+  const [tab, setTab] = useState<'sessions' | 'assets' | 'canvas'>('sessions');
   const [skipStepId, setSkipStepId] = useState<number | null>(null);
   const [skipReason, setSkipReason] = useState('');
   const [retryStepId, setRetryStepId] = useState<number | null>(null);
@@ -604,6 +610,7 @@ const WorkflowRunShowPage = () => {
               tabs={[
                 { value: 'sessions', label: 'Sessions', count: run.stepsTotal },
                 { value: 'assets', label: 'Assets', count: assets.length, dataTour: 'run-assets-tab' },
+                ...(canvasEnabled ? [{ value: 'canvas' as const, label: 'Canvas' }] : []),
               ]}
             />
           }
@@ -698,10 +705,18 @@ const WorkflowRunShowPage = () => {
         )}
 
         <div
-          className={isActive && tab === 'sessions' ? `${classes.body} ${classes.bodyWide}` : classes.body}
+          className={
+            tab === 'canvas'
+              ? classes.canvasBody
+              : isActive && tab === 'sessions'
+                ? `${classes.body} ${classes.bodyWide}`
+                : classes.body
+          }
           role="tabpanel"
         >
-          {tab === 'assets' ? (
+          {tab === 'canvas' ? (
+            <RunCanvas projectId={project.id} run={run} assets={assets} canvas={canvas} live={!isTerminal} />
+          ) : tab === 'assets' ? (
             renderAssets()
           ) : sortedSteps.length === 0 ? (
             <div className={classes.empty}>This run has no sessions yet.</div>

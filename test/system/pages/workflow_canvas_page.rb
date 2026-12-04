@@ -23,6 +23,25 @@ class WorkflowCanvasPage < SitePrism::Page
     self
   end
 
+  # The run page's Canvas tab: the run's workflow, read-only, with the run on its steps.
+  def open_run(scenario, run)
+    emulate!
+    page.visit "/company/#{scenario.company.slug}/projects/#{scenario.project.id}/workflow_runs/#{run.id}"
+    page.find("[role='tab']", text: "Canvas").click
+    page.assert_selector "[role='region'][aria-label='Workflow canvas'] .react-flow__node", visible: :visible, wait: 15
+    # The canvas runs past the window's bottom under the run's header. Scrolled to the top of the window, every node
+    # is in view, so no click scrolls the window or the canvas to reach one.
+    page.scroll_to(page.find("[role='region'][aria-label='Workflow canvas']"), align: :top)
+    fit_view
+    self
+  end
+
+  def run_state(step) = node(step.id).find("[role='group'][aria-label='Run state of #{step.name}']")
+
+  def outputs_button(step) = node(step.id).find_button("Open outputs of #{step.name}")
+
+  def run_picker = page.find("button", text: /\A(Showing run #\d+|No run shown|Run not found) ▾\z/)
+
   def emulate!(time_zone: nil, color_scheme: nil)
     cdp = page.driver.browser.page
     features = [ { name: "prefers-reduced-motion", value: "reduce" } ]

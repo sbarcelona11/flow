@@ -4,6 +4,7 @@ require "application_system_test_case"
 
 class WorkflowCanvasBlocksTest < ApplicationSystemTestCase
   include BrowserConsole
+  include ActiveJob::TestHelper
 
   setup do
     @s = WorkflowCanvasScenario.new.build
@@ -128,5 +129,50 @@ class WorkflowCanvasBlocksTest < ApplicationSystemTestCase
     read = added.find { |step| step.name == "Read a URL" }
     assert_equal "https://api.example.com/items", read.kind_config.dig("arguments", "url")
     assert_no_browser_errors
+
+    @s.serve_run_outputs
+    shaped, shaping = added.select { |step| step.name == "Transform data" }.sort_by(&:id)
+    run, step_runs = @s.add_run(
+      states: { @notes => :completed, shaped => :completed, shaping => :running,
+                read => [ :failed, { error_message: "The URL answered 503" } ] },
+      outputs: { @notes => [ [ "notes.md", "text/markdown", "# Weekly notes\n\nThree items shipped.\n" ] ],
+                 shaped => [ [ "chart.png", "image/png", file_fixture("logo.png").binread ] ] }
+    )
+    @canvas.open_run(@s, run)
+    assert_equal "Completed", @canvas.run_state(@notes).text
+    assert_equal "Completed", @canvas.run_state(shaped).text
+    assert_equal "Running", @canvas.run_state(shaping).text
+    assert_equal "Failed", @canvas.run_state(read).text
+    @canvas.run_state(read).click_button "Show the error of Read a URL"
+    assert_selector "[role='dialog']", text: "The URL answered 503"
+    page.driver.browser.keyboard.type(:Escape)
+    assert_no_selector "[role='dialog']"
+
+    @canvas.zoom_in_at(@canvas.node(shaped.id), 0.6)
+    thumbnail = @canvas.outputs_button(shaped).find("img[alt='chart.png']")
+    page.document.synchronize { raise Capybara::ExpectationNotMet unless thumbnail.evaluate_script("this.complete && this.naturalWidth > 0") }
+    @canvas.fit_view
+    @canvas.zoom_in_at(@canvas.node(@notes.id), 0.6)
+    preview = @canvas.outputs_button(@notes)
+    assert_selector "[data-testid='rf__node-#{@notes.id}'] button[data-preview='text']", text: "# Weekly notes"
+    preview.click
+    within("[role='dialog']", text: "notes.md") do
+      assert_selector "h1", text: "Weekly notes"
+      assert_text "Three items shipped."
+    end
+    page.driver.browser.keyboard.type(:Escape)
+    assert_no_selector "[role='dialog']"
+
+    perform_enqueued_jobs { step_runs.fetch(shaping).update!(state: "completed", completed_at: Time.current) }
+    assert_selector "[data-testid='rf__node-#{shaping.id}'] [aria-label='Run state of Transform data']", text: /\ACompleted\z/, wait: 10
+
+    @canvas = WorkflowCanvasPage.new.open(@s)
+    assert_equal "Showing run ##{run.id} ▾", @canvas.run_picker.text
+    { @notes => "Completed", shaped => "Completed", shaping => "Completed", read => "Failed" }.each do |step, word|
+      assert_equal word, @canvas.run_state(step).text
+    end
+    assert_no_browser_errors
+  ensure
+    @s.stop_serving_run_outputs
   end
 end

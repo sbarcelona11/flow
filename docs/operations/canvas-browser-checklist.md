@@ -13,6 +13,9 @@ Do not repeat these by hand.
 - **Blocks** (`test/system/workflow_canvas_blocks_test.rb`): the canvas opens with no browser error; two blocks dropped
   from the library (scripted drop, exactly one group each) land at the drop point; a port is connected to a port with the
   mouse; a release on empty canvas makes no edge; a node is moved; Save and reload keep the binding, the position and the edge.
+  A seeded run then shows on the run page's Canvas tab: each state as a word, a failed step's error, an image thumbnail and
+  a text's first line; the text opens in the asset viewer through the download path; a state change arrives live; the
+  builder's run picker shows the same run and states.
 - **Wiring** (`workflow_canvas_wiring_test.rb`): the 8 px frame-edge handles of an expanded group and all eleven Start
   handles are reachable by the pointer; a type mismatch shows the server's reason and leaves no edge, binding or
   dependency, also after Save; binding by keyboard (**Bind to…**) and from Start is stored; an edge and a node are removed;

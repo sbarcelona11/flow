@@ -12,6 +12,7 @@ class WorkflowCanvasScenario
 
   COUNT_BLOCK = "local/count-report@1"
   LOOKUP_BLOCK = "local/lookup-topic@1"
+  OUTPUTS_PREFIX = "store/system-test-run-outputs"
 
   attr_reader :company, :user, :reviewer, :project, :workflow
 
@@ -88,6 +89,38 @@ class WorkflowCanvasScenario
 
   def add_secret_elsewhere(name:)
     create(:config_item, :secret, scope: create(:project, company: @company, owner: @user), name: name)
+  end
+
+  # A run of the workflow's latest version with a step run per step in `states`, and `outputs` as files the
+  # given steps produced: `{ step => [ [name, content_type, bytes] ] }`.
+  def add_run(states:, outputs: {})
+    version = @workflow.reload.latest_version
+    run = create(:workflow_run, :running, workflow: @workflow, project: @project, user: @user)
+    step_runs = states.to_h do |step, (state, attrs)|
+      [ step, create(:step_run, state, workflow_run: run, step: step, workflow_version: version, **attrs.to_h) ]
+    end
+    outputs.each do |step, files|
+      files.each do |name, content_type, bytes|
+        asset = run.workflow_run_assets.new(name: name, content_type: content_type, file_size: bytes.bytesize,
+                                            produced_by_step_run: step_runs.fetch(step))
+        asset.file = WorkflowRunAssetUploader.upload(StringIO.new(bytes), :store, metadata: { "filename" => name })
+        asset.save!
+      end
+    end
+    [ run, step_runs ]
+  end
+
+  # The test storage keeps files in memory, where no URL reaches them. On disk under public/ the Rails
+  # download path redirects to a file the test server serves, as it redirects to S3 in production.
+  def serve_run_outputs
+    require "shrine/storage/file_system"
+    @memory_store = WorkflowRunAssetUploader.storages[:store]
+    WorkflowRunAssetUploader.storages[:store] = Shrine::Storage::FileSystem.new("public", prefix: OUTPUTS_PREFIX)
+  end
+
+  def stop_serving_run_outputs
+    WorkflowRunAssetUploader.storages[:store] = @memory_store if @memory_store
+    FileUtils.rm_rf(Rails.public_path.join(OUTPUTS_PREFIX))
   end
 
   def members(instance)

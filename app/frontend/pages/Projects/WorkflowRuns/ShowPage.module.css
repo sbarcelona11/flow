@@ -19,6 +19,16 @@
   width: 100%;
 }
 
+.canvasBody {
+  width: 100%;
+}
+
+.canvasPane {
+  display: flex;
+  height: calc(100vh - 220px);
+  min-height: 480px;
+}
+
 /* The live view needs the full width for its two columns. */
 .bodyWide {
   max-width: none;
