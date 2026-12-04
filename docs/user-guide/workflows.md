@@ -1101,6 +1101,28 @@ Delete only works while focus is inside the canvas.
 Not available yet: warnings about approvals on the canvas itself. The Data nodes, the reviewers field and the
 run inputs editor were tested without a real browser.
 
+### Port colours and shapes
+
+Each port shows its type by colour and by shape, so you can tell types apart without relying on colour alone. Its chip
+reads the port's name and a short type, such as `topic · text`; the full type is in its label and tooltip.
+
+| Family | Shape | Examples |
+|---|---|---|
+| Text | circle | text |
+| Number | diamond | number, whole number |
+| Yes/no | triangle | yes/no value |
+| Time | hexagon | date, date and time, period |
+| Record | square | record |
+| File | tab | file |
+| Anything else | hollow circle | any type outside the families above, or no type at all |
+
+A list adds a second ring around its item type's shape (a list of text is a circle with a ring). A line that carries
+data takes the colour of the port it starts from; a line that only orders steps keeps its plain colour, and a type mismatch stays
+red and dashed. Colours only help you read the canvas: whether two ports can connect is always decided by Aixle's type
+check.
+
+A line from a block group keeps the plain colour, because one line can stand for ports of several types.
+
 ### Adding a node
 
 The node search finds every node you can add, by name, category or port type. Open it:
@@ -1135,7 +1157,8 @@ Drag a wire from a port and drop it on an empty spot of the canvas: the node sea
 that have a port the wire fits (from a Start value, only blocks of several steps). Each fitting port is its own option,
 with Aixle's note on the connection when there is one. The search says "Checking which nodes fit…" while it asks,
 then how many nodes fit ("3 nodes fit"). If the check can't be reached it says so and shows every node with a port,
-marked "not checked". **Show all nodes** goes back to the full list.
+marked "not checked". **Show all nodes** goes back to the full list; a node picked from it is placed where you dropped
+the wire but not connected.
 
 The node you pick is placed where you dropped the wire and connected with the same checks as a drag between two ports.
 If the connection is refused, the node stays on the canvas and you are told why; connect it yourself or remove it.
@@ -1143,29 +1166,9 @@ If the connection is refused, the node stays on the canvas and you are told why;
 Dropping a wire from a step's plain out handle (not a port) opens the normal search, and the new node runs after that
 step. From a plain in handle, the step runs after the new node.
 
-From the keyboard, open a port's menu ("Port menu of *port* on *node*" on an output or a Start value, **Bind to…**
-on an input) and choose **New node from this port…**. It opens the same search next to the node. The item is offered only
+From the keyboard, select the node (Enter), open a port's menu ("Port menu of *port* on *node*" on an output or a Start
+value, **Bind to…** on an input) and choose **New node from this port…**. It opens the same search next to the node. The item is offered only
 where a node can be started from that port.
-
-### Port colours and shapes
-
-Each port shows its type by colour and by shape, so you can tell types apart without relying on colour alone. Its chip
-reads the port's name and a short type, such as `topic · text`; the full type is in its label and tooltip.
-
-| Family | Shape | Examples |
-|---|---|---|
-| Text | circle | text |
-| Number | diamond | number, whole number |
-| Yes/no | triangle | yes/no value |
-| Time | hexagon | date, date and time, period |
-| Record | square | record |
-| File | tab | file |
-| Anything else | hollow circle | a port with no declared type |
-
-A list adds a second ring around its item type's shape (a list of text is a circle with a ring). A line that carries
-data takes the colour of the port it starts from; a line that only orders steps keeps its plain colour, and a type mismatch stays
-red and dashed. Colours only help you read the canvas: whether two ports can connect is always decided by Aixle's type
-check.
 
 ## Connecting blocks on the canvas
 

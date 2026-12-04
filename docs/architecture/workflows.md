@@ -2283,8 +2283,7 @@ Built 2026-12-04 (P15 slice 2): create by drag and port colours.
   `--app-port-<family>` (defined for light and dark in `shared/theme/mantineTheme.ts`). Handles carry `data-family`,
   `data-shape`, `data-list` and `--port-colour`; `DataEdge` strokes in its source port's family, dependency edges stay
   neutral and a mismatch stays red and dashed. The chip text is `portChipText` (`<name> · <short type>`), the full type
-  in its label. Colours never decide what can connect: the server's type check does. Ports used to render grey because
-  React Flow's handle style overrode ours.
+  in its label. Colours never decide what can connect: the server's type check does.
 
 ### Browser tests of the builder
 
@@ -2294,8 +2293,8 @@ Four Cuprite system tests (headless Chromium, built assets) drive the canvas and
 
 | Journey (`test/system/`) | Covers |
 |---|---|
-| `workflow_canvas_blocks_test.rb` | the canvas opens with no browser error; two blocks dropped from the library, one group each, at the drop point; mouse port-to-port connection; a release on empty canvas makes no edge; node move; Save and reload keep the binding, position and edge |
-| `workflow_canvas_wiring_test.rb` | frame-edge and Start handles unobscured; a type mismatch is refused with the server's reason and leaves no edge, binding or dependency; binding by keyboard and from Start, stored; edge and node removal; the legacy group; Start inside the pane |
+| `workflow_canvas_blocks_test.rb` | the canvas opens with no browser error; two blocks dropped from the library, one group each, at the drop point; mouse port-to-port connection; a release on empty canvas opens the typed search and, closed with Escape, makes no edge; node move; Save and reload keep the binding, position and edge |
+| `workflow_canvas_wiring_test.rb` | frame-edge and Start handles unobscured; a type mismatch is refused with the server's reason and leaves no edge, binding or dependency; binding by keyboard and from Start, stored; edge and node removal; the legacy group; Start inside the pane; a selected data edge drawn thicker than an unselected one; a wire dropped on empty canvas creates a connected node; the keyboard path (a group's port menu, **New node from this port…**); a port's colour and shape (a dark-mode screenshot when `CANVAS_SCREENSHOT` is set) |
 | `workflow_data_panels_test.rb` | Transform data, Read a URL (secret, header, prefix) and Approval reviewers are filled, saved and read back; node subtitles; allowed hosts |
 | `workflow_run_form_test.rb` | a number typed key by key, a date and time in `Europe/Madrid` sent with `+01:00`, the run starts and its page loads |
 
