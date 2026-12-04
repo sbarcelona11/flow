@@ -22,6 +22,7 @@ import { isCondition } from '../builderDraft';
 
 import { useCanStartFromPort, useCanvasActions } from './CanvasActions';
 import type { NodeConnection, PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
+import { firstExpressionLine } from './inlineSettings';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
 import { NodeProblems } from './NodeProblems';
 import { portChipText, portHandleLook } from './portFamily';
@@ -49,8 +50,8 @@ const clip = (text: string) => (text.length > SUMMARY_MAX ? `${text.slice(0, SUM
 
 function dataSummary(config: StepNodeData['step']['kindConfig']): string | null {
   if (config.target === 'transform') {
-    const first = (config.expression ?? '').split('\n').find((line) => line.trim());
-    return first ? clip(first.trim()) : 'JMESPath transform';
+    const first = firstExpressionLine(config.expression);
+    return first ? clip(first) : 'JMESPath transform';
   }
   if (config.target === 'http_request') {
     const url = (config.arguments as { url?: unknown } | undefined)?.url;
@@ -63,8 +64,8 @@ function dataSummary(config: StepNodeData['step']['kindConfig']): string | null 
     }
   }
   if (config.target === 'condition') {
-    const first = (config.expression ?? '').split('\n').find((line) => line.trim());
-    return first ? clip(first.trim()) : 'No expression yet';
+    const first = firstExpressionLine(config.expression);
+    return first ? clip(first) : 'No expression yet';
   }
   return null;
 }

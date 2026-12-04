@@ -12,6 +12,7 @@ import {
   MAX_OUTPUT_TOKENS,
   toArguments,
   toLinkArgument,
+  withArgumentLiteral,
   withoutPortBinding,
   withPortBinding,
 } from './actionArguments';
@@ -216,6 +217,37 @@ describe('withoutPortBinding', () => {
     const target = withoutPortBinding(steps, 2, 'input').find((s) => s.id === 2);
     expect(target?.kindConfig.arguments).toEqual({ other: 'x' });
     expect(target?.dependsOnStepIds).toEqual([1]);
+  });
+});
+
+describe('withArgumentLiteral', () => {
+  const bound = { output: { step: 1, file: 'rows.json' } };
+
+  it('sets the argument and leaves the other arguments, the dependencies and the port bindings alone', () => {
+    const target = { ...action(2, { arguments: { other: 'x', count: 1 } }, [1]), portBindings: { rows: bound } };
+    const source = action(1);
+    const next = withArgumentLiteral([source, target], 2, 'count', 12);
+    const step = next.find((s) => s.id === 2);
+    expect(step?.kindConfig.arguments).toEqual({ other: 'x', count: 12 });
+    expect(step?.dependsOnStepIds).toEqual([1]);
+    expect(step?.portBindings).toEqual({ rows: bound });
+    expect(next[0]).toBe(source);
+  });
+
+  it('removes the argument when the field is cleared', () => {
+    const next = withArgumentLiteral([action(2, { arguments: { other: 'x', count: 1 } })], 2, 'count', undefined);
+    expect(next[0].kindConfig.arguments).toStrictEqual({ other: 'x' });
+  });
+
+  it('does not overwrite a bound argument', () => {
+    const steps = [action(2, { arguments: { input: 'Rows: {{output:1:rows.json}}' } })];
+    expect(withArgumentLiteral(steps, 2, 'input', 'typed')).toBe(steps);
+    expect(withArgumentLiteral(steps, 2, 'input', undefined)).toBe(steps);
+  });
+
+  it('does not write into a Wrapper action', () => {
+    const steps = [action(2, { target: 'wrapper' })];
+    expect(withArgumentLiteral(steps, 2, 'input', 'typed')).toBe(steps);
   });
 });
 

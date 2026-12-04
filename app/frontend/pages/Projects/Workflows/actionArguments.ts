@@ -195,6 +195,22 @@ export function withPortBinding(steps: Step[], { from, port, to, argument, file 
   );
 }
 
+/**
+ * The steps with a typed value in `argument` of `stepId`, or the key removed when `value` is `undefined`.
+ * Unchanged for a Wrapper target or an argument an output already feeds.
+ */
+export function withArgumentLiteral(steps: Step[], stepId: number, argument: string, value: unknown): Step[] {
+  const target = steps.find((s) => s.id === stepId);
+  if (!target || target.kindConfig.target === 'wrapper') return steps;
+  const args = target.kindConfig.arguments ?? {};
+  if (outputTokens(args[argument]).length > 0) return steps;
+  const next =
+    value === undefined
+      ? Object.fromEntries(Object.entries(args).filter(([name]) => name !== argument))
+      : { ...args, [argument]: value };
+  return steps.map((s) => (s.id === stepId ? { ...s, kindConfig: { ...s.kindConfig, arguments: next } } : s));
+}
+
 /** The steps with `argument` of `stepId` cleared; the dependency stays, it may serve other arguments or be wanted anyway. */
 export function withoutPortBinding(steps: Step[], stepId: number, argument: string): Step[] {
   return steps.map((s) => {
