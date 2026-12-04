@@ -28,7 +28,7 @@ function groupByTriggers(outputs: StartNodeOutput[]): { heading: string; outputs
   return [...groups].map(([heading, list]) => ({ heading, outputs: list }));
 }
 
-function StartNodeView({ id, data }: NodeProps<StartNodeType>) {
+function StartNodeView({ id, data, selected }: NodeProps<StartNodeType>) {
   const { wiring, retryStart } = useCanvasActions();
   useRemeasureHandles(id, data.outputs.map((output) => output.handle).join('|'));
   return (
@@ -75,7 +75,7 @@ function StartNodeView({ id, data }: NodeProps<StartNodeType>) {
                 aria-hidden
                 {...portHandleLook(output.type)}
               />
-              {wiring && !output.missing && (
+              {wiring && selected && !output.missing && (
                 <PortMenu nodeId={id} handleId={output.handle} label={`Port menu of ${output.title} on Start`} />
               )}
             </div>

@@ -17,7 +17,7 @@ import { formatCapCents } from 'shared/lib/budgetCap';
 import type { GroupPort } from '../composites';
 import { IssueList } from '../IssueList';
 
-import { useCanvasActions } from './CanvasActions';
+import { useCanStartFromPort, useCanvasActions } from './CanvasActions';
 import type { CompositeNode as CompositeNodeType, CompositeNodeData } from './graph';
 import { COMPOSITE_HEIGHT } from './graph';
 import { NODE_WIDTH } from './layout';
@@ -124,7 +124,6 @@ function StoredBindMenu({
 }) {
   const {
     newNodeFromPort,
-    canStartFromPort,
     storedBindingOptions,
     bindStoredPort,
     startBindingOptions,
@@ -132,6 +131,7 @@ function StoredBindMenu({
     setStoredLiteral,
     unbindStoredPort,
   } = useCanvasActions();
+  const canStartFromPort = useCanStartFromPort();
   const [typing, setTyping] = useState(false);
   const [value, setValue] = useState('');
   const field = useRef<HTMLInputElement>(null);
@@ -223,7 +223,9 @@ function StoredBindMenu({
             Set a value…
           </Menu.Item>
           {canStartFromPort(nodeId, `in:${port.name}`) && (
-            <Menu.Item onClick={() => newNodeFromPort(nodeId, `in:${port.name}`)}>{NEW_NODE_FROM_PORT}</Menu.Item>
+            <Menu.Item onClick={() => newNodeFromPort(nodeId, `in:${port.name}`, trigger.current)}>
+              {NEW_NODE_FROM_PORT}
+            </Menu.Item>
           )}
           {port.connected && (
             <Menu.Item onClick={() => unbindStoredPort(instance, port.name)}>Remove binding</Menu.Item>
@@ -271,6 +273,7 @@ function PortRow({
   label,
   withHandle,
   connectable,
+  menus,
 }: {
   nodeId: string;
   side: 'in' | 'out';
@@ -280,6 +283,8 @@ function PortRow({
   /** False on the expanded frame, whose handles sit on its edge, outside the scrolling row of chips. */
   withHandle: boolean;
   connectable: boolean;
+  /** Whether the out port shows its menu: on a selected group, and always on the expanded frame, which cannot be selected. */
+  menus: boolean;
 }) {
   const { editable, wiring, groupPortBindable } = useCanvasActions();
   const unconnected = side === 'in' && port.connected === false;
@@ -298,7 +303,7 @@ function PortRow({
       {side === 'in' && port.rebindable && wiring && (
         <StoredBindMenu nodeId={nodeId} instance={instance} port={port} label={label} />
       )}
-      {side === 'out' && connectable && (
+      {side === 'out' && connectable && menus && (
         <PortMenu nodeId={nodeId} handleId={`out:${port.name}`} label={`Port menu of ${port.name} on ${label}`} />
       )}
       {side === 'in' && !port.rebindable && editable && groupPortBindable(instance, port.name) && (
@@ -370,7 +375,17 @@ function Actions({ data }: { data: CompositeNodeData }) {
   );
 }
 
-function PortRows({ nodeId, data, withHandles }: { nodeId: string; data: CompositeNodeData; withHandles: boolean }) {
+function PortRows({
+  nodeId,
+  data,
+  withHandles,
+  menus,
+}: {
+  nodeId: string;
+  data: CompositeNodeData;
+  withHandles: boolean;
+  menus: boolean;
+}) {
   const { wiring } = useCanvasActions();
   const { summary, instance } = data;
   return (
@@ -385,6 +400,7 @@ function PortRows({ nodeId, data, withHandles }: { nodeId: string; data: Composi
           label={summary.label}
           withHandle={withHandles}
           connectable={wiring && port.rebindable}
+          menus={menus}
         />
       ))}
       {summary.ports.out.map((port) => (
@@ -397,6 +413,7 @@ function PortRows({ nodeId, data, withHandles }: { nodeId: string; data: Composi
           label={summary.label}
           withHandle={withHandles}
           connectable={wiring && !summary.legacy}
+          menus={menus}
         />
       ))}
     </>
@@ -436,7 +453,7 @@ function FrameHandles({ data }: { data: CompositeNodeData }) {
   );
 }
 
-function CompositeNodeView({ id, data }: NodeProps<CompositeNodeType>) {
+function CompositeNodeView({ id, data, selected }: NodeProps<CompositeNodeType>) {
   const { summary, expanded } = data;
   useRemeasureHandles(
     id,
@@ -452,7 +469,7 @@ function CompositeNodeView({ id, data }: NodeProps<CompositeNodeType>) {
           <Chips data={data} />
           <Actions data={data} />
           <div className={classes.framePorts}>
-            <PortRows nodeId={id} data={data} withHandles={false} />
+            <PortRows nodeId={id} data={data} withHandles={false} menus />
           </div>
         </div>
       </div>
@@ -468,7 +485,7 @@ function CompositeNodeView({ id, data }: NodeProps<CompositeNodeType>) {
       </div>
       <div className={classes.nodeName}>{summary.label}</div>
       <div className={classes.ports}>
-        <PortRows nodeId={id} data={data} withHandles />
+        <PortRows nodeId={id} data={data} withHandles menus={selected} />
       </div>
       <Actions data={data} />
     </div>

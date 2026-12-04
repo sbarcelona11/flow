@@ -92,6 +92,9 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     assert_no_selector @canvas.edge_selector("bind:#{@count}.title")
     assert_no_selector @canvas.node_selector(@old_wait.id)
 
+    @canvas.select_edge("bind:#{@count}.notes")
+    assert_operator @canvas.edge_stroke_width("bind:#{@count}.notes"), :>, @canvas.edge_stroke_width("bind:#{@summary}.text")
+
     known = [ @draft, @summary, @count, @legacy ]
     added = -> { @s.workflow.reload.visible_steps.reject { |step| known.include?(step.composite.to_h["instance"]) } }
     @canvas.drop_wire_on_pane(@canvas.handle(@summary, :out, "summary"), offset: [ 400, 850 ])
@@ -101,6 +104,7 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     assert_equal({ "step" => summarizer.id, "file" => "summary.md" }, summarized.port_bindings.dig("text", "output"))
     known << summarized.composite["instance"]
 
+    @canvas.press(@canvas.group("Count report"), :Enter)
     @canvas.press(find_button("Port menu of report on Count report"), :Enter)
     @canvas.press(find("[role='menuitem']", text: "New node from this port…"), :Enter)
     panel = @canvas.search_panel
@@ -121,6 +125,6 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
 
     @canvas.emulate!(color_scheme: "dark")
     assert_selector "html[data-mantine-color-scheme='dark']"
-    @canvas.screenshot_canvas(Rails.root.join("tmp/screenshots/p15-2-ports-dark.png"))
+    @canvas.screenshot_canvas(Rails.root.join("tmp/screenshots/p15-2-ports-dark.png")) if ENV["CANVAS_SCREENSHOT"]
   end
 end

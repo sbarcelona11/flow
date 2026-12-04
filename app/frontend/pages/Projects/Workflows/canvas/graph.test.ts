@@ -542,9 +542,10 @@ describe('toCanvasGraph start node', () => {
       type: 'start',
       draggable: false,
       deletable: false,
-      selectable: false,
+      selectable: true,
       position: { x: left - 240 - 120, y: top },
     });
+    expect(toCanvasGraph(input(steps, { startOutputs: outputs, readOnly: true })).start?.selectable).toBe(false);
     expect(start?.data.outputs.map((o) => o.handle)).toEqual(['out:ctx:fired_at', 'out:ctx:webhook.payload']);
     expect(start?.data.outputs[0].label).toBe('When the schedule fired (aixle/datetime@1), from schedule');
     expect(start?.ariaLabel).toBe(

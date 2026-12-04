@@ -63,7 +63,7 @@ import type { Selection } from '../SessionTreeNav';
 import { type Blocks, isCompositeBlock, projectBlocks } from '../useBlocks';
 import type { InsertOptions } from '../useCompositeInsertion';
 
-import { type CanvasActions, CanvasActionsContext } from './CanvasActions';
+import { type CanvasActions, CanvasActionsContext, PortStartContext } from './CanvasActions';
 import { CanvasPalette } from './CanvasPalette';
 import { CompositeNodeComponent } from './CompositeNode';
 import {
@@ -112,7 +112,7 @@ import { SaveAsBlockDialog } from './SaveAsBlockDialog';
 import { StartNodeComponent } from './StartNode';
 import { StepNodeComponent } from './StepNode';
 import { type Made, useConnectionQueue } from './useConnectionQueue';
-import { useDropSearch } from './useDropSearch';
+import { releasedOnPane, useDropSearch } from './useDropSearch';
 import { useLoopBodies } from './useLoopBodies';
 import { usePortCheck } from './usePortCheck';
 import type { StartOutput } from './useStartOutputs';
@@ -238,6 +238,9 @@ const newInstance = (): string =>
   'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
 
 const round = (p: Point): Point => ({ x: Math.round(p.x), y: Math.round(p.y) });
+
+const readsFrom = (plan: GroupPlan | ContextPlan) =>
+  `${plan.label} now reads ${plan.port} from ${plan.sourceName}: ${plan.sourcePort}`;
 
 /** Whether an answer awaited from now on is still the latest; a queued connection is never overtaken. */
 const takeTicket = (counter: { current: number }, queued: boolean): (() => boolean) => {
@@ -622,7 +625,7 @@ function Canvas({
         (prev) => withStoredBinding(prev, latest.current.blocks, plan.instance, plan.port, source) ?? prev,
       );
       const note = verdict.note ? ` ${verdict.note}` : '';
-      say(`${plan.label} now reads ${plan.port} from ${plan.sourceName}: ${plan.sourcePort}.${note}`);
+      say(`${readsFrom(plan)}.${note}`);
     },
     [portCheck, refuse, onStepsChange, say],
   );
@@ -683,10 +686,16 @@ function Canvas({
   });
 
   const regionRef = useRef<HTMLDivElement>(null);
+  const [searchReturn, setSearchReturn] = useState<HTMLElement | null>(null);
+  const endSearch = useCallback(() => {
+    closeSearch();
+    setSearchReturn(null);
+  }, [closeSearch]);
   const newNodeFromPort = useCallback(
-    (nodeId: string, handleId: string) => {
+    (nodeId: string, handleId: string, returnTo: HTMLElement | null) => {
       const box = regionRef.current?.querySelector(`.react-flow__node[data-id="${nodeId}"]`)?.getBoundingClientRect();
       if (!box) return;
+      setSearchReturn(returnTo);
       const out = !handleId.startsWith('in:');
       const anchor = { clientX: out ? box.right : box.left, clientY: box.top };
       const edge = screenToFlowPosition({ x: anchor.clientX, y: anchor.clientY });
@@ -731,7 +740,7 @@ function Canvas({
       },
     ) => {
       if (!state.toNode && state.fromNode && state.fromHandle) {
-        openFromDrop(event, state.fromNode.id, state.fromHandle);
+        if (releasedOnPane(event)) openFromDrop(event, state.fromNode.id, state.fromHandle);
         return;
       }
       if (state.isValid === true || !state.fromNode || !state.toNode || !state.fromHandle || !state.toHandle) return;
@@ -1006,7 +1015,20 @@ function Canvas({
         entry,
         target,
         (made) => {
-          if (made.kind === 'group' && preset) return;
+          if (made.kind === 'group' && preset) {
+            // The preset made the binding already; only the sentence a connection would have said is left.
+            queueConnection(made, (ready) => {
+              const plan = planConnection(
+                latest.current.steps,
+                latest.current.blocks,
+                typedLink(origin, port, ready),
+                latest.current.start,
+              );
+              if (plan.kind === 'group' || plan.kind === 'context') say(readsFrom(plan));
+              return [];
+            });
+            return;
+          }
           queueConnection(made, (ready) => typedLink(origin, port, ready));
         },
         preset,
@@ -1017,11 +1039,11 @@ function Canvas({
   useEffect(() => {
     if (search === null) return;
     const away = (event: PointerEvent) => {
-      if (!(event.target instanceof Element && searchRef.current?.contains(event.target))) closeSearch();
+      if (!(event.target instanceof Element && searchRef.current?.contains(event.target))) endSearch();
     };
     document.addEventListener('pointerdown', away, true);
     return () => document.removeEventListener('pointerdown', away, true);
-  }, [search, closeSearch]);
+  }, [search, endSearch]);
 
   // Space selects a focused node or presses a focused button, so it opens the search only from the canvas itself.
   const handleSearchKey = (event: KeyboardEvent<HTMLElement>) => {
@@ -1233,15 +1255,6 @@ function Canvas({
       setStoredLiteral,
       unbindStoredPort,
       newNodeFromPort,
-      canStartFromPort: (nodeId, handleId) =>
-        typedOrigin(
-          latest.current.steps,
-          latest.current.blocks,
-          nodeId,
-          handleId,
-          handleId.startsWith('in:') ? 'target' : 'source',
-          latest.current.start,
-        ) !== null,
     }),
     [
       newNodeFromPort,
@@ -1267,6 +1280,19 @@ function Canvas({
       bindGroupPort,
       unbindGroupPort,
     ],
+  );
+
+  const canStartFromPort = useCallback(
+    (nodeId: string, handleId: string) =>
+      typedOrigin(
+        steps,
+        blocks,
+        nodeId,
+        handleId,
+        handleId.startsWith('in:') ? 'target' : 'source',
+        startOutputs ?? NO_START,
+      ) !== null,
+    [steps, blocks, startOutputs],
   );
 
   const names = new Map([
@@ -1453,110 +1479,112 @@ function Canvas({
           : 'Tab moves between steps. Enter opens the focused step in the editor.'}
       </p>
       <CanvasActionsContext.Provider value={actions}>
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          colorMode={colorScheme}
-          nodesDraggable={editable}
-          nodesConnectable={editable}
-          elementsSelectable
-          deleteKeyCode={null}
-          panActivationKeyCode={null}
-          zoomOnDoubleClick={false}
-          onDoubleClick={handlePaneDoubleClick}
-          nodeExtent={NODE_EXTENT}
-          ariaLabelConfig={ariaLabelConfig}
-          fitView
-          fitViewOptions={{ duration: 0 }}
-          minZoom={0.1}
-          onlyRenderVisibleElements={graph.nodes.length > VISIBLE_ONLY_FROM && !focusWithin}
-          onMoveStart={(event) => {
-            if (event) viewMovedByPerson.current = true;
-          }}
-          onKeyDown={handleKeyDown}
-          onKeyUp={handleKeyUp}
-          onNodesChange={handleNodesChange}
-          onEdgesChange={handleEdgesChange}
-          onNodeClick={handleNodeClick}
-          onNodeContextMenu={handleNodeContextMenu}
-          onNodeDragStart={() => {
-            dragging.current = true;
-          }}
-          onNodeDragStop={handleDragStop}
-          onConnect={handleConnect}
-          onConnectStart={handleConnectStart}
-          onConnectEnd={handleConnectEnd}
-          isValidConnection={isValidConnection}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background />
-          <Controls
-            showInteractive={false}
-            aria-label="Canvas controls"
-            fitViewOptions={{ duration: reducedMotion ? 0 : 200 }}
-          />
-          {graph.nodes.length > MINIMAP_FROM && <MiniMap pannable zoomable ariaLabel="Workflow overview" />}
-          {editable && (
-            <Panel position="top-left" className={classes.paletteDock}>
-              <CanvasPalette
-                actionsEnabled={actionsEnabled}
-                blocks={library ?? projectBlocks(blocksStatus, blocks)}
-                projectId={projectId}
-                onInstallBlock={(entry) => installBlockHere(entry)}
-                onWantBlocks={onWantBlocks}
-                entries={entries}
-                onPick={(entry) => addEntry(entry)}
-                onSearch={() => openSearch(null)}
-                onAddBlock={(block) => addFromPalette((current, at) => draftBlockStep(current, block, at))}
-                onAddComposite={onInsertComposite ? (block) => addBlock(block, pickTarget()) : undefined}
-                readOnly={!editable}
-              />
-            </Panel>
-          )}
-          {editable && (
-            <Panel position="top-right" className={classes.tidy}>
-              {canSaveAsBlock && (
-                <>
-                  {usablePicks.length > 0 && (
-                    <span
-                      className={classes.pickedNote}
-                    >{`${usablePicks.length} ${usablePicks.length === 1 ? 'step' : 'steps'} picked`}</span>
-                  )}
+        <PortStartContext.Provider value={canStartFromPort}>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            colorMode={colorScheme}
+            nodesDraggable={editable}
+            nodesConnectable={editable}
+            elementsSelectable
+            deleteKeyCode={null}
+            panActivationKeyCode={null}
+            zoomOnDoubleClick={false}
+            onDoubleClick={handlePaneDoubleClick}
+            nodeExtent={NODE_EXTENT}
+            ariaLabelConfig={ariaLabelConfig}
+            fitView
+            fitViewOptions={{ duration: 0 }}
+            minZoom={0.1}
+            onlyRenderVisibleElements={graph.nodes.length > VISIBLE_ONLY_FROM && !focusWithin}
+            onMoveStart={(event) => {
+              if (event) viewMovedByPerson.current = true;
+            }}
+            onKeyDown={handleKeyDown}
+            onKeyUp={handleKeyUp}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
+            onNodeClick={handleNodeClick}
+            onNodeContextMenu={handleNodeContextMenu}
+            onNodeDragStart={() => {
+              dragging.current = true;
+            }}
+            onNodeDragStop={handleDragStop}
+            onConnect={handleConnect}
+            onConnectStart={handleConnectStart}
+            onConnectEnd={handleConnectEnd}
+            isValidConnection={isValidConnection}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background />
+            <Controls
+              showInteractive={false}
+              aria-label="Canvas controls"
+              fitViewOptions={{ duration: reducedMotion ? 0 : 200 }}
+            />
+            {graph.nodes.length > MINIMAP_FROM && <MiniMap pannable zoomable ariaLabel="Workflow overview" />}
+            {editable && (
+              <Panel position="top-left" className={classes.paletteDock}>
+                <CanvasPalette
+                  actionsEnabled={actionsEnabled}
+                  blocks={library ?? projectBlocks(blocksStatus, blocks)}
+                  projectId={projectId}
+                  onInstallBlock={(entry) => installBlockHere(entry)}
+                  onWantBlocks={onWantBlocks}
+                  entries={entries}
+                  onPick={(entry) => addEntry(entry)}
+                  onSearch={() => openSearch(null)}
+                  onAddBlock={(block) => addFromPalette((current, at) => draftBlockStep(current, block, at))}
+                  onAddComposite={onInsertComposite ? (block) => addBlock(block, pickTarget()) : undefined}
+                  readOnly={!editable}
+                />
+              </Panel>
+            )}
+            {editable && (
+              <Panel position="top-right" className={classes.tidy}>
+                {canSaveAsBlock && (
+                  <>
+                    {usablePicks.length > 0 && (
+                      <span
+                        className={classes.pickedNote}
+                      >{`${usablePicks.length} ${usablePicks.length === 1 ? 'step' : 'steps'} picked`}</span>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="default"
+                      mr="xs"
+                      leftSection={<IconPackageExport size={14} aria-hidden />}
+                      onClick={() => setSaveOpen(true)}
+                    >
+                      Save as block
+                    </Button>
+                  </>
+                )}
+                {canMakeLoop && (
                   <Button
                     size="xs"
                     variant="default"
                     mr="xs"
-                    leftSection={<IconPackageExport size={14} aria-hidden />}
-                    onClick={() => setSaveOpen(true)}
+                    leftSection={<IconRepeat size={14} aria-hidden />}
+                    onClick={() => setLoopOpen(true)}
                   >
-                    Save as block
+                    Make loop
                   </Button>
-                </>
-              )}
-              {canMakeLoop && (
+                )}
                 <Button
                   size="xs"
                   variant="default"
-                  mr="xs"
-                  leftSection={<IconRepeat size={14} aria-hidden />}
-                  onClick={() => setLoopOpen(true)}
+                  leftSection={<IconLayoutDistributeHorizontal size={14} aria-hidden />}
+                  onClick={tidyUp}
                 >
-                  Make loop
+                  Tidy up
                 </Button>
-              )}
-              <Button
-                size="xs"
-                variant="default"
-                leftSection={<IconLayoutDistributeHorizontal size={14} aria-hidden />}
-                onClick={tidyUp}
-              >
-                Tidy up
-              </Button>
-            </Panel>
-          )}
-        </ReactFlow>
+              </Panel>
+            )}
+          </ReactFlow>
+        </PortStartContext.Provider>
       </CanvasActionsContext.Provider>
       <div ref={searchRef}>
         <NodeSearch
@@ -1572,8 +1600,9 @@ function Canvas({
           userId={userId}
           projectId={projectId}
           onPick={pickFromSearch}
-          onClose={closeSearch}
+          onClose={endSearch}
           restoreFocus={false}
+          returnFocusTo={searchReturn}
         />
       </div>
       <Menu

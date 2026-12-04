@@ -65,13 +65,19 @@ interface HostProps {
   restoreFocus?: boolean;
   /** False: the opener leaves the page when the search closes. */
   openerStays: boolean;
+  /** Passes the "Port menu" button as where focus goes back to. */
+  withReturnTarget?: boolean;
 }
 
-function Host({ entries, contractFailed, onPick, userId, restoreFocus, openerStays }: HostProps) {
+function Host({ entries, contractFailed, onPick, userId, restoreFocus, openerStays, withReturnTarget }: HostProps) {
   const [opened, setOpened] = useState(false);
   const [openedOnce, setOpenedOnce] = useState(false);
+  const [returnTarget, setReturnTarget] = useState<HTMLButtonElement | null>(null);
   return (
     <>
+      <button type="button" ref={setReturnTarget}>
+        Port menu
+      </button>
       {(openerStays || !openedOnce || opened) && (
         <button
           type="button"
@@ -91,6 +97,7 @@ function Host({ entries, contractFailed, onPick, userId, restoreFocus, openerSta
         userId={userId}
         projectId={2}
         restoreFocus={restoreFocus}
+        returnFocusTo={withReturnTarget ? returnTarget : null}
         onPick={onPick}
         onClose={() => setOpened(false)}
       />
@@ -105,6 +112,7 @@ async function open({
   userId = 1 as number | null,
   restoreFocus = undefined as boolean | undefined,
   openerStays = true,
+  withReturnTarget = false,
 } = {}) {
   const user = userEvent.setup();
   renderPage(
@@ -115,6 +123,7 @@ async function open({
       userId={userId}
       restoreFocus={restoreFocus}
       openerStays={openerStays}
+      withReturnTarget={withReturnTarget}
     />,
   );
   await user.click(screen.getByRole('button', { name: 'Add node' }));
@@ -269,6 +278,14 @@ describe('NodeSearch', () => {
     expect(screen.queryByRole('combobox', { name: 'Search nodes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add node' })).not.toBeInTheDocument();
     expect(document.body).toHaveFocus();
+  });
+
+  it('returns focus to the element it was given when the opener has left the page', async () => {
+    const { user } = await open({ openerStays: false, withReturnTarget: true });
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.getByRole('button', { name: 'Port menu' })).toHaveFocus();
   });
 
   it('scrolls only when the active option changes', async () => {

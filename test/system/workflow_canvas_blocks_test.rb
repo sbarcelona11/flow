@@ -65,6 +65,9 @@ class WorkflowCanvasBlocksTest < ApplicationSystemTestCase
     assert_not to.obscured?, "the text in handle is covered"
     assert_no_selector "[data-testid^='rf__edge-bind:']"
     @canvas.drag_pointer(from, @canvas.pane_point)
+    @canvas.search_panel.assert_text "Connect from Draft with an agent"
+    page.driver.browser.keyboard.type(:Escape)
+    assert_no_selector "input[role='combobox'][aria-label='Search nodes']"
     assert_no_selector "[data-testid^='rf__edge-bind:']"
     assert_no_browser_errors
     @canvas.drag_pointer(from, to)

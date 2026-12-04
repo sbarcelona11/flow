@@ -1,5 +1,6 @@
 import { IconX } from '@tabler/icons-react';
 import { BaseEdge, EdgeLabelRenderer, type EdgeProps, getBezierPath } from '@xyflow/react';
+import type { CSSProperties } from 'react';
 
 import { useCanvasActions } from './CanvasActions';
 import type { PortFamily } from './portFamily';
@@ -29,7 +30,8 @@ export function DataEdge({
         id={id}
         path={path}
         markerEnd={markerEnd}
-        style={family && !invalid ? { stroke: `var(--app-port-${family})` } : undefined}
+        // As a variable, not `stroke`: React Flow's selected and focus styles set `stroke` and must still win.
+        style={family && !invalid ? ({ '--xy-edge-stroke': `var(--app-port-${family})` } as CSSProperties) : undefined}
       />
       {(invalid || removable) && (
         <EdgeLabelRenderer>

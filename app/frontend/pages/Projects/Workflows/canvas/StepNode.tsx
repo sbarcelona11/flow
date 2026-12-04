@@ -9,7 +9,7 @@ import {
   IconSparkles,
 } from '@tabler/icons-react';
 import { Handle, type NodeProps, Position } from '@xyflow/react';
-import { type KeyboardEvent, type MouseEvent, memo, type ReactNode } from 'react';
+import { type KeyboardEvent, type MouseEvent, memo, type ReactNode, useRef } from 'react';
 
 import type { Step } from '@/types/generated';
 
@@ -20,7 +20,7 @@ import { postNavigate } from 'shared/lib/postNavigate';
 import { reviewerLabel, type ReviewerOptions } from '../ApprovalReviewersField';
 import { isCondition } from '../builderDraft';
 
-import { useCanvasActions } from './CanvasActions';
+import { useCanStartFromPort, useCanvasActions } from './CanvasActions';
 import type { NodeConnection, PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
 import { NodeProblems } from './NodeProblems';
@@ -145,14 +145,15 @@ function ConnectionLine({ connection }: { connection: NodeConnection }) {
 const typeText = (port: PortChip) => port.type || 'any';
 
 function BindMenu({ step, port, bound }: { step: Step; port: PortChip; bound: boolean }) {
-  const { bindingOptions, bind, unbind, newNodeFromPort, canStartFromPort } = useCanvasActions();
+  const { bindingOptions, bind, unbind, newNodeFromPort } = useCanvasActions();
+  const trigger = useRef<HTMLButtonElement>(null);
   const options = bindingOptions(step.id);
-  const startable = canStartFromPort(String(step.id), `in:${port.name}`);
+  const startable = useCanStartFromPort()(String(step.id), `in:${port.name}`);
   return (
     <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
       <Menu position="bottom-start" withinPortal>
         <Menu.Target>
-          <ActionIcon size="xs" variant="subtle" aria-label={`Bind ${port.name} of ${step.name} to…`}>
+          <ActionIcon ref={trigger} size="xs" variant="subtle" aria-label={`Bind ${port.name} of ${step.name} to…`}>
             <IconPlugConnected size={12} aria-hidden />
           </ActionIcon>
         </Menu.Target>
@@ -166,7 +167,7 @@ function BindMenu({ step, port, bound }: { step: Step; port: PortChip; bound: bo
           ))}
           {(startable || bound) && <Menu.Divider />}
           {startable && (
-            <Menu.Item onClick={() => newNodeFromPort(String(step.id), `in:${port.name}`)}>
+            <Menu.Item onClick={() => newNodeFromPort(String(step.id), `in:${port.name}`, trigger.current)}>
               {NEW_NODE_FROM_PORT}
             </Menu.Item>
           )}

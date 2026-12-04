@@ -51,10 +51,11 @@ export interface CanvasActions {
   setStoredLiteral: (instance: string, port: string, text: string) => void;
   /** Removes the binding from every step of the instance, and the dependency it created. */
   unbindStoredPort: (instance: string, port: string) => void;
-  /** Opens the node search with only the nodes that fit this port, beside the node, as a wire dropped on the canvas would. */
-  newNodeFromPort: (nodeId: string, handleId: string) => void;
-  /** Whether newNodeFromPort can open for the port: it has a type the search can match. */
-  canStartFromPort: (nodeId: string, handleId: string) => boolean;
+  /**
+   * Opens the node search with only the nodes that fit this port, beside the node, as a wire dropped on the canvas
+   * would. Closing it without a pick puts focus on `returnTo`: the menu item that opened it is gone by then.
+   */
+  newNodeFromPort: (nodeId: string, handleId: string, returnTo: HTMLElement | null) => void;
 }
 
 const none: CanvasActions = {
@@ -85,9 +86,16 @@ const none: CanvasActions = {
   setStoredLiteral: () => {},
   unbindStoredPort: () => {},
   newNodeFromPort: () => {},
-  canStartFromPort: () => false,
 };
 
 export const CanvasActionsContext = createContext<CanvasActions>(none);
 
 export const useCanvasActions = () => useContext(CanvasActionsContext);
+
+/**
+ * Whether New node from this port… can open for a port: it has a type the search can match. Apart from the actions
+ * because it is read while rendering, so it follows the draft, and only its readers re-render when the draft changes.
+ */
+export const PortStartContext = createContext<(nodeId: string, handleId: string) => boolean>(() => false);
+
+export const useCanStartFromPort = () => useContext(PortStartContext);

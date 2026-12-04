@@ -118,6 +118,11 @@ class WorkflowCanvasPage < SitePrism::Page
   def edge_point(id) = page.evaluate_script("#{EDGE_POINT_SCRIPT}(#{edge_selector(id).to_json})")
 
   def remove_edge(id)
+    select_edge(id)
+    page.driver.browser.keyboard.type(:Delete)
+  end
+
+  def select_edge(id)
     x, y = edge_point(id)
     raise "no point of #{id} can be clicked" unless x
 
@@ -125,7 +130,11 @@ class WorkflowCanvasPage < SitePrism::Page
     mouse.move(x: x, y: y)
     mouse.down
     mouse.up
-    page.driver.browser.keyboard.type(:Delete)
+    page.assert_selector "#{edge_selector(id)}.selected"
+  end
+
+  def edge_stroke_width(id)
+    page.evaluate_script("parseFloat(getComputedStyle(document.querySelector(#{"#{edge_selector(id)} path.react-flow__edge-path".to_json})).strokeWidth)")
   end
 
   def pane_rect

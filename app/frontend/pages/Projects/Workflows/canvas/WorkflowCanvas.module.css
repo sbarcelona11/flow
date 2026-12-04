@@ -260,9 +260,16 @@
   pointer-events: none;
 }
 
-.edgeInvalid path {
+/* Above React Flow's selected and focus stroke, so a selected mismatch still reads as one. */
+.region .edgeInvalid:global(.react-flow__edge) path {
   stroke: var(--app-danger-fg);
   stroke-dasharray: 6 4;
+}
+
+/* Selected or focused, a binding turns the selection colour and thickens, so the cue is not colour alone. */
+.region :global(.react-flow__edge-data.selected .react-flow__edge-path),
+.region :global(.react-flow__edge-data:focus-visible .react-flow__edge-path) {
+  stroke-width: 3;
 }
 
 @media (prefers-reduced-motion: no-preference) {

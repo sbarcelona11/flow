@@ -305,6 +305,8 @@ interface HostProps {
     after?: number | null,
     options?: InsertOptions,
   ) => void;
+  /** The steps an insertion puts in the draft, as the builder's expansion would; without it nothing is added. */
+  expandComposite?: (block: ModuleBlock) => Step[];
   library?: Blocks;
   onInstallBlock?: (entry: CompanyBlock, insert: (block: ModuleBlock) => void) => void;
   projectId?: number | null;
@@ -343,7 +345,17 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
           onRequestDelete={spies.onRequestDelete}
           announce={spies.announce}
           fixLabel={spies.fixLabel}
-          onInsertComposite={spies.onInsertComposite}
+          onInsertComposite={
+            spies.onInsertComposite &&
+            ((...args: Parameters<NonNullable<HostProps['onInsertComposite']>>) => {
+              spies.onInsertComposite?.(...args);
+              const [block, , , options] = args;
+              const expanded = spies.expandComposite?.(block);
+              if (!expanded) return;
+              setDraft((prev) => [...prev, ...expanded]);
+              options?.then?.(expanded);
+            })
+          }
           library={spies.library}
           onInstallBlock={spies.onInstallBlock}
           projectId={spies.projectId}
@@ -2614,7 +2626,9 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     };
 
     await newNode('Bind invoice of Invoice flow to…', 'Connect to Invoice flow: invoice (string)');
+    await userEvent.click(screen.getByRole('group', { name: /^Group Invoice flow/ }));
     await newNode('Port menu of sent on Invoice flow', 'Connect from Invoice flow: sent (string)');
+    await userEvent.click(screen.getByRole('group', { name: /^Start, outputs/ }));
     await newNode(
       'Port menu of Start of last week (Monday) on Start',
       'Connect from Start: period.last_week_start (date)',
@@ -2622,17 +2636,32 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
   });
 
   it('offers New node from this port… only on a port a node can be started from', async () => {
-    const withoutProducer = group().filter((s) => s.id === 2);
     const { unmount } = renderPage(
-      <Host initial={withoutProducer} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />,
+      <Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />,
     );
-
-    await screen.findByRole('group', { name: /^Group Invoice flow/ });
-    expect(screen.queryByRole('button', { name: 'Port menu of sent on Invoice flow' })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('group', { name: /^Group Invoice flow/ }));
+    expect(await screen.findByRole('button', { name: 'Port menu of sent on Invoice flow' })).toBeInTheDocument();
     unmount();
 
+    const withoutProducer = group().filter((s) => s.id === 2);
+    renderPage(<Host initial={withoutProducer} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+    const node = await screen.findByRole('group', { name: /^Group Invoice flow/ });
+    await userEvent.click(node);
+    await waitFor(() => expect(node).toHaveClass('selected'));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Port menu of sent on Invoice flow' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('shows the port menus of the Start outputs only while the Start node is selected', async () => {
     renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
-    expect(await screen.findByRole('button', { name: 'Port menu of sent on Invoice flow' })).toBeInTheDocument();
+    const start = await screen.findByRole('group', { name: /^Start, outputs/ });
+
+    expect(screen.queryByRole('button', { name: /^Port menu of .* on Start$/ })).not.toBeInTheDocument();
+    await userEvent.click(start);
+    expect(
+      await screen.findByRole('button', { name: 'Port menu of Start of last week (Monday) on Start' }),
+    ).toBeInTheDocument();
   });
 
   it("re-reads a group's handle positions when its ports arrive after the first measure", async () => {
@@ -3711,6 +3740,113 @@ describe('Projects/Workflows/canvas/WorkflowCanvas creating by drag', () => {
 
     const { x, zoom } = flowViewport(canvas());
     await waitFor(() => expect(positionOf('Fetch rows').x).toBeCloseTo((100 - x) / zoom - NODE_WIDTH - LAYER_GAP, 0));
+  });
+
+  it('returns focus to the port menu when the search from New node from this port… is closed with Escape', async () => {
+    sameTypeFits();
+    renderPage(
+      <Host
+        initial={[fetchRows]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        selected={1}
+      />,
+    );
+    await settled();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Port menu of rows on Fetch rows' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'New node from this port…' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Search nodes' })).toHaveFocus());
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Port menu of rows on Fetch rows' })).toHaveFocus());
+  });
+
+  it('offers the port menu of a block added from the search at once', async () => {
+    sameTypeFits();
+    renderPage(
+      <Host
+        initial={[sendRow]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+      />,
+    );
+    await settled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Search nodes' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Fetch rows' }));
+
+    expect(screen.getByRole('group', { name: nodeName('Action', 'Fetch rows') })).toHaveClass('selected');
+    expect(screen.getByRole('button', { name: 'Port menu of rows on Fetch rows' })).toBeInTheDocument();
+  });
+
+  it('opens no search when a wire is released over a node rather than the empty canvas', async () => {
+    sameTypeFits();
+    renderPage(
+      <Host
+        initial={[fetchRows, sendRow]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+      />,
+    );
+    await settled();
+    const body = canvas().querySelector('.react-flow__node[data-id="5"]') as HTMLElement;
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => body });
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [body] });
+
+    fireEvent.mouseDown(await screen.findByTestId('handle:1:out:rows'), { button: 0, clientX: 1, clientY: 1 });
+    fireEvent.mouseMove(document, { clientX: 600, clientY: 300 });
+    fireEvent.mouseUp(document, { clientX: 600, clientY: 300 });
+
+    expect(screen.queryByRole('combobox', { name: 'Search nodes' })).not.toBeInTheDocument();
+  });
+
+  it('announces the binding of a group filled from its preset', async () => {
+    sameTypeFits();
+    const announce = vi.fn();
+    const B = '33333333-3333-4333-8333-333333333333';
+    const outputs: StartOutput[] = [{ key: 'webhook.body', type: TEXT, label: 'Webhook body', triggers: ['webhook'] }];
+    renderPage(
+      <Host
+        initial={[fetchRows]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        startOutputs={outputs}
+        announce={announce}
+        onInsertComposite={vi.fn()}
+        expandComposite={() => {
+          const portBindings = { invoice: { context: 'webhook.body' } };
+          return [
+            step(-10, 'Summarise', { composite: { ref: flow.key, instance: B, node: 'summarise' }, portBindings }),
+            step(-11, 'Send invoice', {
+              composite: { ref: flow.key, instance: B, node: 'send_invoice' },
+              portBindings,
+              dependsOnStepIds: [-10],
+            }),
+          ];
+        }}
+      />,
+    );
+
+    await dropOnPane('handle:start:out:ctx:webhook.body', { x: 950, y: 480 });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1 node fits'));
+    await userEvent.click(screen.getByRole('option', { name: 'Invoice flow' }));
+
+    await waitFor(() =>
+      expect(announce).toHaveBeenCalledWith('Invoice flow now reads invoice from Start: Webhook body'),
+    );
   });
 
   it('runs a node picked from a plain out handle after that step', async () => {

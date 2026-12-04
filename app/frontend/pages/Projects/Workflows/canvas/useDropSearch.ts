@@ -32,6 +32,12 @@ const clientPoint = (event: PointerEnd): Point | null => {
   return at ? { x: at.clientX, y: at.clientY } : null;
 };
 
+/** Whether a wire was let go over the empty canvas, not over a node, a panel or outside the canvas. */
+export function releasedOnPane(event: PointerEnd): boolean {
+  const at = clientPoint(event);
+  return at !== null && document.elementFromPoint(at.x, at.y)?.classList.contains('react-flow__pane') === true;
+}
+
 const portName = ({ handleId, file }: TypedOrigin) =>
   handleId === 'out' ? (file ?? handleId) : handleId.replace(/^(in|out):(ctx:)?/, '');
 

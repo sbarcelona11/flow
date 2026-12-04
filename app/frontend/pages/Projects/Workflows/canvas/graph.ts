@@ -399,10 +399,6 @@ function contextHandleKey(key: string, provided: string[]): string | null {
   return parents[0] ?? null;
 }
 
-/**
- * One edge per stored binding, from what it reads to the group's in port. A literal draws none. `justified` holds the
- * producer -> consumer pairs of a binding that created its dependency, so the dependency edge is not drawn twice.
- */
 /** The type of the out port a stored `output` source reads: the block's port, or the group's port it is exposed as. */
 function producedType(steps: Step[], blocks: ModuleBlock[], source: { step: number | string; file: string }) {
   const producer = steps.find((s) => namesStep(s.id, source.step));
@@ -416,6 +412,10 @@ function producedType(steps: Step[], blocks: ModuleBlock[], source: { step: numb
   return block?.ports.out?.[source.file.replace(/\.json$/, '')] ?? null;
 }
 
+/**
+ * One edge per stored binding, from what it reads to the group's in port. A literal draws none. `justified` holds the
+ * producer -> consumer pairs of a binding that created its dependency, so the dependency edge is not drawn twice.
+ */
 function bindingEdgesOf({ steps, blocks, expanded, invalidBindings, startOutputs }: BindingEdgesInput) {
   const startKeys = startOutputs ? startOutputs.map((o) => o.key) : null;
   const edges: Edge[] = [];
@@ -508,7 +508,8 @@ function startNode(
     data: { outputs: all, error },
     draggable: false,
     deletable: false,
-    selectable: false,
+    // Selecting it shows its port menus, as a step's show once it is selected.
+    selectable: !readOnly,
     connectable: !readOnly,
     ariaLabel: error
       ? 'Start, the trigger outputs could not be loaded'

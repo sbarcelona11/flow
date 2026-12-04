@@ -34,6 +34,8 @@ interface NodeSearchProps {
   onClose: () => void;
   /** False leaves focus to the host after a pick; Escape still returns it to the opener. */
   restoreFocus?: boolean;
+  /** Where focus goes back to instead of the opener, which may be gone by then (a menu item that opened it). */
+  returnFocusTo?: HTMLElement | null;
 }
 
 export interface TypedSearch {
@@ -98,6 +100,7 @@ function SearchPanel({
   onPick,
   onClose,
   restoreFocus = true,
+  returnFocusTo = null,
 }: NodeSearchProps) {
   const [query, setQuery] = useState('');
   const [origin, setOrigin] = useState<OriginFilter>('all');
@@ -111,8 +114,10 @@ function SearchPanel({
   const canFavourite = userId != null && projectId != null;
   const returnFocus = useRef(true);
 
+  const returnTo = useRef(returnFocusTo);
+
   useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const opener = returnTo.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     inputRef.current?.focus();
     return () => {
       if (returnFocus.current) opener?.focus();
