@@ -23,9 +23,11 @@ class WorkflowCanvasPage < SitePrism::Page
     self
   end
 
-  def emulate!(time_zone: nil)
+  def emulate!(time_zone: nil, color_scheme: nil)
     cdp = page.driver.browser.page
-    cdp.command("Emulation.setEmulatedMedia", features: [ { name: "prefers-reduced-motion", value: "reduce" } ])
+    features = [ { name: "prefers-reduced-motion", value: "reduce" } ]
+    features << { name: "prefers-color-scheme", value: color_scheme } if color_scheme
+    cdp.command("Emulation.setEmulatedMedia", features: features)
     cdp.command("Emulation.setTimezoneOverride", timezoneId: time_zone) if time_zone
   end
 
@@ -144,8 +146,8 @@ class WorkflowCanvasPage < SitePrism::Page
   end
 
   def drag_pointer(from, to, steps: 12)
-    x1, y1 = from.native.node.find_position
-    x2, y2 = to.is_a?(Array) ? to : to.native.node.find_position
+    x1, y1 = from.native.node.pinpoint
+    x2, y2 = to.is_a?(Array) ? to : to.native.node.pinpoint
     mouse = page.driver.browser.mouse
     mouse.move(x: x1, y: y1)
     mouse.down
@@ -167,10 +169,55 @@ class WorkflowCanvasPage < SitePrism::Page
   def pane_point
     rect = pane_rect
     point = [ rect["x"] + rect["width"] - 40, rect["y"] + rect["height"] - 40 ]
-    on_pane = page.evaluate_script("document.elementFromPoint(#{point[0]}, #{point[1]}).classList.contains('react-flow__pane')")
-    raise "no empty canvas at #{point}" unless on_pane
+    raise "no empty canvas at #{point}" unless on_pane?(*point)
 
     point
+  end
+
+  def on_pane?(x, y)
+    page.evaluate_script("document.elementFromPoint(#{x}, #{y}).classList.contains('react-flow__pane')")
+  end
+
+  # Drops a wire from a port handle on the empty canvas, `offset` pixels from the pane's top left corner.
+  def drop_wire_on_pane(handle, offset:)
+    rect = pane_rect
+    point = [ rect["x"] + offset[0], rect["y"] + offset[1] ]
+    raise "no empty canvas at #{point}" unless on_pane?(*point)
+
+    drag_pointer(handle, point)
+    search_panel
+  end
+
+  # Picks an offer of the typed search once the server has said which nodes fit.
+  def pick_typed(label)
+    panel = search_panel
+    panel.assert_selector "[role='status']", text: /\A\d+ nodes? fits?\z/, wait: 15
+    panel.find("[role='option'] [id$='-name']", exact_text: label).click
+    page.assert_no_selector "input[role='combobox'][aria-label='Search nodes']"
+  end
+
+  PORT_COLOUR_SCRIPT = <<~JS
+    (function (handle, token) {
+      const probe = document.createElement('span');
+      probe.style.color = `var(${token})`;
+      document.body.appendChild(probe);
+      const resolved = getComputedStyle(probe).color;
+      probe.remove();
+      const shape = getComputedStyle(handle, '::after');
+      const drawn = parseFloat(shape.width) > 0 && parseFloat(shape.height) > 0 ? shape.backgroundColor : 'not drawn';
+      return [drawn, resolved];
+    })
+  JS
+
+  # The colour a port handle's shape (its ::after) is drawn in, or "not drawn" when it has no area,
+  # and the colour the token resolves to.
+  def port_colour(handle, token)
+    page.evaluate_script("#{PORT_COLOUR_SCRIPT}(arguments[0], #{token.to_json})", handle)
+  end
+
+  # Three times the device scale, so a port's shape and colour can be told apart at the fitted zoom.
+  def screenshot_canvas(path)
+    page.driver.browser.screenshot(path: path.to_s, selector: ".react-flow", scale: 3)
   end
 
   def open_search_by_double_click(point = pane_point)

@@ -25,6 +25,7 @@ import type { NodeConnection, PortChip, StepNode as StepNodeType, StepNodeData }
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
 import { NodeProblems } from './NodeProblems';
 import { portChipText, portHandleLook } from './portFamily';
+import { NEW_NODE_FROM_PORT, PortMenu } from './PortMenu';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
@@ -144,7 +145,7 @@ function ConnectionLine({ connection }: { connection: NodeConnection }) {
 const typeText = (port: PortChip) => port.type || 'any';
 
 function BindMenu({ step, port, bound }: { step: Step; port: PortChip; bound: boolean }) {
-  const { bindingOptions, bind, unbind } = useCanvasActions();
+  const { bindingOptions, bind, unbind, newNodeFromPort } = useCanvasActions();
   const options = bindingOptions(step.id);
   return (
     <div className="nodrag nopan" onKeyDown={keepKeys} onClick={keepClicks}>
@@ -162,12 +163,11 @@ function BindMenu({ step, port, bound }: { step: Step; port: PortChip; bound: bo
               {`${option.stepName}: ${option.port} (${option.type ?? 'any'})`}
             </Menu.Item>
           ))}
-          {bound && (
-            <>
-              <Menu.Divider />
-              <Menu.Item onClick={() => unbind(step.id, port.name)}>Remove binding</Menu.Item>
-            </>
-          )}
+          <Menu.Divider />
+          <Menu.Item onClick={() => newNodeFromPort(String(step.id), `in:${port.name}`)}>
+            {NEW_NODE_FROM_PORT}
+          </Menu.Item>
+          {bound && <Menu.Item onClick={() => unbind(step.id, port.name)}>Remove binding</Menu.Item>}
         </Menu.Dropdown>
       </Menu>
     </div>
@@ -185,7 +185,7 @@ interface PortRowProps {
   selected: boolean | undefined;
 }
 
-/** One port: a visible name and type, its handle (so edges meet it), and for an in port the "Bind to…" menu. */
+/** One port: a visible name and type, its handle (so edges meet it), and its menu: "Bind to…" for an in port. */
 function PortRow({ side, port, bound, step, bindable, connectable, selected }: PortRowProps) {
   const { editable } = useCanvasActions();
   return (
@@ -211,6 +211,13 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
         {port.invalid ? ' (mismatch)' : ''}
       </span>
       {side === 'in' && bindable && editable && selected && <BindMenu step={step} port={port} bound={bound} />}
+      {side === 'out' && connectable && selected && (
+        <PortMenu
+          nodeId={String(step.id)}
+          handleId={`out:${port.name}`}
+          label={`Port menu of ${port.name} on ${step.name}`}
+        />
+      )}
     </div>
   );
 }

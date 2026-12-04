@@ -682,6 +682,20 @@ function Canvas({
     ),
   });
 
+  const regionRef = useRef<HTMLDivElement>(null);
+  const newNodeFromPort = useCallback(
+    (nodeId: string, handleId: string) => {
+      const box = regionRef.current?.querySelector(`.react-flow__node[data-id="${nodeId}"]`)?.getBoundingClientRect();
+      if (!box) return;
+      const out = !handleId.startsWith('in:');
+      const anchor = { clientX: out ? box.right : box.left, clientY: box.top };
+      const edge = screenToFlowPosition({ x: anchor.clientX, y: anchor.clientY });
+      const at = { x: out ? edge.x + LAYER_GAP : edge.x - NODE_WIDTH - LAYER_GAP, y: edge.y };
+      openFromDrop(anchor, nodeId, { type: out ? 'source' : 'target', id: handleId }, at);
+    },
+    [openFromDrop, screenToFlowPosition],
+  );
+
   const handleConnectStart = useCallback(
     (
       _event: unknown,
@@ -1218,8 +1232,10 @@ function Canvas({
       reviewerOptions,
       setStoredLiteral,
       unbindStoredPort,
+      newNodeFromPort,
     }),
     [
+      newNodeFromPort,
       wiring,
       reviewerOptions,
       onRetryStart,
@@ -1351,7 +1367,6 @@ function Canvas({
   // Off-screen nodes are not in the DOM, so they would drop out of the Tab order. While focus is
   // inside the canvas every node is rendered.
   const [focusWithin, setFocusWithin] = useState(false);
-  const regionRef = useRef<HTMLDivElement>(null);
   const handleBlur = (event: FocusEvent<HTMLElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget)) setFocusWithin(false);
   };

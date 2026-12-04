@@ -51,6 +51,8 @@ export interface CanvasActions {
   setStoredLiteral: (instance: string, port: string, text: string) => void;
   /** Removes the binding from every step of the instance, and the dependency it created. */
   unbindStoredPort: (instance: string, port: string) => void;
+  /** Opens the node search with only the nodes that fit this port, beside the node, as a wire dropped on the canvas would. */
+  newNodeFromPort: (nodeId: string, handleId: string) => void;
 }
 
 const none: CanvasActions = {
@@ -80,6 +82,7 @@ const none: CanvasActions = {
   retryStart: () => {},
   setStoredLiteral: () => {},
   unbindStoredPort: () => {},
+  newNodeFromPort: () => {},
 };
 
 export const CanvasActionsContext = createContext<CanvasActions>(none);

@@ -6,6 +6,7 @@ import { useCanvasActions } from './CanvasActions';
 import type { StartNode as StartNodeType, StartNodeOutput } from './graph';
 import { NODE_WIDTH } from './layout';
 import { portChipText, portHandleLook } from './portFamily';
+import { PortMenu } from './PortMenu';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
@@ -74,6 +75,9 @@ function StartNodeView({ id, data }: NodeProps<StartNodeType>) {
                 aria-hidden
                 {...portHandleLook(output.type)}
               />
+              {wiring && !output.missing && (
+                <PortMenu nodeId={id} handleId={output.handle} label={`Port menu of ${output.title} on Start`} />
+              )}
             </div>
           ))}
         </div>

@@ -6,9 +6,10 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
   include BrowserConsole
 
   REGION = { "name" => "region", "label" => "Region", "type" => "aixle/string@1", "required" => true, "default" => "EU" }.freeze
+  CUSTOMER = { "name" => "customer", "label" => "Customer", "type" => "aixle/record@1", "required" => false }.freeze
 
   setup do
-    @s = WorkflowCanvasScenario.new.build(inputs: [ REGION ])
+    @s = WorkflowCanvasScenario.new.build(inputs: [ REGION, CUSTOMER ])
     @draft = @s.insert_block("aixle/draft-with-agent@1", at: { "x" => 0, "y" => 0 })
     @summary = @s.insert_block("aixle/summarize-text@1", at: { "x" => 420, "y" => 0 })
     @count = @s.insert_block(@s.stamp_count_block, at: { "x" => 420, "y" => 300 })
@@ -28,7 +29,7 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
       assert_text "Region"
     end
     page.document.synchronize do
-      covered = all("[data-testid^='handle:start:out:ctx:']", count: 13).select(&:obscured?)
+      covered = all("[data-testid^='handle:start:out:ctx:']", count: 14).select(&:obscured?)
       raise Capybara::ExpectationNotMet, "#{covered.map { |h| h['data-testid'] }.join(', ')} covered at the default viewport" if covered.any?
     end
 
@@ -90,5 +91,36 @@ class WorkflowCanvasWiringTest < ApplicationSystemTestCase
     assert_selector @canvas.edge_selector("bind:#{@count}.notes")
     assert_no_selector @canvas.edge_selector("bind:#{@count}.title")
     assert_no_selector @canvas.node_selector(@old_wait.id)
+
+    known = [ @draft, @summary, @count, @legacy ]
+    added = -> { @s.workflow.reload.visible_steps.reject { |step| known.include?(step.composite.to_h["instance"]) } }
+    @canvas.drop_wire_on_pane(@canvas.handle(@summary, :out, "summary"), offset: [ 400, 850 ])
+    @canvas.pick_typed("Summarize text with an agent")
+    @canvas.save!
+    summarized = added.call.sole
+    assert_equal({ "step" => summarizer.id, "file" => "summary.md" }, summarized.port_bindings.dig("text", "output"))
+    known << summarized.composite["instance"]
+
+    @canvas.press(find_button("Port menu of report on Count report"), :Enter)
+    @canvas.press(find("[role='menuitem']", text: "New node from this port…"), :Enter)
+    panel = @canvas.search_panel
+    panel.assert_selector "[role='status']", text: /\A\d+ nodes? fits?\z/, wait: 15
+    panel.assert_selector "[role='option'][aria-selected='true']", text: "Account brief before a call → notes"
+    @canvas.press(panel.find("input[role='combobox']"), :Enter)
+    within(find("[role='dialog']", text: "Connect inputs of Account brief before a call")) { @canvas.press(find_button("Insert", exact_text: true), :Enter) }
+    assert_no_selector "[role='dialog']"
+    page.document.synchronize { raise Capybara::ExpectationNotMet, "the new node covers the port it came from" if @canvas.handle(@count, :out, "report").obscured? }
+    @canvas.save!
+    reporter = @s.members(@count).sole
+    assert_equal({ "step" => reporter.id, "file" => "report.md" }, added.call.sole.port_bindings.dig("notes", "output"))
+
+    handle = @canvas.handle(@count, :in, "title")
+    assert_equal "circle", handle["data-shape"]
+    drawn, token = @canvas.port_colour(handle, "--app-port-text")
+    assert_equal token, drawn
+
+    @canvas.emulate!(color_scheme: "dark")
+    assert_selector "html[data-mantine-color-scheme='dark']"
+    @canvas.screenshot_canvas(Rails.root.join("tmp/screenshots/p15-2-ports-dark.png"))
   end
 end

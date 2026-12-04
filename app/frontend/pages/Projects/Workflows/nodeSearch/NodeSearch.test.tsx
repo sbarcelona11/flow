@@ -530,6 +530,17 @@ describe('NodeSearch', () => {
       expect(onPick).toHaveBeenCalledExactlyOnceWith(entryNamed(entries, 'Merge text'), 'right');
     });
 
+    it('counts a node with several fitting ports once', () => {
+      openTyped({
+        title: TITLE,
+        status: 'ready',
+        offers: [offer('Merge text', 'left'), offer('Merge text', 'right')],
+      });
+
+      expect(screen.getAllByRole('option')).toHaveLength(2);
+      expect(screen.getByRole('status')).toHaveTextContent('1 node fits');
+    });
+
     it('announces checking, the count, and a failed check', () => {
       const { view, onPick } = openTyped({ title: TITLE, status: 'checking', offers: [] });
       const rerender = (typed: Typed) => view.rerender(<TypedHost typed={typed} onPick={onPick} />);

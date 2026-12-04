@@ -44,10 +44,10 @@ export function useDropSearch({ editable, screenToFlowPosition, wantSource, orig
   if (!editable && search !== null) setSearch(null);
 
   const openSearch = useCallback(
-    (anchor: Point | null, from?: DropFrom) => {
+    (anchor: Point | null, from?: DropFrom, at?: Point) => {
       wantSource?.('company');
       wantSource?.('aixle');
-      setSearch(anchor ? { anchor, at: screenToFlowPosition(anchor), ...(from ? { from } : {}) } : 'centred');
+      setSearch(anchor ? { anchor, at: at ?? screenToFlowPosition(anchor), ...(from ? { from } : {}) } : 'centred');
     },
     [wantSource, screenToFlowPosition],
   );
@@ -57,18 +57,19 @@ export function useDropSearch({ editable, screenToFlowPosition, wantSource, orig
     [],
   );
 
+  /** `at` places the new node somewhere other than under the point, as a port's menu does beside its node. */
   const openFromDrop = useCallback(
-    (event: PointerEnd, nodeId: string, handle: { type: HandleType; id?: string | null }) => {
+    (event: PointerEnd, nodeId: string, handle: { type: HandleType; id?: string | null }, at?: Point) => {
       const anchor = clientPoint(event);
       if (!editable || !anchor) return;
       const origin = originOf(nodeId, handle.id ?? null, handle.type);
       if (origin) {
-        openSearch(anchor, { kind: 'typed', origin, title: titleOf(origin, nodeName(nodeId)) });
+        openSearch(anchor, { kind: 'typed', origin, title: titleOf(origin, nodeName(nodeId)) }, at);
         return;
       }
       const side = handle.id === 'out' || handle.id === 'in' ? handle.id : null;
       if (side && instanceOfNode(nodeId) === null && nodeId !== START_NODE_ID)
-        openSearch(anchor, { kind: 'plain', stepId: Number(nodeId), side });
+        openSearch(anchor, { kind: 'plain', stepId: Number(nodeId), side }, at);
     },
     [editable, originOf, nodeName, openSearch],
   );

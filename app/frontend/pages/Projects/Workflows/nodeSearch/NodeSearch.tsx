@@ -154,7 +154,7 @@ function SearchPanel({
   const optionId = (index: number) => `${baseId}-option-${index}`;
   const activeId = active === null ? null : optionId(active);
 
-  const count = typedRows ? typedRows.length : filtered.length;
+  const count = typedRows ? new Set(typedRows.map((row) => row.entry.id)).size : filtered.length;
   const status = typed?.status ?? null;
   useEffect(() => {
     announce(status ? typedStatus(status, count) : `${count} ${count === 1 ? 'node' : 'nodes'}`);

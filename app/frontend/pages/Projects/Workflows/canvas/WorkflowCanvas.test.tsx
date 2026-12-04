@@ -18,7 +18,7 @@ import type { IssueFix, WorkflowIssue } from '../dataFlow';
 import { type Blocks, projectBlocks } from '../useBlocks';
 import type { InsertOptions } from '../useCompositeInsertion';
 
-import { autoLayout } from './layout';
+import { autoLayout, LAYER_GAP, NODE_WIDTH } from './layout';
 import type { StartOutput } from './useStartOutputs';
 import WorkflowCanvas from './WorkflowCanvas';
 
@@ -1323,7 +1323,7 @@ describe('Projects/Workflows/canvas/WorkflowCanvas typed ports', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent),
-    ).toEqual(['Fetch rows: rows (list<row>)']);
+    ).toEqual(['Fetch rows: rows (list<row>)', 'New node from this port…']);
     await userEvent.click(within(menu).getByRole('menuitem', { name: 'Fetch rows: rows (list<row>)' }));
 
     const next = onStepsChange.mock.calls[0][0](pair) as Step[];
@@ -1364,7 +1364,7 @@ describe('Projects/Workflows/canvas/WorkflowCanvas typed ports', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Bind row of Send rows to…' }));
 
     expect(await screen.findByText('No earlier step has an output port')).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New node from this port…']);
     expect(onStepsChange).not.toHaveBeenCalled();
   });
 
@@ -2602,6 +2602,25 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     expect(node).toHaveTextContent('Webhook');
   });
 
+  it('offers New node from this port… on out ports, group ports and Start outputs', async () => {
+    answers();
+    renderPage(<Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
+    const newNode = async (menu: string, title: string) => {
+      await userEvent.click(await screen.findByRole('button', { name: menu }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'New node from this port…' }));
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
+    };
+
+    await newNode('Bind invoice of Invoice flow to…', 'Connect to Invoice flow: invoice (string)');
+    await newNode('Port menu of sent on Invoice flow', 'Connect from Invoice flow: sent (string)');
+    await newNode(
+      'Port menu of Start of last week (Monday) on Start',
+      'Connect from Start: period.last_week_start (date)',
+    );
+  });
+
   it("re-reads a group's handle positions when its ports arrive after the first measure", async () => {
     const { rerender } = renderPage(<Host initial={group()} blocks={[]} projectId={1} actionsEnabled />);
     await screen.findByRole('group', { name: /^Group / });
@@ -3617,6 +3636,67 @@ describe('Projects/Workflows/canvas/WorkflowCanvas creating by drag', () => {
       null,
       expect.objectContaining({ preset: { invoice: { context: 'webhook.body' } } }),
     );
+  });
+
+  it('opens the typed search anchored to the node from New node from this port…', async () => {
+    sameTypeFits();
+    renderPage(
+      <Host
+        initial={[fetchRows]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        onInsertComposite={vi.fn()}
+        selected={1}
+      />,
+    );
+    await settled();
+    const node = canvas().querySelector('.react-flow__node[data-id="1"]') as HTMLElement;
+    vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 240, 120));
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Port menu of rows on Fetch rows' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'New node from this port…' }));
+
+    expect(await screen.findByText('Connect from Fetch rows: rows (text)')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('2 nodes fit'));
+    const input = screen.getByRole('combobox', { name: 'Search nodes' });
+    expect(input.closest('.mantine-Paper-root')).toHaveStyle({ left: '340px', top: '50px' });
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.keyboard('{Enter}');
+
+    const { x, zoom } = flowViewport(canvas());
+    await waitFor(() => expect(positionOf('Send row').x).toBeCloseTo((340 - x) / zoom + LAYER_GAP, 0));
+  });
+
+  it('anchors the search to the left edge of the node for an in port', async () => {
+    sameTypeFits();
+    renderPage(
+      <Host
+        initial={[sendRow]}
+        blocks={blocks}
+        dataNodes={dataNodes}
+        projectId={1}
+        actionsEnabled
+        blocksStatus="ready"
+        selected={5}
+      />,
+    );
+    await settled();
+    const node = canvas().querySelector('.react-flow__node[data-id="5"]') as HTMLElement;
+    vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 50, 240, 120));
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Bind row of Send row to…' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'New node from this port…' }));
+
+    expect(await screen.findByText('Connect to Send row: row (text)')).toBeInTheDocument();
+    const input = screen.getByRole('combobox', { name: 'Search nodes' });
+    expect(input.closest('.mantine-Paper-root')).toHaveStyle({ left: '100px', top: '50px' });
+    await userEvent.click(await screen.findByRole('option', { name: 'Fetch rows' }));
+
+    const { x, zoom } = flowViewport(canvas());
+    await waitFor(() => expect(positionOf('Fetch rows').x).toBeCloseTo((100 - x) / zoom - NODE_WIDTH - LAYER_GAP, 0));
   });
 
   it('runs a node picked from a plain out handle after that step', async () => {

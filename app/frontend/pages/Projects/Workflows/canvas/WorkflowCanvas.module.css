@@ -172,8 +172,10 @@
   border: 1px solid var(--app-bg-paper);
 }
 
-/* The handle is the 12 px hit area; ::after draws the shape inside it, so its clip-path cannot shrink the target. */
-.portHandle {
+/* The handle is the 12 px hit area; ::after draws the shape inside it, so its clip-path cannot shrink the target.
+   React Flow's stylesheet loads after this module and its .react-flow__handle has the same specificity, so the
+   rule names that class too, or the handle stays React Flow's 6 px grey dot and the shape has no room. */
+:global(.react-flow__handle).portHandle {
   width: 12px;
   height: 12px;
   min-width: 12px;

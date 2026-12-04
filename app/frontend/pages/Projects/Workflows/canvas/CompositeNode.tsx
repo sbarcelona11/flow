@@ -22,6 +22,7 @@ import type { CompositeNode as CompositeNodeType, CompositeNodeData } from './gr
 import { COMPOSITE_HEIGHT } from './graph';
 import { NODE_WIDTH } from './layout';
 import { portChipText, portHandleLook } from './portFamily';
+import { NEW_NODE_FROM_PORT, PortMenu } from './PortMenu';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
@@ -110,8 +111,19 @@ function PortBindMenu({ instance, port, label }: { instance: string; port: Group
 }
 
 /** An instance that stores its bindings: the options are the same ones a drag onto the port offers, plus a typed value. */
-function StoredBindMenu({ instance, port, label }: { instance: string; port: GroupPort; label: string }) {
+function StoredBindMenu({
+  nodeId,
+  instance,
+  port,
+  label,
+}: {
+  nodeId: string;
+  instance: string;
+  port: GroupPort;
+  label: string;
+}) {
   const {
+    newNodeFromPort,
     storedBindingOptions,
     bindStoredPort,
     startBindingOptions,
@@ -209,6 +221,7 @@ function StoredBindMenu({ instance, port, label }: { instance: string; port: Gro
           >
             Set a value…
           </Menu.Item>
+          <Menu.Item onClick={() => newNodeFromPort(nodeId, `in:${port.name}`)}>{NEW_NODE_FROM_PORT}</Menu.Item>
           {port.connected && (
             <Menu.Item onClick={() => unbindStoredPort(instance, port.name)}>Remove binding</Menu.Item>
           )}
@@ -248,6 +261,7 @@ function PortHandle({
 }
 
 function PortRow({
+  nodeId,
   side,
   port,
   instance,
@@ -255,6 +269,7 @@ function PortRow({
   withHandle,
   connectable,
 }: {
+  nodeId: string;
   side: 'in' | 'out';
   port: GroupPort;
   instance: string;
@@ -277,7 +292,12 @@ function PortRow({
         {portChipText(port.name, port.type)}
         {unconnected && <span className={classes.notConnected}> not connected</span>}
       </span>
-      {side === 'in' && port.rebindable && wiring && <StoredBindMenu instance={instance} port={port} label={label} />}
+      {side === 'in' && port.rebindable && wiring && (
+        <StoredBindMenu nodeId={nodeId} instance={instance} port={port} label={label} />
+      )}
+      {side === 'out' && connectable && (
+        <PortMenu nodeId={nodeId} handleId={`out:${port.name}`} label={`Port menu of ${port.name} on ${label}`} />
+      )}
       {side === 'in' && !port.rebindable && editable && groupPortBindable(instance, port.name) && (
         <PortBindMenu instance={instance} port={port} label={label} />
       )}
@@ -347,7 +367,7 @@ function Actions({ data }: { data: CompositeNodeData }) {
   );
 }
 
-function PortRows({ data, withHandles }: { data: CompositeNodeData; withHandles: boolean }) {
+function PortRows({ nodeId, data, withHandles }: { nodeId: string; data: CompositeNodeData; withHandles: boolean }) {
   const { wiring } = useCanvasActions();
   const { summary, instance } = data;
   return (
@@ -355,6 +375,7 @@ function PortRows({ data, withHandles }: { data: CompositeNodeData; withHandles:
       {summary.ports.in.map((port) => (
         <PortRow
           key={`in:${port.name}`}
+          nodeId={nodeId}
           side="in"
           port={port}
           instance={instance}
@@ -366,6 +387,7 @@ function PortRows({ data, withHandles }: { data: CompositeNodeData; withHandles:
       {summary.ports.out.map((port) => (
         <PortRow
           key={`out:${port.name}`}
+          nodeId={nodeId}
           side="out"
           port={port}
           instance={instance}
@@ -427,7 +449,7 @@ function CompositeNodeView({ id, data }: NodeProps<CompositeNodeType>) {
           <Chips data={data} />
           <Actions data={data} />
           <div className={classes.framePorts}>
-            <PortRows data={data} withHandles={false} />
+            <PortRows nodeId={id} data={data} withHandles={false} />
           </div>
         </div>
       </div>
@@ -443,7 +465,7 @@ function CompositeNodeView({ id, data }: NodeProps<CompositeNodeType>) {
       </div>
       <div className={classes.nodeName}>{summary.label}</div>
       <div className={classes.ports}>
-        <PortRows data={data} withHandles />
+        <PortRows nodeId={id} data={data} withHandles />
       </div>
       <Actions data={data} />
     </div>
