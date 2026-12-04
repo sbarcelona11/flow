@@ -2626,9 +2626,9 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     };
 
     await newNode('Bind invoice of Invoice flow to…', 'Connect to Invoice flow: invoice (string)');
-    await userEvent.click(screen.getByRole('group', { name: /^Group Invoice flow/ }));
+    fireEvent.click(screen.getByRole('group', { name: /^Group Invoice flow/ }));
     await newNode('Port menu of sent on Invoice flow', 'Connect from Invoice flow: sent (string)');
-    await userEvent.click(screen.getByRole('group', { name: /^Start, outputs/ }));
+    fireEvent.click(screen.getByRole('group', { name: /^Start, outputs/ }));
     await newNode(
       'Port menu of Start of last week (Monday) on Start',
       'Connect from Start: period.last_week_start (date)',
@@ -2639,14 +2639,14 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     const { unmount } = renderPage(
       <Host initial={group()} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />,
     );
-    await userEvent.click(await screen.findByRole('group', { name: /^Group Invoice flow/ }));
+    fireEvent.click(await screen.findByRole('group', { name: /^Group Invoice flow/ }));
     expect(await screen.findByRole('button', { name: 'Port menu of sent on Invoice flow' })).toBeInTheDocument();
     unmount();
 
     const withoutProducer = group().filter((s) => s.id === 2);
     renderPage(<Host initial={withoutProducer} blocks={[flow]} projectId={1} actionsEnabled startOutputs={outputs} />);
     const node = await screen.findByRole('group', { name: /^Group Invoice flow/ });
-    await userEvent.click(node);
+    fireEvent.click(node);
     await waitFor(() => expect(node).toHaveClass('selected'));
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Port menu of sent on Invoice flow' })).not.toBeInTheDocument(),
@@ -2658,7 +2658,7 @@ describe('Projects/Workflows/canvas/WorkflowCanvas start node', () => {
     const start = await screen.findByRole('group', { name: /^Start, outputs/ });
 
     expect(screen.queryByRole('button', { name: /^Port menu of .* on Start$/ })).not.toBeInTheDocument();
-    await userEvent.click(start);
+    fireEvent.click(start);
     expect(
       await screen.findByRole('button', { name: 'Port menu of Start of last week (Monday) on Start' }),
     ).toBeInTheDocument();
