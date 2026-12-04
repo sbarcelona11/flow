@@ -28,7 +28,8 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       assets: run.workflow_run_assets.map { |wra| WorkflowRunAssetResource.new(wra).to_h },
       editable_assets: editable_assets_props(run),
       approval_reviews: -> { approval_reviews_props(run) },
-      cable_stream: inertia_cable_stream(run)
+      cable_stream: inertia_cable_stream(run),
+      canvas: InertiaRails.defer(group: "canvas") { canvas_props(run.workflow) }
     }
   end
 
@@ -207,6 +208,13 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
 
   # The approvals each For each of this run waits on, keyed by the For each's step run, for the loops that have an item
   # waiting. The items come from the step run's own children, never from the request.
+  def canvas_props(workflow)
+    steps = workflow.visible_steps
+    ActiveRecord::Associations::Preloader.new(records: steps, associations: %i[sub_steps resource_links]).call
+    { steps: steps.map { |s| StepResource.new(s).to_h }, current_version_number: workflow.current_version_number,
+      workflow_id: workflow.id }
+  end
+
   def approval_reviews_props(run)
     asset_url = lambda do |child, asset|
       download_api_v1_project_workflow_run_workflow_run_asset_path(project_id: child.project_id, workflow_run_id: child.id, id: asset.id)

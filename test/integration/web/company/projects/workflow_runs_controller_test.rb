@@ -787,6 +787,34 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     assert_not_nil response.parsed_body.dig("props", "run")
   end
 
+  test "the run page sends the workflow's steps for its canvas when asked" do
+    fetch = create(:step, workflow: @workflow, name: "Fetch", position: 1)
+    create(:step, workflow: @workflow, name: "Summarise", position: 2, depends_on_step_ids: [ fetch.id ])
+    create(:step, workflow: @workflow, name: "Gone", position: 3, deleted_at: Time.current)
+    @workflow.update_columns(current_version_number: 4)
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user)
+
+    get company_project_workflow_run_path(@project, run),
+        headers: { "X-Inertia" => "true", "X-Inertia-Partial-Component" => "Projects/WorkflowRuns/ShowPage",
+                   "X-Inertia-Partial-Data" => "canvas" }
+
+    assert_response :success
+    canvas = response.parsed_body.dig("props", "canvas")
+    assert_equal [ "Fetch", "Summarise" ], canvas["steps"].pluck("name")
+    assert_equal [ fetch.id ], canvas["steps"].second["dependsOnStepIds"]
+    assert_equal 4, canvas["currentVersionNumber"]
+    assert_equal @workflow.id, canvas["workflowId"]
+  end
+
+  test "the canvas prop is not loaded on the first visit" do
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user)
+
+    get company_project_workflow_run_path(@project, run)
+
+    assert_no_inertia_prop :canvas
+    assert_inertia_deferred_props :canvas, group: :canvas
+  end
+
   private
 
   # The page's existing `includes(workflow: { steps: :sub_steps })` trips Bullet's
