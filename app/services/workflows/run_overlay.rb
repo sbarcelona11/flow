@@ -17,10 +17,7 @@ module Workflows
     end
 
     def self.recent(project, shown)
-      live_id = shown.draft_of_id || shown.id
-      runs(project, shown).limit(RECENT_LIMIT).map do |run|
-        { id: run.id, state: run.state, draft_test: run.workflow_id != live_id, created_at: run.created_at }
-      end
+      RecentRunResource.new(runs(project, shown).limit(RECENT_LIMIT), params: { live_workflow_id: shown.draft_of_id || shown.id }).to_h
     end
 
     def self.call(run:, shown:) = new(run, shown).call

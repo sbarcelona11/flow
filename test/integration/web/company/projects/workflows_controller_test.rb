@@ -417,6 +417,15 @@ class Web::Company::Projects::WorkflowsControllerTest < ActionDispatch::Integrat
     end
   end
 
+  test "a malformed overlay run id gives no overlay" do
+    workflow = create(:workflow, scope: @project)
+    run = create(:workflow_run, workflow: workflow, project: @project)
+
+    [ { x: run.id }, [ run.id ] ].each do |malformed|
+      assert_nil runs_props(builder_company_project_workflow_path(@project, workflow, overlay_run: malformed))["runOverlay"]
+    end
+  end
+
   test "a draft shows the runs of its live workflow" do
     live = create(:workflow, scope: @project)
     create(:workflow, scope: @project, name: live.name, draft_of: live)

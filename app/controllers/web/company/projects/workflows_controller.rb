@@ -163,7 +163,7 @@ class Web::Company::Projects::WorkflowsController < Web::Company::Projects::Appl
 
   # `overlay_run`: a run id, "none" for no overlay, or absent for the newest run.
   def run_overlay_props(workflow)
-    choice = params[:overlay_run]
+    choice = params[:overlay_run].to_s
     return if choice == "none"
 
     runs = Workflows::RunOverlay.runs(current_project, workflow)
