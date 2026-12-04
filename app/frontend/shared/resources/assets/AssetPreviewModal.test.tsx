@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Asset } from '@/types/generated';
+import { buildWorkflowRunAsset } from 'test/factories/workflowRunAsset';
 import { answerFetch } from 'test/fetchStub';
 import { renderPage, screen, userEvent, waitFor } from 'test/renderPage';
 
 import { AssetPreviewModal } from './AssetPreviewModal';
-import { assetToPreviewItem, type PreviewItem } from './previewItem';
+import { assetToPreviewItem, type PreviewItem, workflowRunAssetToPreviewItem } from './previewItem';
 
 function makeAsset(overrides: Partial<Asset> = {}): Asset {
   return {
@@ -123,10 +124,37 @@ describe('AssetPreviewModal', () => {
     expect(await screen.findByText('hello inline preview')).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledWith(
       'https://files.example/notes.txt',
-      expect.objectContaining({ credentials: 'omit' }),
+      expect.objectContaining({ credentials: 'same-origin' }),
     );
 
     fetchSpy.mockRestore();
+  });
+
+  it('shows the text of a workflow run output served from a session-protected path', async () => {
+    const asset = buildWorkflowRunAsset({
+      id: 31,
+      name: 'notes.md',
+      contentType: 'text/markdown',
+      fileSize: 120,
+      downloadUrl: '/api/v1/projects/7/workflow_runs/42/workflow_run_assets/31/download',
+    });
+    answerFetch({
+      'GET /api/v1/projects/7/workflow_runs/42/workflow_run_assets/31/download': (init?: RequestInit) =>
+        init?.credentials === 'omit'
+          ? new Response('{"error":"You need to sign in"}', { status: 401 })
+          : new Response('# Run summary', { status: 200, headers: { 'Content-Type': 'text/markdown' } }),
+    });
+
+    renderPage(
+      <AssetPreviewModal
+        items={[workflowRunAssetToPreviewItem(asset)]}
+        index={0}
+        onIndexChange={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Run summary' })).toBeInTheDocument();
   });
 
   it('calls onClose when the modal close button is clicked', async () => {

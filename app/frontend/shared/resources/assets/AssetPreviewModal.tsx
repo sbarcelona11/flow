@@ -74,8 +74,9 @@ export function AssetPreviewModal({
     if (!itemKey || !fileUrl || !needsTextFetch || tooLarge) return;
 
     const controller = new AbortController();
-    // 'omit': a presigned cross-origin URL needs no cookie, and a credentialed request fails CORS against a wildcard origin.
-    fetch(fileUrl, { credentials: 'omit', signal: controller.signal })
+    // A workflow run output is a Rails path that needs the session cookie before it redirects to S3. 'same-origin'
+    // never sends the cookie to a cross-origin presigned URL, so S3's wildcard CORS still answers that request.
+    fetch(fileUrl, { credentials: 'same-origin', signal: controller.signal })
       .then((res) => (res.ok ? res.text() : null))
       .then((text) => {
         if (controller.signal.aborted) return;
