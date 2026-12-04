@@ -9,7 +9,7 @@ import {
   IconSparkles,
 } from '@tabler/icons-react';
 import { Handle, type NodeProps, Position } from '@xyflow/react';
-import { type KeyboardEvent, type MouseEvent, memo, type ReactNode, useRef } from 'react';
+import { type FocusEvent, type KeyboardEvent, type MouseEvent, memo, type ReactNode, useRef, useState } from 'react';
 
 import type { Step } from '@/types/generated';
 
@@ -19,14 +19,19 @@ import { postNavigate } from 'shared/lib/postNavigate';
 
 import { reviewerLabel, type ReviewerOptions } from '../ApprovalReviewersField';
 import { isCondition } from '../builderDraft';
+import { ApprovalTimeoutSetting } from '../settingWidgets/ApprovalTimeoutSetting';
+import { HttpTimeoutSetting } from '../settingWidgets/HttpTimeoutSetting';
+import { TransformFormatSetting } from '../settingWidgets/TransformFormatSetting';
+import { WaitSetting } from '../settingWidgets/WaitSetting';
 
 import { useCanStartFromPort, useCanvasActions } from './CanvasActions';
 import type { NodeConnection, PortChip, StepNode as StepNodeType, StepNodeData } from './graph';
-import { firstExpressionLine } from './inlineSettings';
+import { firstExpressionLine, inlineSettingsFor } from './inlineSettings';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout';
 import { NodeProblems } from './NodeProblems';
 import { portChipText, portHandleLook } from './portFamily';
 import { NEW_NODE_FROM_PORT, PortMenu } from './PortMenu';
+import { useDetail } from './useDetail';
 import { useRemeasureHandles } from './useRemeasureHandles';
 import classes from './WorkflowCanvas.module.css';
 
@@ -227,6 +232,60 @@ function PortRow({ side, port, bound, step, bindable, connectable, selected }: P
   );
 }
 
+/** The node's short settings, edited with the side panel's own widgets, and the lines that open the panel. */
+function InlineSettings({ step }: { step: Step }) {
+  const { updateStepField, openStep, reviewerOptions } = useCanvasActions();
+  const { settings, extras } = inlineSettingsFor(step);
+  if (settings.length === 0 && !extras.expressionLine && !extras.reviewersSummary) return null;
+  const props = {
+    stepId: step.id,
+    value: step.kindConfig,
+    readOnly: false,
+    compact: true,
+    labelSuffix: ` of ${step.name}`,
+    onChange: (next: Step['kindConfig']) => updateStepField(step.id, 'kindConfig', next),
+  };
+  const reviewerNames = (step.kindConfig.reviewers ?? []).map((r) => reviewerLabel(r, reviewerOptions)).join(', ');
+  const expressionLine = extras.expressionLine && clip(extras.expressionLine);
+
+  return (
+    <div className={`${classes.inlineSettings} nodrag nopan`} onKeyDown={keepKeys} onClick={keepClicks}>
+      {settings.includes('wait') && <WaitSetting {...props} />}
+      {settings.includes('approvalTimeout') && <ApprovalTimeoutSetting {...props} />}
+      {settings.includes('transformFormat') && (
+        <TransformFormatSetting
+          {...props}
+          onChange={({ kindConfig, outputAssetSpecs }) => {
+            updateStepField(step.id, 'kindConfig', kindConfig);
+            updateStepField(step.id, 'outputAssetSpecs', outputAssetSpecs);
+          }}
+        />
+      )}
+      {settings.includes('httpTimeout') && <HttpTimeoutSetting {...props} />}
+      {expressionLine && (
+        <button
+          type="button"
+          className={classes.inlineLink}
+          aria-label={`Expression of ${step.name}: ${expressionLine}`}
+          onClick={() => openStep(step.id)}
+        >
+          {expressionLine}
+        </button>
+      )}
+      {extras.reviewersSummary && (
+        <button
+          type="button"
+          className={classes.inlineLink}
+          aria-label={`Reviewers of ${step.name}: ${reviewerNames || extras.reviewersSummary}`}
+          onClick={() => openStep(step.id)}
+        >
+          {reviewerNames ? `Reviewers: ${reviewerNames}` : extras.reviewersSummary}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   const { editable, addApprovalBefore, reviewerOptions, toggleLoop } = useCanvasActions();
   const { step, kindLabel, problems, ports, binding, connection, bodyEffect, loopToggle } = data;
@@ -237,9 +296,23 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
   const capped = step.kind === 'agent' || step.kind === 'action';
   const capCents = capped ? step.budgetCents : null;
   const subSteps = step.kind === 'agent' ? step.subSteps.length : 0;
+  const { detailed } = useDetail();
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const inline = editable && detailed && (selected || hovered || focused);
 
   return (
-    <div className={classes.node} data-kind={step.kind} style={{ width: NODE_WIDTH, minHeight: NODE_HEIGHT }}>
+    <div
+      className={classes.node}
+      data-kind={step.kind}
+      style={{ width: NODE_WIDTH, minHeight: NODE_HEIGHT }}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event: FocusEvent<HTMLElement>) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
+    >
       <Handle
         type="target"
         position={Position.Left}
@@ -338,7 +411,8 @@ function StepNodeView({ id, data, selected }: NodeProps<StepNodeType>) {
         {problems.length > 0 && <NodeProblems stepId={step.id} name={step.name} problems={problems} />}
       </div>
       <div className={classes.nodeName}>{step.name}</div>
-      <div className={classes.nodeSummary}>{summary(data, reviewerOptions)}</div>
+      {detailed && <div className={classes.nodeSummary}>{summary(data, reviewerOptions)}</div>}
+      {inline && <InlineSettings step={step} />}
       {connection && <ConnectionLine connection={connection} />}
       {ports && (
         <div className={classes.ports}>

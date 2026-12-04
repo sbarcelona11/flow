@@ -56,6 +56,10 @@ export interface CanvasActions {
    * would. Closing it without a pick puts focus on `returnTo`: the menu item that opened it is gone by then.
    */
   newNodeFromPort: (nodeId: string, handleId: string, returnTo: HTMLElement | null) => void;
+  /** Sets one field of a step in the draft, through the same update as the side panel. */
+  updateStepField: (stepId: number, field: string, value: unknown) => void;
+  /** Selects the step, which opens it in the side panel. */
+  openStep: (stepId: number) => void;
 }
 
 const none: CanvasActions = {
@@ -86,6 +90,8 @@ const none: CanvasActions = {
   setStoredLiteral: () => {},
   unbindStoredPort: () => {},
   newNodeFromPort: () => {},
+  updateStepField: () => {},
+  openStep: () => {},
 };
 
 export const CanvasActionsContext = createContext<CanvasActions>(none);

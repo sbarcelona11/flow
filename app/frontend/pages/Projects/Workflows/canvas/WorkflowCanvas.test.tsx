@@ -12,6 +12,7 @@ import { answerFetch, jsonResponse } from 'test/fetchStub';
 import { flowPane, flowToScreen, flowViewport, reportResizes } from 'test/reactFlowEnvironment';
 import { act, fireEvent, renderPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
+import type { ReviewerOptions } from '../ApprovalReviewersField';
 import { BLOCK_DRAG_TYPE } from '../BlockLibrary';
 import { draftBlockStep, draftStep, withDependency } from '../builderDraft';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
@@ -315,6 +316,7 @@ interface HostProps {
   onRetryStart?: () => void;
   onSelect?: (id: number | null) => void;
   dataNodes?: Node[];
+  reviewerOptions?: ReviewerOptions;
 }
 
 /** The builder's side of the contract: the draft and the selection live here, the canvas edits them. */
@@ -360,6 +362,7 @@ function Host({ initial, readOnly = false, blocks = [], issues = [], selected = 
           onInstallBlock={spies.onInstallBlock}
           projectId={spies.projectId}
           dataNodes={spies.dataNodes}
+          reviewerOptions={spies.reviewerOptions}
           startOutputs={spies.startOutputs}
           startError={spies.startError}
           onRetryStart={spies.onRetryStart}
@@ -3371,7 +3374,7 @@ describe('Projects/Workflows/canvas/WorkflowCanvas loops', () => {
   it('expands from the keyboard', async () => {
     answerFetch({ 'GET /company/projects/7/workflows/3/loop_body': body });
     show({ steps: [...plain, loop] });
-    screen.getByRole('button', { name: 'Show the body of Per client' }).focus();
+    act(() => screen.getByRole('button', { name: 'Show the body of Per client' }).focus());
 
     await userEvent.keyboard('{Enter}');
 
@@ -3869,5 +3872,135 @@ describe('Projects/Workflows/canvas/WorkflowCanvas creating by drag', () => {
 
     expect(await screen.findByRole('group', { name: nodeName('Session', 'Extra', 'Approval 5') })).toBeInTheDocument();
     expect(announce).toHaveBeenCalledWith('Extra now runs after Approval 5');
+  });
+});
+
+describe('Projects/Workflows/canvas/WorkflowCanvas inline settings', () => {
+  let restoreResizeObserver: () => void;
+  beforeEach(() => {
+    restoreResizeObserver = reportResizes();
+  });
+  afterEach(() => restoreResizeObserver());
+
+  const applied = (spy: ReturnType<typeof vi.fn>, initial: Step[]) =>
+    (spy.mock.calls as [(steps: Step[]) => Step[]][]).reduce((acc, [updater]) => updater(acc), initial);
+  const expiresAfter = () => screen.queryByRole('textbox', { name: 'Expires after (hours) of Approve spec' });
+
+  it('edits an approval timeout on the selected node and writes the draft', async () => {
+    const onStepsChange = vi.fn();
+    renderPage(<Host initial={editable} selected={2} onStepsChange={onStepsChange} />);
+
+    const hours = await screen.findByRole('textbox', { name: 'Expires after (hours) of Approve spec' });
+    expect(hours).toHaveValue('2');
+    await userEvent.clear(hours);
+    await userEvent.type(hours, '5');
+
+    expect(applied(onStepsChange, editable).find((s) => s.id === 2)?.kindConfig).toEqual({
+      timeoutSeconds: 5 * 3600,
+      onTimeout: 'skip',
+    });
+  });
+
+  it('shows inline settings on hover and hides them when not selected or hovered', async () => {
+    const onSelect = vi.fn();
+    renderPage(<Host initial={editable} onSelect={onSelect} />);
+    const node = screen.getByRole('group', { name: nodeName('Approval', 'Approve spec', 'Draft spec') });
+
+    expect(expiresAfter()).not.toBeInTheDocument();
+    await userEvent.hover(within(node).getByText('Approve spec'));
+    await userEvent.click(await screen.findByRole('textbox', { name: 'Expires after (hours) of Approve spec' }));
+    expect(within(node).getByRole('button', { name: 'Reviewers of Approve spec: No reviewers' })).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await userEvent.unhover(within(node).getByText('Approve spec'));
+    expect(expiresAfter()).toHaveFocus();
+    act(() => screen.getByRole('button', { name: 'Elsewhere' }).focus());
+    expect(expiresAfter()).not.toBeInTheDocument();
+  });
+
+  it('shows no inline settings on a read-only canvas', async () => {
+    renderPage(<Host initial={editable} readOnly selected={2} />);
+    const node = screen.getByRole('group', { name: nodeName('Approval', 'Approve spec', 'Draft spec') });
+
+    await userEvent.hover(within(node).getByText('Approve spec'));
+
+    expect(expiresAfter()).not.toBeInTheDocument();
+    expect(within(node).getByText('Times out after 2 h, then skips')).toBeInTheDocument();
+  });
+
+  it('hides inline settings and the summary below zoom 0.6', async () => {
+    const writer = block('write', { in: { topic: 'aixle/string@1' }, out: {} });
+    const draft = [...editable, { ...draftBlockStep(editable, writer), id: 9, position: 9, name: 'Write' }];
+    renderPage(<Host initial={draft} blocks={[writer]} selected={2} />);
+    const canvas = screen.getByRole('region', { name: 'Workflow canvas' });
+    await screen.findByRole('textbox', { name: 'Expires after (hours) of Approve spec' });
+
+    for (let i = 0; i < 20 && flowViewport(canvas).zoom >= 0.6; i++)
+      await userEvent.click(screen.getByRole('button', { name: 'Zoom Out' }));
+
+    expect(flowViewport(canvas).zoom).toBeLessThan(0.6);
+    expect(expiresAfter()).not.toBeInTheDocument();
+    expect(screen.queryByText('Times out after 2 h, then skips')).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Input topic, type aixle/string@1' })).toBeInTheDocument();
+  });
+
+  it('names the reviewers on the node and opens the panel from them', async () => {
+    const reviewed = editable.map((s) =>
+      s.id === 2 ? { ...s, kindConfig: { ...s.kindConfig, reviewers: [{ type: 'team' as const, id: 2 }] } } : s,
+    );
+    const onSelect = vi.fn();
+    renderPage(
+      <Host
+        initial={reviewed}
+        onSelect={onSelect}
+        reviewerOptions={{ users: [], teams: [{ id: 2, name: 'Legal' }] }}
+      />,
+    );
+    const node = screen.getByRole('group', { name: nodeName('Approval', 'Approve spec', 'Draft spec') });
+
+    await userEvent.hover(within(node).getByText('Approve spec'));
+    const reviewers = await within(node).findByRole('button', { name: 'Reviewers of Approve spec: Team: Legal' });
+    expect(reviewers).toHaveTextContent(/^Reviewers: Team: Legal$/);
+    await userEvent.click(reviewers);
+
+    expect(onSelect).toHaveBeenCalledWith(2);
+  });
+
+  it('opens the panel from the transform expression line', async () => {
+    const expression = `sum(rows[].amount) + ${'x'.repeat(80)}\nmore`;
+    const shape = step(7, 'Shape', { kind: 'action', kindConfig: { target: 'transform', expression, arguments: {} } });
+    const onSelect = vi.fn();
+    const onStepsChange = vi.fn();
+    renderPage(<Host initial={[shape]} onSelect={onSelect} onStepsChange={onStepsChange} />);
+    const node = screen.getByRole('group', { name: nodeName('Action', 'Shape') });
+
+    await userEvent.hover(within(node).getByText('Shape'));
+    const line = await within(node).findByRole('button', { name: /^Expression of Shape: / });
+    expect(line).toHaveTextContent(/^sum\(rows\[\]\.amount\) \+ x+…$/);
+    expect(line.textContent).toHaveLength(60);
+    await userEvent.click(line);
+    expect(onSelect).toHaveBeenCalledWith(7);
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Text' }));
+    expect(applied(onStepsChange, [shape])[0]).toMatchObject({
+      kindConfig: { outputFormat: 'text', outputName: 'result.txt' },
+      outputAssetSpecs: [{ name: 'result.txt' }],
+    });
+  });
+
+  it('does not open the search, delete or move the node while typing in an inline field', async () => {
+    const onRequestDelete = vi.fn();
+    renderPage(<Host initial={editable} selected={2} onRequestDelete={onRequestDelete} />);
+
+    const hours = await screen.findByRole('textbox', { name: 'Expires after (hours) of Approve spec' });
+    await userEvent.click(hours);
+    await userEvent.keyboard('/ {Backspace}{ArrowRight}');
+    expect(hours).toHaveFocus();
+    act(() => screen.getByRole('button', { name: 'Reviewers of Approve spec: No reviewers' }).focus());
+    await userEvent.keyboard('/ {Backspace}{ArrowRight}');
+
+    expect(screen.queryByRole('combobox', { name: 'Search nodes' })).not.toBeInTheDocument();
+    expect(onRequestDelete).not.toHaveBeenCalled();
+    expect(draftPosition('Approve spec')).toBe('auto');
   });
 });

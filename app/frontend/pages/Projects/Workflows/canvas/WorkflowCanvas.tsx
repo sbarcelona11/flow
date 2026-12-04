@@ -52,6 +52,7 @@ import {
   withDependency,
   withoutDependency,
   withPositions,
+  withStepField,
 } from '../builderDraft';
 import { frameNodeId, groupNodeId, instanceOfNode, instancesOf, membersOf } from '../composites';
 import type { IssueFix, WorkflowIssue } from '../dataFlow';
@@ -1217,6 +1218,12 @@ function Canvas({
     [onStepsChange, say, groupLabel],
   );
 
+  const updateStepField = useCallback(
+    (stepId: number, field: string, value: unknown) =>
+      onStepsChange?.((prev) => withStepField(prev, stepId, field, value)),
+    [onStepsChange],
+  );
+
   const actions = useMemo<CanvasActions>(
     () => ({
       editable,
@@ -1255,9 +1262,13 @@ function Canvas({
       setStoredLiteral,
       unbindStoredPort,
       newNodeFromPort,
+      updateStepField,
+      openStep: onSelect,
     }),
     [
       newNodeFromPort,
+      updateStepField,
+      onSelect,
       wiring,
       reviewerOptions,
       onRetryStart,
