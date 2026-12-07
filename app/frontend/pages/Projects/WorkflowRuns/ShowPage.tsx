@@ -561,7 +561,7 @@ const WorkflowRunShowPage = () => {
   return (
     <>
       <Head title={`Run #${run.id} — ${project.name}`} />
-      <div className={classes.root}>
+      <div className={tab === 'canvas' ? `${classes.root} ${classes.rootFill}` : classes.root}>
         {run.parent && <ChildRunBreadcrumb parent={run.parent} basePath={basePath} />}
         <DetailHeader
           crumbs={[

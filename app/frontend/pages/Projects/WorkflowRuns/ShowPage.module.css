@@ -19,14 +19,24 @@
   width: 100%;
 }
 
+/* The Canvas tab fills the height the layout's scroll column leaves under the header, as the builder's canvas does. */
+.rootFill {
+  flex: 1;
+  min-height: 0;
+}
+
 .canvasBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   width: 100%;
+  min-height: 480px;
 }
 
 .canvasPane {
   display: flex;
-  height: calc(100vh - 220px);
-  min-height: 480px;
+  flex: 1;
+  min-height: 0;
 }
 
 /* The live view needs the full width for its two columns. */

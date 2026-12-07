@@ -29,11 +29,20 @@ class WorkflowCanvasPage < SitePrism::Page
     page.visit "/company/#{scenario.company.slug}/projects/#{scenario.project.id}/workflow_runs/#{run.id}"
     page.find("[role='tab']", text: "Canvas").click
     page.assert_selector "[role='region'][aria-label='Workflow canvas'] .react-flow__node", visible: :visible, wait: 15
-    # The canvas runs past the window's bottom under the run's header. Scrolled to the top of the window, every node
-    # is in view, so no click scrolls the window or the canvas to reach one.
-    page.scroll_to(page.find("[role='region'][aria-label='Workflow canvas']"), align: :top)
+    # React Flow resolves its initial fit on the first batch of node measurements, so now and then it frames one node at
+    # maxZoom. Fitting again is what a person does, and leaves every node in view to click.
     fit_view
     self
+  end
+
+  # Whether an element lies wholly inside the window, as drawn now, without scrolling to it.
+  def in_window?(element)
+    page.evaluate_script(<<~JS, element)
+      (function (el) {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth;
+      })(arguments[0])
+    JS
   end
 
   def run_state(step) = node(step.id).find("[role='group'][aria-label='Run state of #{step.name}']")

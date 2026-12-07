@@ -139,6 +139,8 @@ class WorkflowCanvasBlocksTest < ApplicationSystemTestCase
                  shaped => [ [ "chart.png", "image/png", file_fixture("logo.png").binread ] ] }
     )
     @canvas.open_run(@s, run)
+    assert @canvas.in_window?(page.find(".react-flow__controls-fitview")), "the canvas's fit view control is below the window"
+    assert @canvas.in_window?(page.find(".react-flow__pane")), "the run canvas runs past the window"
     assert_equal "Completed", @canvas.run_state(@notes).text
     assert_equal "Completed", @canvas.run_state(shaped).text
     assert_equal "Running", @canvas.run_state(shaping).text
