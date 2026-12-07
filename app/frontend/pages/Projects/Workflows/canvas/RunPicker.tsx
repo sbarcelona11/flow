@@ -19,7 +19,11 @@ interface Props {
 export function RunPicker({ recentRuns, shownRunId, shownIsTest = false, notFound, onPick }: Props) {
   const latest = recentRuns.at(0);
   const latestTest = recentRuns.find((run) => run.draftTest);
-  const label = notFound ? 'Run not found' : shownRunId != null ? `Showing ${shownIsTest ? 'test run' : 'run'} #${shownRunId}` : 'No run shown';
+  const label = notFound
+    ? 'Run not found'
+    : shownRunId != null
+      ? `Showing ${shownIsTest ? 'test run' : 'run'} #${shownRunId}`
+      : 'No run shown';
 
   return (
     <Menu position="bottom-end" withinPortal>

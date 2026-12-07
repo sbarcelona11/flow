@@ -35,7 +35,9 @@ describe('Projects/Workflows/canvas/previewReads', () => {
   });
 
   it('gives up with null when both requests fail, and tries again on the next read', async () => {
-    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')));
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')));
 
     await expect(readStart('/c')).resolves.toBeNull();
     expect(fetch).toHaveBeenCalledTimes(2);

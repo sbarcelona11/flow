@@ -96,7 +96,9 @@ export function RunCanvas({
           workflowId={canvas.workflowId}
           overlayStore={overlayStore}
           staleBanner={
-            overlay && (overlay.stale || overlay.gone.length > 0) ? <StaleRunBanner gone={overlay.gone} earlierVersion={canvas.ranCurrentVersion === false} /> : undefined
+            overlay && (overlay.stale || overlay.gone.length > 0) ? (
+              <StaleRunBanner gone={overlay.gone} earlierVersion={canvas.ranCurrentVersion === false} />
+            ) : undefined
           }
         />
       </Suspense>

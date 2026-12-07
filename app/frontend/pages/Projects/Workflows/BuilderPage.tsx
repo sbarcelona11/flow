@@ -1016,7 +1016,9 @@ const BuilderPage = () => {
                         overlayStore={overlayStore}
                         staleBanner={
                           overlay && (overlay.stale || overlay.gone.length > 0) ? (
-                            <StaleRunBanner gone={overlay.gone} earlierVersion={runOverlay?.run.ranCurrentVersion === false}
+                            <StaleRunBanner
+                              gone={overlay.gone}
+                              earlierVersion={runOverlay?.run.ranCurrentVersion === false}
                               unsaved={dirty}
                             />
                           ) : undefined
