@@ -7,7 +7,8 @@ import { formatFileSize } from 'shared/lib/formatFileSize';
 import { extensionFromName, getPreviewType, type PreviewType } from 'shared/resources/assets/previewType';
 
 import { useCanvasActions } from './CanvasActions';
-import { firstLines, jsonTopKeys, PREVIEW_BYTES, PREVIEW_LINES, readPreviewText } from './previewText';
+import { readStart, readTextOf } from './previewReads';
+import { firstLines, jsonTopKeys, PREVIEW_LINES } from './previewText';
 import { useStepRun } from './RunOverlayContext';
 import { useDetail } from './useDetail';
 import classes from './WorkflowCanvas.module.css';
@@ -15,28 +16,9 @@ import classes from './WorkflowCanvas.module.css';
 const keepKeys = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 const keepClicks = (event: MouseEvent<HTMLElement>) => event.stopPropagation();
 
-/** Each output's start is read once a page: nodes unmount on zoom-out and off screen, and come back. */
-const reads = new Map<string, Promise<string | null>>();
-const texts = new Map<string, string | null>();
-
-function readStart(url: string): Promise<string | null> {
-  let pending = reads.get(url);
-  if (!pending) {
-    pending = fetch(url, { headers: { Range: `bytes=0-${PREVIEW_BYTES - 1}` } })
-      .then((response) => (response.ok ? readPreviewText(response) : null))
-      .catch(() => null)
-      .then((text) => {
-        texts.set(url, text);
-        return text;
-      });
-    reads.set(url, pending);
-  }
-  return pending;
-}
-
 /** The start of the file at `url`: `undefined` while it loads or with no url, `null` when it could not be read. */
 function useStartOf(url: string | null): string | null | undefined {
-  const [read, setRead] = useState(() => ({ url, text: url === null ? undefined : texts.get(url) }));
+  const [read, setRead] = useState(() => ({ url, text: url === null ? undefined : readTextOf(url) }));
   useEffect(() => {
     if (url === null) return;
     let mounted = true;
@@ -48,7 +30,7 @@ function useStartOf(url: string | null): string | null | undefined {
     };
   }, [url]);
   if (url === null) return undefined;
-  return read.url === url ? read.text : texts.get(url);
+  return read.url === url ? read.text : readTextOf(url);
 }
 
 const TYPE_ICONS: Record<PreviewType, ReactNode> = {

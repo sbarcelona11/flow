@@ -141,6 +141,18 @@ describe('Projects/Workflows/canvas/OutputPreview', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('reads the text again without a Range when the ranged request fails', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch')))
+      .mockImplementation(async () => new Response('one\ntwo', { status: 200 }));
+    show(storeWith([output('retry.txt', 'text/plain')]));
+
+    await waitFor(() => expect(preview()).toHaveTextContent('one two'));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(new Headers(fetch.mock.calls[1][1]?.headers).get('Range')).toBeNull();
+  });
+
   it('shows the first output and +n', () => {
     show(storeWith([output('a.png', 'image/png'), output('b.png', 'image/png'), output('c.zip', 'application/zip')]));
 
