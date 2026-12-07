@@ -122,7 +122,7 @@ element receives, not what a reader says.
 - [ ] Turn on the system setting "reduce motion": the canvas fits and zooms without animation.
 - [ ] Open a run that is still going in the builder's run picker (or the run page's Canvas tab). Expect the screen reader
   says each step's new state once ("... Running", then "... Completed"), and says nothing for states already there when
-  the run first showed. With reduce motion on, a running step still pulses.
+  the run first showed. With reduce motion on, a running step does not pulse; it shows a still icon.
 
 Checked: ______
 

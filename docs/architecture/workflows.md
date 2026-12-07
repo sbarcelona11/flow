@@ -2330,9 +2330,8 @@ doc (`docs/superpowers/specs/2026-11-28-automations-p15-canvas-experience-design
 
 ### Run states and previews on the canvas
 
-Built 2026-12-07 (local, pushed with the branch), P15 slice 4. Design:
-`docs/superpowers/specs/2026-11-28-automations-p15-canvas-experience-design.md`. The canvas draws one run's state on the
-steps it shows; the run page draws the same picture read-only.
+Built 2026-12-07, P15 slice 4. The canvas draws one run's state on the steps it shows; the run page draws the same
+picture read-only.
 
 - **Server.** `Workflows::RunOverlay` (`app/services/workflows/run_overlay.rb`) turns a run into `RunOverlayResource`
   (with `RunOverlayStepResource`): per step run, its state, attempt, error, the reviewers an approval waits for and its
@@ -2344,24 +2343,32 @@ steps it shows; the run page draws the same picture read-only.
 - **Authorisation.** `RunOverlay.runs` is the only source of runs: those of the current project **and** of the shown
   workflow, its open draft, or (for a draft) its live workflow. The `overlay_run` parameter is looked up in that scope,
   so any other id (another project's, another workflow's) gives `nil`, shown as "Run not found". `overlay_run=none`
-  shows no run; absent means the newest run of any kind.
+  shows no run; absent means the newest run of any kind. Once a run is shown the builder pins it: cable reloads send
+  `overlay_run=<shown id>`, so a run started elsewhere does not take its place.
+- **Staleness.** `RunOverlay.ran_current_version` says whether the run's launches (`step_run.workflow_version`, written
+  only when an agent session launches) include the current version of the workflow the run ran: `true`, `false`, or
+  `null` when no launch recorded a version (no agent step, or none launched yet), which is unknown, not stale. A draft
+  has its own version numbers, so a run is only compared with its own workflow, never with the shown one. It reaches
+  the client as `runOverlay.run.ranCurrentVersion` (builder) and `canvas.ranCurrentVersion` (run page).
 - **Props.** Builder (`Web::Company::Projects::WorkflowsController`): `recentRuns` and `runOverlay` are deferred props in
   group `runs`, so choosing a run reloads only that group and the draft is untouched; the choice lives in the URL
-  (`overlay_run`). Run page (`WorkflowRunsController`): the same two props, plus `canvas` (the steps of the run's
-  workflow as saved now, not the run's version) in group `canvas`. It is Inertia props, not a JSON endpoint. Both pages
-  refresh live through the run's cable stream (`cable_stream` in the overlay).
+  (`overlay_run`). Run page (`WorkflowRunsController`): only `canvas` (the steps of the run's workflow as saved now, not
+  the run's version, and `ranCurrentVersion`), a deferred prop in group `canvas`; the states come from the page's own
+  `run` and `assets` props. It is Inertia props, not a JSON endpoint. The builder refreshes through the overlay's
+  `cable_stream`; the run page through its own `cableStream`, a partial reload of `run` and `assets`.
 - **Client store.** `canvas/runOverlay.ts` holds the overlay as a store with one subscription per step, so a state
   change re-renders only that step's node, and `subscribeSet` for run switches. `RunOverlayContext.tsx` provides it to
-  the nodes, builds the "once per step per state per run" announcements (states already there when a run is first shown
-  are not announced) and decides the banner: the run's version differs from the shown one, or the draft has unsaved
-  changes. `RunPicker` is the picker, `RunStateStrip` the state line, popover and group summary (`Running · 2 of 4 steps
-  done`: the worst state of a collapsed group and a count). Reduced motion keeps the pulse of a running step.
+  the nodes. `useRunAnnouncements.ts` builds the "once per step per state per run" announcements (states already there
+  when a run is first shown are not announced). The hosts (`BuilderPage`, `RunCanvas`) decide the banner: the run used an
+  earlier version (`ranCurrentVersion === false`), or, in the builder, the draft has unsaved changes. `RunPicker` is the picker, `RunStateStrip` the state line, popover and group summary (`Running · 2 of 4 steps
+  done`: the worst state of a collapsed group and a count). Under reduced motion a running step does not pulse; it shows a still icon.
 - **Run page tab.** A read-only **Canvas** tab beside Sessions and Assets, only with `automations_canvas`; it fills the
-  window and uses the same overlay, with the banner saying the steps are the workflow as saved now.
+  window and uses the same overlay; the banner appears when the run used an earlier version than the workflow shown.
 - **Previews.** `canvas/OutputPreview.tsx`, at zoom 0.6 or more: an image thumbnail (96 px); the first four lines of a
-  text, Markdown or JSON file, JSON as its top keys, reading at most 4 KB (`previewText.ts`, `PREVIEW_BYTES`); other
+  text, Markdown or JSON file, JSON as its first top-level keys, reading at most 4 KB (`previewText.ts`, `PREVIEW_BYTES`); other
   files show name, size and icon. More than one output shows `+n`; below 0.6 only the count. Each output is read once a
-  page. Opening a preview uses the asset viewer, which now opens text files too; its text fetch sends the session only
+  page, at most four at a time; a read the browser refuses with its `Range` header is tried once without it, and a failed read is tried
+  again the next time the node shows. Opening a preview uses the asset viewer, which now opens text files too; its text fetch sends the session only
   toward our own domain (same-origin credentials).
 - **Not built.** A "reused" step state: the engine has none.
 - **Tests.** `test/services/workflows/run_overlay_test.rb`, the Vitest files beside the canvas components, and the

@@ -1215,16 +1215,17 @@ Failed, Skipped or Cancelled. After a retry it says `attempt 2`, and so on. A fa
 an approval says `Waiting for` the people it waits on. A collapsed block group shows its worst state and how far it got,
 for example `Running · 2 of 4 steps done`. A screen reader hears a step's change of state once.
 
-Zoomed in, a step also shows a preview of what it produced: a small picture, the first lines of a text, Markdown or JSON
-file, or the file's name, size and icon. When there is more than one output, `+2` counts the others. Zoomed far out only
+Zoomed in, a step also shows a preview of what it produced: a small picture, the first lines of a text or Markdown file,
+the first top-level keys of a JSON file (what is nested inside them shows as `{…}`), or the file's name, size and icon. When there is more than one output, `+2` counts the others. Zoomed far out only
 the count shows. Select a preview to open the file in the viewer.
 
 A banner says "This run used an earlier version of the workflow. States are shown on the steps that still exist." when
-the run was made from another version, or when you have unsaved changes. It also lists steps that ran but are no longer on
-the canvas.
+the run was made from an earlier version. When you have unsaved changes it says "You have unsaved changes; states are
+shown on the steps that exist in your draft." A run that has not started an agent session yet is not called earlier. The
+banner also lists steps that ran but are no longer on the canvas.
 
 The run's own page has the same picture on its **Canvas** tab, next to Sessions and Assets: read-only, and live while the
-run is going. It shows the workflow as it is saved now, and says so in the banner when that differs from the run.
+run is going. It shows the workflow as it is saved now, and the banner says so when the run used an earlier version.
 
 ## Connecting blocks on the canvas
 
