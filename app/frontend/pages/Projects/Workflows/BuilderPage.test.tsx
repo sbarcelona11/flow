@@ -22,10 +22,16 @@ import { inertiaState } from 'test/inertiaMock';
 import { visitHeld } from 'test/inertiaVisit';
 import { act, fireEvent, renderAuthedPage, screen, userEvent, waitFor, within } from 'test/renderPage';
 
+import { useInertiaCableStream } from 'shared/lib/hooks/useInertiaCableStream';
 import { companyTemplateInstallsPath, newCompanyTemplateInstallPath } from 'shared/routes';
 
 import type { aggregatePayload } from './builderDraft';
 import BuilderPage from './BuilderPage';
+
+vi.mock('shared/lib/hooks/useInertiaCableStream', async (original) => {
+  const actual = await original<typeof import('shared/lib/hooks/useInertiaCableStream')>();
+  return { ...actual, useInertiaCableStream: vi.fn(actual.useInertiaCableStream) };
+});
 
 // --- Inline fixtures (structurally match the page's Props/Step/Workflow shapes) ---
 
@@ -3319,10 +3325,16 @@ describe('Projects/Workflows/BuilderPage canvas view', () => {
 
 describe('Projects/Workflows/BuilderPage run overlay', () => {
   const STALE = 'This run used an earlier version of the workflow. States are shown on the steps that still exist.';
+  const UNSAVED = 'You have unsaved changes; states are shown on the steps that exist in your draft.';
 
-  const overlayOf = (id: number, draftSpec: RunOverlayStep['state'] = 'completed', more: RunOverlayStep[] = []) =>
+  const overlayOf = (
+    id: number,
+    draftSpec: RunOverlayStep['state'] = 'completed',
+    more: RunOverlayStep[] = [],
+    ranCurrentVersion: boolean | null = true,
+  ) =>
     buildRunOverlay({
-      run: { id },
+      run: { id, ranCurrentVersion },
       stepRuns: [
         buildRunOverlayStep({ id: id * 10 + 1, canvasStepId: 1, stepName: 'Draft spec', state: draftSpec }),
         buildRunOverlayStep({
@@ -3381,6 +3393,16 @@ describe('Projects/Workflows/BuilderPage run overlay', () => {
     expect(stateOf('Draft spec')).toHaveTextContent(/^Failed$/);
   });
 
+  it('keeps the shown run on later cable reloads, so a newer run elsewhere does not take its place', async () => {
+    render();
+    await screen.findByRole('group', { name: 'Run state of Draft spec' });
+
+    expect(vi.mocked(useInertiaCableStream)).toHaveBeenLastCalledWith(
+      'signed-run-stream',
+      expect.objectContaining({ data: { overlay_run: 12 } }),
+    );
+  });
+
   it("shows no states after Don't show a run", async () => {
     const { rerender } = render();
     await screen.findByRole('group', { name: 'Run state of Draft spec' });
@@ -3401,25 +3423,38 @@ describe('Projects/Workflows/BuilderPage run overlay', () => {
 
     await userEvent.type(screen.getByRole('textbox', { name: 'Session name' }), '!');
 
-    expect(screen.getByText(STALE)).toBeInTheDocument();
+    expect(screen.getByText(UNSAVED)).toBeInTheDocument();
+    expect(screen.queryByText(STALE)).not.toBeInTheDocument();
     expect(stateOf('Draft spec!')).toHaveTextContent(/^Completed$/);
   });
 
   it('marks the overlay stale when the run used an earlier version', async () => {
-    render(overlayProps({ workflow: makeWorkflow({ currentVersionNumber: 2 }) }));
+    render(overlayProps({ runOverlay: overlayOf(12, 'completed', [], false) }));
 
     expect(await screen.findByText(STALE)).toBeInTheDocument();
     expect(screen.queryByText(/Not on the canvas any more/)).not.toBeInTheDocument();
   });
 
+  it('does not mark a run stale when no launch recorded a version', async () => {
+    render(overlayProps({ runOverlay: overlayOf(12, 'completed', [], null) }));
+
+    await screen.findByRole('group', { name: 'Run state of Draft spec' });
+    expect(screen.queryByText(STALE)).not.toBeInTheDocument();
+    expect(screen.queryByText(UNSAVED)).not.toBeInTheDocument();
+  });
+
   it('lists steps removed since the run in the banner', async () => {
     render(
       overlayProps({
-        workflow: makeWorkflow({ currentVersionNumber: 2 }),
-        runOverlay: overlayOf(12, 'completed', [
-          buildRunOverlayStep({ id: 125, canvasStepId: null, stepName: 'Old review', state: 'completed' }),
-          buildRunOverlayStep({ id: 126, canvasStepId: 9, stepName: 'Notify', state: 'skipped' }),
-        ]),
+        runOverlay: overlayOf(
+          12,
+          'completed',
+          [
+            buildRunOverlayStep({ id: 125, canvasStepId: null, stepName: 'Old review', state: 'completed' }),
+            buildRunOverlayStep({ id: 126, canvasStepId: 9, stepName: 'Notify', state: 'skipped' }),
+          ],
+          false,
+        ),
       }),
     );
 

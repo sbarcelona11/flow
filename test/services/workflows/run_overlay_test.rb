@@ -21,7 +21,7 @@ class Workflows::RunOverlayTest < ActiveSupport::TestCase
 
     overlay = Workflows::RunOverlay.call(run: run, shown: @live)
 
-    assert_equal({ "id" => run.id, "state" => "running", "live" => true, "draftTest" => true, "workflowVersionNumbers" => [] },
+    assert_equal({ "id" => run.id, "state" => "running", "live" => true, "draftTest" => true, "workflowVersionNumbers" => [], "ranCurrentVersion" => nil },
                  overlay["run"])
     rows = overlay["stepRuns"].index_by { |row| row["id"] }
     assert_equal @fetch.id, rows[on_fetch.id]["canvasStepId"]
@@ -83,6 +83,49 @@ class Workflows::RunOverlayTest < ActiveSupport::TestCase
     overlay = Workflows::RunOverlay.call(run: run, shown: @live)
 
     assert_equal [ "Ada" ], overlay["stepRuns"].sole["awaitedReviewers"]
+  end
+
+  test "knows nothing of staleness for a run that launched no agent session" do
+    run = create(:workflow_run, :completed, workflow: @live, project: @project)
+    create(:step_run, :completed, workflow_run: run, step: @fetch)
+
+    assert_nil Workflows::RunOverlay.call(run: run, shown: @live)["run"]["ranCurrentVersion"]
+  end
+
+  test "says a same-record run launched the current version, or an earlier one" do
+    Versions.save!(@live, actor: Versions::Actor.system) { @live.update!(description: "one") }
+    run = create(:workflow_run, :completed, workflow: @live, project: @project)
+    create(:step_run, :completed, workflow_run: run, step: @fetch, workflow_version: @live.latest_version)
+
+    assert_equal true, Workflows::RunOverlay.call(run: run, shown: @live)["run"]["ranCurrentVersion"] # rubocop:disable Minitest/AssertTruthy
+
+    Versions.save!(@live, actor: Versions::Actor.system) { @live.update!(description: "two") }
+
+    assert_equal false, Workflows::RunOverlay.call(run: run.reload, shown: @live.reload)["run"]["ranCurrentVersion"] # rubocop:disable Minitest/RefuteFalse
+  end
+
+  test "compares a draft test run with the draft's own versions, not the live workflow's" do
+    Versions.save!(@live, actor: Versions::Actor.system) { @live.update!(description: "live one") }
+    Versions.save!(@live, actor: Versions::Actor.system) { @live.update!(description: "live two") }
+    Versions.save!(@draft, actor: Versions::Actor.system) { @draft.update!(description: "draft one") }
+    run = create(:workflow_run, :completed, workflow: @draft, project: @project)
+    create(:step_run, :completed, workflow_run: run, step: @draft_fetch, workflow_version: @draft.latest_version)
+
+    assert_equal true, Workflows::RunOverlay.call(run: run, shown: @live.reload)["run"]["ranCurrentVersion"] # rubocop:disable Minitest/AssertTruthy
+
+    Versions.save!(@draft, actor: Versions::Actor.system) { @draft.update!(description: "draft two") }
+
+    assert_equal false, Workflows::RunOverlay.call(run: run.reload, shown: @live.reload)["run"]["ranCurrentVersion"] # rubocop:disable Minitest/RefuteFalse
+  end
+
+  test "compares a live run, seen from the draft, with the live workflow's own versions" do
+    Versions.save!(@live, actor: Versions::Actor.system) { @live.update!(description: "live one") }
+    Versions.save!(@draft, actor: Versions::Actor.system) { @draft.update!(description: "draft one") }
+    Versions.save!(@draft, actor: Versions::Actor.system) { @draft.update!(description: "draft two") }
+    run = create(:workflow_run, :completed, workflow: @live, project: @project)
+    create(:step_run, :completed, workflow_run: run, step: @fetch, workflow_version: @live.latest_version)
+
+    assert_equal true, Workflows::RunOverlay.call(run: run, shown: @draft.reload)["run"]["ranCurrentVersion"] # rubocop:disable Minitest/AssertTruthy
   end
 
   test "loading the overlay runs a fixed number of queries" do

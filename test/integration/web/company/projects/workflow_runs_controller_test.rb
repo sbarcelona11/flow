@@ -802,8 +802,22 @@ class Web::Company::Projects::WorkflowRunsControllerTest < ActionDispatch::Integ
     canvas = response.parsed_body.dig("props", "canvas")
     assert_equal [ "Fetch", "Summarise" ], canvas["steps"].pluck("name")
     assert_equal [ fetch.id ], canvas["steps"].second["dependsOnStepIds"]
-    assert_equal 4, canvas["currentVersionNumber"]
     assert_equal @workflow.id, canvas["workflowId"]
+    assert_nil canvas["ranCurrentVersion"]
+  end
+
+  test "the canvas prop says whether the run launched the workflow's current version" do
+    create(:step, workflow: @workflow, name: "Fetch", position: 1)
+    Versions.save!(@workflow, actor: Versions::Actor.system) { @workflow.update!(description: "one") }
+    run = create(:workflow_run, workflow: @workflow, project: @project, user: @user)
+    create(:step_run, :completed, workflow_run: run, step: @workflow.steps.first, workflow_version: @workflow.latest_version)
+    Versions.save!(@workflow, actor: Versions::Actor.system) { @workflow.update!(description: "two") }
+
+    get company_project_workflow_run_path(@project, run),
+        headers: { "X-Inertia" => "true", "X-Inertia-Partial-Component" => "Projects/WorkflowRuns/ShowPage",
+                   "X-Inertia-Partial-Data" => "canvas" }
+
+    assert_equal false, response.parsed_body.dig("props", "canvas", "ranCurrentVersion") # rubocop:disable Minitest/RefuteFalse
   end
 
   test "the canvas prop is not loaded on the first visit" do

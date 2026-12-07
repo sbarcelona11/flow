@@ -72,6 +72,16 @@ describe('useInertiaCableStream', () => {
     );
   });
 
+  it('sends its data with each reload', () => {
+    renderHook(() => useInertiaCableStream('signed-stream-xyz', { only: ['runOverlay'], data: { overlay_run: 12 } }));
+    act(() => vi.advanceTimersByTime(50));
+
+    act(() => lastHandlers?.received({ type: 'refresh' }));
+    act(() => vi.advanceTimersByTime(200));
+
+    expect(router.reload).toHaveBeenCalledWith({ only: ['runOverlay'], data: { overlay_run: 12 } });
+  });
+
   it('reloads (debounced) with only/except on a refresh broadcast', () => {
     renderHook(() => useInertiaCableStream('signed-stream-xyz', { only: ['board'], except: ['flash'] }));
     act(() => vi.advanceTimersByTime(50));

@@ -7,6 +7,8 @@ import { getConsumer } from '../actionCableConsumer';
 interface Options {
   only?: string[];
   except?: string[];
+  /** Sent with each reload, for a page whose partial props depend on query parameters. */
+  data?: Record<string, string | number>;
   enabled?: boolean;
   debounceMs?: number;
   /** Reload no later than this after the first refresh of a burst, however long it keeps coming. */
@@ -24,11 +26,11 @@ interface Options {
  * to avoid visual flickering from multiple near-simultaneous refreshes.
  */
 export function useInertiaCableStream(signedStreamName: string | undefined, options: Options = {}) {
-  const { only, except, enabled = true, debounceMs = 150, maxWaitMs } = options;
+  const { only, except, data, enabled = true, debounceMs = 150, maxWaitMs } = options;
 
   const subRef = useRef<Subscription | null>(null);
-  const optionsRef = useRef({ only, except });
-  optionsRef.current = { only, except };
+  const optionsRef = useRef({ only, except, data });
+  optionsRef.current = { only, except, data };
   const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const burstStartedAtRef = useRef<number | null>(null);
 
@@ -53,6 +55,7 @@ export function useInertiaCableStream(signedStreamName: string | undefined, opti
         router.reload({
           ...(opts.only ? { only: opts.only } : {}),
           ...(opts.except ? { except: opts.except } : {}),
+          ...(opts.data ? { data: opts.data } : {}),
         });
       }, delay);
     };

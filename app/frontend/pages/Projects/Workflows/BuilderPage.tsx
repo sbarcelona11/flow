@@ -303,6 +303,7 @@ const BuilderPage = () => {
   }, []);
   useInertiaCableStream(runOverlay?.cableStream, {
     only: ['runOverlay', 'recentRuns'],
+    data: runOverlay ? { overlay_run: runOverlay.run.id } : undefined,
     enabled: canvasView && runOverlay?.run.live === true,
   });
   const stepIdsKey = steps.map((s) => s.id).join(',');
@@ -319,9 +320,9 @@ const BuilderPage = () => {
       })),
       assets: runOverlay.assets,
       drawnStepIds,
-      stale: dirty || !runOverlay.run.workflowVersionNumbers.includes(workflow.currentVersionNumber),
+      stale: dirty || runOverlay.run.ranCurrentVersion === false,
     });
-  }, [runOverlay, stepIdsKey, dirty, workflow.currentVersionNumber]);
+  }, [runOverlay, stepIdsKey, dirty]);
   useEffect(() => {
     overlayStore.set(canvasView ? overlay : null);
   }, [overlayStore, overlay, canvasView]);
@@ -967,6 +968,7 @@ const BuilderPage = () => {
                     <RunPicker
                       recentRuns={recentRuns ?? []}
                       shownRunId={runOverlay?.run.id ?? null}
+                      shownIsTest={runOverlay?.run.draftTest === true}
                       notFound={runOverlay === null && typeof runChoice === 'number'}
                       onPick={pickRun}
                     />
@@ -1014,7 +1016,9 @@ const BuilderPage = () => {
                         overlayStore={overlayStore}
                         staleBanner={
                           overlay && (overlay.stale || overlay.gone.length > 0) ? (
-                            <StaleRunBanner gone={overlay.gone} />
+                            <StaleRunBanner gone={overlay.gone} earlierVersion={runOverlay?.run.ranCurrentVersion === false}
+                              unsaved={dirty}
+                            />
                           ) : undefined
                         }
                       />

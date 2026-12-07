@@ -7,7 +7,7 @@ module Workflows
   class RunOverlay
     RECENT_LIMIT = 10
 
-    Overlay = Data.define(:run, :draft_test, :step_runs, :canvas_step_ids, :reviewer_names, :assets, :cable_stream)
+    Overlay = Data.define(:run, :draft_test, :step_runs, :canvas_step_ids, :reviewer_names, :assets, :cable_stream, :ran_current_version)
 
     # The runs the shown workflow may overlay: its own, its open draft's, and, for a draft,
     # its live workflow's.
@@ -22,6 +22,14 @@ module Workflows
 
     def self.call(run:, shown:) = new(run, shown).call
 
+    # Whether the run's launches used the current version of `workflow`, the one the run ran: nil when no launch recorded one (a run of
+    # steps that start no agent session, or one that has not launched yet), where staleness is unknown. A draft has
+    # its own version numbers, so a run is only ever compared with the workflow it ran.
+    def self.ran_current_version(workflow, step_runs)
+      numbers = step_runs.filter_map { |sr| sr.workflow_version&.number }
+      numbers.include?(workflow.current_version_number) unless numbers.empty?
+    end
+
     def initialize(run, shown)
       @run = run
       @shown = shown
@@ -34,7 +42,8 @@ module Workflows
         canvas_step_ids: step_runs.to_h { |sr| [ sr.id, canvas_step_id(sr) ] },
         reviewer_names: reviewer_names(step_runs),
         assets: assets(step_runs),
-        cable_stream: InertiaCable::Streams::StreamName.signed_stream_name(@run)
+        cable_stream: InertiaCable::Streams::StreamName.signed_stream_name(@run),
+        ran_current_version: self.class.ran_current_version(@run.workflow_id == @shown.id ? @shown : @run.workflow, step_runs)
       )
       RunOverlayResource.new(overlay).to_h
     end

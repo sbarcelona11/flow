@@ -1733,13 +1733,13 @@ describe('Projects/WorkflowRuns/ShowPage budget caps', () => {
 
 describe('Projects/WorkflowRuns/ShowPage canvas', () => {
   const STALE = 'This run used an earlier version of the workflow. States are shown on the steps that still exist.';
-  const canvas = (currentVersionNumber = 3) => ({
+  const canvas = (ranCurrentVersion: boolean | null = true) => ({
     steps: [
       buildStep({ id: 1, name: 'Compile Specs', position: 1 }),
       buildStep({ id: 2, name: 'Render Output', position: 2, dependsOnStepIds: [1] }),
       buildStep({ id: 3, name: 'Publish', position: 3, dependsOnStepIds: [2] }),
     ],
-    currentVersionNumber,
+    ranCurrentVersion,
     workflowId: 5,
   });
   const runWith = (renderState: WorkflowRun['stepRuns'][number]['state']) =>
@@ -1806,11 +1806,22 @@ describe('Projects/WorkflowRuns/ShowPage canvas', () => {
   });
 
   it('shows the stale banner for a run of an earlier version', async () => {
-    renderAuthedPage(<ShowPage />, { props: canvasProps({ canvas: canvas(4) }) });
+    renderAuthedPage(<ShowPage />, { props: canvasProps({ canvas: canvas(false) }) });
 
     await openCanvas();
 
     expect(await screen.findByText(STALE)).toBeInTheDocument();
     expect(await screen.findByRole('group', { name: 'Run state of Compile Specs' })).toHaveTextContent(/^Completed$/);
+  });
+
+  it('does not call a run stale when no launch recorded a version', async () => {
+    renderAuthedPage(<ShowPage />, {
+      props: canvasProps({ run: { ...runWith('failed'), workflowVersionNumbers: [] }, canvas: canvas(null) }),
+    });
+
+    await openCanvas();
+
+    expect(await screen.findByRole('group', { name: 'Run state of Compile Specs' })).toBeInTheDocument();
+    expect(screen.queryByText(STALE)).not.toBeInTheDocument();
   });
 });

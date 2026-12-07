@@ -29,6 +29,6 @@ export const buildRunOverlay = (
     assets: [],
     cableStream: 'signed-run-stream',
     ...rest,
-    run: { id: 12, state: 'completed', live: false, draftTest: false, workflowVersionNumbers: [1], ...run },
+    run: { id: 12, state: 'completed', live: false, draftTest: false, workflowVersionNumbers: [1], ranCurrentVersion: true, ...run },
   };
 };

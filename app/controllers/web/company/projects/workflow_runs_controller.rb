@@ -29,7 +29,7 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
       editable_assets: editable_assets_props(run),
       approval_reviews: -> { approval_reviews_props(run) },
       cable_stream: inertia_cable_stream(run),
-      canvas: InertiaRails.defer(group: "canvas") { canvas_props(run.workflow) }
+      canvas: InertiaRails.defer(group: "canvas") { canvas_props(run) }
     }
   end
 
@@ -195,10 +195,6 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
                                      instruction: params[:instruction])[:error]
   end
 
-  # The generic "You are not authorized" flash is right for a role denial and
-  # wrong here: nothing about the person's role changed, they are simply not the
-  # one running this. Say so, and land them back on the run instead of wherever
-  # they came from.
   # The ledger is read once per request and handed to the resources, so a page of many steps costs two reads.
   def budget_params(run)
     return {} unless run.budget_cents || run.step_runs.any? { |sr| sr.budget_cents }
@@ -206,11 +202,12 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     { budget_spend: Budgets::Ledger.spend_by_step(run), budget_run_spent: Budgets::Ledger.run_spent_cents(run.id) }
   end
 
-  def canvas_props(workflow)
+  def canvas_props(run)
+    workflow = run.workflow
     steps = workflow.visible_steps
     ActiveRecord::Associations::Preloader.new(records: steps, associations: %i[sub_steps resource_links]).call
-    { steps: steps.map { |s| StepResource.new(s).to_h }, current_version_number: workflow.current_version_number,
-      workflow_id: workflow.id }
+    { steps: steps.map { |s| StepResource.new(s).to_h }, workflow_id: workflow.id,
+      ran_current_version: Workflows::RunOverlay.ran_current_version(workflow, run.step_runs) }
   end
 
   # The approvals each For each of this run waits on, keyed by the For each's step run, for the loops that have an item
@@ -273,6 +270,10 @@ class Web::Company::Projects::WorkflowRunsController < Web::Company::Projects::A
     )
   end
 
+  # The generic "You are not authorized" flash is right for a role denial and
+  # wrong here: nothing about the person's role changed, they are simply not the
+  # one running this. Say so, and land them back on the run instead of wherever
+  # they came from.
   def user_not_authorized
     run = accessible_run
     return super if run.nil? || run.controllable_by?(current_user)

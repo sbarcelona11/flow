@@ -25,6 +25,12 @@ describe('Projects/Workflows/canvas/RunPicker', () => {
     expect(screen.getByRole('button', { name: 'Run not found ▾' })).toBeInTheDocument();
   });
 
+  it('says so when the shown run is a draft test run', () => {
+    renderPage(<RunPicker recentRuns={runs} shownRunId={14} shownIsTest notFound={false} onPick={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: 'Showing test run #14 ▾' })).toBeInTheDocument();
+  });
+
   it('offers the latest run of any kind, the latest test run, the recent runs and no run', async () => {
     const onPick = vi.fn();
     renderPage(<RunPicker recentRuns={runs} shownRunId={13} notFound={false} onPick={onPick} />);

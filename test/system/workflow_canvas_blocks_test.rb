@@ -175,6 +175,6 @@ class WorkflowCanvasBlocksTest < ApplicationSystemTestCase
     end
     assert_no_browser_errors
   ensure
-    @s.stop_serving_run_outputs
+    @s&.stop_serving_run_outputs
   end
 end

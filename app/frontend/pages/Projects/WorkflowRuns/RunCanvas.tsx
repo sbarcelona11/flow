@@ -18,8 +18,9 @@ const WorkflowCanvas = lazy(() => import('../Workflows/canvas/WorkflowCanvas'));
 
 export interface RunCanvasProps {
   steps: Step[];
-  currentVersionNumber: number;
   workflowId: number;
+  /** Whether the run launched its workflow's current version; null when no launch recorded a version. */
+  ranCurrentVersion: boolean | null;
 }
 
 const noop = () => {};
@@ -68,9 +69,9 @@ export function RunCanvas({
       })),
       assets,
       drawnStepIds: new Set(canvas.steps.map((s) => s.id)),
-      stale: !run.workflowVersionNumbers.includes(canvas.currentVersionNumber),
+      stale: canvas.ranCurrentVersion === false,
     });
-  }, [canvas, run.id, run.stepRuns, run.workflowVersionNumbers, assets, live]);
+  }, [canvas, run.id, run.stepRuns, assets, live]);
   useEffect(() => {
     overlayStore.set(overlay);
   }, [overlayStore, overlay]);
@@ -95,7 +96,7 @@ export function RunCanvas({
           workflowId={canvas.workflowId}
           overlayStore={overlayStore}
           staleBanner={
-            overlay && (overlay.stale || overlay.gone.length > 0) ? <StaleRunBanner gone={overlay.gone} /> : undefined
+            overlay && (overlay.stale || overlay.gone.length > 0) ? <StaleRunBanner gone={overlay.gone} earlierVersion={canvas.ranCurrentVersion === false} /> : undefined
           }
         />
       </Suspense>

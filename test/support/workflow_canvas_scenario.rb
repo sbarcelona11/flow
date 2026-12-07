@@ -91,13 +91,14 @@ class WorkflowCanvasScenario
     create(:config_item, :secret, scope: create(:project, company: @company, owner: @user), name: name)
   end
 
-  # A run of the workflow's latest version with a step run per step in `states`, and `outputs` as files the
-  # given steps produced: `{ step => [ [name, content_type, bytes] ] }`.
+  # A run with a step run per step in `states`, and `outputs` as files the given steps produced:
+  # `{ step => [ [name, content_type, bytes] ] }`. As in production, only an agent step run records the version it
+  # launched.
   def add_run(states:, outputs: {})
     version = @workflow.reload.latest_version
     run = create(:workflow_run, :running, workflow: @workflow, project: @project, user: @user)
     step_runs = states.to_h do |step, (state, attrs)|
-      [ step, create(:step_run, state, workflow_run: run, step: step, workflow_version: version, **attrs.to_h) ]
+      [ step, create(:step_run, state, workflow_run: run, step: step, workflow_version: (version if step.kind_agent?), **attrs.to_h) ]
     end
     outputs.each do |step, files|
       files.each do |name, content_type, bytes|

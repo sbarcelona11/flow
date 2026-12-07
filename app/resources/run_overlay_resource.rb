@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 class RunOverlayResource < ApplicationResource
-  typelize "{ id: number; state: string; live: boolean; draftTest: boolean; workflowVersionNumbers: number[] }"
+  typelize "{ id: number; state: string; live: boolean; draftTest: boolean; workflowVersionNumbers: number[]; ranCurrentVersion: boolean | null }"
   attribute :run do |overlay|
     run = overlay.run
     { id: run.id, state: run.state, live: !run.ended?, draft_test: overlay.draft_test,
-      workflow_version_numbers: overlay.step_runs.filter_map { |sr| sr.workflow_version&.number }.uniq.sort }
+      workflow_version_numbers: overlay.step_runs.filter_map { |sr| sr.workflow_version&.number }.uniq.sort,
+      ran_current_version: overlay.ran_current_version }
   end
 
   typelize "RunOverlayStep[]"
