@@ -120,6 +120,9 @@ element receives, not what a reader says.
   and the announcer says so. If the edge cannot be focused at all, note it: this is an accessibility observation, not
   a failure of the journeys.
 - [ ] Turn on the system setting "reduce motion": the canvas fits and zooms without animation.
+- [ ] Open a run that is still going in the builder's run picker (or the run page's Canvas tab). Expect the screen reader
+  says each step's new state once ("... Running", then "... Completed"), and says nothing for states already there when
+  the run first showed. With reduce motion on, a running step still pulses.
 
 Checked: ______
 

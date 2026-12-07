@@ -567,7 +567,7 @@ weaker than approving on the item's run page.
 table with one row for each item (position and key, state, a link to its run). An item's own page says "Item 3 of 25
 (Acme) of <workflow> run #n". The builder shows the cost before you run: "Up to 25 items x about $0.40 each" (a workflow
 with an agent step says its agent steps are not estimated). The run form shows only "Up to N items, about $x.xx each". The
-canvas does not yet show progress on the nodes.
+canvas shows the For each step's own state, not its items (see "Seeing a run on the canvas").
 
 **Make a loop from the canvas.** Instead of building the workflow you repeat first, select the steps that should repeat
 and turn them into a loop in one action. In the canvas, Shift-click the steps (or select one) and choose **Make loop**
@@ -1201,6 +1201,30 @@ step. From a plain in handle, the step runs after the new node.
 From the keyboard, select the node (Enter), open a port's menu ("Port menu of *port* on *node*" on an output or a Start
 value, **Bind to…** on an input) and choose **New node from this port…**. It opens the same search next to the node. The item is offered only
 where a node can be started from that port.
+
+### Seeing a run on the canvas
+
+In the canvas view, **Showing run #N** above the canvas picks the run whose results the steps show. It starts on the
+newest run. Choose **Latest run**, **Latest test run**, one of the recent runs (`#id · state · date`), or **Don't show a
+run**. A run that can't be found says "Run not found". Picking a run changes only what the canvas shows; your unsaved
+changes stay as they are. The choice is kept in the page address, so a link opens the same run. While a run is going, the
+list and the states update on their own.
+
+Each step shows how it went in its latest attempt, in words with an icon: Pending, Running, Waiting, Paused, Completed,
+Failed, Skipped or Cancelled. After a retry it says `attempt 2`, and so on. A failed step shows its error in a popover;
+an approval says `Waiting for` the people it waits on. A collapsed block group shows its worst state and how far it got,
+for example `Running · 2 of 4 steps done`. A screen reader hears a step's change of state once.
+
+Zoomed in, a step also shows a preview of what it produced: a small picture, the first lines of a text, Markdown or JSON
+file, or the file's name, size and icon. When there is more than one output, `+2` counts the others. Zoomed far out only
+the count shows. Select a preview to open the file in the viewer.
+
+A banner says "This run used an earlier version of the workflow. States are shown on the steps that still exist." when
+the run was made from another version, or when you have unsaved changes. It also lists steps that ran but are no longer on
+the canvas.
+
+The run's own page has the same picture on its **Canvas** tab, next to Sessions and Assets: read-only, and live while the
+run is going. It shows the workflow as it is saved now, and says so in the banner when that differs from the run.
 
 ## Connecting blocks on the canvas
 

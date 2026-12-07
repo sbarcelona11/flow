@@ -2328,6 +2328,45 @@ doc (`docs/superpowers/specs/2026-11-28-automations-p15-canvas-experience-design
   it instead of zooming the canvas. Below 0.6 a node hides its fields and its summary line; the port chips stay,
   since they are the ports' accessible names. The summary line also hides while the fields show.
 
+### Run states and previews on the canvas
+
+Built 2026-12-07 (local, pushed with the branch), P15 slice 4. Design:
+`docs/superpowers/specs/2026-11-28-automations-p15-canvas-experience-design.md`. The canvas draws one run's state on the
+steps it shows; the run page draws the same picture read-only.
+
+- **Server.** `Workflows::RunOverlay` (`app/services/workflows/run_overlay.rb`) turns a run into `RunOverlayResource`
+  (with `RunOverlayStepResource`): per step run, its state, attempt, error, the reviewers an approval waits for and its
+  output assets. `RunOverlay.recent` gives `RecentRunResource` rows for the picker (ten newest). A draft's steps are
+  copies whose `origin_step_id` is the live step's id, so the server maps each step run to the canvas step it lands on:
+  a run of the shown workflow uses its own step ids, a run of a draft shown on the live workflow goes through
+  `origin_step_id`, and a live run on a draft the other way. A step run with no step on the canvas gets a nil canvas
+  id and is listed in the banner.
+- **Authorisation.** `RunOverlay.runs` is the only source of runs: those of the current project **and** of the shown
+  workflow, its open draft, or (for a draft) its live workflow. The `overlay_run` parameter is looked up in that scope,
+  so any other id (another project's, another workflow's) gives `nil`, shown as "Run not found". `overlay_run=none`
+  shows no run; absent means the newest run of any kind.
+- **Props.** Builder (`Web::Company::Projects::WorkflowsController`): `recentRuns` and `runOverlay` are deferred props in
+  group `runs`, so choosing a run reloads only that group and the draft is untouched; the choice lives in the URL
+  (`overlay_run`). Run page (`WorkflowRunsController`): the same two props, plus `canvas` (the steps of the run's
+  workflow as saved now, not the run's version) in group `canvas`. It is Inertia props, not a JSON endpoint. Both pages
+  refresh live through the run's cable stream (`cable_stream` in the overlay).
+- **Client store.** `canvas/runOverlay.ts` holds the overlay as a store with one subscription per step, so a state
+  change re-renders only that step's node, and `subscribeSet` for run switches. `RunOverlayContext.tsx` provides it to
+  the nodes, builds the "once per step per state per run" announcements (states already there when a run is first shown
+  are not announced) and decides the banner: the run's version differs from the shown one, or the draft has unsaved
+  changes. `RunPicker` is the picker, `RunStateStrip` the state line, popover and group summary (`Running · 2 of 4 steps
+  done`: the worst state of a collapsed group and a count). Reduced motion keeps the pulse of a running step.
+- **Run page tab.** A read-only **Canvas** tab beside Sessions and Assets, only with `automations_canvas`; it fills the
+  window and uses the same overlay, with the banner saying the steps are the workflow as saved now.
+- **Previews.** `canvas/OutputPreview.tsx`, at zoom 0.6 or more: an image thumbnail (96 px); the first four lines of a
+  text, Markdown or JSON file, JSON as its top keys, reading at most 4 KB (`previewText.ts`, `PREVIEW_BYTES`); other
+  files show name, size and icon. More than one output shows `+n`; below 0.6 only the count. Each output is read once a
+  page. Opening a preview uses the asset viewer, which now opens text files too; its text fetch sends the session only
+  toward our own domain (same-origin credentials).
+- **Not built.** A "reused" step state: the engine has none.
+- **Tests.** `test/services/workflows/run_overlay_test.rb`, the Vitest files beside the canvas components, and the
+  browser rows in [Browser tests of the builder](#browser-tests-of-the-builder).
+
 ### Browser tests of the builder
 
 Four Cuprite system tests (headless Chromium, built assets) drive the canvas and the builder's panels. One page object,

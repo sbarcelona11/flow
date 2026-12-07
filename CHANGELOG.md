@@ -14,6 +14,7 @@ governance, community health — carry none.
 ## [Unreleased]
 
 ### Added
+- **Workflows**: The canvas shows how each step went in a run (state, attempt, error, outputs with previews), on the builder for a run you pick and on a new Canvas tab of the run page; it updates live while the run is going.
 - **Workflows**: Edit a node's short settings (wait, approval timeout, transform format, HTTP timeout) and type values into unconnected inputs directly on the canvas.
 - **Workflows**: Drop a wire on empty canvas (or use "New node from this port…") to add a node that fits and connect it; ports and data edges now show their type by colour and shape.
 - **Workflows**: Search to add a node: double-click the canvas or press / to find any node by name or category, filter by where it comes from, and keep favourites. The list view can now add Data nodes.

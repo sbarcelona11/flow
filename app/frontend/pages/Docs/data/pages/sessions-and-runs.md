@@ -102,6 +102,11 @@ status, id, and totals in the header.
 - Expand a session card for its prompt, its steps, and the note it left
   behind. A failed session shows its error there, and the header names
   *where* the run stopped rather than when it started.
+- The **Canvas** tab, next to Sessions and Assets, draws the run on the workflow's
+  canvas: each step with its state, its error if it failed, and a preview of what
+  it produced. It is read-only and updates while the run is going. It appears when
+  your company has the Automations canvas turned on. See
+  [Workflows](/docs/workflows).
 
 ## Steering a run
 
